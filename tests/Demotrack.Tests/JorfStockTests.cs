@@ -304,6 +304,72 @@ public sealed class JorfStockTests
         });
 
     [PostgreSqlFact]
+    public Task LeRattrapageConserveLesAnnoncesDisparuesEtPoursuitLesAutresEditions() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string missing = "JORF_20261208-114907.tar.gz";
+            const string invalid = "JORF_20261209-114907.tar.gz";
+            const string structure = "JORF_20261210-114907.tar.gz";
+            const string next = "JORF_20261211-114907.tar.gz";
+            using var provider = new StockCatalogue();
+            provider.Daily[missing] = null;
+            provider.Daily[invalid] = [1, 2, 3];
+            provider.Daily[structure] = JorfRemovalManifestTests.StructureArchive();
+            provider.Daily[next] = null;
+            JorfStock Reader() => new(dataSource, new JorfConnector(provider, TimeProvider.System), new JorfCatalogueReader(provider));
+
+            await JorfStock.AcceptAsync(dataSource, Stock('a'), default);
+            Assert.Equal("catch-up", (await Reader().ImportAsync("auto", default)).Outcome);
+            Assert.Equal(new[] { missing, invalid, structure }, provider.Requests);
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.event_journal WHERE source = 'jorf'"));
+
+            provider.Daily.Remove(missing);
+            provider.Requests.Clear();
+            var resumed = await Reader().CollectAsync(new ConfigurationBuilder().Build(), DateTimeOffset.UtcNow, default);
+            Assert.Equal("invalid-edition", resumed.Outcome);
+            Assert.Equal(next, provider.Requests.First());
+            Assert.DoesNotContain(structure, provider.Requests);
+
+            await using var app = await StartApiAsync(dataSource);
+            using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            const string path = "/api/jorf/coverage";
+            var coverage = await client.GetFromJsonAsync<JsonElement>(path);
+            Assert.Equal(new[] { (missing, "archive-unavailable"), (invalid, "invalid-edition"), (next, "archive-unavailable") },
+                coverage.GetProperty("dailyIssues").EnumerateArray().Select(row =>
+                    (row.GetProperty("filename").GetString()!, row.GetProperty("outcome").GetString()!)));
+
+            await new SnapshotStore(dataSource).WithdrawAsync("jorf", "document", missing, default);
+            coverage = await client.GetFromJsonAsync<JsonElement>(path);
+            Assert.Equal(new[] { invalid, next }, coverage.GetProperty("dailyIssues").EnumerateArray()
+                .Select(row => row.GetProperty("filename").GetString()));
+        });
+
+    [PostgreSqlFact]
+    public Task UnStockIntegralIndisponibleNeBloquePasLesQuotidiennesSurLeStockRecent() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var end = new DateOnly(2026, 11, 8);
+            var recent = Stock('a') with { Stock = new("stock", end.AddDays(-JorfConnector.RecentPublicationDays), end) };
+            await JorfStock.AcceptAsync(dataSource, recent, default);
+            const string cut = "JORF_20261208-114907.tar.gz";
+            using var provider = new StockCatalogue { Interrupted = cut };
+            provider.Daily[cut] = null;
+            provider.Daily["JORF_20261209-114907.tar.gz"] = null;
+            provider.Daily["JORF_20261210-114907.tar.gz"] = JorfRemovalManifestTests.StructureArchive();
+            provider.Daily["JORF_20261211-114907.tar.gz"] = null;
+            var reader = new JorfStock(dataSource, new JorfConnector(provider, TimeProvider.System), new JorfCatalogueReader(provider));
+
+            var partial = await reader.ImportAsync("auto", default);
+            Assert.Equal("partial", partial.Outcome);
+            Assert.Equal(2, partial.Revision);
+            Assert.Equal("archive-unavailable", await db.QuerySingleAsync<string>(
+                "SELECT outcome FROM ingestion.collection_jorf_daily_issue WHERE archive = @cut", new { cut }));
+            Assert.Equal(partial.Revision, (await reader.ImportAsync("auto", default)).Revision);
+            Assert.Null(await db.ExecuteScalarAsync<DateTime?>(
+                "SELECT last_confirmed_at FROM ingestion.batch WHERE source = 'jorf' AND revision = 1"));
+        });
+
+    [PostgreSqlFact]
     public Task LeControleDuStockCompletRespecteSonEcheanceApresRedemarrage() =>
         WithDatabase(async (dataSource, db) =>
         {
@@ -645,18 +711,34 @@ public sealed class JorfStockTests
     private sealed class StockCatalogue : HttpMessageHandler, IHttpClientFactory
     {
         public int Checks { get; private set; }
+        public string? Interrupted { get; init; }
+        public Dictionary<string, byte[]?> Daily { get; } = [];
+        public List<string> Requests { get; } = [];
 
         public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Assert.Equal(HttpMethod.Get, request.Method);
-            Assert.Equal(new Uri(JorfConnector.ExportBaseUrl), request.RequestUri);
+            var url = request.RequestUri!;
+            if (url.AbsoluteUri != JorfConnector.ExportBaseUrl)
+            {
+                var name = Path.GetFileName(url.LocalPath);
+                Requests.Add(name);
+                if (name == Interrupted)
+                    throw new HttpIOException(HttpRequestError.ResponseEnded);
+                var content = Daily.GetValueOrDefault(name);
+                return Task.FromResult(new HttpResponseMessage(content is null ? HttpStatusCode.NotFound : HttpStatusCode.OK)
+                {
+                    RequestMessage = request,
+                    Content = content is null ? null : new ByteArrayContent(content)
+                });
+            }
             Checks++;
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 RequestMessage = request,
-                Content = new StringContent($"""<a href="{Filename}">DILA</a>""")
+                Content = new StringContent(string.Join('\n', Daily.Keys.Prepend(Filename).Select(name => $"<a href=\"{name}\">DILA</a>")))
             });
         }
     }

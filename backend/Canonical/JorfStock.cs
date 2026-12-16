@@ -13,11 +13,27 @@ namespace Demotrack.Canonical;
 internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector connector, JorfCatalogueReader catalogue)
 {
     internal const int MappingRevision = 36;
+    private const int CatchUpLimit = 3;
+    private const int DailyRefreshLimit = 96;
     internal static readonly string MappingVersion = $"rules:{MappingRevision}:stock";
     internal static readonly string DailyVersion = $"rules:{MappingRevision}:daily";
 
     internal static bool IsEnabled(IConfiguration configuration) =>
         configuration.GetValue("Sync:Sources:jorf", true) || configuration.GetValue<bool>("Sync:Sources:jorf-history");
+
+    private sealed record Stock(Guid Id, long Revision, string Filename, DateTime Edition, DateTime CheckedAt,
+        bool Current, bool Withdrawn);
+
+    private async Task<Stock?> LastStockAsync(bool recent, CancellationToken token)
+    {
+        await using var db = dataSource.CreateConnection();
+        return await db.QuerySingleOrDefaultAsync<Stock>(new CommandDefinition($"""
+            SELECT latest.id, latest.revision, d.external_id AS Filename, latest.edition_order AS Edition,
+                   latest.checked_at AS CheckedAt, starts_with(d.version, @MappingVersion) AS Current,
+                   EXISTS (SELECT FROM ingestion.withdrawn_document w WHERE w.id = d.id) AS Withdrawn
+            {LatestStock(recent)}
+            """, new { MappingVersion, JorfConnector.RecentPublicationDays }, cancellationToken: token));
+    }
 
     internal async Task<(TimeSpan Delay, string? Outcome)> CollectAsync(
         IConfiguration configuration, DateTimeOffset now, CancellationToken token)
@@ -26,66 +42,183 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         var history = configuration.GetValue<bool?>("Sync:Sources:jorf-history");
         var historyDays = configuration.GetValue<int?>("Sync:CadenceDays:jorf-history");
         var interval = TimeSpan.FromDays(Math.Max(1, configuration.GetValue("Sync:CadenceDays:jorf", 1)));
-        await using var db = dataSource.CreateConnection();
-
-        // Default to the full stock. With history disabled, keep checking new
-        // editions at the daily cadence but restrict each reading to the recent window.
-        var recentOnly = history == false;
         if (!daily && history != true)
             return (interval, null);
-        if (!recentOnly && (history.HasValue || historyDays.HasValue))
+
+        var split = history.HasValue || historyDays.HasValue;
+        var recent = history == false;
+        var last = await LastStockAsync(recent, token);
+        var bootstrap = split && !recent && last is not { Withdrawn: false } &&
+            await LastStockAsync(true, token) is not { Withdrawn: false };
+        if (bootstrap && !daily)
+            return (interval, null);
+
+        var stockInterval = split && !recent ? TimeSpan.FromDays(Math.Max(1, historyDays ?? 7)) : interval;
+        var confirmed = last is { Current: true, Withdrawn: false } ? last.CheckedAt : DateTime.MinValue;
+        var stockDelay = stockInterval - (now.UtcDateTime - confirmed);
+        var dailyDelay = TimeSpan.MaxValue;
+        if (daily)
         {
-            if (!await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
-                SELECT EXISTS (
-                    SELECT FROM ingestion.batch b JOIN ingestion.document d ON d.id = b.document_id
-                    WHERE b.source = 'jorf' AND b.coverage_end = d.published_on
-                      AND b.coverage_start <= d.published_on - @RecentPublicationDays
-                      AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = d.id)
-                )
-                """, new { JorfConnector.RecentPublicationDays }, cancellationToken: token)))
+            await using var db = dataSource.CreateConnection();
+            var (checkedAt, pending) = await db.QuerySingleAsync<(DateTime?, bool)>(new CommandDefinition("""
+                SELECT (SELECT catalogue_checked_at FROM ingestion.source WHERE key = 'jorf'),
+                       EXISTS (SELECT FROM ingestion.pending_jorf_daily_issues(@MappingRevision) WHERE first_check)
+                """, new { MappingRevision }, cancellationToken: token));
+            dailyDelay = pending ? TimeSpan.Zero :
+                interval - (now.UtcDateTime - (checkedAt > confirmed ? checkedAt.Value : confirmed));
+        }
+        if (stockDelay > TimeSpan.Zero && dailyDelay > TimeSpan.Zero)
+            return (stockDelay < dailyDelay ? stockDelay : dailyDelay, null);
+
+        var checkStock = stockDelay <= TimeSpan.Zero;
+        // The separate daily/history schedule keeps the larger daily pass.
+        var limit = split ? DailyRefreshLimit : CatchUpLimit;
+        var result = await RefreshAsync(last, recent || bootstrap, checkStock, daily ? limit : 0, now, token);
+        if (bootstrap && result.BatchId is not null)
+            return (TimeSpan.Zero, result.Outcome);
+        if (result.Outcome == "catch-up")
+            return (TimeSpan.FromSeconds(15), result.Outcome);
+        if (checkStock)
+            stockDelay = stockInterval;
+        if (daily)
+            dailyDelay = interval;
+        return (stockDelay < dailyDelay ? stockDelay : dailyDelay, result.Outcome);
+    }
+
+    private async Task<SnapshotResult> RefreshAsync(Stock? last, bool recent, bool checkStock, int dailyLimit,
+        DateTimeOffset? now, CancellationToken token)
+    {
+        var listing = await catalogue.ReadAsync(token);
+        // A recent stock is enough to process daily notices while the first full stock is unavailable.
+        var available = last ?? (dailyLimit > 0 && !recent ? await LastStockAsync(true, token) : null);
+        if (dailyLimit > 0)
+            await RememberAsync(listing.DailyArchives, available is { Withdrawn: false } ? available.Edition : null, token);
+        if (!JorfConnector.TryStockEditionOrder(listing.LatestStock, out var edition) || available?.Edition > edition)
+            throw new InvalidDataException("Le catalogue du JORF est antérieur au stock accepté.");
+
+        var result = available is { Withdrawn: false } ? new SnapshotResult(available.Id, available.Revision, "unchanged", 0) : null;
+        var incomplete = false;
+        if (checkStock && (last?.Filename != listing.LatestStock || last is { Current: false, Withdrawn: false }))
+        {
+            try
             {
-                if (!daily)
-                    return (interval, null);
-                var recent = await ImportLatestAsync(recent: true, token);
-                return (recent.Outcome == "accepted" ? TimeSpan.Zero : interval, recent.Outcome);
+                var stock = await AcceptAsync(dataSource, await connector.ReadStockAsync(listing.LatestStock, recent, token), token);
+                if (stock.Outcome is "accepted" or "unchanged" || result is null || dailyLimit == 0)
+                    result = stock;
+                else
+                    incomplete = true;
             }
-            interval = TimeSpan.FromDays(Math.Max(1, historyDays ?? 7));
+            catch (Exception error) when (dailyLimit > 0 && result is not null && ArchiveError(error, token))
+            {
+                // A failed stock update must not hold back corrections to the last accepted edition.
+                incomplete = true;
+            }
         }
+        if (result is null || result.Outcome is not ("accepted" or "unchanged"))
+            return result ?? new(null, last?.Revision ?? 0, "withdrawn", 0);
 
-        var last = await db.QuerySingleOrDefaultAsync<DateTime?>(new CommandDefinition($"""
-            SELECT latest.checked_at
-            {LatestStock(recentOnly)}
-            WHERE starts_with(d.version, @MappingVersion)
-              AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = d.id)
-            """, new { MappingVersion, JorfConnector.RecentPublicationDays }, cancellationToken: token));
-        if (last.HasValue)
-        {
-            var remaining = interval - (now.UtcDateTime - last.Value);
-            if (remaining > TimeSpan.Zero)
-                return (remaining, null);
-        }
-
-        var result = await ImportLatestAsync(recentOnly, token);
-        if (result.Outcome == "unchanged")
+        await using var db = dataSource.CreateConnection();
+        if (now.HasValue && checkStock && !incomplete && result.Outcome == "unchanged")
             await db.ExecuteAsync(new CommandDefinition("""
                 UPDATE ingestion.batch SET last_confirmed_at = @now
                 WHERE id = @BatchId AND (last_confirmed_at IS NULL OR last_confirmed_at < @now)
                 """, new { result.BatchId, now }, cancellationToken: token));
-        return (interval, result.Outcome);
+        if (dailyLimit == 0)
+            return result;
+
+        var pending = (await db.QueryAsync<string>(new CommandDefinition("""
+            SELECT archive FROM ingestion.pending_jorf_daily_issues(@MappingRevision)
+            WHERE first_check OR archive = ANY(@DailyArchives)
+            ORDER BY first_check DESC, CASE WHEN NOT first_check THEN last_checked_at END, edition_order
+            LIMIT @dailyLimit
+            """, new { MappingRevision, listing.DailyArchives, dailyLimit }, cancellationToken: token))).AsList();
+        var accepted = result.Outcome == "accepted";
+        foreach (var archive in pending)
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                var daily = await ImportArchiveAsync(archive, token);
+                accepted |= daily.Outcome == "accepted";
+                if (daily.BatchId is not null && daily.Revision > result.Revision)
+                    result = daily;
+            }
+            catch (Exception error) when (ArchiveError(error, token))
+            {
+                await RecordIssueAsync(archive, error is HttpRequestException or HttpIOException or OperationCanceledException
+                    ? "archive-unavailable" : "invalid-edition", token);
+            }
+        }
+
+        var (more, unresolved, id, revision) = await db.QuerySingleAsync<(bool, bool, Guid?, long?)>(new CommandDefinition("""
+            SELECT open.more, open.unresolved, latest.id, latest.revision
+            FROM (
+                SELECT coalesce(bool_or(first_check), false) AS more, count(*) > 0 AS unresolved
+                FROM ingestion.pending_jorf_daily_issues(@MappingRevision)
+            ) open
+            LEFT JOIN (
+                SELECT b.id, b.revision
+                FROM ingestion.batch b JOIN ingestion.document d ON d.id = b.document_id
+                WHERE b.source = 'jorf' AND b.revision > @Revision AND split_part(d.version, ':', 3) = 'daily'
+                ORDER BY b.revision DESC LIMIT 1
+            ) latest ON true
+            """, new { MappingRevision, result.Revision }, cancellationToken: token));
+        if (revision.HasValue)
+            result = result with { BatchId = id, Revision = revision.Value };
+        if (more && !incomplete)
+            return result with { Outcome = "catch-up" };
+        if (now.HasValue && !more)
+            await db.ExecuteAsync(new CommandDefinition("""
+                UPDATE ingestion.source SET catalogue_checked_at = greatest(catalogue_checked_at, @now) WHERE key = 'jorf'
+                """, new { now }, cancellationToken: token));
+        if (incomplete || unresolved)
+            return result with { Outcome = accepted ? "partial" : "invalid-edition" };
+        return result with { Outcome = accepted ? "accepted" : "unchanged" };
     }
 
-    private async Task<SnapshotResult> ImportLatestAsync(bool recent, CancellationToken token)
+    private static bool ArchiveError(Exception error, CancellationToken token) =>
+        !token.IsCancellationRequested && error is InvalidDataException or System.Xml.XmlException or EndOfStreamException
+            or HttpRequestException or HttpIOException or OperationCanceledException;
+
+    private async Task RememberAsync(string[] files, DateTime? boundary, CancellationToken token)
     {
-        var latest = (await catalogue.ReadAsync(token)).LatestStock;
+        var listed = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        foreach (var file in files)
+            if (JorfConnector.TryDailyEditionOrder(file, out var order) && (boundary is null || order >= boundary))
+                listed[file] = order;
+
+        // Commit the listing before reading any archive. Preserve replays of
+        // earlier mappings even when the file has fallen out of the catalogue.
         await using var db = dataSource.CreateConnection();
-        var current = await db.QuerySingleOrDefaultAsync<SnapshotResult>(new CommandDefinition($"""
-            SELECT latest.id AS "BatchId", latest.revision AS "Revision",
-                   CASE WHEN EXISTS (SELECT FROM ingestion.withdrawn_document w WHERE w.id = d.id)
-                        THEN 'withdrawn' ELSE 'unchanged' END AS "Outcome", 0 AS "Observations"
-            {LatestStock(recent)}
-            WHERE d.external_id = @latest AND starts_with(d.version, @MappingVersion)
-            """, new { latest, MappingVersion, JorfConnector.RecentPublicationDays }, cancellationToken: token));
-        return current ?? await AcceptAsync(dataSource, await connector.ReadStockAsync(latest, recent, token), token);
+        await db.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO ingestion.collection_jorf_daily_issue(archive, edition_order, outcome)
+            SELECT archive, edition, 'announced' FROM unnest(@files::text[], @orders::timestamp[]) AS listed(archive, edition)
+            UNION ALL
+            SELECT d.external_id, b.edition_order, 'announced'
+            FROM ingestion.batch b JOIN ingestion.document d ON d.id = b.document_id
+            WHERE b.source = 'jorf' AND b.edition_order >= coalesce(@boundary::timestamp, '-infinity')
+              AND substring(d.version FROM '^rules:([0-9]{1,9}):daily$')::integer < @MappingRevision
+            ON CONFLICT (archive) DO NOTHING
+            """, new { files = listed.Keys.ToArray(), orders = listed.Values.ToArray(), boundary, MappingRevision },
+            cancellationToken: token));
+    }
+
+    private async Task RecordIssueAsync(string archive, string outcome, CancellationToken token)
+    {
+        await using var db = dataSource.CreateConnection();
+        await db.ExecuteAsync(new CommandDefinition("""
+            UPDATE ingestion.collection_jorf_daily_issue
+            SET outcome = @outcome, last_checked_at = clock_timestamp(), last_checked_mapping_revision = @MappingRevision
+            WHERE archive = @archive AND outcome NOT IN ('withdrawn', 'covered-by-stock')
+            """, new { archive, outcome, MappingRevision }, cancellationToken: token));
+    }
+
+    private async Task<SnapshotResult> ImportArchiveAsync(string selector, CancellationToken token)
+    {
+        var result = await AcceptAsync(dataSource, await connector.ReadAsync(selector, token), token);
+        if (result.Outcome is ("withdrawn" or "superseded") && JorfConnector.TryDailyEditionOrder(selector, out _))
+            await RecordIssueAsync(selector, result.Outcome == "withdrawn" ? "withdrawn" : "covered-by-stock", token);
+        return result;
     }
 
     // An edition accepted before the journal may already be visible. Publish
@@ -156,7 +289,8 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
     {
         await RecoverJournalAsync(dataSource, token);
         if (selector is null or "auto")
-            return await ImportLatestAsync(recent: false, token);
+            return await RefreshAsync(await LastStockAsync(false, token), recent: false, checkStock: true,
+                dailyLimit: selector == "auto" ? CatchUpLimit : 0, now: null, token);
 
         if (JorfConnector.ReadStockArticleSelection(selector) is { } articles)
         {
@@ -168,12 +302,12 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                 throw new InvalidDataException("Aucun stock intégral publié pour relire ces articles.");
             return await AcceptAsync(dataSource, await connector.ReadStockAsync(filename, recent: false, token), token, articles);
         }
-        return await AcceptAsync(dataSource, await connector.ReadAsync(selector, token), token);
+        return await ImportArchiveAsync(selector, token);
     }
 
     private static string LatestStock(bool recent) => $"""
         FROM (
-            SELECT b.id, b.document_id, b.source, b.revision,
+            SELECT b.id, b.document_id, b.source, b.revision, b.edition_order,
                    greatest(b.accepted_at, b.last_confirmed_at) AS checked_at
             FROM ingestion.batch b JOIN ingestion.document edition ON edition.id = b.document_id
             WHERE b.source = 'jorf' AND b.coverage_end = edition.published_on
@@ -277,6 +411,9 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         var scope = changes is null ? "stock:" + document.Sha256 + ":" + version :
             "daily:" + document.ExternalId + ":" + version;
         var documents = changes?.DocumentKeys();
+        // A validated structure alone proves receipt of the archive, never replacement of a decision.
+        if (documents is { Count: 0 } && (snapshot.Texts > 0 || snapshot.Articles > 0))
+            documents.Add(document.ExternalId);
         var editionSnapshot = new ObservationSnapshot(JorfConnector.Source, input, observations, documents?.Count ?? received, 0,
             new Dictionary<string, int> { [changes is null ? "nominal_decision" : "changed_document"] = 1 })
         { Overlapping = true, AssignmentProofs = proofs, ChangedDocuments = documents };
