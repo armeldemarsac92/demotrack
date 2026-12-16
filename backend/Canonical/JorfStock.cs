@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical.Ingestion;
+using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
 using Npgsql;
 
@@ -87,8 +88,73 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         return current ?? await AcceptAsync(dataSource, await connector.ReadStockAsync(latest, recent, token), token);
     }
 
+    // An edition accepted before the journal may already be visible. Publish
+    // its original receipt, never a new revision or a reconstructed snapshot.
+    internal static async Task<int> RecoverJournalAsync(NpgsqlDataSource dataSource, CancellationToken token)
+    {
+        const string source = JorfConnector.Source;
+        await using var db = await dataSource.OpenConnectionAsync(token);
+        await using var tx = await db.BeginTransactionAsync(token);
+        if (!await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT true FROM ingestion.source WHERE key = @source AND EXISTS (
+                SELECT FROM ingestion.batch b WHERE b.source = @source
+                  AND NOT EXISTS (SELECT FROM events.event_journal WHERE import_id = b.id)
+            ) FOR NO KEY UPDATE
+            """, new { source }, tx, cancellationToken: token)))
+            return 0;
+
+        var missing = (await db.QueryAsync<(Guid Id, long Revision)>(new CommandDefinition("""
+            SELECT b.id, b.revision
+            FROM ingestion.overlapping_edition e
+            JOIN ingestion.batch b ON b.id = e.id
+            JOIN ingestion.document d ON d.id = b.document_id AND d.source = b.source
+            CROSS JOIN LATERAL (SELECT split_part(d.version, ':', 3) AS kind) AS archive
+            WHERE b.source = @source AND b.contract_version = @ContractVersion AND b.rejected = 0
+              AND NOT EXISTS (SELECT FROM events.event_journal WHERE import_id = b.id)
+              AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = d.id)
+              AND d.url = @ExportBaseUrl || d.external_id AND d.published_on = b.edition_order::date
+              AND d.version ~ '^rules:[0-9]{1,9}:(stock(:.*)?|daily|daily-removals)$'
+              AND d.external_id = CASE archive.kind WHEN 'stock' THEN 'Freemium_jorf_global_' ELSE 'JORF_' END
+                  || to_char(b.edition_order, 'YYYYMMDD-HH24MISS') || '.tar.gz'
+              AND CASE WHEN e.replayable THEN EXISTS (
+                  SELECT FROM ingestion.source_scope s
+                  WHERE (s.source, s.scope, s.revision) = (b.source, b.publication_scope, b.revision)
+                    AND s.scope = CASE archive.kind
+                        WHEN 'stock' THEN 'stock:' || d.sha256 WHEN 'daily' THEN 'daily:' || d.external_id END
+                        || ':' || d.version
+              ) ELSE EXISTS (
+                  -- Unscoped archives shared a single projection. Only acknowledge
+                  -- what that projection already covers, never publish its last patch alone.
+                  SELECT FROM knowledge.source_projection p WHERE p.source = b.source AND p.revision >= b.revision
+                    AND CASE WHEN archive.kind = 'stock' THEN b.publication_mode IN ('snapshot', 'stock_articles')
+                             ELSE b.publication_mode = 'incremental' END
+              ) END
+              AND CASE WHEN archive.kind = 'daily-removals' THEN
+                  b.received = 0 AND EXISTS (SELECT FROM ingestion.jorf_removed_nominal_object WHERE batch_id = b.id)
+              WHEN b.received > 0 THEN EXISTS (
+                  SELECT FROM ingestion.batch_coverage c
+                  -- Historical counts preceded deduplication.
+                  WHERE c.batch_id = b.id AND c.observed BETWEEN 1 AND b.received
+                    AND (NOT e.replayable OR c.observed = b.received)
+                    AND c.kind = CASE WHEN e.replayable AND archive.kind = 'daily'
+                        THEN 'changed_document' ELSE 'nominal_decision' END
+              ) ELSE NOT e.replayable AND (
+                  EXISTS (SELECT FROM ingestion.nominal_article_scope WHERE batch_id = b.id)
+                  OR EXISTS (SELECT FROM ingestion.nominal_text_scope WHERE batch_id = b.id)
+                  OR EXISTS (SELECT FROM ingestion.jorf_removed_nominal_object WHERE batch_id = b.id)
+                  -- Only the old schema attests a complete structure with no named objects.
+                  OR (archive.kind = 'daily' AND to_jsonb(b) @> '{"nominal_text_scope_complete": true}'))
+              END
+            ORDER BY b.revision
+            """, new { source, ObservationSnapshot.ContractVersion, JorfConnector.ExportBaseUrl }, tx, cancellationToken: token))).AsList();
+        foreach (var (id, revision) in missing)
+            await PostgreSqlOutbox.RecordAsync(db, tx, ObservationBatchAccepted.Create(id, source, revision), token);
+        await tx.CommitAsync(token);
+        return missing.Count;
+    }
     public async Task<SnapshotResult> ImportAsync(string? selector, CancellationToken token)
     {
+        await RecoverJournalAsync(dataSource, token);
         if (selector is null or "auto")
             return await ImportLatestAsync(recent: false, token);
 
