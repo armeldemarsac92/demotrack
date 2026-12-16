@@ -94,11 +94,16 @@ internal static class CanonicalWorker
                 new(DecpConnector.Source, "", TimeSpan.FromDays(1))
             ];
             var enabled = schedules.Where(schedule =>
-                (schedule.Source != SenatAgasConnector.Source || worker.Configuration.GetValue<bool>(SenatAgasConnector.EnabledKey)) &&
-                worker.Configuration.GetValue($"Sync:Sources:{schedule.Source}",
+            {
+                if (schedule.Source == JorfConnector.Source)
+                    return JorfStock.IsEnabled(worker.Configuration);
+                if (schedule.Source == SenatAgasConnector.Source && !worker.Configuration.GetValue<bool>(SenatAgasConnector.EnabledKey))
+                    return false;
+                return worker.Configuration.GetValue($"Sync:Sources:{schedule.Source}",
                     schedule.Source == BodaccMandates.Source
                         ? worker.Configuration.GetValue("Sync:Sources:hatvp-bodacc", worker.Configuration.GetValue("Sync:Sources:hatvp", true))
-                        : schedule.Source is not (HatvpParliamentChecks.Source or HatvpMunicipalChecks.Source) || worker.Configuration.GetValue("Sync:Sources:hatvp", true))).ToArray();
+                        : schedule.Source is not (HatvpParliamentChecks.Source or HatvpMunicipalChecks.Source) || worker.Configuration.GetValue("Sync:Sources:hatvp", true));
+            }).ToArray();
             if (enabled.Length > 0)
             {
                 CanonicalHost.RegisterImports(worker.Services, enabled.Select(schedule => schedule.Source));
@@ -121,6 +126,7 @@ internal static class CanonicalWorker
         TimeProvider clock, ILogger<SnapshotCollection> logger) : BackgroundService
     {
         private static readonly TimeSpan RetryInterval = TimeSpan.FromMinutes(15);
+        private static readonly TimeSpan MaxTimerDelay = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
 
         private long checkedSenate;
         private DateTimeOffset nextReview;
@@ -146,6 +152,12 @@ internal static class CanonicalWorker
                 {
                     logger.LogWarning("Collecte {Source} interrompue ({ExceptionType})", schedule.Source, error.GetType().Name);
                 }
+                // A configured cadence can exceed a single .NET timer.
+                while (delay > MaxTimerDelay)
+                {
+                    await Task.Delay(MaxTimerDelay, clock, stoppingToken);
+                    delay -= MaxTimerDelay;
+                }
                 await Task.Delay(delay, clock, stoppingToken);
             }
         }
@@ -165,6 +177,14 @@ internal static class CanonicalWorker
 
         private async Task<TimeSpan> CollectAsync(CollectionSchedule schedule, CancellationToken token)
         {
+            if (schedule.Source == JorfConnector.Source)
+            {
+                var (delay, outcome) = await services.GetRequiredService<JorfStock>().CollectAsync(
+                    services.GetRequiredService<IConfiguration>(), clock.GetUtcNow(), token);
+                if (outcome is not null)
+                    logger.LogInformation("Collecte {Source} {Outcome}", schedule.Source, outcome);
+                return delay;
+            }
             if (schedule.Source == DecpConnector.Source)
                 return await CollectDecpAsync(schedule, token);
             if (schedule.Source == SenatAgasConnector.Source)

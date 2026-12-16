@@ -14,8 +14,8 @@ internal sealed partial class JorfConnector
     // The complete November 2026 stock retains 338 MiB with signature delegations enabled.
     private const long MaxStockRetainedBytes = 384L * 1024 * 1024;
 
-    internal Task<JorfSnapshot> ReadFullStockAsync(CancellationToken token, string? filename = null) =>
-        ReadLatestStockAsync((1990, null), token, filename);
+    internal Task<JorfSnapshot> ReadStockAsync(string filename, bool recent, CancellationToken token) =>
+        ReadLatestStockAsync(recent ? null : (1990, null), token, filename);
 
     private async Task<JorfSnapshot> ReadLatestStockAsync(
         (int FirstYear, int? LastYear)? years, CancellationToken cancellationToken, string? filename = null)
