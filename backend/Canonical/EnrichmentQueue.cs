@@ -88,20 +88,24 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
     }
 
     internal static async Task<bool> FinishAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction,
-        EnrichmentClaim claim, string outcome, DateTimeOffset? next, bool retry, CancellationToken token)
+        EnrichmentClaim claim, string outcome, DateTimeOffset? next, bool retry, CancellationToken token,
+        DateTimeOffset? nextCycle = null, DateTimeOffset? blockedUntil = null)
     {
+        // The provider's Retry-After applies to every claim. A new cycle only delays this one.
+        var exhausted = retry && claim.Attempts >= MaxAttempts;
+        var due = exhausted ? nextCycle : next;
         var finished = await connection.ExecuteAsync(new CommandDefinition($"""
             WITH locked AS MATERIALIZED ({LockClaimLease}), cooldown AS (
                 -- The provider's deadline still applies if the triggering claim was superseded.
                 INSERT INTO knowledge.enrichment_provider_cooldown AS provider (provider, blocked_until)
-                SELECT @Kind, @Next::timestamptz WHERE @Retry AND @Outcome = 'rate-limited' AND @Next IS NOT NULL
+                SELECT @Kind, @BlockedUntil::timestamptz WHERE @BlockedUntil IS NOT NULL
                 ON CONFLICT (provider) DO UPDATE
                 SET blocked_until = greatest(provider.blocked_until, EXCLUDED.blocked_until)
             )
             UPDATE knowledge.enrichment_request AS request
             SET outcome = @Outcome, continuation = NULL,
-                next_attempt_at = CASE WHEN @retry AND attempts >= @MaxAttempts THEN NULL ELSE @Next END,
-                attempts = CASE WHEN @Next IS NOT NULL AND NOT @retry THEN 0 ELSE attempts END,
+                next_attempt_at = @due,
+                attempts = CASE WHEN @reset THEN 0 ELSE attempts END,
                 lease_token = NULL, lease_expires_at = NULL,
                 analysis_budget_wait_usd = NULL, analysis_budget_wait_key = NULL
             FROM locked
@@ -120,10 +124,13 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
             claim.InputRevision,
             claim.DocumentaryGeneration,
             Outcome = outcome,
-            Next = next,
-            MaxAttempts,
-            retry
+            BlockedUntil = blockedUntil ?? (retry && outcome == "rate-limited" ? next : null),
+            due,
+            reset = due is not null && (!retry || exhausted)
         }, transaction, cancellationToken: token));
+        if (finished == 1 && exhausted && nextCycle is not null)
+            Telemetry.ProviderErrors.Add(1, new KeyValuePair<string, object?>("source", claim.Kind),
+                new KeyValuePair<string, object?>("reason", "retry-cycle-exhausted"));
         return finished == 1;
     }
 }
