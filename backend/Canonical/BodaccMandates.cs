@@ -33,19 +33,15 @@ internal sealed class BodaccMandates(NpgsqlDataSource dataSource, IHttpClientFac
         FROM events.event_journal AS e
         JOIN ingestion.observation AS o ON (o.batch_id, o.external_id) = (e.import_id, @RequestKey)
         CROSS JOIN LATERAL (
-            SELECT * FROM ingestion.eligible_bodacc_mandate AS candidate
+            SELECT * FROM ingestion.bodacc_mandate_request AS candidate
             WHERE candidate.position_observation_id = o.id LIMIT 1
         ) AS p
-        WHERE (e.event_id, e.revision) = (@AdmissionEventId, @InputRevision)
-          AND NOT EXISTS (
-              SELECT FROM ingestion.withdrawal WHERE source IN ('bodacc', 'hatvp-bodacc')
-                AND (scope = 'observation' AND external_id = @RequestKey
-                    OR scope = 'document' AND external_id = 'bodacc:mandate-check:' || @RequestKey)
-          );
+        WHERE (e.event_id, e.revision) = (@AdmissionEventId, @InputRevision);
         """;
 
     public async Task<string> RunAsync(int size, CancellationToken token)
     {
+        await queue.RecoverExpiredBodaccAsync(size, token);
         using var client = clients.CreateClient(Source);
         var cache = new Dictionary<Mandate, (BiographyOrganizationAttestation? Attestation, string? EndedSiren)>();
         var outcome = "idle";
