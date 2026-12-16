@@ -83,14 +83,25 @@ internal sealed class BodaccMandates(NpgsqlDataSource dataSource, IHttpClientFac
             catch (Exception error) when (!token.IsCancellationRequested &&
                 error is BodaccHistoryIncompleteException or HttpRequestException or OperationCanceledException or IOException)
             {
+                var now = clock.GetUtcNow();
+                if (BodaccNotices.IsRefusal(error))
+                {
+                    var cooldown = (error as BodaccHistoryIncompleteException)?.RetryAfter;
+                    await EnrichmentQueue.FinishAsync(db, null, claim, "refused", null, false, token,
+                        blockedUntil: now + cooldown);
+                    return "refused";
+                }
                 var state = error switch
                 {
-                    HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests } => "rate-limited",
+                    BodaccRetryAfterException => "rate-limited",
                     BodaccHistoryIncompleteException => "history-incomplete",
                     _ => "retry"
                 };
                 var delay = error is BodaccRetryAfterException retry ? retry.Delay : TimeSpan.FromMinutes(15);
-                await EnrichmentQueue.FinishAsync(db, null, claim, state, clock.GetUtcNow() + delay, true, token);
+                var next = now + delay;
+                var tomorrow = now.AddDays(1);
+                await EnrichmentQueue.FinishAsync(db, null, claim, state, next, true, token,
+                    nextCycle: next > tomorrow ? next : tomorrow);
                 if (error is not BodaccHistoryIncompleteException)
                     return state;
                 outcome = state;

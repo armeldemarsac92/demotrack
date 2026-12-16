@@ -105,7 +105,7 @@ internal static class CanonicalHost
         {
             var outcome = await app.Services.GetRequiredService<BodaccMandates>().RunAsync(1, token);
             Console.WriteLine($"Demotrack canonical bodacc {outcome}");
-            return outcome is "retry" or "rate-limited" or "history-incomplete" or "rejected" ? 1 : 0;
+            return outcome is "retry" or "rate-limited" or "history-incomplete" or "rejected" or "refused" ? 1 : 0;
         }
         if (args is ["enrich", HatvpConnector.Source])
         {

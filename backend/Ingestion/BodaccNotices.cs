@@ -130,8 +130,12 @@ internal static class BodaccNotices
                 }
             }
         }
-        var failed = pages.Select(item => item.Error).OfType<Exception>()
-            .OrderByDescending(error => (error as BodaccRetryAfterException)?.Delay).FirstOrDefault();
+        var errors = pages.Select(item => item.Error).OfType<Exception>().ToArray();
+        var refusal = errors.FirstOrDefault(IsRefusal);
+        var limited = errors.OfType<BodaccRetryAfterException>().MaxBy(error => error.Delay);
+        if (refusal is not null && limited is not null)
+            throw new BodaccHistoryIncompleteException(refused: true, retryAfter: limited.Delay);
+        var failed = refusal ?? limited ?? errors.FirstOrDefault();
         if (failed is not null)
             ExceptionDispatchInfo.Throw(failed);
         if (requireComplete && incomplete)
@@ -148,9 +152,9 @@ internal static class BodaccNotices
                     "parutionavisprecedent", MaxCorrectionNotices, MaxResponseBytes, token, inspectEntireHistory);
                 return (page, null);
             }
-            catch (BodaccHistoryIncompleteException)
+            catch (BodaccHistoryIncompleteException failure)
             {
-                return (null, null);
+                return (null, failure.Refused ? failure : null);
             }
             catch (Exception error) when (error is HttpRequestException or OperationCanceledException or IOException)
             {
@@ -159,6 +163,13 @@ internal static class BodaccNotices
             }
         }
     }
+
+    internal static bool IsRefusal(Exception error) => error is BodaccHistoryIncompleteException { Refused: true }
+        or HttpRequestException
+    {
+        StatusCode: >= HttpStatusCode.BadRequest and < HttpStatusCode.InternalServerError
+            and not (HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests)
+    };
 
     private static async Task<BodaccNoticePage<T>?> ReadPageAsync<T>(HttpClient client, string filter, string fields,
         int limit, int maximumBytes, CancellationToken token, bool requireComplete = false)
@@ -170,14 +181,20 @@ internal static class BodaccNotices
         var url = new Uri(RecordsUrl(filter, fields, limit));
         using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+        {
+            if (requireComplete)
+                throw new BodaccHistoryIncompleteException(refused: true);
             return null;
+        }
 
-        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+        if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
         {
             var retryAfter = response.Headers.RetryAfter;
             var delay = retryAfter?.Delta ?? retryAfter?.Date - DateTimeOffset.UtcNow;
             if (delay is { } retry && retry > TimeSpan.Zero)
-                throw new BodaccRetryAfterException(retry);
+                throw new BodaccRetryAfterException(retry, response.StatusCode);
+            if (response.StatusCode == HttpStatusCode.TooManyRequests)
+                throw new BodaccRetryAfterException(TimeSpan.FromMinutes(15), response.StatusCode);
         }
 
         response.EnsureSuccessStatusCode();
@@ -237,14 +254,18 @@ internal static class BodaccNotices
         [property: JsonPropertyName("numeroAnnonce")] string? Notice);
 }
 
-internal sealed class BodaccRetryAfterException(TimeSpan delay)
-    : HttpRequestException("Le BODACC a demandé de différer la prochaine requête.", null, HttpStatusCode.TooManyRequests)
+internal sealed class BodaccRetryAfterException(TimeSpan delay, HttpStatusCode status)
+    : HttpRequestException("Le BODACC a demandé de différer la prochaine requête.", null, status)
 {
     public TimeSpan Delay { get; } = delay;
 }
 
-internal sealed class BodaccHistoryIncompleteException()
-    : Exception("L’historique BODACC est incomplet ou illisible.");
+internal sealed class BodaccHistoryIncompleteException(bool refused = false, TimeSpan? retryAfter = null)
+    : Exception("L’historique BODACC est incomplet ou illisible.")
+{
+    public bool Refused { get; } = refused;
+    public TimeSpan? RetryAfter { get; } = retryAfter;
+}
 
 internal sealed record BodaccNotice(
     [property: JsonPropertyName("id")] string? Id,
