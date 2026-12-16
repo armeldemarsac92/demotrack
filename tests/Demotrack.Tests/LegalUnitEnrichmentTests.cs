@@ -69,6 +69,47 @@ public sealed class LegalUnitEnrichmentTests
         });
 
     [PostgreSqlFact]
+    public Task UneNouvelleFamilleDistingueLaDemandeLaPublicationEtLaRevueRne() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            await Publish(store, new IdentityProjection(dataSource), Attestation("dila", VerifiedHolder));
+            await db.ExecuteAsync($"""
+                INSERT INTO ingestion.source (key) VALUES ('test-registry');
+                CREATE OR REPLACE VIEW knowledge.directory_contribution AS
+                SELECT * FROM knowledge.organization_contribution
+                UNION ALL
+                SELECT 'test-registry', batch_id, document_id, observation_id, item.siren,
+                       ARRAY['siren:' || item.siren], 17, item.can_request, item.can_publish, false, false
+                FROM knowledge.organization_contribution AS proof
+                CROSS JOIN (VALUES ('{Siren}', true, false), ('{UnverifiedHolder}', false, true))
+                    AS item(siren, can_request, can_publish)
+                WHERE proof.source = 'dila'
+                """);
+
+            using var provider = new Register();
+            using var worker = new LegalUnitEnrichment(dataSource, new EntrepriseConnector(provider, TimeProvider.System),
+                TimeProvider.System);
+            Assert.Equal("checked", await worker.ImportAsync(Siren, default));
+            Assert.Equal("unattested", await worker.ImportAsync(UnverifiedHolder, default));
+            Assert.Equal(17, await db.QuerySingleAsync<int>("""
+                SELECT priority FROM knowledge.enrichment_request
+                WHERE kind = 'entreprises' AND request_key = @siren
+                """, new { siren = Siren }));
+
+            const string visible = "SELECT ingestion.legal_unit_has_public_attestation(@siren)";
+            Assert.False(await db.QuerySingleAsync<bool>(visible, new { siren = Siren }));
+            Assert.True(await db.QuerySingleAsync<bool>(visible, new { siren = UnverifiedHolder }));
+            Assert.False(await db.QuerySingleAsync<bool>("SELECT ingestion.rne_scope_has_evidence(@siren)",
+                new { siren = UnverifiedHolder }));
+
+            await store.WithdrawAsync("dila", "document", "dila", default);
+            Assert.False(await db.QuerySingleAsync<bool>(visible, new { siren = UnverifiedHolder }));
+            Assert.Equal("unattested", await worker.ImportAsync(Siren, default));
+            Assert.Equal(1, provider.Calls);
+        });
+
+    [PostgreSqlFact]
     public Task LeDossierRneResteEnRevueEtUneRestrictionMasqueSonEdition() =>
         WithDatabase(async (dataSource, db) =>
         {
