@@ -182,7 +182,7 @@ internal sealed partial class JorfConnector
     private static DateOnly? CabinetDate(Match match, string group) => match.Groups[group].Success
         ? ParseFrenchDate(match.Groups[group].Value.ToLowerInvariant()) : null;
 
-    private static string CabinetLine(string text) => Whitespace().Replace(text, " ").Trim();
+    internal static string CabinetLine(string text) => Whitespace().Replace(text, " ").Trim();
 
     private static bool SameCabinetAuthority(string left, string right) => string.Equals(
         CabinetAuthorityForComparison(left), CabinetAuthorityForComparison(right), StringComparison.OrdinalIgnoreCase);

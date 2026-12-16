@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical;
@@ -75,6 +77,197 @@ public sealed class JorfStockTests
             Assert.Equal("jorf:decision:" + secondFact.Id, await db.QuerySingleAsync<string>(decisions));
             Assert.True(await projection.RebuildAsync("jorf", default));
             Assert.Equal("jorf:decision:" + secondFact.Id, await db.QuerySingleAsync<string>(decisions));
+        });
+
+    [PostgreSqlFact]
+    public Task LeRejeuCibleRecupereLaFonctionAttesteeSansModifierLArticleVoisin() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string role = "chargée de mission";
+            const string model = "gpt-6.1-terra";
+            const string archiveVersion = "rules:36:stock:1990-2026";
+            const string decisions = """
+                SELECT article_id, external_id, extracted_role_title
+                FROM read_model.jorf_decision
+                WHERE revision = @Revision
+                ORDER BY article_id
+                """;
+            var projection = new IdentityProjection(dataSource);
+            var snapshot = Stock('a');
+            var document = snapshot.Document;
+            var act = snapshot.Acts.Single();
+            var first = act.Facts[0];
+            var second = act.Facts[1];
+            var path = $"jorf/arti/JORF/ARTI/99/00/00/00/02/{FirstArticle}.xml";
+            string Locator(int index) => $"{path} :: /ARTICLE/BLOC_TEXTUEL/CONTENU, segment {index} ({FirstArticle})";
+            var factKey = Convert.ToHexStringLower(SHA256.HashData(
+                Encoding.UTF8.GetBytes($"{FirstArticle}\n{first.Kind}\n{first.ContextExcerpt}\n{first.Excerpt}")));
+            first = first with
+            {
+                Id = "jorf:fact:" + factKey,
+                Locator = Locator(2),
+                ContextLocator = Locator(1),
+                ExtractedRoleTitle = null
+            };
+            snapshot = snapshot with { Acts = [act with { Facts = [first, second] }] };
+            var stock = await JorfStock.AcceptAsync(dataSource, snapshot, default);
+            Assert.Equal("accepted", stock.Outcome);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(stock.BatchId!.Value, "jorf", stock.Revision), default);
+            var firstDecision = "jorf:decision:" + first.Id;
+            var neighbor = (SecondArticle, "jorf:decision:" + second.Id, second.ExtractedRoleTitle);
+            Assert.Equal(new[] { (FirstArticle, firstDecision, first.ExtractedRoleTitle), neighbor },
+                await db.QueryAsync<(string, string, string?)>(decisions, new { stock.Revision }));
+
+            var requestKey = $"{FirstArticle}:{document.Sha256}:{archiveVersion}";
+            var aliases = new[] { document.Filename, TextId, FirstArticle };
+            Assert.True(JorfConnector.TryStockEditionOrder(document.Filename, out var editionOrder));
+            var capture = JsonSerializer.Serialize(new
+            {
+                TextId,
+                ArticleId = FirstArticle,
+                Path = path,
+                act.Title,
+                Kind = "prime_minister_cabinet",
+                Segments = new[] { first.ContextExcerpt, first.Excerpt },
+                EditionOrder = editionOrder,
+                PublishedOn = act.PublishedAt,
+                ArchiveSha256 = document.Sha256,
+                ArchiveVersion = archiveVersion,
+                Aliases = aliases
+            });
+            var input = JsonSerializer.Serialize(new[]
+            {
+                new
+                {
+                    article = FirstArticle, title = act.Title,
+                    segments = new Dictionary<int, string> { [1] = first.ContextExcerpt!, [2] = first.Excerpt }
+                }
+            });
+            var request = JsonSerializer.Serialize(new { model, input });
+            var valid = new
+            {
+                article = FirstArticle,
+                kind = first.Kind,
+                name = first.PersonName,
+                role,
+                effective_at = first.EffectiveAt,
+                segment = 2,
+                scope_segment = 1,
+                scope_end_segment = (int?)null
+            };
+            var output = JsonSerializer.Serialize(new
+            {
+                facts = new[] { valid with { role = "chargée de projet", segment = 3 },
+                    valid with { name = second.PersonName }, valid with { effective_at = "2026-01-01" } }
+            });
+            var response = JsonSerializer.Serialize(new
+            {
+                status = "completed",
+                output = new[] { new
+                {
+                    type = "message", role = "assistant", status = "completed",
+                    content = new[] { new { type = "output_text", text = output } }
+                } }
+            });
+            var attemptId = Guid.NewGuid();
+            await db.ExecuteAsync("""
+                INSERT INTO knowledge.document_analysis_daily_budget (budget_day) VALUES (current_date);
+                INSERT INTO knowledge.document_analysis_attempt
+                    (id, reuse_key, model, contract_version, prompt_version, schema_version, pricing_version,
+                     request_sha256, request_json, origin_kind, origin_request_key, origin_lease_token,
+                     budget_day, reserved_cost_usd, status, response_json)
+                VALUES (@attemptId, repeat('b', 64), @model, 'jorf-institutional-v1', '3', '1', 'test',
+                        encode(sha256(convert_to(@request, 'UTF8')), 'hex'), @request, 'jorf', @requestKey,
+                        gen_random_uuid(), current_date, 0.01, 'response_received', @response);
+                WITH captured AS (
+                    INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license,
+                                                    collected_at, sha256, analysis_input)
+                    VALUES ('jorf', @requestKey, 'analysis-input:measure-article:1', @Producer, @Title, @url,
+                            @License, CAST(@CollectedAt AS timestamptz), encode(sha256(convert_to(@capture, 'UTF8')), 'hex'),
+                            CAST(@capture AS jsonb))
+                    RETURNING id, sha256
+                ), request AS (
+                    INSERT INTO knowledge.enrichment_request (kind, request_key, input_revision, priority,
+                                                              documentary_generation, documentary_input, outcome)
+                    SELECT 'jorf', @requestKey, id, 1, 1, decode(sha256, 'hex'), 'analysis-ready' FROM captured
+                )
+                INSERT INTO knowledge.document_analysis_binding
+                    (attempt_id, kind, request_key, input_revision, documentary_generation,
+                     document_sha256, document_version, input_document_id, document_aliases)
+                SELECT @attemptId, 'jorf', @requestKey, id, 1, sha256, 'measure-article:1', id, @aliases
+                FROM captured
+                """, new
+            {
+                attemptId,
+                model,
+                requestKey,
+                request,
+                response,
+                capture,
+                aliases,
+                act.Title,
+                document.Producer,
+                document.License,
+                document.CollectedAt,
+                url = $"https://www.legifrance.gouv.fr/jorf/article_jo/{FirstArticle}"
+            });
+
+            var selection = (stock.BatchId.Value, new[] { FirstArticle });
+            var replay = await JorfStock.AcceptAsync(dataSource, snapshot, default, selection);
+            Assert.Equal("accepted", replay.Outcome);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(replay.BatchId!.Value, "jorf", replay.Revision), default);
+            Assert.Equal((FirstArticle, firstDecision, (string?)role),
+                await db.QuerySingleAsync<(string, string, string?)>(decisions, new { replay.Revision }));
+            Assert.Equal(neighbor, await db.QuerySingleAsync<(string, string, string?)>("""
+                SELECT article_id, external_id, extracted_role_title FROM read_model.jorf_decision
+                WHERE article_id = @SecondArticle AND revision = @Revision
+                """, new { SecondArticle, stock.Revision }));
+
+            var repeated = await JorfStock.AcceptAsync(dataSource, snapshot, default, selection);
+            Assert.Equal(("unchanged", replay.BatchId, replay.Revision), (repeated.Outcome, repeated.BatchId, repeated.Revision));
+            Assert.True(await db.ExecuteScalarAsync<bool>("""
+                SELECT n.analysis_binding_id = b.binding_id AND d.document_key = @ExternalId
+                FROM ingestion.nominal_decision_observation n
+                JOIN knowledge.document_analysis_binding b ON b.attempt_id = @attemptId
+                JOIN read_model.jorf_decision d USING (observation_id)
+                WHERE n.batch_id = @BatchId
+                """, new { attemptId, replay.BatchId, document.ExternalId }));
+
+            var missingFirst = snapshot with { Acts = [act with { Facts = [second] }] };
+            var pending = await JorfStock.AcceptAsync(dataSource, missingFirst, default,
+                (stock.BatchId.Value, [FirstArticle, SecondArticle]));
+            Assert.Equal("accepted", pending.Outcome);
+
+            await db.ExecuteAsync("""
+                UPDATE knowledge.enrichment_request SET documentary_generation = documentary_generation + 1
+                WHERE kind = 'jorf' AND request_key = @requestKey
+                """, new { requestKey });
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(pending.BatchId!.Value, "jorf", pending.Revision), default);
+            Assert.Equal(neighbor, await db.QuerySingleAsync<(string, string, string?)>(decisions, new { pending.Revision }));
+            Assert.Equal(role, (await db.QuerySingleAsync<(string, string, string?)>(decisions, new { replay.Revision })).Item3);
+
+            var stale = await JorfStock.AcceptAsync(dataSource, snapshot, default,
+                (stock.BatchId.Value, [FirstArticle, SecondArticle]));
+            Assert.Equal("accepted", stale.Outcome);
+            Assert.Null(await db.QuerySingleAsync<string?>("""
+                SELECT extracted_role_title FROM ingestion.nominal_decision_observation
+                WHERE batch_id = @BatchId AND article_id = @FirstArticle
+                """, new { stale.BatchId, FirstArticle }));
+
+            await new SnapshotStore(dataSource).WithdrawAsync("jorf", "document", requestKey, default);
+            Assert.True(await db.ExecuteScalarAsync<bool>("""
+                SELECT b.withdrawn_at IS NOT NULL AND d.analysis_input IS NULL
+                    AND a.request_json IS NULL AND a.response_json IS NULL
+                FROM knowledge.document_analysis_binding b
+                JOIN ingestion.document d ON d.id = b.input_document_id
+                JOIN knowledge.document_analysis_attempt a ON a.id = b.attempt_id
+                WHERE b.attempt_id = @attemptId
+                """, new { attemptId }));
+            Assert.Empty(await db.QueryAsync<string>("""
+                SELECT external_id FROM ingestion.public_observation WHERE batch_id = @BatchId
+                """, new { replay.BatchId }));
+            Assert.Equal(new[] { (FirstArticle, firstDecision, first.ExtractedRoleTitle), neighbor },
+                await db.QueryAsync<(string, string, string?)>(decisions, new { stock.Revision }));
         });
 
     [PostgreSqlFact]
