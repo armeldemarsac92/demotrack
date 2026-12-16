@@ -8,6 +8,8 @@ namespace Demotrack.Canonical.Ingestion;
 
 internal sealed record SnapshotResult(Guid? BatchId, long Revision, string Outcome, int Observations);
 
+internal enum PrivateAdmission { IndependentFacts, Restriction }
+
 internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
 {
     private const int LobbyingWriteBatchSize = 2_048;
@@ -28,7 +30,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
     internal static async Task<SnapshotResult> AcceptAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         ObservationSnapshot snapshot, string scope, long? correctedRevision, CancellationToken cancellationToken,
         IAsyncEnumerator<ParliamentaryBallot>? ballots = null, IAsyncEnumerator<ParliamentaryAmendment>? amendments = null,
-        PublicContracts? contracts = null)
+        PublicContracts? contracts = null, PrivateAdmission? privateAdmission = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(snapshot.Source);
         using var activity = Telemetry.Activities.StartActivity("canonical.import");
@@ -45,9 +47,17 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         if (isCapture)
             document = document with { Version = FormattableString.Invariant($"{document.Version}:capture:{nextRevision}") };
 
-        // A restriction is a rights decision with no facts. A retired notice must never prevent revocation.
-        var registry = snapshot.Source == InpiConnector.Source;
-        Task<bool> DocumentWithdrawnAsync() => registry && snapshot.ReviewOnly
+        // The adapter verifies private access in this transaction. A restriction can only carry a decision, never facts.
+        var mode = privateAdmission switch
+        {
+            null => "snapshot",
+            PrivateAdmission.Restriction when isCapture && ballots is null &&
+                snapshot is { ReviewOnly: true, Received: 1, Rejected: 0, Observations.Count: 0 } => "restriction",
+            PrivateAdmission.IndependentFacts when isCapture && ballots is null && !snapshot.ReviewOnly &&
+                snapshot.Observations.Count > 0 && snapshot.Observations.All(o => !o.Evidence.IsPublic) => "private_facts",
+            _ => throw new InvalidDataException("La décision de droits ne correspond pas à la capture privée.")
+        };
+        Task<bool> DocumentWithdrawnAsync() => privateAdmission == PrivateAdmission.Restriction
             ? Task.FromResult(false)
             : connection.QuerySingleAsync<bool>(Command("""
             SELECT EXISTS (
@@ -93,6 +103,9 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                   SELECT revision FROM ingestion.source_scope WHERE (source, scope) = (@Source, @scope)
               ) END
             """, new { snapshot.Source, scope }))).AsList();
+        if (privateAdmission is not null && previous.FirstOrDefault()?.Revision != correctedRevision)
+            return new SnapshotResult(null, revision, "superseded", 0);
+
         var counts = new Dictionary<string, int>();
         var keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var observation in snapshot.Observations)
@@ -186,8 +199,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
 
         var batchId = Guid.NewGuid();
         await connection.ExecuteAsync(Command("""
-            INSERT INTO ingestion.batch (id, source, revision, document_id, contract_version, received, rejected, publication_scope)
-            VALUES (@BatchId, @Source, @Revision, @DocumentId, @ContractVersion, @Received, @Rejected, @scope);
+            INSERT INTO ingestion.batch (id, source, revision, document_id, contract_version, received, rejected, publication_scope, publication_mode)
+            VALUES (@BatchId, @Source, @Revision, @DocumentId, @ContractVersion, @Received, @Rejected, @scope, @mode);
 
             INSERT INTO ingestion.source_scope (source, scope, revision)
             SELECT @Source, @scope, @Revision WHERE @scope <> ''
@@ -200,6 +213,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         {
             BatchId = batchId,
             scope,
+            mode,
             snapshot.Source,
             Revision = nextRevision,
             DocumentId = documentId,
@@ -279,8 +293,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             }
         }
 
-        // RNE validates the unit under the same lock. A withdrawn mandate only excludes that mandate.
-        if ((isCapture && count != snapshot.Observations.Count && (!registry || count == 0)) || await DocumentWithdrawnAsync())
+        if (isCapture && count != snapshot.Observations.Count && (privateAdmission != PrivateAdmission.IndependentFacts || count == 0)
+            || await DocumentWithdrawnAsync())
             return new SnapshotResult(null, revision, "withdrawn", 0);
 
         await connection.ExecuteAsync(Command("UPDATE ingestion.source SET revision = @Revision WHERE key = @Source",

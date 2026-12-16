@@ -126,7 +126,8 @@ internal sealed class RneImport(NpgsqlDataSource dataSource, EntrepriseConnector
             var document = new ObservationDocument(key, version, source.Producer, source.Title, source.Url,
                 source.License, collectedAt, null, source.Sha256, providerTime);
             var snapshot = Snapshot(document, company);
-            result = await SnapshotStore.AcceptAsync(db, tx, snapshot, siren, current?.Revision, token);
+            var admission = restricted ? PrivateAdmission.Restriction : PrivateAdmission.IndependentFacts;
+            result = await SnapshotStore.AcceptAsync(db, tx, snapshot, siren, current?.Revision, token, privateAdmission: admission);
             if (result.Outcome != "accepted")
                 return result;
 
