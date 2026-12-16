@@ -663,13 +663,23 @@ public sealed class JorfStockTests
             var effective = new DateOnly(2026, 10, 4);
             var annual = Edition("btf:recueil:2026", "recueil-v3", 'a', "p. 31");
             var quarterly = Edition("btf:trimestre:2026-4", "trimestre-v2", 'b', "p. 7");
+            var stale = Edition("btf:annexe:2026", "annexe-v1", 'c', "p. 12");
+            var correction = new ObservationSnapshot(source, Document("btf:rectificatif:42", "rectificatif-v1", 'd'),
+                [], 2, 0, new Dictionary<string, int>())
+            {
+                Overlapping = true,
+                ChangedDocuments = new HashSet<string> { annual.Document.ExternalId, stale.Document.ExternalId }
+            };
             var store = new SnapshotStore(dataSource);
             var projection = new IdentityProjection(dataSource);
 
-            ObservationSnapshot Edition(string key, string version, char fingerprint, string locator) => new(source,
-                new ObservationDocument(key, version, "Bulletin territorial fictif", "Recueil des décisions",
+            ObservationDocument Document(string key, string version, char fingerprint) =>
+                new(key, version, "Bulletin territorial fictif", "Recueil des décisions",
                     $"https://bulletin.example/{key}", "Licence ouverte Etalab 2.0",
-                    new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero), published, new string(fingerprint, 64)),
+                    new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero), published, new string(fingerprint, 64));
+
+            ObservationSnapshot Edition(string key, string version, char fingerprint, string locator) => new(source,
+                Document(key, version, fingerprint),
                 [
                     new PersonObservation(new(personKey, locator, "official_record", published, [key],
                             SourceRecordId: key + ":titulaire"),
@@ -688,12 +698,11 @@ public sealed class JorfStockTests
                 4, 0, new Dictionary<string, int> { ["nominal_decision"] = 1, ["position"] = 1 })
             { Overlapping = true };
 
-            foreach (var (edition, scope) in new[] { (annual, "recueil:2026"), (quarterly, "trimestre:2026-4") })
-            {
-                var accepted = await store.AcceptAsync(edition, default, scope: scope);
-                Assert.Equal("accepted", accepted.Outcome);
-                await projection.ProjectAsync(ObservationBatchAccepted.Create(accepted.BatchId!.Value, source, accepted.Revision), default);
-            }
+            var annualDelivery = await AcceptEditionAsync(annual, "recueil:2026");
+            var quarterlyDelivery = await AcceptEditionAsync(quarterly, "trimestre:2026-4");
+            await projection.ProjectAsync(annualDelivery, default);
+            await projection.ProjectAsync(quarterlyDelivery, default);
+            var staleDelivery = await AcceptEditionAsync(stale, "annexe:2026");
 
             Assert.Equal("unchanged", (await store.AcceptAsync(annual, default, scope: "recueil:2026")).Outcome);
             await Assert.ThrowsAsync<InvalidDataException>(() => store.AcceptAsync(quarterly, default, scope: "recueil:2026"));
@@ -705,17 +714,55 @@ public sealed class JorfStockTests
             var second = (quarterly.Document.ExternalId, "trimestre-v2", "trimestre:2026-4", "p. 7");
             await CheckAsync([first, second]);
 
-            await store.WithdrawAsync(source, "observation", annual.Document.ExternalId + ":titulaire", default);
+            SnapshotResult corrected;
+            await using (var transaction = await db.BeginTransactionAsync())
+            {
+                corrected = await SnapshotStore.AcceptAsync(db, transaction, correction, "rectificatif:42", null, default);
+                Assert.Equal("accepted", corrected.Outcome);
+
+                // Le producteur fictif désigne les preuves corrigées et leurs participants dans ces deux lots.
+                var invalid = (await db.QueryAsync<long>("""
+                    SELECT id FROM ingestion.observation
+                    WHERE batch_id = ANY(@batches) AND external_id = ANY(@facts)
+                    """, new
+                {
+                    batches = new[] { annualDelivery.ImportId, staleDelivery.ImportId },
+                    facts = new[] { personKey, organizationKey, decisionKey, roleKey }
+                }, transaction)).ToArray();
+                Assert.Equal(8, invalid.Length);
+                await db.ExecuteAsync("SELECT ingestion.supersede_observations(@incoming, @invalid)",
+                    new { incoming = corrected.BatchId!.Value, invalid }, transaction);
+                await transaction.CommitAsync();
+            }
+
+            await CheckAsync([second]);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(corrected.BatchId!.Value, source, corrected.Revision), default);
+            await projection.ProjectAsync(staleDelivery, default);
             await CheckAsync([second]);
             Assert.True(await projection.RebuildAsync(source, default));
             await CheckAsync([second]);
+
+            await store.WithdrawAsync(source, "observation", quarterly.Document.ExternalId + ":titulaire", default);
+            await CheckAsync([], quarterly.Document.ExternalId);
+            await projection.ProjectAsync(annualDelivery, default);
+            await projection.ProjectAsync(quarterlyDelivery, default);
+            Assert.True(await projection.RebuildAsync(source, default));
+            await CheckAsync([], quarterly.Document.ExternalId);
 
             await store.WithdrawAsync(source, "document", quarterly.Document.ExternalId, default);
             await CheckAsync([]);
             Assert.True(await projection.RebuildAsync(source, default));
             await CheckAsync([]);
 
-            async Task CheckAsync((string Key, string Version, string Scope, string Locator)[] proofs)
+            async Task<ObservationBatchAccepted> AcceptEditionAsync(ObservationSnapshot edition, string scope)
+            {
+                var accepted = await store.AcceptAsync(edition, default, scope: scope);
+                Assert.Equal("accepted", accepted.Outcome);
+                return ObservationBatchAccepted.Create(accepted.BatchId!.Value, source, accepted.Revision);
+            }
+
+            async Task CheckAsync((string Key, string Version, string Scope, string Locator)[] proofs,
+                string? remainingOrganization = null)
             {
                 string[] representative = proofs.Length == 0 ? [] : [proofs[0].Key];
                 Assert.Equal(representative, await db.QueryAsync<string>("""
@@ -723,6 +770,18 @@ public sealed class JorfStockTests
                     JOIN ingestion.document d ON d.id = i.document_id
                     WHERE i.entity_id = @subject
                     """, new { subject }));
+                string[] organization = remainingOrganization is null ? representative : [remainingOrganization];
+                Assert.Equal(organization, await db.QueryAsync<string>("""
+                    SELECT d.external_id FROM read_model.published_identity i
+                    JOIN ingestion.document d ON d.id = i.document_id
+                    WHERE i.source = @source AND i.source_entity_id = @organizationKey
+                    """, new { source, organizationKey }));
+                Assert.Equal(organization, await db.QueryAsync<string>("""
+                    SELECT d.external_id FROM read_model.published_identity i
+                    JOIN ingestion.document d ON d.id = i.document_id
+                    JOIN knowledge.reconciliation_candidate_evidence c USING (observation_id)
+                    WHERE i.source = @source AND i.source_entity_id = @organizationKey AND c.block_kind = 'name-kind'
+                    """, new { source, organizationKey }));
                 Assert.Equal(proofs, await db.QueryAsync<(string, string, string, string)>("""
                     SELECT n.document_key, d.version, n.publication_scope, n.locator
                     FROM read_model.nominal_decision n JOIN ingestion.document d ON d.id = n.document_id
@@ -732,11 +791,13 @@ public sealed class JorfStockTests
                       AND n.effective_on = DATE '2026-10-04'
                     ORDER BY n.revision
                     """, new { subject, decisionKey, articleId, textId }));
-                Assert.Equal(representative, await db.QueryAsync<string>("""
-                    SELECT d.external_id FROM read_model.position p
+                Assert.Equal(proofs.Select((proof, index) => (proof.Key, index == 0)), await db.QueryAsync<(string, bool)>("""
+                    SELECT d.external_id, EXISTS (SELECT FROM read_model.position r WHERE r.observation_id = p.observation_id)
+                    FROM read_model.supported_position p
                     JOIN ingestion.document d ON d.id = p.document_id
                     WHERE p.person_id = @subject AND p.external_id = @roleKey
                       AND p.title = @roleTitle AND p.effective_from = DATE '2026-10-04'
+                    ORDER BY p.revision
                     """, new { subject, roleKey, roleTitle }));
             }
         });

@@ -34,7 +34,8 @@ internal static class OfficialAppointmentRecovery
             """, new { ids = variants.Select(o => o.Id).ToArray(), keys = variants.Select(o => o.Key).ToArray() }));
 
         // Scoped editions plus the latest unscoped edition may still be
-        // awaiting their first delivery. Also keep the live projected rows.
+        // awaiting their first delivery. A displaced reading can become
+        // public again after a correction, without a new delivery.
         var rejected = new List<long>();
         var roles = await db.QueryAsync<Assignment>(Command(Assignments, new { source = DilaConnector.Source }));
         foreach (var group in roles.GroupBy(r => r.Batch))
@@ -106,6 +107,7 @@ internal static class OfficialAppointmentRecovery
           AND (b.native_publication OR b.revision = (
               SELECT max(revision) FROM ingestion.batch WHERE source = @source AND publication_scope = ''
           ) OR EXISTS (
-              SELECT FROM read_model.projected_nominal_decision WHERE observation_id = d.observation_id))
+              SELECT FROM read_model.projected_nominal_decision WHERE observation_id = d.observation_id)
+              OR d.observation_id IN (SELECT observation_id FROM ingestion.displaced_nominal_decision))
         """;
 }
