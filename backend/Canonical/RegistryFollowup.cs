@@ -3,8 +3,25 @@ using Npgsql;
 
 namespace Demotrack.Canonical;
 
-internal static class RegistryFollowup
+internal sealed class RegistryFollowup(NpgsqlDataSource dataSource, ILogger<RegistryFollowup> logger) : BackgroundService
 {
+    protected override async Task ExecuteAsync(CancellationToken token)
+    {
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                if (await RunNextAsync(dataSource, logger, token))
+                    continue;
+            }
+            catch (Exception exception) when (!token.IsCancellationRequested)
+            {
+                logger.LogError("Suivi du registre interrompu ({ExceptionType})", exception.GetType().Name);
+            }
+            await Task.Delay(TimeSpan.FromSeconds(2), token);
+        }
+    }
+
     internal static async Task<bool> RetryAsync(NpgsqlDataSource dataSource, string kind, CancellationToken token)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);

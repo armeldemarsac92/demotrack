@@ -63,6 +63,8 @@ internal static class CanonicalWorker
         });
         worker.Services.Configure<MassTransitHostOptions>(options => options.WaitUntilStarted = true);
         worker.Services.AddHostedService<ObservationOutboxRelay>();
+        // Local projections of admitted events must finish even when external collection is disabled.
+        worker.Services.AddHostedService<RegistryFollowup>();
         var syncEnabled = worker.Configuration.GetValue("Sync:Enabled", true);
         if (syncEnabled && worker.Configuration.GetValue("Sync:Sources:entreprises", true))
         {
