@@ -75,15 +75,14 @@ export const readLegalUnitProfile = cache(async (siren: string) => {
 });
 
 export async function readOrganizationLegalUnit(organization: CanonicalEntity) {
-  const relation = organization.source === "dila" ? "registration" : organization.source === "lobbying" ? "identity"
-    : organization.source === "entreprises" ? "register" : null;
-  if (!relation) return null;
   const match = await getApi<OrganizationLegalUnit>(
     `/api/canonical/entities/${encodeURIComponent(organization.id)}/legal-unit`,
   );
   if (!match) return null;
   const { identifierProof, legalUnit } = match;
-  if (identifierProof.organizationId !== organization.id || identifierProof.relation !== relation
+  const { relation } = identifierProof;
+  if (relation !== "registration" && relation !== "identity" && relation !== "register") return null;
+  if (identifierProof.organizationId !== organization.id
     || !sameObservation(identifierProof, organization)
     || identifierProof.documentVersion !== organization.documentVersion
     || identifierProof.documentUrl !== organization.documentUrl
