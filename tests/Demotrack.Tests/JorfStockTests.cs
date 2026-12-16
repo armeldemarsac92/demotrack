@@ -648,9 +648,17 @@ public sealed class JorfStockTests
 
     [PostgreSqlFact]
     public Task LesEditionsChevauchantesDUnAutreProducteurConserventLeursPreuves() =>
+        CheckCorrectionAsync(annualFirst: true);
+
+    [PostgreSqlFact]
+    public Task LaLivraisonTardiveDuRecueilReindexeLesFonctionsAvecLeSirenAtteste() =>
+        CheckCorrectionAsync(annualFirst: false);
+
+    private static Task CheckCorrectionAsync(bool annualFirst) =>
         WithDatabase(async (dataSource, db) =>
         {
             const string source = "bulletin-territorial-fictif";
+            const string siren = "siren:123456782";
             const string personKey = "btf:personne:7";
             const string decisionKey = "btf:nomination:42";
             const string textId = "btf:texte:42";
@@ -690,7 +698,8 @@ public sealed class JorfStockTests
                         "Camille Casfictif est nommée chargée de mission.", published, signed, effective,
                         ExtractedRoleTitle: roleTitle),
                     new OrganizationObservation(new(organizationKey, locator, "official_record", published, [key]),
-                        organizationKey, "Service territorial fictif", "administrative_service", "public", null, [], []),
+                        organizationKey, "Service territorial fictif", "legal_unit", "public", null, [], [siren],
+                        SirenEvidence: SirenEvidence.Attestation),
                     new PositionObservation(new(roleKey, locator, "official_record", published, [key]),
                         personKey, organizationKey, roleTitle, "administrative_assignment", "observed_current",
                         EffectiveFrom: effective, EffectiveFromPrecision: "day")
@@ -700,8 +709,8 @@ public sealed class JorfStockTests
 
             var annualDelivery = await AcceptEditionAsync(annual, "recueil:2026");
             var quarterlyDelivery = await AcceptEditionAsync(quarterly, "trimestre:2026-4");
-            await projection.ProjectAsync(annualDelivery, default);
-            await projection.ProjectAsync(quarterlyDelivery, default);
+            await projection.ProjectAsync(annualFirst ? annualDelivery : quarterlyDelivery, default);
+            await projection.ProjectAsync(annualFirst ? quarterlyDelivery : annualDelivery, default);
             var staleDelivery = await AcceptEditionAsync(stale, "annexe:2026");
 
             Assert.Equal("unchanged", (await store.AcceptAsync(annual, default, scope: "recueil:2026")).Outcome);
@@ -713,6 +722,11 @@ public sealed class JorfStockTests
             var first = (annual.Document.ExternalId, "recueil-v3", "recueil:2026", "p. 31");
             var second = (quarterly.Document.ExternalId, "trimestre-v2", "trimestre:2026-4", "p. 7");
             await CheckAsync([first, second]);
+            Assert.Equal([siren, siren], await db.QueryAsync<string>("""
+                SELECT c.block_value::jsonb ->> 1 FROM knowledge.reconciliation_candidate_evidence c
+                JOIN read_model.projected_position p USING (observation_id)
+                WHERE p.person_id = @subject AND c.block_kind = 'holder-organization'
+                """, new { subject }));
 
             SnapshotResult corrected;
             await using (var transaction = await db.BeginTransactionAsync())

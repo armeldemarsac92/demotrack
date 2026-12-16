@@ -66,6 +66,13 @@ BEGIN
         SELECT FROM read_model.projected_identity previous WHERE previous.entity_id = e.entity_id));
 
     IF changed IS NOT NULL THEN
+        -- Every promoted institution must have its attested identifier
+        -- before rebuilding a position from any of the affected editions.
+        PERFORM knowledge.index_candidates(o.batch_id)
+        FROM read_model.projected_identity i JOIN ingestion.observation o ON o.id = i.observation_id
+        WHERE i.entity_id = ANY(changed)
+        GROUP BY o.batch_id;
+
         -- Positions attested in another edition may use the former name or
         -- institution. Rebuild only their keys and those of the new holders.
         SELECT array_agg(observation_id) INTO dependent FROM read_model.projected_position
@@ -74,7 +81,7 @@ BEGIN
         WHERE visibility_scope = 'public' AND target_kind IN ('person', 'concept', 'episode')
           AND observation_id = ANY(dependent);
         PERFORM knowledge.index_candidates(o.batch_id)
-        FROM ingestion.observation o WHERE o.id = ANY(replacements || dependent)
+        FROM ingestion.observation o WHERE o.id = ANY(dependent)
         GROUP BY o.batch_id;
     END IF;
 END;
