@@ -12,6 +12,7 @@ internal sealed class BodaccMandates(NpgsqlDataSource dataSource, IHttpClientFac
     IServiceProvider services)
 {
     internal const string Source = "bodacc";
+    private const int RetryHours = 24;
     private const string CatalogueUrl = "https://www.bodacc.fr/explore/dataset/annonces-commerciales/";
     private readonly EnrichmentQueue queue = new(dataSource);
 
@@ -41,7 +42,15 @@ internal sealed class BodaccMandates(NpgsqlDataSource dataSource, IHttpClientFac
 
     public async Task<string> RunAsync(int size, CancellationToken token)
     {
-        await queue.RecoverExpiredBodaccAsync(size, token);
+        await queue.RecoverExpiredAsync(Source, size, RetryHours, """
+            SELECT FROM events.event_journal AS e
+            JOIN ingestion.observation AS o ON (o.batch_id, o.external_id) = (e.import_id, r.request_key)
+            CROSS JOIN LATERAL (
+                SELECT FROM ingestion.bodacc_mandate_request
+                WHERE position_observation_id = o.id LIMIT 1
+            ) AS allowed
+            WHERE (e.event_id, e.revision) = (r.admission_event_id, r.input_revision)
+            """, token);
         using var client = clients.CreateClient(Source);
         var cache = new Dictionary<Mandate, (BiographyOrganizationAttestation? Attestation, string? EndedSiren)>();
         var outcome = "idle";
@@ -95,7 +104,7 @@ internal sealed class BodaccMandates(NpgsqlDataSource dataSource, IHttpClientFac
                 };
                 var delay = error is BodaccRetryAfterException retry ? retry.Delay : TimeSpan.FromMinutes(15);
                 var next = now + delay;
-                var tomorrow = now.AddDays(1);
+                var tomorrow = now.AddHours(RetryHours);
                 await EnrichmentQueue.FinishAsync(db, null, claim, state, next, true, token,
                     nextCycle: next > tomorrow ? next : tomorrow);
                 if (error is not BodaccHistoryIncompleteException)

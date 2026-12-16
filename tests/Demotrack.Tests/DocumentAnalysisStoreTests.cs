@@ -10,6 +10,26 @@ namespace Demotrack.Tests;
 public sealed class DocumentAnalysisStoreTests
 {
     [PostgreSqlFact]
+    public Task OnlyAnExplicitlyReplayableLookupStartsANewCycle() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            await db.ExecuteAsync("""
+                INSERT INTO knowledge.enrichment_request
+                    (kind, request_key, input_revision, priority, attempts, lease_token, lease_expires_at)
+                SELECT 'lookup', key, 1, 1, 6, gen_random_uuid(), statement_timestamp() - interval '1 minute'
+                FROM (VALUES ('allowed'), ('ineligible')) AS requests(key)
+                """);
+
+            await new EnrichmentQueue(dataSource).RecoverExpiredAsync("lookup", 2, 4,
+                "SELECT 1 WHERE r.request_key = 'allowed'", default);
+
+            Assert.Equal(["allowed"], await db.QueryAsync<string>("""
+                SELECT request_key FROM knowledge.enrichment_request
+                WHERE attempts = 0 AND lease_token IS NULL AND next_attempt_at > statement_timestamp() + interval '3 hours'
+                """));
+        });
+
+    [PostgreSqlFact]
     public Task ConcurrentReservationsDeferOneJobAndRestartFromThePersistedResponse() =>
         WithDatabase(async (dataSource, db) =>
         {
@@ -43,9 +63,14 @@ public sealed class DocumentAnalysisStoreTests
 
             // The sender lost its lease before the outcome was known. No second submission is safe.
             await db.ExecuteAsync("""
-                UPDATE knowledge.enrichment_request SET lease_expires_at = clock_timestamp() - interval '1 second'
+                UPDATE knowledge.enrichment_request SET attempts = 6, lease_expires_at = clock_timestamp() - interval '1 second'
                 WHERE request_key = @RequestKey
                 """, new { winner.RequestKey });
+            await queue.RecoverExpiredAsync("document", 1, 1, "SELECT 1", token);
+            Assert.True(await db.ExecuteScalarAsync<bool>("""
+                SELECT attempts = 6 AND lease_token = @LeaseToken AND continuation IS NOT NULL
+                FROM knowledge.enrichment_request WHERE request_key = @RequestKey
+                """, new { winner.LeaseToken, winner.RequestKey }));
             Assert.Null(await queue.ClaimAsync("document", token));
             const string response = """{"status":"completed","value":"direction"}""";
             await store.RecordResponseAsync(attempt.Id, response, "test", "{}", null, token);
