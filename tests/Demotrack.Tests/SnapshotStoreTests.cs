@@ -177,6 +177,86 @@ public sealed class SnapshotStoreTests
         });
 
     [PostgreSqlFact]
+    public Task PrivateCaptureKeepsIndependentFactsAndRecordsRestrictionsForAnyProducer() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            const string scope = "primary";
+            const string mandateKey = "retired-mandate";
+            const string unitKey = "neighboring-unit";
+            var collected = new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+            RegistryObservation Fact(string key, string kind) =>
+                new(new ObservationEvidence(key, key, "official_record", null, [], IsPublic: false), kind);
+            var unit = Fact(unitKey, "registry_unit");
+            var mandate = Fact(mandateKey, "registry_mandate");
+
+            async Task<SnapshotResult> AdmitAsync(ObservationSnapshot snapshot, long? revision,
+                PrivateAdmission? admission = null)
+            {
+                await using var tx = await db.BeginTransactionAsync();
+                var result = await SnapshotStore.AcceptAsync(db, tx, snapshot, scope, revision, default,
+                    privateAdmission: admission);
+                if (result.Outcome == "accepted")
+                    await tx.CommitAsync();
+                return result;
+            }
+
+            foreach (var source in new[] { "fictional-register-a", "fictional-register-b" })
+            {
+                ObservationSnapshot Edition(string key, int day, char digest, params Observation[] facts) =>
+                    new(source, new ObservationDocument(key, "edition", source, "Synthetic registry document",
+                        $"https://{source}.example.test/{key}", "Test", collected.AddDays(day), null, new string(digest, 64)),
+                        facts, Math.Max(1, facts.Length), 0, new Dictionary<string, int>());
+                ObservationBatchAccepted Event(SnapshotResult result) =>
+                    ObservationBatchAccepted.Create(result.BatchId!.Value, source, result.Revision);
+
+                var edition = Edition(scope, 0, 'a', unit, mandate);
+                await store.WithdrawAsync(source, "observation", mandateKey, default);
+                var accepted = await AdmitAsync(edition, null, PrivateAdmission.IndependentFacts);
+                Assert.Equal("accepted", accepted.Outcome);
+                Assert.Equal(1, accepted.Observations);
+                Assert.Equal((unitKey, "restricted"), await db.QuerySingleAsync<(string, string)>("""
+                    SELECT external_id, visibility FROM ingestion.observation WHERE batch_id = @BatchId
+                    """, new { accepted.BatchId }));
+                var original = Event(accepted);
+                await projection.ProjectAsync(original, default, 0);
+
+                await store.WithdrawAsync(source, "document", edition.Document.ExternalId, default);
+                Assert.Equal("withdrawn", (await AdmitAsync(Edition(scope, 1, 'b', unit, mandate),
+                    accepted.Revision, PrivateAdmission.IndependentFacts)).Outcome);
+                var review = Edition(scope, 2, 'c') with { ReviewOnly = true };
+                Assert.Equal("withdrawn", (await AdmitAsync(review, accepted.Revision)).Outcome);
+                await Assert.ThrowsAsync<InvalidDataException>(() => AdmitAsync(review with { Observations = [unit] },
+                    accepted.Revision, PrivateAdmission.Restriction));
+                var restricted = await AdmitAsync(review, accepted.Revision, PrivateAdmission.Restriction);
+                Assert.Equal("accepted", restricted.Outcome);
+                Assert.Equal(0, restricted.Observations);
+
+                var stale = await AdmitAsync(Edition("late", 1, 'd', unit), accepted.Revision, PrivateAdmission.IndependentFacts);
+                Assert.Equal("superseded", stale.Outcome);
+
+                var restriction = Event(restricted);
+                await projection.ProjectAsync(restriction, default, 0);
+                await projection.ProjectAsync(original, default, 1);
+                await projection.ProjectAsync(restriction, default, 1);
+                Assert.True(await projection.RebuildAsync(source, default));
+                Assert.Equal(restricted.Revision, await db.QuerySingleAsync<long>("""
+                    SELECT revision FROM knowledge.scope_projection WHERE source = @source AND scope = @scope
+                    """, new { source, scope }));
+                Assert.Empty(await db.QueryAsync<long>("""
+                    SELECT proof.id FROM ingestion.public_observation AS proof
+                    JOIN ingestion.batch AS batch ON batch.id = proof.batch_id
+                    WHERE batch.source = @source
+                    """, new { source }));
+                Assert.Equal(2, await db.ExecuteScalarAsync<int>("""
+                    SELECT count(*) FROM events.consumer_receipts
+                    WHERE consumer_name = @ConsumerName AND event_id = ANY(@EventIds) AND applied_projection_generation = 0
+                    """, new { IdentityProjection.ConsumerName, EventIds = new[] { original.EventId, restriction.EventId } }));
+            }
+        });
+
+    [PostgreSqlFact]
     public Task WithdrawnPositionLosesItsProofEvenAfterRebuildingThePublishedEdition() =>
         WithDatabase(async (dataSource, db) =>
         {
