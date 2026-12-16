@@ -501,9 +501,17 @@ internal static class CanonicalHost
 
         if (args is ["rebuild", var source])
         {
-            var queued = await services.GetRequiredService<JournalRecovery>().RecoverAsync(source, token);
-            var rebuilt = await new IdentityProjection(dataSource).RebuildAsync(source, token);
-            return rebuilt || queued > 0 ? 0 : 1;
+            try
+            {
+                var queued = await services.GetRequiredService<JournalRecovery>().RecoverAsync(source, token);
+                var rebuilt = await new IdentityProjection(dataSource).RebuildAsync(source, token);
+                return rebuilt || queued > 0 ? 0 : 1;
+            }
+            catch (NpgsqlException error) when (!token.IsCancellationRequested)
+            {
+                Console.Error.WriteLine($"Reconstruction interrompue ({error.SqlState ?? error.GetType().Name}).");
+                return 1;
+            }
         }
 
         if (args is ["withdraw", var withdrawalSource, var scope])
