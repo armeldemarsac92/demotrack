@@ -6,9 +6,9 @@ namespace Demotrack.Canonical;
 
 internal static class OfficialAppointments
 {
-    // Bump when changing the reading of either piece. Older editions are
+    // Bump when changing which pieces are read or how. Older editions are
     // normalized from their persisted observations, without a new import.
-    internal const int Version = 2;
+    internal const int Version = 3;
 
     internal static IReadOnlyList<AssignmentProof> Directory(IEnumerable<Observation> rows)
     {

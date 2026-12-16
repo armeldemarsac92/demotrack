@@ -271,32 +271,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         ON CONFLICT (source, scope) DO UPDATE SET revision = EXCLUDED.revision;
         """,
         """
-        -- A second window can supply a still-valid proof for a revoked stock entry.
-        DELETE FROM read_model.projected_identity previous
-        USING knowledge.identity_evidence evidence, ingestion.observation incoming
-        WHERE EXISTS (SELECT FROM ingestion.overlapping_edition WHERE id = @ImportId AND replayable)
-          AND previous.source = @Source AND incoming.batch_id = @ImportId
-          AND evidence.observation_id = incoming.id AND evidence.entity_id = previous.entity_id
-          AND NOT EXISTS (SELECT FROM ingestion.public_observation WHERE id = previous.observation_id);
-
-        INSERT INTO read_model.projected_identity (
-            entity_id, kind, display_name, normalized_name, observation_id, external_id, source_record_id,
-            source, source_entity_id, revision, document_id, document_key)
-        SELECT evidence.entity_id, detail.kind, btrim(detail.display_name), detail.normalized_name, observation.id,
-               observation.external_id, observation.source_record_id, @Source, detail.source_entity_id, @Revision,
-               document.id, document.external_id
-        FROM knowledge.identity_observation AS detail
-        JOIN knowledge.identity_evidence AS evidence ON evidence.observation_id = detail.observation_id
-        CROSS JOIN LATERAL (
-            SELECT id, external_id, source_record_id FROM ingestion.public_observation
-            WHERE id = detail.observation_id LIMIT 1
-        ) AS observation
-        JOIN ingestion.batch AS batch ON batch.id = detail.batch_id
-        JOIN ingestion.document AS document ON document.id = batch.document_id
-        WHERE detail.batch_id = @ImportId AND (batch.publication_mode <> 'overlapping' OR NOT EXISTS (
-            SELECT FROM read_model.projected_identity previous WHERE previous.entity_id = evidence.entity_id
-        ));
-
+        SELECT read_model.project_identities(@ImportId);
         SELECT read_model.project_nominal_decisions(@ImportId)
         WHERE EXISTS (SELECT FROM ingestion.nominal_decision_observation WHERE batch_id = @ImportId);
         """,
