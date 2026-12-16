@@ -104,11 +104,13 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             "SELECT revision FROM ingestion.source WHERE key = @source FOR NO KEY UPDATE",
             new { source }, transaction, cancellationToken: token));
         var editions = (await connection.QueryAsync<PublishedEdition>(new CommandDefinition("""
-            SELECT id AS "ImportId", source AS "Source", revision AS "Revision", scope AS "Scope", id AS "PreviousImport"
-            FROM knowledge.maintained_batch
-            WHERE source = @source AND (CAST(@scope AS text) IS NULL OR scope = @scope)
-              AND NOT (source = 'jorf' AND scope = '')
-            ORDER BY scope
+            SELECT live.id AS "ImportId", live.source AS "Source", live.revision AS "Revision", live.scope AS "Scope",
+                   live.id AS "PreviousImport"
+            FROM knowledge.maintained_batch live
+            LEFT JOIN ingestion.overlapping_edition edition ON edition.id = live.id
+            WHERE live.source = @source AND (CAST(@scope AS text) IS NULL OR live.scope = @scope)
+              AND edition.replayable IS NOT FALSE
+            ORDER BY live.scope
             """, new { source, scope }, transaction, cancellationToken: token))).AsList();
         foreach (var edition in editions)
             await PublishAsync(connection, transaction, edition, token);
@@ -272,7 +274,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         -- A second window can supply a still-valid proof for a revoked stock entry.
         DELETE FROM read_model.projected_identity previous
         USING knowledge.identity_evidence evidence, ingestion.observation incoming
-        WHERE @Source = 'jorf' AND previous.source = @Source AND incoming.batch_id = @ImportId
+        WHERE EXISTS (SELECT FROM ingestion.overlapping_edition WHERE id = @ImportId AND replayable)
+          AND previous.source = @Source AND incoming.batch_id = @ImportId
           AND evidence.observation_id = incoming.id AND evidence.entity_id = previous.entity_id
           AND NOT EXISTS (SELECT FROM ingestion.public_observation WHERE id = previous.observation_id);
 
@@ -290,11 +293,12 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         ) AS observation
         JOIN ingestion.batch AS batch ON batch.id = detail.batch_id
         JOIN ingestion.document AS document ON document.id = batch.document_id
-        WHERE detail.batch_id = @ImportId AND (@Source <> 'jorf' OR NOT EXISTS (
+        WHERE detail.batch_id = @ImportId AND (batch.publication_mode <> 'overlapping' OR NOT EXISTS (
             SELECT FROM read_model.projected_identity previous WHERE previous.entity_id = evidence.entity_id
         ));
 
-        SELECT read_model.project_jorf_decisions(@ImportId) WHERE @Source = 'jorf' AND starts_with(@Scope, 'stock:');
+        SELECT read_model.project_nominal_decisions(@ImportId)
+        WHERE EXISTS (SELECT FROM ingestion.nominal_decision_observation WHERE batch_id = @ImportId);
         """,
         """
         INSERT INTO read_model.projected_position (
