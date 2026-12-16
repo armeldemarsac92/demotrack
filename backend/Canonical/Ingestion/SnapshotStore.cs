@@ -12,7 +12,7 @@ internal enum PrivateAdmission { IndependentFacts, Restriction }
 
 internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
 {
-    private const int LobbyingWriteBatchSize = 2_048;
+    private const int WriteBatchSize = 2_048;
 
     public async Task<SnapshotResult> AcceptAsync(ObservationSnapshot snapshot, CancellationToken cancellationToken,
         IAsyncEnumerator<ParliamentaryBallot>? ballots = null, IAsyncEnumerator<ParliamentaryAmendment>? amendments = null,
@@ -33,6 +33,13 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         PublicContracts? contracts = null, PrivateAdmission? privateAdmission = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(snapshot.Source);
+        var streamed = ballots is not null || amendments is not null || contracts is not null;
+        var overlapping = snapshot.Overlapping;
+        if (overlapping && (string.IsNullOrWhiteSpace(scope) || streamed || snapshot.ReviewOnly ||
+            privateAdmission is not null || correctedRevision is not null ||
+            snapshot.Observations.Any(o => !o.Evidence.IsPublic || o.Evidence.Capture is not null)))
+            throw new InvalidDataException("Une édition chevauchante exige une portée et des observations publiques sans capture.");
+
         using var activity = Telemetry.Activities.StartActivity("canonical.import");
         CommandDefinition Command(string sql, object parameters) =>
             new(sql, parameters, transaction, cancellationToken: cancellationToken);
@@ -42,14 +49,14 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         var nextRevision = revision + 1;
         var document = snapshot.Document;
         var lobbying = snapshot.Source == LobbyingConnector.Source;
-        var stock = snapshot.Source == JorfConnector.Source && scope.StartsWith("stock:", StringComparison.Ordinal);
-        var isCapture = scope.Length != 0 && amendments is null && contracts is null && !stock;
+        var isCapture = scope.Length != 0 && amendments is null && contracts is null && !overlapping;
         if (isCapture)
             document = document with { Version = FormattableString.Invariant($"{document.Version}:capture:{nextRevision}") };
 
         // The adapter verifies private access in this transaction. A restriction can only carry a decision, never facts.
         var mode = privateAdmission switch
         {
+            null when overlapping => "overlapping",
             null => "snapshot",
             PrivateAdmission.Restriction when isCapture && ballots is null &&
                 snapshot is { ReviewOnly: true, Received: 1, Rejected: 0, Observations.Count: 0 } => "restriction",
@@ -78,12 +85,13 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
               AND document.sha256 = @Sha256 AND (document.version = @Version
                   OR (@ReviewOnly AND starts_with(document.version, @Version || ':review:')))
               AND batch.contract_version = @ContractVersion AND batch.publication_scope = @scope
+              AND (batch.publication_mode = 'overlapping') = @overlapping
               AND (@lobbying OR NOT EXISTS (
                   SELECT FROM ingestion.batch newer
                   WHERE newer.source = batch.source AND newer.publication_scope = batch.publication_scope
                     AND newer.revision > batch.revision
               ))
-            """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256, snapshot.ReviewOnly, ObservationSnapshot.ContractVersion, scope, lobbying }));
+            """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256, snapshot.ReviewOnly, ObservationSnapshot.ContractVersion, scope, lobbying, overlapping }));
         if (existing is not null)
             return existing;
 
@@ -92,6 +100,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                    document.version AS "Version", document.sha256 AS "Sha256",
                    document.published_on::timestamp AS "PublishedOn",
                    document.provider_updated_at AT TIME ZONE 'UTC' AS "ProviderUpdatedAt", document.collected_at AS "CollectedAt",
+                   batch.publication_mode = 'overlapping' AS "Overlapping",
                    coverage.kind AS "Kind", coalesce(coverage.observed, 0) AS "Observed"
             FROM ingestion.batch AS batch
             JOIN ingestion.document AS document ON document.id = batch.document_id
@@ -103,6 +112,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                   SELECT revision FROM ingestion.source_scope WHERE (source, scope) = (@Source, @scope)
               ) END
             """, new { snapshot.Source, scope }))).AsList();
+        if (previous.Count > 0 && (overlapping || previous[0].Overlapping))
+            throw new InvalidDataException("Une édition chevauchante distincte exige sa propre portée.");
         if (privateAdmission is not null && previous.FirstOrDefault()?.Revision != correctedRevision)
             return new SnapshotResult(null, revision, "superseded", 0);
 
@@ -123,7 +134,6 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             if (category is not null && category != kind && snapshot.MinimumCoverage.ContainsKey(category))
                 counts[category] = counts.GetValueOrDefault(category) + 1;
         }
-        var streamed = ballots is not null || amendments is not null || contracts is not null;
         if (!streamed && EditionError(snapshot, previous, counts, correctedRevision) is { } error)
         {
             if (correctedRevision is null)
@@ -199,8 +209,10 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
 
         var batchId = Guid.NewGuid();
         await connection.ExecuteAsync(Command("""
-            INSERT INTO ingestion.batch (id, source, revision, document_id, contract_version, received, rejected, publication_scope, publication_mode)
-            VALUES (@BatchId, @Source, @Revision, @DocumentId, @ContractVersion, @Received, @Rejected, @scope, @mode);
+            INSERT INTO ingestion.batch (id, source, revision, document_id, contract_version, received, rejected,
+                                         publication_scope, publication_mode, native_publication)
+            VALUES (@BatchId, @Source, @Revision, @DocumentId, @ContractVersion, @Received, @Rejected,
+                    @scope, @mode, @overlapping);
 
             INSERT INTO ingestion.source_scope (source, scope, revision)
             SELECT @Source, @scope, @Revision WHERE @scope <> ''
@@ -214,6 +226,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             BatchId = batchId,
             scope,
             mode,
+            overlapping,
             snapshot.Source,
             Revision = nextRevision,
             DocumentId = documentId,
@@ -254,38 +267,35 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         }
         else
         {
-            if (lobbying)
+            var register = counts.ContainsKey("lobbying_exercise") || counts.ContainsKey("lobbying_activity") ||
+                counts.ContainsKey("lobbying_client");
+            // Carry every restriction before writing the first dependent fact.
+            foreach (var group in snapshot.Observations.Where(item => item.Evidence.CarryWithdrawal is not null)
+                .Chunk(WriteBatchSize))
             {
-                // Carry a withdrawal to every equivalent role before writing any group.
-                foreach (var group in snapshot.Observations.Where(item => item.Evidence.CarryWithdrawal is not null)
-                    .Chunk(LobbyingWriteBatchSize))
+                var rows = JsonSerializer.Serialize(group.Select(item => new
                 {
-                    var rows = JsonSerializer.Serialize(group.Select(item => new
-                    {
-                        external_id = item.Evidence.ExternalId,
-                        carry_withdrawal = item.Evidence.CarryWithdrawal
-                    }));
-                    await connection.ExecuteAsync(Command(CarryWithdrawalKeys, new { snapshot.Source, Rows = rows }));
-                }
+                    external_id = item.Evidence.ExternalId,
+                    carry_withdrawal = item.Evidence.CarryWithdrawal,
+                    document_aliases = item.Evidence.DocumentAliases
+                }));
+                await connection.ExecuteAsync(Command(CarryWithdrawalKeys, new { snapshot.Source, Rows = rows }));
             }
 
             count = 0;
-            // The register groups precede their facts, and each exercise precedes its activities.
-            // Each write has a bounded input, while the edition still commits as one transaction.
-            IEnumerable<IReadOnlyList<Observation>> groups = lobbying || stock
-                ? snapshot.Observations.Chunk(LobbyingWriteBatchSize)
+            var ordered = overlapping ? snapshot.WithParticipantProofs() : snapshot.Observations;
+            IEnumerable<IReadOnlyList<Observation>> groups = register || overlapping
+                ? ordered.Chunk(WriteBatchSize)
                 : [snapshot.Observations];
             foreach (var group in groups)
             {
                 var rows = new { BatchId = batchId, snapshot.Source, Rows = SerializeObservations(group) };
-                if (!lobbying && group.Any(item => item.Evidence.CarryWithdrawal is not null))
-                    await connection.ExecuteAsync(Command(CarryWithdrawalKeys, rows));
                 if (group.Any(item => item.Evidence.WithdrawalGroup is not null))
                     await connection.ExecuteAsync(Command("""
                         SELECT ingestion.restrict_members(@Source, NULL, CAST(@Rows AS jsonb))
                         WHERE EXISTS (SELECT FROM ingestion.withdrawal WHERE source = @Source AND scope = 'observation')
                         """, rows));
-                count += await connection.QuerySingleAsync<int>(Command(lobbying ? WriteLobbyingObservations : WriteObservations, rows));
+                count += await connection.QuerySingleAsync<int>(Command(register ? WriteLobbyingObservations : WriteObservations, rows));
                 if (group.Any(item => item.Evidence is { WithdrawalAliases.Length: > 0 } or
                     { DocumentAliases.Length: > 0 } or { WithdrawalGroup: not null } or
                     { WithdrawalMember: not null } or { MemberAliases.Length: > 0 }))
@@ -395,7 +405,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         LobbyingActivityObservation => "lobbying_activity",
         LobbyingClientObservation => "lobbying_client",
         RegistryObservation registry => registry.Kind,
-        JorfDecision => "nominal_decision",
+        NominalDecisionObservation => "nominal_decision",
         _ => throw new InvalidDataException("Type d’observation non pris en charge.")
     };
 
@@ -412,6 +422,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             var exercise = observation as LobbyingExerciseObservation;
             var lobbyingActivity = observation as LobbyingActivityObservation;
             var client = observation as LobbyingClientObservation;
+            var decision = observation as NominalDecisionObservation;
             var label = observation switch
             {
                 PersonObservation holder => $"{holder.GivenName} {holder.FamilyName}",
@@ -420,7 +431,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 LobbyingActivityObservation activity => $"{activity.Subject} {string.Join(' ', activity.Domains)}",
                 LobbyingClientObservation mention => $"{mention.Name} {mention.Identifier}",
                 RelationshipObservation or DeclarationObservation or InterestObservation or LobbyingExerciseObservation
-                    or RegistryObservation or JorfDecision => "",
+                    or RegistryObservation or NominalDecisionObservation => "",
                 _ => throw new InvalidDataException("Type d’observation non pris en charge.")
             };
             return new
@@ -450,7 +461,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 normalized_name_parts = person is null || string.IsNullOrWhiteSpace(person.GivenName) ? null
                     : new[] { ObservationNames.Normalize(person.GivenName), ObservationNames.Normalize(person.FamilyName) },
                 display_name = organization?.DisplayName,
-                title = position?.Title,
+                title = position?.Title ?? decision?.Title,
                 normalized_label = ObservationNames.Normalize(label),
                 organization_kind = organization?.OrganizationKind,
                 sector = organization?.Sector,
@@ -469,7 +480,18 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 subject_key = link?.SubjectKey,
                 object_key = link?.ObjectKey,
                 relationship_type = link?.RelationshipType,
-                person_key = position?.PersonKey ?? declaration?.PersonKey ?? interest?.PersonKey ?? (observation as JorfDecision)?.PersonKey,
+                person_key = position?.PersonKey ?? declaration?.PersonKey ?? interest?.PersonKey ?? decision?.PersonKey,
+                decision_kind = decision?.DecisionKind,
+                text_id = decision?.TextId,
+                article_id = decision?.ArticleId,
+                nor = decision?.Nor,
+                excerpt = decision?.Excerpt,
+                signed_on = decision?.SignedOn,
+                context_locator = decision?.ContextLocator,
+                context_excerpt = decision?.ContextExcerpt,
+                extracted_role_title = decision?.ExtractedRoleTitle,
+                government_role = decision?.GovernmentRole,
+                cabinet_issuer = decision?.CabinetIssuer,
                 issuer_name = interest?.IssuerName,
                 capital_percentage = interest?.CapitalPercentage,
                 share_count = interest?.ShareCount,
@@ -485,11 +507,11 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 position_kind = position?.PositionKind,
                 affiliation_role = position?.AffiliationReference == true ? "reference" : null,
                 temporal_status = position?.TemporalStatus,
-                effective_from = position?.EffectiveFrom ?? exercise?.StartsOn,
+                effective_from = position?.EffectiveFrom ?? exercise?.StartsOn ?? decision?.EffectiveOn,
                 effective_to = position?.EffectiveTo ?? exercise?.EndsOn,
                 effective_from_precision = position?.EffectiveFromPrecision,
                 effective_to_precision = position?.EffectiveToPrecision,
-                source_published_on = position?.SourcePublishedOn,
+                source_published_on = position?.SourcePublishedOn ?? decision?.PublishedOn,
                 temporal_conflict = position?.TemporalConflict,
                 effective_from_raw = position?.EffectiveFromRaw,
                 effective_to_raw = position?.EffectiveToRaw,
@@ -525,7 +547,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
     };
 
     private sealed record PreviousCoverage(Guid BatchId, long Revision, string ExternalId, string Version, string Sha256, DateTime? PublishedOn,
-        DateTime? ProviderUpdatedAt, DateTime CollectedAt, string? Kind, int Observed);
+        DateTime? ProviderUpdatedAt, DateTime CollectedAt, bool Overlapping, string? Kind, int Observed);
 
     private const string CarryWithdrawalKeys = """
         INSERT INTO ingestion.withdrawal (source, scope, external_id)
@@ -570,6 +592,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 external_id text, source_record_id text, kind text, locator text, assertion_kind text,
                 visibility text, observed_on date, document_references text[], source_entity_id text,
                 document_aliases text[], carry_withdrawal text,
+                decision_kind text, text_id text, article_id text, nor text, excerpt text, signed_on date,
+                context_locator text, context_excerpt text, extracted_role_title text, government_role text, cabinet_issuer jsonb,
                 issuer_name text, capital_percentage numeric, share_count numeric, valuation_euro numeric,
                 provider_id text, provider_version text, declaration_kind text, filed_value text, filed_precision text,
                 effective_from_raw text, effective_to_raw text, declared_retained boolean,
@@ -651,6 +675,16 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             SELECT observed.id, @BatchId, person_key, provider_id, provider_version, declaration_kind, filed_value, filed_precision
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'declaration'
+        ), decisions AS (
+            INSERT INTO ingestion.nominal_decision_observation (
+                observation_id, batch_id, person_key, decision_kind, text_id, article_id, title, nor, excerpt,
+                signed_on, effective_on, published_on, context_locator, context_excerpt,
+                extracted_role_title, government_role, cabinet_issuer)
+            SELECT observed.id, @BatchId, person_key, decision_kind, text_id, article_id, title, nor, excerpt,
+                   signed_on, effective_from, source_published_on, context_locator, context_excerpt,
+                   extracted_role_title, government_role, cabinet_issuer
+            FROM observed JOIN retained USING (external_id)
+            WHERE kind = 'nominal_decision'
         ), interests AS (
             INSERT INTO ingestion.interest_observation (
                 observation_id, batch_id, person_key, declaration_observation_id, interest_kind,

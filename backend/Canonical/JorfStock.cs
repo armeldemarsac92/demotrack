@@ -9,9 +9,6 @@ using Npgsql;
 
 namespace Demotrack.Canonical;
 
-internal sealed record JorfDecision(ObservationEvidence Evidence, string PersonKey, JorfAct Act, JorfFact Fact)
-    : Observation(Evidence);
-
 internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector connector, JorfCatalogueReader catalogue)
 {
     internal const string MappingVersion = "rules:36:stock";
@@ -86,9 +83,11 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         var input = new ObservationDocument(document.ExternalId, version, document.Producer, document.Title,
             document.Url, document.License, DateTimeOffset.Parse(document.CollectedAt, CultureInfo.InvariantCulture),
             DateOnly.FromDateTime(edition), document.Sha256, snapshot.ProviderUpdatedAt);
-        var received = observations.OfType<JorfDecision>().Count();
-        var capture = new ObservationSnapshot(JorfConnector.Source, input, observations, received, 0,
-            new Dictionary<string, int> { ["nominal_decision"] = 1 });
+        var decisions = observations.OfType<NominalDecisionObservation>();
+        var received = decisions.Count();
+        var editionSnapshot = new ObservationSnapshot(JorfConnector.Source, input, observations, received, 0,
+            new Dictionary<string, int> { ["nominal_decision"] = 1 })
+        { Overlapping = true };
 
         await using var db = await dataSource.OpenConnectionAsync(token);
         await using var tx = await db.BeginTransactionAsync(token);
@@ -101,7 +100,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                 PublishedStock, new { }));
             if (stock != (document.ExternalId, document.Sha256) || window.Start != new DateOnly(1990, 1, 1) ||
                 window.End != input.PublishedOn ||
-                !selected.SetEquals(observations.OfType<JorfDecision>().Select(o => o.Fact.ArticleId)))
+                !selected.SetEquals(decisions.Select(o => o.ArticleId)))
                 throw new InvalidDataException("La sélection ne correspond pas au dernier stock intégral publié.");
         }
         else
@@ -130,7 +129,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
 
         // Separate archive and selection receipts. An omitted fact is not a withdrawal.
         var scope = "stock:" + document.Sha256 + ":" + version;
-        var result = await SnapshotStore.AcceptAsync(db, tx, capture, scope, null, token);
+        var result = await SnapshotStore.AcceptAsync(db, tx, editionSnapshot, scope, null, token);
         async Task<bool> SelectionWithdrawnAsync() =>
             selected is not null && await db.ExecuteScalarAsync<int>(Command("""
                 SELECT count(DISTINCT d.article_id) FROM ingestion.nominal_decision_observation d
@@ -146,7 +145,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
             return new(null, revision, "withdrawn", 0);
 
         await db.ExecuteAsync(Command("""
-            UPDATE ingestion.batch SET native_publication = true, edition_order = @edition,
+            UPDATE ingestion.batch SET edition_order = @edition,
                 coverage_start = @start, coverage_end = @end
             WHERE id = @BatchId;
             SELECT ingestion.link_jorf_withdrawals(@BatchId, NULL)
@@ -158,47 +157,6 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
             end = selected is null ? window.End.ToDateTime(TimeOnly.MinValue) : (DateTime?)null
         }));
 
-        foreach (var group in observations.OfType<JorfDecision>().Chunk(2048))
-        {
-            var rows = group.Select(x => new
-            {
-                key = x.Evidence.ExternalId,
-                person = x.PersonKey,
-                kind = x.Fact.Kind,
-                text_id = x.Act.JorfText,
-                article_id = x.Fact.ArticleId,
-                title = x.Act.Title,
-                nor = x.Act.Nor,
-                excerpt = x.Fact.Excerpt,
-                signed = x.Act.SignedAt,
-                effective = x.Fact.EffectiveAt,
-                published = x.Act.PublishedAt,
-                context_locator = x.Fact.ContextLocator,
-                context_excerpt = x.Fact.ContextExcerpt,
-                role = x.Fact.ExtractedRoleTitle,
-                government = x.Fact.GovernmentRole,
-                issuer = x.Fact.Cabinet is { } cabinet ? new
-                {
-                    authorityLocator = cabinet.AuthorityLocator,
-                    authorityExcerpt = cabinet.AuthorityExcerpt,
-                    signatureLocator = cabinet.SignatureLocator,
-                    signatureExcerpt = cabinet.SignatureExcerpt
-                } : null
-            });
-            await db.ExecuteAsync(Command("""
-                INSERT INTO ingestion.nominal_decision_observation
-                    (observation_id, batch_id, person_key, decision_kind, text_id, article_id, title, nor, excerpt,
-                     signed_on, effective_on, published_on, context_locator, context_excerpt,
-                     extracted_role_title, government_role, cabinet_issuer)
-                SELECT proof.id, proof.batch_id, item.person, item.kind, item.text_id, item.article_id, item.title,
-                       item.nor, item.excerpt, item.signed, item.effective, item.published, item.context_locator,
-                       item.context_excerpt, item.role, item.government, item.issuer
-                FROM json_to_recordset(@items::json) AS item(key text, person text, kind text, text_id text,
-                    article_id text, title text, nor text, excerpt text, signed date, effective date,
-                    published date, context_locator text, context_excerpt text, role text, government text, issuer jsonb)
-                JOIN ingestion.observation proof ON (proof.batch_id, proof.external_id) = (@BatchId, item.key)
-                """, new { result.BatchId, items = JsonSerializer.Serialize(rows) }));
-        }
         if (await SelectionWithdrawnAsync())
             return new(null, revision, "withdrawn", 0);
 
@@ -209,7 +167,9 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
     private static List<Observation> Decisions(JorfSnapshot snapshot, HashSet<string>? selected, CancellationToken token)
     {
         var items = new List<Observation>();
-        var decisions = new Dictionary<string, JorfDecision>(StringComparer.Ordinal);
+        var decisions = new Dictionary<string, (JorfAct Act, JorfFact Fact)>(StringComparer.Ordinal);
+        static DateOnly? ReadDate(string? date) => date is null ? null :
+            DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture);
         foreach (var act in snapshot.Acts)
         {
             var published = DateOnly.ParseExact(act.PublishedAt, "yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -221,22 +181,30 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
 
                 var person = "jorf:person:" + fact.Id;
                 var key = "jorf:decision:" + fact.Id;
-                var evidence = new ObservationEvidence(key, fact.Locator, "official_decision", published,
-                    [act.Url, "https://www.legifrance.gouv.fr/jorf/article_jo/" + fact.ArticleId],
-                    SourceRecordId: key, WithdrawalAliases: [person], DocumentAliases: [act.JorfText, fact.ArticleId]);
-                var decision = new JorfDecision(evidence, person, act, fact);
-                if (!decisions.TryAdd(key, decision))
+                if (!decisions.TryAdd(key, (act, fact)))
                 {
-                    var previous = decisions[key];
-                    if (previous.Act != act || previous.Fact != fact)
+                    if (decisions[key] != (act, fact))
                         throw new InvalidDataException("La même décision JORF porte des preuves différentes.");
                     continue;
                 }
 
+                var evidence = new ObservationEvidence(key, fact.Locator, "official_decision", published,
+                    [act.Url, "https://www.legifrance.gouv.fr/jorf/article_jo/" + fact.ArticleId],
+                    SourceRecordId: key, WithdrawalAliases: [person], DocumentAliases: [act.JorfText, fact.ArticleId]);
+                var cabinet = fact.Cabinet;
                 items.Add(new PersonObservation(evidence with { ExternalId = person, WithdrawalAliases = null },
                     person, "", fact.PersonName));
-                items.Add(decision);
-                if (fact.Cabinet is not { } cabinet || CabinetMandates.Appointment(cabinet) is not
+                items.Add(new NominalDecisionObservation(evidence, person, fact.Kind, act.JorfText, fact.ArticleId,
+                    act.Title, fact.Excerpt, published, ReadDate(act.SignedAt), ReadDate(fact.EffectiveAt),
+                    fact.ContextLocator, fact.ContextExcerpt, act.Nor, fact.ExtractedRoleTitle, fact.GovernmentRole,
+                    cabinet is null ? null : JsonSerializer.SerializeToElement(new
+                    {
+                        authorityLocator = cabinet.AuthorityLocator,
+                        authorityExcerpt = cabinet.AuthorityExcerpt,
+                        signatureLocator = cabinet.SignatureLocator,
+                        signatureExcerpt = cabinet.SignatureExcerpt
+                    })));
+                if (cabinet is null || CabinetMandates.Appointment(cabinet) is not
                     [_, OrganizationObservation office, PositionObservation role])
                     continue;
 

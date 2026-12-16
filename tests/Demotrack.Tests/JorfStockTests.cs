@@ -107,6 +107,101 @@ public sealed class JorfStockTests
             Assert.Empty(await db.QueryAsync<string>("SELECT filename FROM read_model.jorf_coverage"));
         });
 
+    [PostgreSqlFact]
+    public Task LesEditionsChevauchantesDUnAutreProducteurConserventLeursPreuves() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string source = "bulletin-territorial-fictif";
+            const string personKey = "btf:personne:7";
+            const string decisionKey = "btf:nomination:42";
+            const string textId = "btf:texte:42";
+            const string articleId = "btf:article:42-1";
+            const string organizationKey = "btf:service:5";
+            const string roleKey = "btf:fonction:42";
+            const string roleTitle = "chargée de mission";
+            var signed = new DateOnly(2026, 9, 28);
+            var published = new DateOnly(2026, 10, 2);
+            var effective = new DateOnly(2026, 10, 4);
+            var annual = Edition("btf:recueil:2026", "recueil-v3", 'a', "p. 31");
+            var quarterly = Edition("btf:trimestre:2026-4", "trimestre-v2", 'b', "p. 7");
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+
+            ObservationSnapshot Edition(string key, string version, char fingerprint, string locator) => new(source,
+                new ObservationDocument(key, version, "Bulletin territorial fictif", "Recueil des décisions",
+                    $"https://bulletin.example/{key}", "Licence ouverte Etalab 2.0",
+                    new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero), published, new string(fingerprint, 64)),
+                [
+                    new PersonObservation(new(personKey, locator, "official_record", published, [key],
+                            SourceRecordId: key + ":titulaire"),
+                        personKey, "Camille", "Casfictif"),
+                    new NominalDecisionObservation(new(decisionKey, locator, "official_record", published, [key],
+                            SourceRecordId: articleId),
+                        personKey, "nomination", textId, articleId, "Décision de nomination",
+                        "Camille Casfictif est nommée chargée de mission.", published, signed, effective,
+                        ExtractedRoleTitle: roleTitle),
+                    new OrganizationObservation(new(organizationKey, locator, "official_record", published, [key]),
+                        organizationKey, "Service territorial fictif", "administrative_service", "public", null, [], []),
+                    new PositionObservation(new(roleKey, locator, "official_record", published, [key]),
+                        personKey, organizationKey, roleTitle, "administrative_assignment", "observed_current",
+                        EffectiveFrom: effective, EffectiveFromPrecision: "day")
+                ],
+                4, 0, new Dictionary<string, int> { ["nominal_decision"] = 1, ["position"] = 1 })
+            { Overlapping = true };
+
+            foreach (var (edition, scope) in new[] { (annual, "recueil:2026"), (quarterly, "trimestre:2026-4") })
+            {
+                var accepted = await store.AcceptAsync(edition, default, scope: scope);
+                Assert.Equal("accepted", accepted.Outcome);
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(accepted.BatchId!.Value, source, accepted.Revision), default);
+            }
+
+            Assert.Equal("unchanged", (await store.AcceptAsync(annual, default, scope: "recueil:2026")).Outcome);
+            await Assert.ThrowsAsync<InvalidDataException>(() => store.AcceptAsync(quarterly, default, scope: "recueil:2026"));
+            var subject = await db.QuerySingleAsync<Guid>("""
+                SELECT entity_id FROM read_model.published_identity
+                WHERE source = @source AND source_entity_id = @personKey
+                """, new { source, personKey });
+            var first = (annual.Document.ExternalId, "recueil-v3", "recueil:2026", "p. 31");
+            var second = (quarterly.Document.ExternalId, "trimestre-v2", "trimestre:2026-4", "p. 7");
+            await CheckAsync([first, second]);
+
+            await store.WithdrawAsync(source, "observation", annual.Document.ExternalId + ":titulaire", default);
+            await CheckAsync([second]);
+            Assert.True(await projection.RebuildAsync(source, default));
+            await CheckAsync([second]);
+
+            await store.WithdrawAsync(source, "document", quarterly.Document.ExternalId, default);
+            await CheckAsync([]);
+            Assert.True(await projection.RebuildAsync(source, default));
+            await CheckAsync([]);
+
+            async Task CheckAsync((string Key, string Version, string Scope, string Locator)[] proofs)
+            {
+                string[] representative = proofs.Length == 0 ? [] : [proofs[0].Key];
+                Assert.Equal(representative, await db.QueryAsync<string>("""
+                    SELECT d.external_id FROM read_model.published_identity i
+                    JOIN ingestion.document d ON d.id = i.document_id
+                    WHERE i.entity_id = @subject
+                    """, new { subject }));
+                Assert.Equal(proofs, await db.QueryAsync<(string, string, string, string)>("""
+                    SELECT n.document_key, d.version, n.publication_scope, n.locator
+                    FROM read_model.nominal_decision n JOIN ingestion.document d ON d.id = n.document_id
+                    WHERE n.subject_id = @subject AND n.external_id = @decisionKey
+                      AND n.article_id = @articleId AND n.text_id = @textId
+                      AND n.signed_on = DATE '2026-09-28' AND n.published_on = DATE '2026-10-02'
+                      AND n.effective_on = DATE '2026-10-04'
+                    ORDER BY n.revision
+                    """, new { subject, decisionKey, articleId, textId }));
+                Assert.Equal(representative, await db.QueryAsync<string>("""
+                    SELECT d.external_id FROM read_model.position p
+                    JOIN ingestion.document d ON d.id = p.document_id
+                    WHERE p.person_id = @subject AND p.external_id = @roleKey
+                      AND p.title = @roleTitle AND p.effective_from = DATE '2026-10-04'
+                    """, new { subject, roleKey, roleTitle }));
+            }
+        });
+
     private static JorfSnapshot Stock(char fingerprint, int day = 8)
     {
         var filename = $"Freemium_jorf_global_202611{day:00}-140000.tar.gz";

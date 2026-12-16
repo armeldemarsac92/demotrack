@@ -13,7 +13,43 @@ internal sealed record ObservationSnapshot(
 {
     public const int ContractVersion = 1;
     public bool ReviewOnly { get; init; }
+    public bool Overlapping { get; init; }
     public IReadOnlyDictionary<string, int>? RetainedCoverage { get; init; }
+
+    // Each fact follows the proofs of its participants, including across SQL writes.
+    public IEnumerable<Observation> WithParticipantProofs()
+    {
+        var people = Observations.OfType<PersonObservation>().ToDictionary(p => p.SourceEntityId, p => p.Evidence);
+        var offices = Observations.OfType<OrganizationObservation>().ToDictionary(o => o.SourceEntityId, o => o.Evidence);
+        foreach (var item in Observations.Where(o => o is PersonObservation or OrganizationObservation))
+            yield return item;
+
+        foreach (var item in Observations.Where(o => o is not (PersonObservation or OrganizationObservation)))
+        {
+            var proof = item.Evidence;
+            ObservationEvidence?[] parties = item switch
+            {
+                NominalDecisionObservation decision => [people[decision.PersonKey]],
+                PositionObservation position => [people[position.PersonKey],
+                    position.OrganizationKey is { } org ? offices[org] : null,
+                    position.EmployerPersonKey is { } employer ? people[employer] : null],
+                RelationshipObservation link => [offices[link.SubjectKey], offices[link.ObjectKey]],
+                _ => []
+            };
+            var aliases = new HashSet<string>(proof.WithdrawalAliases ?? []);
+            var documents = new HashSet<string>(proof.DocumentAliases ?? []);
+            foreach (var party in parties.OfType<ObservationEvidence>())
+            {
+                aliases.Add(party.ExternalId);
+                aliases.Add(party.SourceRecordId ?? party.ExternalId);
+                aliases.UnionWith(party.WithdrawalAliases ?? []);
+                documents.UnionWith(party.DocumentAliases ?? []);
+            }
+            aliases.Remove(proof.ExternalId);
+            aliases.Remove(proof.SourceRecordId ?? proof.ExternalId);
+            yield return item with { Evidence = proof with { WithdrawalAliases = [.. aliases], DocumentAliases = [.. documents] } };
+        }
+    }
 }
 
 internal sealed record CapturedStatement(Ingestion.DocumentApproval Approval, string[] References,
@@ -39,6 +75,13 @@ internal sealed record DeclarationObservation(
 internal sealed record InterestObservation(
     ObservationEvidence Evidence, string PersonKey, string IssuerName, decimal? CapitalPercentage,
     decimal? ShareCount, decimal? ValuationEuro) : Observation(Evidence);
+
+internal sealed record NominalDecisionObservation(
+    ObservationEvidence Evidence, string PersonKey, string DecisionKind, string TextId, string ArticleId,
+    string Title, string Excerpt, DateOnly PublishedOn, DateOnly? SignedOn = null, DateOnly? EffectiveOn = null,
+    string? ContextLocator = null, string? ContextExcerpt = null, string? Nor = null,
+    string? ExtractedRoleTitle = null, string? GovernmentRole = null,
+    System.Text.Json.JsonElement? CabinetIssuer = null) : Observation(Evidence);
 
 // Set only by a mapping that has verified the legal unit and the issuing register.
 internal enum SirenEvidence { Register, Attestation }
