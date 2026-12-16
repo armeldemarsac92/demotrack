@@ -179,6 +179,9 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                 locators = evidence.Locators ?? (evidence.ContextLocator is { Length: > 0 } contextLocator && contextLocator != evidence.Locator
                     ? new[] { contextLocator, evidence.Locator } : null),
                 evidence.Excerpt,
+                evidence.ContextExcerpt,
+                evidence.AuthorityExcerpt,
+                evidence.SignatureExcerpt,
                 evidence.FiledAt,
                 evidence.DeclarationId,
                 evidence.DeclarationVersion,
@@ -859,6 +862,8 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                coalesce(allowed.detail_locator, evidence.locator) AS Locator,
                evidence.document_references AS References, evidence.assertion_kind AS AssertionKind,
                CASE WHEN @Kind = 'interest' THEN read_model.declaration_url(filing.provider_id, filing.provider_version)
+                    WHEN decision.article_id ~ '^JORFARTI[0-9]{12}$'
+                        THEN 'https://www.legifrance.gouv.fr/jorf/article_jo/' || decision.article_id
                     WHEN @Kind IN ('amendment', 'amendment-author') THEN (
                    SELECT record_url FROM read_model.parliament_amendment WHERE observation_id = evidence.id
                ) WHEN cardinality(evidence.document_references) = 1 AND EXISTS (
@@ -897,7 +902,10 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                coalesce(declared.is_reading, false) AS IsDeclarationReading,
                declared.revision AS DeclarationRevision, declared.declaration_key AS DeclarationKey,
                declared.original_position_key AS OriginalPositionKey,
-               CASE WHEN @Source = 'lobbying' AND @Kind = 'lobbying_activity' THEN
+               CASE WHEN decision.observation_id IS NOT NULL THEN
+                       array_remove(ARRAY[decision.cabinet_issuer ->> 'authorityLocator', decision.context_locator,
+                           evidence.locator, decision.cabinet_issuer ->> 'signatureLocator'], NULL)
+                   WHEN @Source = 'lobbying' AND @Kind = 'lobbying_activity' THEN
                    ARRAY[evidence.locator] || ARRAY(
                        SELECT locator FROM ingestion.lobbying_action_detail
                        WHERE activity_observation_id = evidence.id ORDER BY ordinal)
@@ -905,12 +913,15 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                        ARRAY[evidence.locator, position.municipality_code_locator]
                    WHEN @Source = 'lobbying' AND evidence.kind = 'organization' THEN
                        (SELECT lobbying_locators FROM ingestion.organization_observation WHERE observation_id = evidence.id)
-               END AS Locators
+               END AS Locators, decision.context_excerpt AS ContextExcerpt,
+               decision.cabinet_issuer ->> 'authorityExcerpt' AS AuthorityExcerpt,
+               decision.cabinet_issuer ->> 'signatureExcerpt' AS SignatureExcerpt
         FROM allowed
         CROSS JOIN LATERAL (
             SELECT * FROM ingestion.public_observation WHERE id = allowed.id LIMIT 1
         ) AS evidence
         JOIN ingestion.document AS document ON (document.source, document.id) = (@Source, allowed.document_id)
+        LEFT JOIN ingestion.nominal_decision_observation AS decision ON @Kind = 'decision' AND decision.observation_id = evidence.id
         LEFT JOIN ingestion.position_observation AS position ON position.observation_id = evidence.id
         """ + "\n" + PositionDeclarationEvidence + "\n" + """
         LEFT JOIN ingestion.observation AS declaration
@@ -1380,5 +1391,5 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         string? ElectedAt, string? SourceStatus, string? DeclaredStartDateRaw, string? DeclaredEndDateRaw,
         string? DeclaredStartDatePrecision, string? DeclaredEndDatePrecision, bool? DeclaredDateConflict, string? FiledPrecision,
         bool IsDeclaredPosition, bool IsDeclarationReading, long? DeclarationRevision, string? DeclarationKey, string? OriginalPositionKey,
-        Array? Locators);
+        Array? Locators, string? ContextExcerpt, string? AuthorityExcerpt, string? SignatureExcerpt);
 }

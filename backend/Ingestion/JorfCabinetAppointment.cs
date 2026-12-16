@@ -151,9 +151,10 @@ internal sealed partial class JorfConnector
             var grade = attached.Groups["grade"].Value;
             var supervision = attached.Groups["supervision"].Value;
             var remit = attached.Groups["remit"];
-            var supervisors = CabinetSupervision().Match(supervision);
-            var joint = supervisors.Groups["second"].Success;
             var delegated = grade.StartsWith("ministre délégué", StringComparison.Ordinal);
+            // A delegated minister's supervisor can have a list of adjectives in the same remit.
+            var supervisors = CabinetSupervision().Match(delegated ? supervision.Replace(", ", " ", StringComparison.Ordinal) : supervision);
+            var joint = supervisors.Groups["second"].Success;
             if (mainOffice != office && (!delegated || joint || !remit.Success))
                 return null;
             if (!supervisors.Success || CabinetMinisters().Count(supervision) != (joint ? 2 : 1)

@@ -134,7 +134,7 @@ const decisionLabels: Partial<Record<string, string>> = {
   maintien_detachement: "Maintien en détachement",
 };
 
-export function Decisions({ decisions }: { decisions: Decision[] }) {
+export function Decisions({ decisions, heading: Heading = "h3" }: { decisions: Decision[]; heading?: "h2" | "h3" }) {
   return (
     <ol className="timeline">
       {decisions.map((decision) => (
@@ -142,8 +142,9 @@ export function Decisions({ decisions }: { decisions: Decision[] }) {
           <div className="position-tags">
             <span className="tag">{decisionLabels[decision.kind] ?? "Mesure officielle"}</span>
           </div>
-          <h3>{decision.title}</h3>
-          {decision.governmentRole && <p>{decision.governmentRole}</p>}
+          <Heading>{decision.title}</Heading>
+          {decision.governmentRole && decision.governmentRole !== decision.extractedRoleTitle && <p>{decision.governmentRole}</p>}
+          {decision.extractedRoleTitle && <p><strong>Fonction extraite</strong> {decision.extractedRoleTitle}</p>}
           {decision.contextExcerpt && <blockquote>{decision.contextExcerpt}</blockquote>}
           {decision.excerpt && <blockquote>{decision.excerpt}</blockquote>}
           <dl className="position-dates">

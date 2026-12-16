@@ -4,6 +4,7 @@ import { CanonicalDeclarations } from "@/components/canonical-declarations";
 import { declaredCollaborationsTitle } from "@/components/declared-collaborations";
 import { CanonicalFunctions } from "@/components/canonical-functions";
 import { CanonicalInterestsPreview, declaredInterestsTitle } from "@/components/canonical-interests";
+import { canonicalDecision, readCanonicalDecisions } from "@/lib/canonical-graph";
 import { readCanonicalInterests } from "@/lib/canonical-interests";
 import { EvidenceList } from "@/components/evidence";
 import { CanonicalProfileSource, Decisions, ProfileHeader, Timeline } from "@/components/profile";
@@ -140,10 +141,11 @@ export default async function PersonPage({ params, searchParams }: Props) {
   if (result.canonical) {
     const person = result.canonical;
     const path = entityPath(person);
-    const [query, identity, interests] = await Promise.all([
+    const [query, identity, interests, decisions] = await Promise.all([
       searchParams,
       getApi<CanonicalIdentity>(`/api/canonical/entities/${encodeURIComponent(person.id)}/identity`).catch(() => null),
       readCanonicalInterests(person.id, undefined, 3).catch(() => null),
+      readCanonicalDecisions(person.id, undefined, 3).catch(() => null),
     ]);
     const positionsAfter = readPositionCursor(query);
     const declarationsAfter = readPositionCursor({ after: query.declarationsAfter });
@@ -151,6 +153,7 @@ export default async function PersonPage({ params, searchParams }: Props) {
       <div className="frame standard-page">
         <ProfileHeader entity={person} />
         <nav className="filters" aria-label="Données de la fiche">
+          <Link className="filter" href={`${path}/decisions`} prefetch={false}>Décisions officielles</Link>
           <Link className="filter" href={`${path}/collaborations`} prefetch={false}>Collaborations parlementaires</Link>
           <Link className="filter" href={`${path}/collaborations-declarees`} prefetch={false}>{declaredCollaborationsTitle}</Link>
           {!!interests?.items.length && <Link className="filter" href={`${path}/interets`} prefetch={false}>{declaredInterestsTitle}</Link>}
@@ -164,6 +167,11 @@ export default async function PersonPage({ params, searchParams }: Props) {
               <p><Link className="text-link" href={`${path}/carriere`} prefetch={false}>Voir toutes les fonctions documentées</Link></p>
               <CanonicalFunctions entity={person} path={path} after={positionsAfter} query={{ declarationsAfter }} />
             </section>
+            {!!decisions?.items.length && <section className="profile-section">
+              <h2>Actes concernant cette personne</h2>
+              <Decisions decisions={decisions.items.map(canonicalDecision)} />
+              {decisions.next !== null && <Link className="text-link" href={`${path}/decisions`}>Voir toutes les décisions</Link>}
+            </section>}
             <CanonicalDeclarations id={person.id} path={path} after={declarationsAfter} positionsAfter={positionsAfter} />
             {!!interests?.items.length && <CanonicalInterestsPreview items={interests.items} path={path} />}
           </div>

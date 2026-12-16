@@ -2,27 +2,33 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Demotrack.Ingestion;
 
 internal sealed partial class JorfConnector
 {
-    private const int MaxIndexBytes = 512 * 1024;
     private const long MaxStockBytes = 4L * 1024 * 1024 * 1024;
     private const long MaxStockTarBytes = 32L * 1024 * 1024 * 1024;
     private const int MaxStockEntries = 15_000_000;
     // The complete November 2026 stock retains 338 MiB with signature delegations enabled.
     private const long MaxStockRetainedBytes = 384L * 1024 * 1024;
 
+    internal Task<JorfSnapshot> ReadFullStockAsync(CancellationToken token, string? filename = null) =>
+        ReadLatestStockAsync((1990, null), token, filename);
+
     private async Task<JorfSnapshot> ReadLatestStockAsync(
-        (int FirstYear, int LastYear)? years, CancellationToken cancellationToken)
+        (int FirstYear, int? LastYear)? years, CancellationToken cancellationToken, string? filename = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromMinutes(20));
         using var client = clients.CreateClient(Source);
-        var (archiveName, date) = await FindLatestStockAsync(client, timeout.Token);
+        var (archiveName, editionOrder) = filename is null
+            ? await FindLatestStockAsync(client, timeout.Token)
+            : TryStockEditionOrder(filename, out var selectedOrder)
+                ? (filename, selectedOrder)
+                : throw new ArgumentException("Le nom du fichier de stock DILA JORF est invalide.", nameof(filename));
+        var date = DateOnly.FromDateTime(editionOrder);
         if (years?.LastYear > date.Year)
         {
             throw new ArgumentException($"Le dernier stock JORF est daté du {IsoDate(date)}. Les années doivent être comprises entre 1990 et {date.Year.ToString(CultureInfo.InvariantCulture)}.", "archiveName");
@@ -54,11 +60,14 @@ internal sealed partial class JorfConnector
 
         Telemetry.DownloadBytes.Add(archive.BytesRead, new KeyValuePair<string, object?>("source", Source));
         return CreateSnapshot(parsed, archiveName, url, date, Convert.ToHexStringLower(sha256.GetHashAndReset()),
-            new JorfStockWindow(selector, window.Start, window.End));
+            new JorfStockWindow(selector, window.Start, window.End)) with
+        {
+            ProviderUpdatedAt = response.Content.Headers.LastModified?.ToUniversalTime()
+        };
     }
 
     private static (string Selector, PublicationWindow Window) StockWindow(
-        (int FirstYear, int LastYear)? years, DateOnly archiveDate)
+        (int FirstYear, int? LastYear)? years, DateOnly archiveDate)
     {
         if (years is not { } range)
         {
@@ -66,49 +75,32 @@ internal sealed partial class JorfConnector
         }
 
         var start = new DateOnly(range.FirstYear, 1, 1);
-        var end = range.LastYear == archiveDate.Year ? archiveDate : new DateOnly(range.LastYear, 12, 31);
-        var selector = range.FirstYear == range.LastYear
+        var lastYear = range.LastYear ?? archiveDate.Year;
+        var end = lastYear == archiveDate.Year ? archiveDate : new DateOnly(lastYear, 12, 31);
+        var selector = range.FirstYear == lastYear
             ? FormattableString.Invariant($"stock:{range.FirstYear}")
-            : FormattableString.Invariant($"stock:{range.FirstYear}-{range.LastYear}");
+            : FormattableString.Invariant($"stock:{range.FirstYear}-{lastYear}");
         return (selector, new PublicationWindow(start, end, AllowUndatedStructure: false));
     }
 
-    private static async Task<(string Filename, DateOnly Date)> FindLatestStockAsync(
-        HttpClient client, CancellationToken cancellationToken)
+    internal static bool TryStockEditionOrder(string filename, out DateTime order)
     {
-        using var response = await OpenStockResponseAsync(client, ExportBaseUrl, cancellationToken);
-        if (response.Content.Headers.ContentLength > MaxIndexBytes)
-        {
-            throw new InvalidDataException("L’index des stocks JORF dépasse la limite de taille.");
-        }
-
-        await using var input = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using var index = new MemoryStream();
-        await CopyBoundedAsync(input, index, MaxIndexBytes, cancellationToken);
-        var html = Encoding.UTF8.GetString(index.GetBuffer(), 0, (int)index.Length);
-        string? latestName = null;
-        DateTime latestDate = default;
-        foreach (Match link in IndexLink().Matches(html))
-        {
-            var name = StockFilename().Match(link.Groups["filename"].Value);
-            if (name.Success &&
-                DateTime.TryParseExact(name.Groups["timestamp"].ValueSpan, "yyyyMMdd-HHmmss", CultureInfo.InvariantCulture,
-                    DateTimeStyles.None, out var date) && date.Year >= 1990 && date > latestDate)
-            {
-                latestName = name.Value;
-                latestDate = date;
-            }
-        }
-
-        if (latestName is null)
-        {
-            throw new InvalidDataException("L’index DILA ne contient aucun stock JORF.");
-        }
-
-        return (latestName, DateOnly.FromDateTime(latestDate));
+        order = default;
+        var name = StockFilename().Match(filename);
+        return name.Success &&
+            DateTime.TryParseExact(name.Groups["timestamp"].ValueSpan, "yyyyMMdd-HHmmss", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out order) && order.Year >= 1990;
     }
 
-    private static async Task<HttpResponseMessage> OpenStockResponseAsync(
+    private static async Task<(string Filename, DateTime EditionOrder)> FindLatestStockAsync(
+        HttpClient client, CancellationToken cancellationToken)
+    {
+        var latest = (await JorfCatalogueReader.ReadAsync(client, cancellationToken)).LatestStock;
+        TryStockEditionOrder(latest, out var date);
+        return (latest, date);
+    }
+
+    internal static async Task<HttpResponseMessage> OpenStockResponseAsync(
         HttpClient client, string url, CancellationToken cancellationToken)
     {
         using var activity = Telemetry.Activities.StartActivity("ingestion.download");
@@ -122,9 +114,6 @@ internal sealed partial class JorfConnector
         response.Dispose();
         throw new HttpRequestException("Réponse inattendue du serveur de stocks JORF.", null, status);
     }
-
-    [GeneratedRegex(@"\bhref=""(?<filename>[^""]+)""", RegexOptions.CultureInvariant)]
-    private static partial Regex IndexLink();
 
     [GeneratedRegex(@"\AFreemium_jorf_global_(?<timestamp>[0-9]{8}-[0-9]{6})\.tar\.gz\z", RegexOptions.CultureInvariant)]
     private static partial Regex StockFilename();

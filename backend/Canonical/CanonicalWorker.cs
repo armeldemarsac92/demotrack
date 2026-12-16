@@ -79,6 +79,7 @@ internal static class CanonicalWorker
                 new(BodaccMandates.Source, "", TimeSpan.FromHours(1)),
                 new(LobbyingConnector.Source, LobbyingPeopleObservations.MappingVersion, TimeSpan.FromDays(1)),
                 new(DilaConnector.Source, DilaObservations.MappingVersion, TimeSpan.FromDays(1)),
+                new(JorfConnector.Source, JorfStock.MappingVersion, TimeSpan.FromDays(1)),
                 new(AssembleeConnector.Source, AssembleeObservations.MappingVersion, TimeSpan.FromHours(12)),
                 new(AssembleeConnector.ArchiveSource,
                     AssembleeObservations.ArchiveVersion(Path.GetFileName(AssembleeConnector.ArchiveUrl)), TimeSpan.FromDays(7)),

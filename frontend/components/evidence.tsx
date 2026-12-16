@@ -106,7 +106,10 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
       {evidence.declarationReference && (
         <p><Link className="text-link" href={sourcePath(evidence.declarationReference)} prefetch={false}>Preuve du dépôt de la déclaration</Link></p>
       )}
+      {evidence.authorityExcerpt && <blockquote>{evidence.authorityExcerpt}</blockquote>}
+      {evidence.contextExcerpt && <blockquote>{evidence.contextExcerpt}</blockquote>}
       {evidence.excerpt && <blockquote>{evidence.excerpt}</blockquote>}
+      {evidence.signatureExcerpt && <blockquote>{evidence.signatureExcerpt}</blockquote>}
       {!!evidence.references?.length && <div className="metadata-full">
         <p>Textes cités par la source</p>
         <ul>{evidence.references.map((reference) => <li key={reference}><SourceLink value={reference} /></li>)}</ul>

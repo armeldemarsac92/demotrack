@@ -50,7 +50,7 @@ export default async function MethodPage() {
             )}
             <h3>Périodes traitées dans les stocks JORF</h3>
             <p>Les dates indiquent la période de publication parcourue. Les actes retenus dépendent des formats et des mesures que l’importateur sait reconnaître.</p>
-            {jorfCoverage.status === "fulfilled" && jorfCoverage.value.items.length > 0 ? (
+            {jorfCoverage.status === "rejected" ? <Empty>Le suivi des périodes de stock est temporairement indisponible.</Empty> : jorfCoverage.value.items.length > 0 ? (
               <dl className="definitions">
                 {jorfCoverage.value.items.map(window => (
                   <div key={window.documentId}>
@@ -59,7 +59,7 @@ export default async function MethodPage() {
                   </div>
                 ))}
               </dl>
-            ) : <Empty>Aucune période de stock publiée ou couverture indisponible.</Empty>}
+            ) : <Empty>Aucune période de stock publiée.</Empty>}
           </section>
           <section id="identites">
             <h2>Identités et preuves</h2>
