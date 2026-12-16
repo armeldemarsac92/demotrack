@@ -395,7 +395,12 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
             foreach (var (key, reading) in await JorfReading.VerifiedAsync(db, tx, prepared, token))
                 readings.TryAdd(key, reading);
             if (selection is null && readings.Count == 0)
+            {
+                await JorfReading.FinishAsync(db, tx, prepared.Where(i => i.Permitted())
+                    .Select(i => i.Approval.DocumentId).ToArray(), "unverified", token);
+                await tx.CommitAsync(token);
                 return new(null, revision, "unverified", 0);
+            }
         }
         var selected = selection?.Articles.ToHashSet(StringComparer.Ordinal);
         var (observations, proofs) = Decisions(snapshot, selected, readings, token);
@@ -529,17 +534,33 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         }));
 
         if (readings.Count > 0)
-            await db.ExecuteAsync(Command("""
+        {
+            var linked = await db.QueryAsync<long?>(Command("""
                 UPDATE ingestion.nominal_decision_observation n SET analysis_binding_id = r.binding
                 FROM unnest(@keys, @bindings) r(key, binding)
                 JOIN ingestion.observation o ON o.external_id = r.key AND o.batch_id = @BatchId
+                JOIN knowledge.document_analysis_binding b ON b.binding_id = r.binding
                 WHERE n.observation_id = o.id
+                RETURNING b.input_document_id
                 """, new
             {
                 result.BatchId,
                 keys = readings.Keys.Select(id => "jorf:decision:" + id).ToArray(),
                 bindings = readings.Values.Select(r => r.Binding).ToArray()
             }));
+            if (prepared is not null)
+            {
+                if (prepared.Any(i => !i.Permitted()))
+                    return new(null, revision, "superseded", 0);
+
+                var admitted = linked.OfType<long>().Distinct().ToArray();
+                var receipt = ObservationBatchAccepted.Create(result.BatchId!.Value, JorfConnector.Source, result.Revision);
+                await JorfReading.FinishAsync(db, tx, admitted, "admitted", token, receipt.EventId);
+                var other = prepared.Select(i => i.Approval.DocumentId).Except(admitted).ToArray();
+                if (other.Length > 0)
+                    await JorfReading.FinishAsync(db, tx, other, "unverified", token);
+            }
+        }
         if (changes is not null)
             await changes.SaveAsync(db, tx, result.BatchId!.Value, token);
         await db.ExecuteAsync(Command("SELECT ingestion.apply_jorf_changes(@BatchId)", new { result.BatchId }));
