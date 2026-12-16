@@ -33,6 +33,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         CanonicalGraph.Map(routes);
         CanonicalLobbyingReads.Map(app, routes);
         CanonicalSearch.Map(app, routes);
+        DecisionEndpoints.Map(app, routes);
         MapProfiles(app);
         CanonicalProcurementReads.Map(app, routes);
         MapBodaccReads(routes);
