@@ -28,6 +28,11 @@ RETURNS void LANGUAGE sql AS $$
     WHERE old.version < EXCLUDED.version;
 $$;
 
+-- This optional comparison key never replaces the label used for search.
+ALTER TABLE ingestion.organization_observation ADD COLUMN institution_key text;
+CREATE INDEX organization_institution_key ON ingestion.organization_observation
+    USING hash ((coalesce(institution_key, normalized_name)));
+
 -- An unqualified appointment needs an unambiguous office. An explicit
 -- institutional qualifier needs its own public organizational attachment.
 CREATE FUNCTION knowledge.assignment_context(claim bigint, institution text)
@@ -36,17 +41,21 @@ LANGUAGE plpgsql STABLE ROWS 1 SET jit = off AS $$
 DECLARE
     unit record;
 BEGIN
-    SELECT o.* INTO unit FROM read_model.projected_position p
+    SELECT o.entity_id, o.source, o.revision, u.batch_id, u.observation_id,
+           coalesce(u.institution_key, u.normalized_name) AS name
+    INTO unit FROM read_model.projected_position p
     JOIN read_model.projected_identity o ON o.entity_id = p.organization_id
+    JOIN ingestion.organization_observation u ON u.observation_id = o.observation_id
     WHERE p.observation_id = claim;
     IF NOT FOUND THEN
         RETURN;
     END IF;
     IF institution IS NULL THEN
         RETURN QUERY SELECT NULL::bigint, NULL::bigint WHERE NOT EXISTS (
-            SELECT FROM read_model.projected_identity other
-            WHERE (other.source, other.kind, other.normalized_name) = (unit.source, unit.kind, unit.normalized_name)
-              AND other.entity_id <> unit.entity_id
+            SELECT FROM ingestion.organization_observation other
+            WHERE other.batch_id = unit.batch_id AND other.observation_id <> unit.observation_id
+              AND coalesce(other.institution_key, other.normalized_name) = unit.name
+              AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = other.observation_id OFFSET 0)
         );
     ELSE
         RETURN QUERY
@@ -54,8 +63,9 @@ BEGIN
         FROM read_model.projected_relationship r
         JOIN ingestion.relationship_observation link USING (observation_id)
         JOIN read_model.projected_identity parent ON parent.entity_id = r.object_id
+        JOIN ingestion.organization_observation title ON title.observation_id = parent.observation_id
         WHERE r.subject_id = unit.entity_id AND (r.source, r.revision) = (unit.source, unit.revision)
-          AND link.relationship_type = 'PART_OF' AND parent.normalized_name = institution
+          AND link.relationship_type = 'PART_OF' AND coalesce(title.institution_key, title.normalized_name) = institution
           AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = r.observation_id OFFSET 0)
           AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = parent.observation_id OFFSET 0)
         HAVING count(*) = 1;
@@ -265,6 +275,14 @@ BEGIN
         FROM affected a
         JOIN knowledge.identity_evidence e ON e.observation_id = a.id
         JOIN read_model.projected_position p ON e.entity_id IN (p.person_id, p.organization_id)
+        UNION
+        SELECT p.observation_id
+        FROM affected a
+        JOIN ingestion.organization_observation lost ON lost.observation_id = a.id
+        JOIN ingestion.organization_observation other ON other.batch_id = lost.batch_id
+          AND coalesce(other.institution_key, other.normalized_name) = coalesce(lost.institution_key, lost.normalized_name)
+          AND other.observation_id <> lost.observation_id
+        JOIN ingestion.position_observation p ON (p.batch_id, p.organization_key) = (other.batch_id, other.source_entity_id)
         UNION
         SELECT p.observation_id
         FROM read_model.projected_relationship r

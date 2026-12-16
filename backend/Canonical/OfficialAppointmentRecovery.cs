@@ -20,6 +20,19 @@ internal static class OfficialAppointmentRecovery
             """, new { version })))
             return;
 
+        var offices = await db.QueryAsync<(long Id, string Name)>(Command("""
+            SELECT o.observation_id, o.display_name
+            FROM ingestion.organization_observation o
+            JOIN ingestion.batch b ON b.id = o.batch_id
+            WHERE b.source = @source
+            """, new { source = DilaConnector.Source }));
+        var variants = offices.Select(o => new { o.Id, Key = ObservationNames.InstitutionalVariant(o.Name) }).ToArray();
+        await db.ExecuteAsync(Command("""
+            UPDATE ingestion.organization_observation o SET institution_key = v.key
+            FROM unnest(@ids::bigint[], @keys::text[]) v(id, key)
+            WHERE o.observation_id = v.id AND o.institution_key IS DISTINCT FROM v.key
+            """, new { ids = variants.Select(o => o.Id).ToArray(), keys = variants.Select(o => o.Key).ToArray() }));
+
         // A pending native batch will use its own receipt. Of the unscoped
         // archives, only the retained observations can still support a proof.
         var roles = await db.QueryAsync<Assignment>(Command(Assignments, new { source = DilaConnector.Source }));

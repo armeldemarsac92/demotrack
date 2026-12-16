@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Demotrack.Ingestion;
 
 namespace Demotrack.Canonical;
 
@@ -135,6 +136,14 @@ internal sealed record PositionObservation(
 
 internal static class ObservationNames
 {
+    // Keep the published label and its search key. Only the comparison of
+    // institutions may ignore a separately written terminal acronym.
+    public static string? InstitutionalVariant(string label)
+    {
+        var core = OrganizationNames.WithoutAcronym(label);
+        return core == label ? null : Normalize(core);
+    }
+
     public static string Normalize(string original)
     {
         var result = new StringBuilder(original.Length);

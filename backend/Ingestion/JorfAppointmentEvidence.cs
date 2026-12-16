@@ -17,7 +17,7 @@ internal static partial class JorfAppointmentEvidence
 
     public static string? Institution(string value)
     {
-        var name = OrganizationAcronym().Replace(Normalize(value, foldCase: false), "");
+        var name = OrganizationNames.WithoutAcronym(Normalize(value, foldCase: false));
         return name.Length == 0 ? null : name.ToLowerInvariant();
     }
 
@@ -290,9 +290,6 @@ internal static partial class JorfAppointmentEvidence
         @"(?:ministere|direction generale|administration centrale|cabinet|conseil|sous-direction|section|service)))\b",
         RegexOptions.CultureInvariant)]
     private static partial Regex UnclearInstitution();
-
-    [GeneratedRegex(@"(?: \([A-Z0-9][A-Z0-9/-]{1,14}\)| - [A-Z0-9][A-Z0-9/-]{1,14})\z", RegexOptions.CultureInvariant)]
-    private static partial Regex OrganizationAcronym();
 
     [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
     private static partial Regex Whitespace();

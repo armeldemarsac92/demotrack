@@ -38,6 +38,28 @@ public sealed class CitedAppointmentTests
         });
 
     [PostgreSqlFact]
+    public Task RetiringAnUnstaffedOfficeReleasesItsNamesakeBeforeRebuild() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            var directory = Directory();
+            var other = Assert.Single(directory.Observations.OfType<OrganizationObservation>()) with
+            {
+                Evidence = new("other", "notice 2", "official_record", directory.Document.PublishedOn, []),
+                SourceEntityId = "other"
+            };
+            var (canonical, alias) = await PublishAsync(dataSource, db, store, projection,
+                directory: directory with { Observations = [.. directory.Observations, other] });
+
+            Assert.Empty(await LinksAsync(db, alias));
+            await store.WithdrawAsync(directory.Source, "observation", other.Evidence.ExternalId, default);
+            Assert.Equal((canonical, alias), Assert.Single(await LinksAsync(db, alias)));
+            Assert.True(await projection.RebuildAsync(directory.Source, default));
+            Assert.Equal((canonical, alias), Assert.Single(await LinksAsync(db, alias)));
+        });
+
+    [PostgreSqlFact]
     public Task LaterCessationBlocksTheCitedAppointmentUntilTheCessationIsWithdrawnAndReplayed() =>
         WithDatabase(async (dataSource, db) =>
         {
@@ -99,7 +121,7 @@ public sealed class CitedAppointmentTests
             var directory = Snapshot(directorySource, 'a', observed,
             [
                 new PersonObservation(DirectoryEvidence(person), person, "Camille", "Casfictif"),
-                OrganizationAt(parent, institution),
+                OrganizationAt(parent, institution + " (DE)"),
                 OrganizationAt(otherParent, "Direction des sports"),
                 OrganizationAt(office, service),
                 OrganizationAt(otherOffice, service),
@@ -168,9 +190,10 @@ public sealed class CitedAppointmentTests
             new { alias });
 
     private static async Task<(Guid Canonical, Guid Alias)> PublishAsync(NpgsqlDataSource dataSource, NpgsqlConnection db,
-        SnapshotStore store, IdentityProjection projection, bool includeCessation = false)
+        SnapshotStore store, IdentityProjection projection, bool includeCessation = false,
+        ObservationSnapshot? directory = null)
     {
-        var directory = Directory();
+        directory ??= Directory();
         await ProjectAsync(directory.Source, await store.AcceptAsync(
             directory with { AssignmentProofs = OfficialAppointments.Directory(directory.Observations) }, default));
         await ProjectAsync(JorfConnector.Source, await JorfStock.AcceptAsync(dataSource, Stock(includeCessation), default));

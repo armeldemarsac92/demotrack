@@ -470,6 +470,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 display_name = organization?.DisplayName,
                 title = position?.Title ?? decision?.Title,
                 normalized_label = ObservationNames.Normalize(label),
+                institution_key = organization is null ? null : ObservationNames.InstitutionalVariant(label),
                 organization_kind = organization?.OrganizationKind,
                 sector = organization?.Sector,
                 original_type = organization?.OriginalType,
@@ -608,7 +609,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 proof_id bigint, withdrawal_aliases text[], group_key text, member_key text, member_aliases text[],
                 employer_person_key text, employer_position_key text,
                 identifier_authority text, profile_url text, given_name text, family_name text, normalized_name_parts text[], display_name text, title text, normalized_label text,
-                organization_kind text, sector text, original_type text, former_names text[],
+                institution_key text, organization_kind text, sector text, original_type text, former_names text[],
                 registry_identifiers text[], siren_evidence text, invalid_siret boolean, person_key text, organization_key text,
                 published_acronym text, mission text, website text, usage_name text,
                 lobbying_sectors text[], lobbying_categories text[], lobbying_locators text[],
@@ -668,10 +669,10 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             WHERE kind = 'person'
         ), organizations AS (
             INSERT INTO ingestion.organization_observation (
-                observation_id, batch_id, source_entity_id, display_name, normalized_name, organization_kind,
+                observation_id, batch_id, source_entity_id, display_name, normalized_name, institution_key, organization_kind,
                 sector, original_type, former_names, registry_identifiers, siren_evidence, invalid_siret, published_acronym,
                 mission, website, usage_name, lobbying_sectors, lobbying_categories, lobbying_locators)
-            SELECT observed.id, @BatchId, source_entity_id, display_name, normalized_label, organization_kind,
+            SELECT observed.id, @BatchId, source_entity_id, display_name, normalized_label, institution_key, organization_kind,
                    sector, original_type, former_names, registry_identifiers, siren_evidence, invalid_siret, published_acronym,
                    mission, website, usage_name, lobbying_sectors, lobbying_categories, lobbying_locators
             FROM observed JOIN retained USING (external_id)
