@@ -219,6 +219,7 @@ internal static class CanonicalWorker
             await using (var connection = await dataSource.OpenConnectionAsync(token))
             {
                 await using var transaction = await connection.BeginTransactionAsync(token);
+                await PublicContracts.RecoverJournalAsync(connection, transaction, token);
                 using var state = await connection.QueryMultipleAsync(new CommandDefinition("""
                     SELECT batch.publication_scope AS "Month", batch.id AS "BatchId", document.url AS "Url",
                            document.provider_updated_at AS "ProviderUpdatedAt",
@@ -232,25 +233,9 @@ internal static class CanonicalWorker
                       AND document.external_id = 'archive:decp:' || current.scope;
 
                     SELECT external_id FROM ingestion.withdrawal WHERE source = @source AND scope = 'document';
-
-                    SELECT batch.id, batch.revision
-                    FROM ingestion.source_scope AS current
-                    JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
-                        = (current.source, current.scope, current.revision)
-                    JOIN ingestion.document AS document ON document.id = batch.document_id AND document.source = @source
-                    JOIN ingestion.batch_coverage AS coverage ON coverage.batch_id = batch.id AND coverage.kind = 'contract_occurrence'
-                    WHERE current.source = @source AND current.scope ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'
-                      AND document.external_id = 'archive:decp:' || current.scope AND batch.contract_version = @contractVersion
-                      AND coverage.observed > 0 AND coverage.observed = batch.received - batch.rejected
-                      AND NOT EXISTS (SELECT FROM events.event_journal WHERE import_id = batch.id)
-                    ORDER BY batch.revision FOR NO KEY UPDATE OF current;
-                    """, new { source, ObservationSnapshot.ContractVersion }, transaction, cancellationToken: token));
+                    """, new { source }, transaction, cancellationToken: token));
                 receipts = (await state.ReadAsync<DecpReceipt>()).ToDictionary(receipt => receipt.Month, StringComparer.Ordinal);
                 withdrawals = (await state.ReadAsync<string>()).ToHashSet(StringComparer.Ordinal);
-                // Recover a pre-journal month through the same delivery path, even when the catalogue is unchanged.
-                foreach (var (id, revision) in await state.ReadAsync<(Guid, long)>())
-                    await PostgreSqlOutbox.RecordAsync(connection, transaction,
-                        ObservationBatchAccepted.Create(id, source, revision), token);
                 await transaction.CommitAsync(token);
             }
 

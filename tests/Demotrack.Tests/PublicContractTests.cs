@@ -18,6 +18,39 @@ public sealed class PublicContractTests
     private static readonly DateTimeOffset JanuaryRelease = new(2026, 2, 1, 0, 0, 0, TimeSpan.Zero);
 
     [PostgreSqlFact]
+    public Task PreJournalReplayRepairsOnlyTheRequestedEditionAndNeverRestoresAWithdrawnMonth() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var market = ("market-1", 'a', 100m);
+            var year = await AcceptEditionAsync(store, "2022", JanuaryRelease, 'a', market);
+            var month = await AcceptEditionAsync(store, "2022-01", JanuaryRelease, 'b', market);
+            await AcceptEditionAsync(store, "2022-02", JanuaryRelease, 'c', market);
+            var third = await AcceptEditionAsync(store, "2022-03", JanuaryRelease, 'd', market);
+            await db.ExecuteAsync("""
+                DELETE FROM events.outbox USING events.event_journal AS journal
+                WHERE outbox.event_id = journal.event_id AND journal.source = 'decp';
+                DELETE FROM events.event_journal WHERE source = 'decp';
+                """);
+            await store.WithdrawAsync(DecpConnector.Source, "document", "archive:decp:2022-02", default);
+
+            await using var tx = await db.BeginTransactionAsync();
+            await SnapshotStore.LockSourceAsync(db, tx, DecpConnector.Source, default);
+            await PublicContracts.RecoverJournalAsync(db, tx, default, month.BatchId);
+            Assert.Equal([month.BatchId!.Value], await PendingAsync());
+            await PublicContracts.RecoverJournalAsync(db, tx, default);
+            Assert.Equal([month.BatchId.Value, third.BatchId!.Value], await PendingAsync());
+            await PublicContracts.RecoverJournalAsync(db, tx, default, year.BatchId);
+            Assert.Equal([year.BatchId!.Value, month.BatchId.Value, third.BatchId.Value], await PendingAsync());
+            await tx.CommitAsync();
+
+            Task<IEnumerable<Guid>> PendingAsync() => db.QueryAsync<Guid>("""
+                SELECT import_id FROM events.event_journal JOIN events.outbox USING (event_id)
+                WHERE source = 'decp' ORDER BY revision
+                """, transaction: tx);
+        });
+
+    [PostgreSqlFact]
     public Task MonthlyCorrectionAndWithdrawalKeepEvidenceFromTheYearAndOtherMonths() =>
         WithDatabase(async (dataSource, db) =>
         {
