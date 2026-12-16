@@ -1,5 +1,6 @@
-import { getApi, type BodaccNotice, type Entity, type Evidence, type Hearing, type Kind, withQuery } from "@/lib/api";
+import { getApi, type BodaccNotice, type Decision, type Entity, type Evidence, type Hearing, type Kind, withQuery } from "@/lib/api";
 import { normalizeStatus } from "@/lib/format";
+import { canonicalEvidence, type CanonicalFact } from "@/lib/source-evidence";
 
 export type CanonicalGraphSummary = {
   title: string | null;
@@ -48,6 +49,52 @@ type CanonicalGraphEvidence = {
   corporateMandateNotices?: BodaccNotice[];
   next: string | null;
 };
+
+type CanonicalDecision = CanonicalFact & {
+  supplements?: CanonicalDecision[];
+  decisionKind: string;
+  title: string;
+  extractedRoleTitle?: string | null;
+  excerpt: string | null;
+  contextExcerpt: string | null;
+  contextLocator: string | null;
+  publishedOn: string | null;
+  signedOn: string | null;
+  effectiveOn: string | null;
+  sourceReference: string;
+  nor: string | null;
+  governmentRole: string | null;
+};
+
+export function readCanonicalDecisions(id: string, after?: number, limit = 24) {
+  return getApi<{ items: CanonicalDecision[]; next: number | null }>(withQuery(
+    `/api/canonical/entities/${encodeURIComponent(id)}/decisions`,
+    { after, limit },
+  ));
+}
+
+export function canonicalDecision(decision: CanonicalDecision): Decision {
+  return {
+    id: String(decision.evidenceId),
+    kind: decision.decisionKind,
+    title: decision.title,
+    nor: decision.nor,
+    governmentRole: decision.governmentRole,
+    extractedRoleTitle: decision.extractedRoleTitle,
+    excerpt: decision.excerpt,
+    contextExcerpt: decision.contextExcerpt,
+    publishedAt: decision.publishedOn,
+    signedAt: decision.signedOn,
+    effectiveAt: decision.effectiveOn,
+    sources: [decision, ...(decision.supplements ?? [])].map(proof => ({
+      ...canonicalEvidence(proof),
+      references: proof.otherReferences,
+      locators: proof.contextLocator && proof.contextLocator !== proof.locator
+        ? [proof.contextLocator, proof.locator].filter((locator): locator is string => !!locator)
+        : undefined,
+    })),
+  };
+}
 
 export function canonicalCursor(value: string) {
   return /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : undefined;

@@ -9,6 +9,7 @@ internal sealed partial class CanonicalReads
 {
     private static void MapProfiles(WebApplication app)
     {
+        MapDecisionReads(app);
         app.MapGet("/api/persons/{id}", (string id, CanonicalReads reads, HttpResponse response, CancellationToken token) =>
         {
             response.Headers.CacheControl = "no-store";
@@ -425,7 +426,7 @@ internal sealed partial class CanonicalReads
         nature = "observed"
     };
 
-    private async Task<IResult> PersonProfileAsync(string id, CancellationToken token)
+    private async Task<IResult> PersonProfileAsync(string id, CancellationToken token, bool decisionsOnly = false)
     {
         if (!ValidProfileId(id) && (id.Length is <= 128 or > 2048 || !id.Contains(':') || id.Any(char.IsControl)))
             return Results.BadRequest();
@@ -443,6 +444,13 @@ internal sealed partial class CanonicalReads
             return Results.NotFound();
 
         var members = verified?.Members ?? originals;
+        var decisions = await ProfileDecisionsAsync(connection, transaction, members, token);
+        if (decisionsOnly)
+        {
+            await transaction.CommitAsync(token);
+            return Results.Ok(decisions.Select(ProfileDecision));
+        }
+
         var positions = await ProfilePositionsAsync(connection, transaction, members, person: true,
             first: 0, take: 100 + entry.DeclaredProfessions.Count(), token, consolidated: consolidated);
         var professions = positions.Where(p => p.PositionKind == "declared_profession");
@@ -464,6 +472,7 @@ internal sealed partial class CanonicalReads
             links = verified?.Links,
             sources = verified?.Sources ?? [ProfileProof(entry)],
             declaredProfessions = professions.Select(p => new { label = p.Title, evidence = PositionProof(p) }),
+            decisions = decisions.Select(ProfileDecision),
             positions = positions.Where(p => p.PositionKind != "declared_profession").Take(100).Select(row => ProfilePosition(row))
         });
     }

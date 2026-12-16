@@ -38,7 +38,6 @@ public sealed class DatedMandateTests
                 Aliases = new[] { $"document:{article.ArticleId}", $"document:{article.TextId}" }
             });
             await db.ExecuteAsync("""
-                INSERT INTO ingestion.source (key) VALUES ('jorf');
                 INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at,
                     sha256, analysis_input)
                 VALUES ('jorf', 'capture', '1', 'JORF', @Title, 'https://example.test/acte', 'Test', now(),

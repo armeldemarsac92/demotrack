@@ -36,13 +36,21 @@ internal static class CanonicalHost
             return 2;
         }
         var importContracts = args is ["import", DecpConnector.Source] or ["import", DecpConnector.Source, _];
+        var jorf = args is ["import", JorfConnector.Source] or ["import", JorfConnector.Source, _];
+        var archive = jorf && args.Length == 3 ? args[2] : null;
+        if (archive is not null and not "auto" &&
+            (!archive.StartsWith("stock", StringComparison.Ordinal) || !JorfConnector.IsArchiveSelector(archive)))
+        {
+            Console.Error.WriteLine("Indiquer auto, stock, stock:AAAA, stock:AAAA-AAAA ou stock:articles:JORFARTI…");
+            return 2;
+        }
         var contractPeriod = importContracts && args.Length == 3 ? args[2] : null;
         if (contractPeriod is not null && !DecpConnector.IsPeriod(contractPeriod))
         {
             Console.Error.WriteLine("Indiquer une période DECP au format AAAA ou AAAA-MM.");
             return 2;
         }
-        var importSource = verifyAgas || importProofs || importContracts || args is ["import", DilaConnector.Source or LobbyingConnector.Source or AssembleeConnector.Source or AssembleeConnector.ArchiveSource
+        var importSource = verifyAgas || importProofs || importContracts || jorf || args is ["import", DilaConnector.Source or LobbyingConnector.Source or AssembleeConnector.Source or AssembleeConnector.ArchiveSource
             or HatvpConnector.Source or HatvpMunicipalChecks.Source or SenatConnector.Source or SenatAgasConnector.Source or AssembleeVotes.Source or SenatVotes.Source
             or AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource]
             or ["import", AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource, _]
@@ -63,7 +71,7 @@ internal static class CanonicalHost
             or ["retry-registry-followup", "directory" or "careers"] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|hatvp|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|verify senat-agas|enrich <hatvp|bodacc|entreprises>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|hatvp|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import jorf [auto|stock|stock:AAAA[-AAAA]|stock:articles:JORFARTI…]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|verify senat-agas|enrich <hatvp|bodacc|entreprises>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
             return 2;
         }
 
@@ -130,7 +138,7 @@ internal static class CanonicalHost
         if (importSource is HatvpParliamentChecks.Source or HatvpMunicipalChecks.Source)
             return await RunHatvpProofImportAsync(app.Services, importSource, proofLimit, token);
         if (importSource is not null)
-            return await RunImportAsync(app.Services, importSource, amendmentYear, contractPeriod, token);
+            return await RunImportAsync(app.Services, importSource, amendmentYear, contractPeriod, archive, token);
         if (!runApi)
             return await RunCommandAsync(args, app.Services.GetRequiredService<NpgsqlDataSource>(), token);
 
@@ -247,11 +255,11 @@ internal static class CanonicalHost
     }
 
     private static async Task<int> RunImportAsync(IServiceProvider services, string source, int? amendmentYear,
-        string? contractPeriod, CancellationToken token)
+        string? contractPeriod, string? archive, CancellationToken token)
     {
         try
         {
-            var result = await ImportAsync(services, source, token, amendmentYear: amendmentYear, contractPeriod: contractPeriod);
+            var result = await ImportAsync(services, source, token, amendmentYear: amendmentYear, contractPeriod: contractPeriod, archive: archive);
             if (result is null)
                 return 1;
 
@@ -266,8 +274,9 @@ internal static class CanonicalHost
     }
 
     internal static async Task<SnapshotResult?> ImportAsync(IServiceProvider services, string source, CancellationToken token,
-        DateTimeOffset? modifiedSince = null, int? amendmentYear = null, string? contractPeriod = null) => source switch
+        DateTimeOffset? modifiedSince = null, int? amendmentYear = null, string? contractPeriod = null, string? archive = null) => source switch
         {
+            JorfConnector.Source => await services.GetRequiredService<JorfStock>().ImportAsync(archive, token),
             HatvpConnector.Source => await HatvpDeclarationFields.ImportAsync(services, token),
             LobbyingConnector.Source => await services.GetRequiredService<SnapshotStore>().AcceptAsync(
                 await services.GetRequiredService<LobbyingPeopleObservations>().ReadAsync(token), token),
@@ -308,6 +317,11 @@ internal static class CanonicalHost
 
             switch (source)
             {
+                case JorfConnector.Source:
+                    services.TryAddSingleton<JorfConnector>();
+                    services.TryAddSingleton<JorfCatalogueReader>();
+                    services.TryAddSingleton<JorfStock>();
+                    break;
                 case HatvpConnector.Source:
                     services.AddSingleton<HatvpConnector>();
                     break;

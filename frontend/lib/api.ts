@@ -30,6 +30,9 @@ export type Evidence = {
   license: string;
   locator?: string | null;
   excerpt?: string | null;
+  contextExcerpt?: string | null;
+  authorityExcerpt?: string | null;
+  signatureExcerpt?: string | null;
   nature?: string | null;
   recordUrl?: string | null;
   references?: string[] | null;
@@ -232,6 +235,7 @@ type CanonicalPosition = {
 
 export type Decision = {
   contextExcerpt?: string | null;
+  extractedRoleTitle?: string | null;
   governmentRole?: string | null;
   id: string;
   kind: string;

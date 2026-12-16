@@ -40,7 +40,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         var nextRevision = revision + 1;
         var document = snapshot.Document;
         var lobbying = snapshot.Source == LobbyingConnector.Source;
-        var isCapture = scope.Length != 0 && amendments is null && contracts is null;
+        var stock = snapshot.Source == JorfConnector.Source && scope.StartsWith("stock:", StringComparison.Ordinal);
+        var isCapture = scope.Length != 0 && amendments is null && contracts is null && !stock;
         if (isCapture)
             document = document with { Version = FormattableString.Invariant($"{document.Version}:capture:{nextRevision}") };
 
@@ -257,7 +258,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             count = 0;
             // The register groups precede their facts, and each exercise precedes its activities.
             // Each write has a bounded input, while the edition still commits as one transaction.
-            IEnumerable<IReadOnlyList<Observation>> groups = lobbying
+            IEnumerable<IReadOnlyList<Observation>> groups = lobbying || stock
                 ? snapshot.Observations.Chunk(LobbyingWriteBatchSize)
                 : [snapshot.Observations];
             foreach (var group in groups)
@@ -380,6 +381,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         LobbyingActivityObservation => "lobbying_activity",
         LobbyingClientObservation => "lobbying_client",
         RegistryObservation registry => registry.Kind,
+        JorfDecision => "nominal_decision",
         _ => throw new InvalidDataException("Type d’observation non pris en charge.")
     };
 
@@ -403,7 +405,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 PositionObservation office => office.Title,
                 LobbyingActivityObservation activity => $"{activity.Subject} {string.Join(' ', activity.Domains)}",
                 LobbyingClientObservation mention => $"{mention.Name} {mention.Identifier}",
-                RelationshipObservation or DeclarationObservation or InterestObservation or LobbyingExerciseObservation or RegistryObservation => "",
+                RelationshipObservation or DeclarationObservation or InterestObservation or LobbyingExerciseObservation
+                    or RegistryObservation or JorfDecision => "",
                 _ => throw new InvalidDataException("Type d’observation non pris en charge.")
             };
             return new
@@ -452,7 +455,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 subject_key = link?.SubjectKey,
                 object_key = link?.ObjectKey,
                 relationship_type = link?.RelationshipType,
-                person_key = position?.PersonKey ?? declaration?.PersonKey ?? interest?.PersonKey,
+                person_key = position?.PersonKey ?? declaration?.PersonKey ?? interest?.PersonKey ?? (observation as JorfDecision)?.PersonKey,
                 issuer_name = interest?.IssuerName,
                 capital_percentage = interest?.CapitalPercentage,
                 share_count = interest?.ShareCount,

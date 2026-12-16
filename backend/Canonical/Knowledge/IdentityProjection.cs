@@ -107,6 +107,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             SELECT id AS "ImportId", source AS "Source", revision AS "Revision", scope AS "Scope", id AS "PreviousImport"
             FROM knowledge.maintained_batch
             WHERE source = @source AND (CAST(@scope AS text) IS NULL OR scope = @scope)
+              AND NOT (source = 'jorf' AND scope = '')
             ORDER BY scope
             """, new { source, scope }, transaction, cancellationToken: token))).AsList();
         foreach (var edition in editions)
@@ -268,6 +269,13 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         ON CONFLICT (source, scope) DO UPDATE SET revision = EXCLUDED.revision;
         """,
         """
+        -- A second window can supply a still-valid proof for a revoked stock entry.
+        DELETE FROM read_model.projected_identity previous
+        USING knowledge.identity_evidence evidence, ingestion.observation incoming
+        WHERE @Source = 'jorf' AND previous.source = @Source AND incoming.batch_id = @ImportId
+          AND evidence.observation_id = incoming.id AND evidence.entity_id = previous.entity_id
+          AND NOT EXISTS (SELECT FROM ingestion.public_observation WHERE id = previous.observation_id);
+
         INSERT INTO read_model.projected_identity (
             entity_id, kind, display_name, normalized_name, observation_id, external_id, source_record_id,
             source, source_entity_id, revision, document_id, document_key)
@@ -282,7 +290,11 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         ) AS observation
         JOIN ingestion.batch AS batch ON batch.id = detail.batch_id
         JOIN ingestion.document AS document ON document.id = batch.document_id
-        WHERE detail.batch_id = @ImportId;
+        WHERE detail.batch_id = @ImportId AND (@Source <> 'jorf' OR NOT EXISTS (
+            SELECT FROM read_model.projected_identity previous WHERE previous.entity_id = evidence.entity_id
+        ));
+
+        SELECT read_model.project_jorf_decisions(@ImportId) WHERE @Source = 'jorf' AND starts_with(@Scope, 'stock:');
         """,
         """
         INSERT INTO read_model.projected_position (

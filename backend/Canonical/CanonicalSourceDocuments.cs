@@ -38,8 +38,8 @@ internal static class CanonicalSourceDocuments
         });
     }
 
-    private const string DocumentFields = $"""
-        SELECT DISTINCT ON (key.id) key.id AS Id, document.source AS Connector, document.title AS Title, document.producer AS Producer,
+    private static string DocumentFields(string id) => $"""
+        SELECT DISTINCT ON (key.id) {id} AS Id, document.source AS Connector, document.title AS Title, document.producer AS Producer,
                CASE document.source
                    WHEN 'hatvp' THEN 'Contenu des déclarations publiées des responsables publics'
                    WHEN 'lobbying' THEN 'Répertoire des représentants d’intérêts'
@@ -69,10 +69,12 @@ internal static class CanonicalSourceDocuments
         ) AS key
         """;
 
-    private const string VisibleDocument = """
+    private const string JorfStockDocument = "document.source = 'jorf' AND starts_with(document.external_id, 'Freemium_jorf_global_')";
+
+    private const string VisibleDocument = $$"""
         AND document.url !~ '^urn:demotrack:'
         AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = document.id OFFSET 0)
-        AND EXISTS (
+        AND CASE WHEN {{JorfStockDocument}} THEN read_model.jorf_stock_is_public(document.id) ELSE EXISTS (
             SELECT FROM (
                 SELECT projected.observation_id FROM read_model.source_document_projected_proof AS projected
                 WHERE projected.document_id = document.id
@@ -136,20 +138,20 @@ internal static class CanonicalSourceDocuments
                   JOIN ingestion.withdrawn_document AS cited ON cited.id = linked.document_id
                   WHERE linked.observation_id = proof.id OFFSET 0
               )
-        )
+        ) END
         """;
 
     private const string EditionOrder = "key.id, document.collected_at DESC, document.id DESC";
     private static readonly string CatalogueSql = $"""
-        {DocumentFields}
+        {DocumentFields("key.id")}
         WHERE length(key.id) <= 128 AND key.id ~ '^[A-Za-z0-9:_ -]+$'
         {VisibleDocument}
         ORDER BY {EditionOrder} OFFSET @offset LIMIT @limit
         """;
 
     private static readonly string DocumentSql = $"""
-        {DocumentFields}
-        WHERE key.id = @id
+        {DocumentFields("@id")}
+        WHERE (key.id = @id OR ({JorfStockDocument} AND key.id = @id || ':rules:8'))
         {VisibleDocument}
         ORDER BY {EditionOrder} LIMIT 1
         """;

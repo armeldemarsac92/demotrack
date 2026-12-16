@@ -40,8 +40,8 @@ export async function proxy(request: NextRequest) {
     missing = await missingProcurementRoute(readEntitySegment(segment), request.nextUrl.searchParams).catch(() => false);
   } else {
     const id = readEntitySegment(segment);
-    if (subpage === "votes" || subpage === "amendements" || subpage === "interets") {
-      missing = !id || (subpage === "interets" && !isCanonicalEntityId(id)) ||
+    if (subpage === "votes" || subpage === "amendements" || subpage === "interets" || subpage === "decisions") {
+      missing = !id || ((subpage === "interets" || subpage === "decisions") && !isCanonicalEntityId(id)) ||
         (await readProfileEntity(id, "person", "canonical").catch(() => undefined)) === null;
     } else {
       if (!id) return NextResponse.next();
@@ -58,4 +58,4 @@ export async function proxy(request: NextRequest) {
     : NextResponse.next({ headers });
 }
 
-export const config = { matcher: ["/recherche", "/sources/:id", "/scrutins/:source/:id", "/personnes/:id", "/personnes/:id/carriere", "/personnes/:id/votes", "/personnes/:id/amendements", "/personnes/:id/interets", "/organisations/:id", "/organisations/:id/fonctions", "/organisations/:id/marches"] };
+export const config = { matcher: ["/recherche", "/sources/:id", "/scrutins/:source/:id", "/personnes/:id", "/personnes/:id/carriere", "/personnes/:id/votes", "/personnes/:id/amendements", "/personnes/:id/interets", "/personnes/:id/decisions", "/organisations/:id", "/organisations/:id/fonctions", "/organisations/:id/marches"] };
