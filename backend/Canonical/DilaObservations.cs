@@ -30,19 +30,19 @@ internal sealed class DilaObservations(DilaConnector connector, SnapshotStore st
         // Check the stock before requesting an edition. No personal data is sent to the provider.
         await using var db = dataSource.CreateConnection();
         var scope = FormattableString.Invariant($"attachments:{edition:yyyyMMdd}");
-        var stored = await db.QuerySingleOrDefaultAsync<(Guid? Batch, long Revision, bool Withdrawn, string? Pending)>(
+        var stored = await db.QuerySingleOrDefaultAsync<(Guid? Batch, long Revision, bool Withdrawn, Guid? Original)>(
             new CommandDefinition("""
-                SELECT b.id, b.revision, w.id IS NOT NULL, legacy.sha256
+                SELECT b.id, b.revision, w.id IS NOT NULL, legacy.batch_id
                 FROM ingestion.batch b
                 LEFT JOIN ingestion.withdrawn_document w ON w.id = b.document_id
                 LEFT JOIN ingestion.incomplete_identifier_register legacy ON legacy.batch_id = b.id
                 WHERE b.source = @source AND b.publication_scope IN (@scope, @scope || ':identifiers')
                 ORDER BY b.revision DESC LIMIT 1
                 """, new { source = DilaConnector.Source, scope }, cancellationToken: token));
-        if (stored.Batch.HasValue && (stored.Withdrawn || stored.Pending is null))
+        if (stored.Batch.HasValue && (stored.Withdrawn || stored.Original is null))
             return new SnapshotResult(stored.Batch, stored.Revision, stored.Withdrawn ? "withdrawn" : "unchanged", 0);
 
-        if (stored.Pending is null && !await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+        if (stored.Original is null && !await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
             SELECT true
             FROM knowledge.identity_candidate c
             JOIN ingestion.assignment_proof act ON act.observation_id = c.decision_observation_id
@@ -56,18 +56,11 @@ internal sealed class DilaObservations(DilaConnector connector, SnapshotStore st
             return null;
 
         var (document, attachments) = await connector.ReadAttachmentsAsync(edition, token);
-        if (stored.Pending is not null)
-        {
-            // Complete the earlier receipt without restating its parent relationships.
-            if (document.Sha256 != stored.Pending)
-                throw new InvalidDataException("L’empreinte de l’édition DILA à compléter a changé.");
-            scope += ":identifiers";
-        }
-
         var rows = new List<Observation>(attachments.Count);
         foreach (var item in attachments)
         {
-            if (stored.Pending is not null && item.AlternateKey is null)
+            // The original receipt already attests to the parent relationships.
+            if (stored.Original.HasValue && item.AlternateKey is null)
                 continue;
             var id = item.ParentKey is null ? $"identifier:{document.Sha256}:{item.OfficeKey}"
                 : $"attachment:{document.Sha256}:{item.OfficeKey}:{item.ParentKey}";
@@ -76,15 +69,15 @@ internal sealed class DilaObservations(DilaConnector connector, SnapshotStore st
                     WithdrawalAliases: [item.OfficeKey, item.ParentKey ?? item.AlternateKey!]),
                 item.OfficeKey, item.AlternateKey, item.OfficeName, item.ParentKey, item.Institution, item.UpdatedOn));
         }
-        if (rows.Count == 0 && stored.Pending is null)
+        if (rows.Count == 0 && stored.Original is null)
             return null;
 
         var snapshot = new ObservationSnapshot(DilaConnector.Source,
             new(document.ExternalId, "rules:3:" + document.Filename, document.Producer, document.Title,
                 document.Url, document.License, DateTimeOffset.Parse(document.CollectedAt, CultureInfo.InvariantCulture),
                 edition, document.Sha256), rows, rows.Count, 0, new Dictionary<string, int>())
-        { Overlapping = true };
-        return await store.AcceptAsync(snapshot, token, scope: scope);
+        { Overlapping = true, SupplementOf = stored.Original };
+        return await store.AcceptAsync(snapshot, token, scope: stored.Original.HasValue ? scope + ":identifiers" : scope);
     }
 
     internal static ObservationSnapshot Map(DilaSnapshot snapshot, DateTimeOffset? providerUpdatedAt = null)

@@ -73,6 +73,84 @@ public sealed class SnapshotStoreTests
         });
 
     [PostgreSqlFact]
+    public Task EmptySupplementCommitsOnceAndRequiresAnAvailableOriginal() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string source = "fictional-bulletin";
+            const string supplementScope = "index";
+            var store = new SnapshotStore(dataSource);
+            var original = Edition(1, 'a') with { Source = source, Overlapping = true };
+            var initial = await store.AcceptAsync(original, default, scope: "bulletin");
+            Assert.Equal("accepted", initial.Outcome);
+
+            var empty = original with
+            {
+                Document = original.Document with { Version = "indexed" },
+                Observations = [],
+                Received = 0,
+                MinimumCoverage = new Dictionary<string, int>()
+            };
+            await Assert.ThrowsAsync<InvalidDataException>(() => store.AcceptAsync(empty with { Overlapping = false }, default));
+
+            var supplement = empty with { SupplementOf = initial.BatchId };
+            await Assert.ThrowsAsync<InvalidDataException>(() => store.AcceptAsync(supplement, default, scope: "bulletin"));
+            foreach (var invalid in new[]
+            {
+                supplement with { SupplementOf = Guid.Empty },
+                supplement with { Document = supplement.Document with { Sha256 = new string('b', 64) } },
+                supplement with { Document = supplement.Document with { License = "Other" } },
+                supplement with { Document = supplement.Document with { Url = "https://example.test/other" } },
+                supplement with { Rejected = 1 },
+                supplement with { MinimumCoverage = original.MinimumCoverage }
+            })
+                await Assert.ThrowsAsync<InvalidDataException>(() => store.AcceptAsync(invalid, default, scope: supplementScope));
+
+            var concurrent = await Task.WhenAll(store.AcceptAsync(supplement, default, scope: supplementScope),
+                store.AcceptAsync(supplement, default, scope: supplementScope));
+            var accepted = Assert.Single(concurrent, result => result.Outcome == "accepted");
+            Assert.Equal(0, accepted.Observations);
+            Assert.Equal(initial.Revision + 1, accepted.Revision);
+            var unchanged = accepted with { Outcome = "unchanged" };
+            Assert.Equal(unchanged, Assert.Single(concurrent, result => result.Outcome == "unchanged"));
+            Assert.Equal(unchanged, await store.AcceptAsync(supplement, default, scope: supplementScope));
+            Assert.Equal(original.Observations.Count, await db.ExecuteScalarAsync<int>(
+                "SELECT count(*) FROM ingestion.public_observation WHERE batch_id = @BatchId", new { initial.BatchId }));
+
+            await store.WithdrawAsync(source, "document", original.Document.Url, default);
+            Assert.Equal("withdrawn", (await store.AcceptAsync(supplement, default, scope: supplementScope)).Outcome);
+            var next = supplement with { Document = supplement.Document with { Version = "reindexed" } };
+            Assert.Equal("withdrawn", (await store.AcceptAsync(next, default, scope: "index-revision")).Outcome);
+
+            var batchIds = new[] { initial.BatchId!.Value, accepted.BatchId!.Value };
+            Assert.Equal(batchIds, await db.QueryAsync<Guid>(
+                "SELECT id FROM ingestion.batch WHERE source = @source ORDER BY revision", new { source }));
+            Assert.Equal(batchIds, await db.QueryAsync<Guid>("""
+                SELECT import_id FROM events.event_journal JOIN events.outbox USING (event_id)
+                WHERE source = @source AND event_type = 'observation_batch_accepted' ORDER BY revision
+                """, new { source }));
+        });
+
+    [PostgreSqlFact]
+    public Task AReceiptWithAnotherWithdrawalUrlCannotStandInForTheSupplement() =>
+        WithDatabase(async (dataSource, _) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var original = Edition(1, 'a') with { Overlapping = true };
+            var initial = await store.AcceptAsync(original, default, scope: "bulletin");
+            var separate = original with
+            {
+                Document = original.Document with { Version = "indexed", Url = "https://example.test/other" }
+            };
+            Assert.Equal("accepted", (await store.AcceptAsync(separate, default, scope: "index")).Outcome);
+            var supplement = separate with
+            {
+                Document = separate.Document with { Url = original.Document.Url },
+                SupplementOf = initial.BatchId
+            };
+            await Assert.ThrowsAsync<InvalidDataException>(() => store.AcceptAsync(supplement, default, scope: "index"));
+        });
+
+    [PostgreSqlFact]
     public Task DeliveryCommitsOneProjectionWithItsReceiptAndIgnoresSupersededEditions() =>
         WithDatabase(async (dataSource, db) =>
         {
