@@ -83,6 +83,10 @@ internal sealed record InterestObservation(
     ObservationEvidence Evidence, string PersonKey, string IssuerName, decimal? CapitalPercentage,
     decimal? ShareCount, decimal? ValuationEuro) : Observation(Evidence);
 
+internal sealed record InstitutionalAttachmentObservation(
+    ObservationEvidence Evidence, string OfficeKey, string? AlternateKey, string OfficeName,
+    string ParentKey, string Institution, DateOnly? UpdatedOn = null) : Observation(Evidence);
+
 internal sealed record NominalDecisionObservation(
     ObservationEvidence Evidence, string PersonKey, string DecisionKind, string TextId, string ArticleId,
     string Title, string Excerpt, DateOnly PublishedOn, DateOnly? SignedOn = null, DateOnly? EffectiveOn = null,
@@ -143,6 +147,8 @@ internal static class ObservationNames
         var core = OrganizationNames.WithoutAcronym(label);
         return core == label ? null : Normalize(core);
     }
+
+    public static string Institution(string label) => Normalize(OrganizationNames.WithoutAcronym(label));
 
     public static string Normalize(string original)
     {

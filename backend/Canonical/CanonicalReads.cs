@@ -205,7 +205,8 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                 evidence.SourceStatus,
                 publicReference = true,
                 filename = reference.Kind == "public_contract" && evidence.Title.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
-                    ? evidence.Title : evidence.ExternalId.EndsWith(".json", StringComparison.OrdinalIgnoreCase) &&
+                    ? evidence.Title : (evidence.ExternalId.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
+                        evidence.ExternalId.EndsWith(".rdf", StringComparison.OrdinalIgnoreCase)) &&
                         evidence.Version.EndsWith(evidence.ExternalId, StringComparison.Ordinal) ? evidence.ExternalId : null,
                 recordUrl = evidence.RecordUrl,
                 references = evidence.RecordUrl is null ? evidence.References : Array.Empty<string>(),
@@ -238,7 +239,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         long? edgeId = null;
         if (kind.StartsWith("edge-", StringComparison.Ordinal) && PositiveNumber(kind[5..], out var edge))
             edgeId = edge;
-        else if (kind is not ("position" or "organization" or "person" or "relationship" or "entity" or "decision" or
+        else if (kind is not ("position" or "organization" or "person" or "relationship" or "entity" or "decision" or "institutional_attachment" or
             "declaration" or "interest" or "ballot" or "vote" or "amendment" or "amendment-author" or
             "lobbying_exercise" or "lobbying_activity" or "lobbying_client" or "public_contract" or CanonicalDeclaredCollaborations.ProofKind))
             return null;
@@ -1102,6 +1103,10 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             (_, CanonicalDeclaredCollaborations.ProofKind) => DeclaredEmploymentProof,
             (_, "position") => positionKey + "\n" + selectProof + VisiblePosition,
             (_, "relationship") => RelationshipObservationKey + "\n" + selectProof + VisibleRelationship,
+            (_, "institutional_attachment") => ObservationKey + "\n" + """
+                SELECT key.id, key.document_id FROM observation_key key
+                JOIN read_model.institutional_attachment a ON a.observation_id = key.id
+                """,
             (_, "decision" or "interest" or "declaration") => ObservationKey + "\n" + VisibleObservation,
             _ => ObservationKey + "\n" + VisibleIdentity
         };

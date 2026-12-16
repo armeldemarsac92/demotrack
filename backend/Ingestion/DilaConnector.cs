@@ -14,7 +14,8 @@ internal sealed partial class DilaConnector(IHttpClientFactory clients, TimeProv
     public const string ExportUrl =
         "https://echanges.dila.gouv.fr/OPENDATA/RefOrgaAdminEtat/FluxAnneeCourante/dila_refOrga_admin_Etat_fr_latest.zip";
     private const int MaxArchiveBytes = 16 * 1024 * 1024;
-    private const int MaxJsonBytes = 96 * 1024 * 1024;
+    private const int MaxContentBytes = 96 * 1024 * 1024;
+    private const string InvalidCurrentEdition = "Le fichier JSON DILA ou sa date a changé de format.";
 
     public async Task<DilaSnapshot> ReadAsync(CancellationToken cancellationToken) =>
         (await ReadIfChangedAsync(null, cancellationToken))?.Snapshot
@@ -23,11 +24,20 @@ internal sealed partial class DilaConnector(IHttpClientFactory clients, TimeProv
     internal async Task<(DilaSnapshot Snapshot, DateTimeOffset? LastModified)?> ReadIfChangedAsync(
         DateTimeOffset? modifiedSince, CancellationToken cancellationToken)
     {
-        if (await DownloadAsync(modifiedSince, cancellationToken) is not { } download)
+        if (await DownloadAsync(ExportUrl, modifiedSince, cancellationToken) is not { } download)
             return null;
 
         using var activity = Telemetry.Activities.StartActivity("ingestion.parse");
-        using var zip = new ZipArchive(new MemoryStream(download.Archive), ZipArchiveMode.Read);
+        using var content = new MemoryStream();
+        var document = await ReadEditionAsync(download.Archive, ExportUrl, null, content, cancellationToken);
+        using var json = await JsonDocument.ParseAsync(content, cancellationToken: cancellationToken);
+        return (Normalize(json.RootElement.GetProperty("service"), document, cancellationToken), download.LastModified);
+    }
+
+    private async Task<SourceDocument> ReadEditionAsync(
+        byte[] archive, string url, DateOnly? edition, MemoryStream content, CancellationToken cancellationToken)
+    {
+        using var zip = new ZipArchive(new MemoryStream(archive), ZipArchiveMode.Read);
         if (zip.Entries.Count != 1)
         {
             throw new InvalidDataException("Le ZIP DILA doit contenir exactement un fichier.");
@@ -35,30 +45,27 @@ internal sealed partial class DilaConnector(IHttpClientFactory clients, TimeProv
 
         var entry = zip.Entries[0];
         var match = ExportFilename().Match(entry.FullName);
-        if (!match.Success || entry.Length is <= 0 or > MaxJsonBytes ||
+        if (!match.Success || entry.Length is <= 0 or > MaxContentBytes ||
             !DateOnly.TryParseExact(match.Groups[1].Value, "yyyyMMdd", CultureInfo.InvariantCulture,
-                DateTimeStyles.None, out var fileDate))
-        {
-            throw new InvalidDataException("Le fichier JSON DILA ou sa date a changé de format.");
-        }
+                DateTimeStyles.None, out var fileDate) ||
+            (edition.HasValue ? edition != fileDate : match.Groups[2].Value != "json"))
+            throw new InvalidDataException(edition is null ? InvalidCurrentEdition : "L’archive DILA ne correspond pas à l’édition demandée.");
 
-        using var content = new MemoryStream((int)entry.Length);
+        content.Capacity = (int)entry.Length;
         await using var entryStream = entry.Open();
-        await CopyBoundedAsync(entryStream, content, MaxJsonBytes, cancellationToken);
+        await CopyBoundedAsync(entryStream, content, MaxContentBytes, cancellationToken);
         var hash = Convert.ToHexStringLower(SHA256.HashData(content.GetBuffer().AsSpan(0, (int)content.Length)));
         content.Position = 0;
-        using var json = await JsonDocument.ParseAsync(content, cancellationToken: cancellationToken);
-        var document = new SourceDocument(
-            $"dila:{hash}", "Service-Public.gouv.fr / DILA", "Référentiel de l’organisation administrative de l’État",
-            entry.Name, new Uri(new Uri(ExportUrl), Path.ChangeExtension(entry.Name, "zip")).AbsoluteUri,
-            "Référentiel de l’organisation administrative de l’État",
-            clock.GetUtcNow().ToString("O"), fileDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        const string dataset = "Référentiel de l’organisation administrative de l’État";
+        return new SourceDocument(
+            $"dila:{hash}", "Service-Public.gouv.fr / DILA", dataset,
+            entry.Name, edition is not null ? url : new Uri(new Uri(url), Path.ChangeExtension(entry.Name, "zip")).AbsoluteUri,
+            dataset, clock.GetUtcNow().ToString("O"), fileDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             entry.Name, "Licence ouverte Etalab 2.0", hash);
-        return (Normalize(json.RootElement.GetProperty("service"), document, cancellationToken), download.LastModified);
     }
 
     private async Task<(byte[] Archive, DateTimeOffset? LastModified)?> DownloadAsync(
-        DateTimeOffset? modifiedSince, CancellationToken cancellationToken)
+        string url, DateTimeOffset? modifiedSince, CancellationToken cancellationToken)
     {
         using var activity = Telemetry.Activities.StartActivity("ingestion.download");
         using var client = clients.CreateClient(Source);
@@ -69,7 +76,7 @@ internal sealed partial class DilaConnector(IHttpClientFactory clients, TimeProv
             TimeSpan? wait = null;
             try
             {
-                using var request = new HttpRequestMessage(HttpMethod.Get, ExportUrl);
+                using var request = new HttpRequestMessage(HttpMethod.Get, url);
                 request.Headers.IfModifiedSince = modifiedSince;
                 using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                 if (modifiedSince is not null && response.StatusCode == HttpStatusCode.NotModified)
@@ -149,16 +156,13 @@ internal sealed partial class DilaConnector(IHttpClientFactory clients, TimeProv
             cancellationToken.ThrowIfCancellationRequested();
             serviceIndex++;
             received++;
-            var externalId = Field(service, "id");
-            var name = Field(service, "nom");
-            if (externalId is null || !Guid.TryParseExact(externalId, "D", out _) || name is null)
+            if (ReadService(service, serviceIndex) is not { } serviceInfo)
             {
                 rejected++;
                 continue;
             }
 
-            var organizationId = $"dila:org:{externalId}";
-            var locator = $"/service/{serviceIndex} (id {externalId})";
+            var (organizationId, externalId, name, locator, isDirectory) = serviceInfo;
             var recordUrl = WebUrl(Field(service, "url_service_public"));
             var website = service.GetProperty("site_internet").EnumerateArray()
                 .Select(link => WebUrl(Field(link, "valeur"))).FirstOrDefault(url => url is not null);
@@ -186,8 +190,7 @@ internal sealed partial class DilaConnector(IHttpClientFactory clients, TimeProv
             }
             var organization = new DilaOrganization(
                 organizationId, externalId, name, Field(service, "type_organisme"), Field(service, "sigle"),
-                Field(service, "mission"), website, siren, siret, invalidSiret, formerNames, recordUrl, locator,
-                Field(service, "type_repertoire") == "Répertoire");
+                Field(service, "mission"), website, siren, siret, invalidSiret, formerNames, recordUrl, locator, isDirectory);
             if (!organizations.TryAdd(organizationId, organization))
             {
                 throw new InvalidDataException("Le référentiel DILA contient un identifiant de service en double.");
@@ -226,22 +229,14 @@ internal sealed partial class DilaConnector(IHttpClientFactory clients, TimeProv
                 }
             }
 
-            var hierarchyIndex = 0;
-            foreach (var link in service.GetProperty("hierarchie").EnumerateArray())
+            foreach (var link in ReadChildLinks(service, serviceIndex, serviceInfo))
             {
-                var linkLocator = $"/service/{serviceIndex}/hierarchie/{hierarchyIndex++} (service {externalId})";
-                if (Field(link, "type_hierarchie") != "Service Fils")
-                {
-                    continue;
-                }
-
                 received++;
-                var childId = $"dila:org:{Field(link, "service")}";
-                if (childId == organizationId)
+                if (link.ChildId == organizationId)
                 {
                     rejected++;
                 }
-                else if (!hierarchy.TryAdd((childId, organizationId), new DilaHierarchy(childId, organizationId, linkLocator)))
+                else if (!hierarchy.TryAdd((link.ChildId, organizationId), link))
                 {
                     duplicates++;
                     rejected++;
@@ -258,6 +253,34 @@ internal sealed partial class DilaConnector(IHttpClientFactory clients, TimeProv
         return new DilaSnapshot(document, organizations.Values.ToArray(), positions.Values.OfType<DilaPosition>().ToArray(),
             linked, received, rejected, duplicates, contradictoryIdentifiers);
     }
+
+    private static DilaService? ReadService(JsonElement service, int index)
+    {
+        var externalId = Field(service, "id");
+        var name = Field(service, "nom");
+        return externalId is not null && Guid.TryParseExact(externalId, "D", out _) && name is not null
+            ? new DilaService(OrganizationKey(externalId), externalId, name, $"/service/{index} (id {externalId})",
+                Field(service, "type_repertoire") == "Répertoire")
+            : null;
+    }
+
+    private static IEnumerable<DilaHierarchy> ReadChildLinks(JsonElement service, int index, DilaService parent)
+    {
+        var hierarchyIndex = -1;
+        foreach (var link in service.GetProperty("hierarchie").EnumerateArray())
+        {
+            hierarchyIndex++;
+            if (Field(link, "type_hierarchie") == "Service Fils")
+            {
+                var locator = $"/service/{index}/hierarchie/{hierarchyIndex} (service {parent.ExternalId})";
+                yield return new DilaHierarchy(OrganizationKey(Field(link, "service")), parent.Id, locator);
+            }
+        }
+    }
+
+    private static string OrganizationKey(string? externalId) => $"dila:org:{externalId}";
+
+    private sealed record DilaService(string Id, string ExternalId, string Name, string Locator, bool IsDirectory);
 
     private static string? Field(JsonElement element, string property) =>
         element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String
@@ -286,6 +309,6 @@ internal sealed partial class DilaConnector(IHttpClientFactory clients, TimeProv
         return Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(normalized)));
     }
 
-    [GeneratedRegex(@"\Adila_refOrga_admin_Etat_fr_(\d{8})\.json\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\Adila_refOrga_admin_Etat_fr_(\d{8})\.(json|rdf)\z", RegexOptions.CultureInvariant)]
     private static partial Regex ExportFilename();
 }

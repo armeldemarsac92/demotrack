@@ -129,7 +129,7 @@ public sealed class CitedAppointmentTests
         });
 
     [PostgreSqlFact]
-    public Task AppointmentInAnotherBulletinNeedsTheMatchingInstitutionForHomonymousOffices() =>
+    public Task AppointmentInAnotherBulletinNeedsTheMatchingInstitutionOnItsEffectiveDate() =>
         WithDatabase(async (dataSource, db) =>
         {
             const string directorySource = "annuaire-territorial-fictif";
@@ -140,6 +140,7 @@ public sealed class CitedAppointmentTests
             const string office = "btf:service:1";
             const string otherOffice = "btf:service:2";
             const string affiliation = "btf:rattachement:1";
+            const string otherAffiliation = "btf:rattachement:2";
             const string assignment = "btf:affectation:1";
             const string otherAssignment = "btf:affectation:2";
             const string decision = "btf:nomination:42";
@@ -176,7 +177,7 @@ public sealed class CitedAppointmentTests
                 OrganizationAt(office, service),
                 OrganizationAt(otherOffice, service),
                 new RelationshipObservation(DirectoryEvidence(affiliation), office, parent, "PART_OF"),
-                new RelationshipObservation(DirectoryEvidence("btf:rattachement:2"), otherOffice, otherParent, "PART_OF"),
+                new RelationshipObservation(DirectoryEvidence(otherAffiliation), otherOffice, otherParent, "PART_OF"),
                 AssignmentAt(otherAssignment, otherOffice),
                 AssignmentAt(assignment, office)
             ]) with
@@ -195,13 +196,8 @@ public sealed class CitedAppointmentTests
                 Overlapping = true,
                 AssignmentProofs = [new(decision, 1, officeToken, [citation], ObservationNames.Normalize(institution), recordUrl)]
             };
-            foreach (var snapshot in new[] { directory, bulletin })
-            {
-                var accepted = await store.AcceptAsync(snapshot, default, scope: snapshot.Overlapping ? "bulletin:42" : "");
-                Assert.Equal("accepted", accepted.Outcome);
-                await projection.ProjectAsync(
-                    ObservationBatchAccepted.Create(accepted.BatchId!.Value, snapshot.Source, accepted.Revision), default);
-            }
+            await PublishSnapshotAsync(directory, "");
+            await PublishSnapshotAsync(bulletin, "bulletin:42");
 
             await CheckAsync([(assignment, citation, recordUrl)]);
             await OfficialAppointmentRecovery.ApplyAsync(dataSource, default);
@@ -212,6 +208,87 @@ public sealed class CitedAppointmentTests
             await CheckAsync([]);
             await RebuildAsync();
             await CheckAsync([]);
+
+            await PublishAttachmentAsync("édition-publication", 'c', published, office, service);
+            await PublishAttachmentAsync("édition-homonyme", 'd', effective, "btf:service:3", service);
+            await PublishAttachmentAsync("édition-autre-libellé", 'e', effective, office, "Service des bourses");
+            await PublishAttachmentAsync("édition-autre-institution", 'f', effective, office, service,
+                otherParent, "Direction des sports");
+            await CheckAsync([]);
+
+            const string effectiveEdition = "édition-date-effet";
+            await PublishAttachmentAsync(effectiveEdition, '0', effective, office, service);
+            await CheckAsync([(assignment, citation, recordUrl)]);
+            await RebuildAsync();
+            await CheckAsync([(assignment, citation, recordUrl)]);
+            await CheckCurrentDirectoryAsync();
+
+            // The other staffed office cites the same decision. Once both offices
+            // match the institution, neither assignment can claim the subject.
+            await PublishAttachmentAsync("concurrente", '1', effective, otherOffice, service);
+            await CheckAsync([]);
+            await store.WithdrawAsync(directorySource, "document", "concurrente", default);
+            await CheckAsync([(assignment, citation, recordUrl)]);
+
+            await store.WithdrawAsync(directorySource, "document", effectiveEdition, default);
+            await CheckAsync([]);
+            await RebuildAsync();
+            await CheckAsync([]);
+            await CheckCurrentDirectoryAsync();
+
+            const string former = "btf:ancien:7";
+            await PublishAttachmentAsync("avant", '2', effective.AddDays(-1), former, service, updatedOn: published);
+            await PublishAttachmentAsync("correspondance", '4', observed, office, service, alternate: former);
+            await CheckAsync([]);
+            await PublishAttachmentAsync("réattribué", '6', observed.AddDays(-2), "btf:service:4", "Autre service",
+                alternate: former);
+            await PublishAttachmentAsync("après", '3', effective.AddDays(1), former, service, updatedOn: published);
+            await CheckAsync([]);
+            await store.WithdrawAsync(directorySource, "document", "réattribué", default);
+            await CheckAsync([(assignment, citation, recordUrl)]);
+
+            await PublishAttachmentAsync("renommé", '5', observed.AddDays(-1), office, "Autre service",
+                alternate: "btf:ancien:8");
+            await CheckAsync([]);
+            await store.WithdrawAsync(directorySource, "document", "renommé", default);
+            await CheckAsync([(assignment, citation, recordUrl)]);
+            await RebuildAsync();
+            await CheckAsync([(assignment, citation, recordUrl)]);
+            await store.WithdrawAsync(directorySource, "document", "avant", default);
+            await CheckAsync([]);
+
+            Task PublishAttachmentAsync(string edition, char fingerprint, DateOnly date, string officeKey,
+                string officeName, string? parentKey = null, string? parentName = null,
+                string? alternate = null, DateOnly? updatedOn = null)
+            {
+                var snapshot = Snapshot(directorySource, fingerprint, date,
+                [
+                    new InstitutionalAttachmentObservation(new(edition + ":rattachement", "notice de service",
+                        "official_record", date, []), officeKey, alternate, officeName, parentKey ?? parent,
+                        parentName ?? institution, updatedOn)
+                ]);
+                return PublishSnapshotAsync(snapshot with
+                {
+                    Overlapping = true,
+                    Document = snapshot.Document with { ExternalId = edition, Url = $"https://example.test/annuaire/{fingerprint}" }
+                }, edition);
+            }
+
+            async Task PublishSnapshotAsync(ObservationSnapshot snapshot, string scope)
+            {
+                var accepted = await store.AcceptAsync(snapshot, default, scope: scope);
+                Assert.Equal("accepted", accepted.Outcome);
+                await projection.ProjectAsync(
+                    ObservationBatchAccepted.Create(accepted.BatchId!.Value, snapshot.Source, accepted.Revision), default);
+            }
+
+            async Task CheckCurrentDirectoryAsync()
+            {
+                Assert.Equal(new[] { assignment, otherAssignment }, await db.QueryAsync<string>(
+                    "SELECT external_id FROM read_model.position ORDER BY external_id"));
+                Assert.Equal(otherAffiliation, Assert.Single(await db.QueryAsync<string>(
+                    "SELECT external_id FROM read_model.relationship")));
+            }
 
             async Task RebuildAsync()
             {
