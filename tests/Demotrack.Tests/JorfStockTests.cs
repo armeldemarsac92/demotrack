@@ -58,11 +58,20 @@ public sealed class JorfStockTests
             Assert.Single(await db.QueryAsync<string>("SELECT source FROM events.event_journal WHERE source = 'jorf'"));
             Assert.Single(await db.QueryAsync<string>("SELECT filename FROM read_model.jorf_coverage"));
 
-            var pick = await JorfStock.AcceptAsync(dataSource, snapshot, default, [FirstArticle]);
+            var selection = (accepted.BatchId.Value, new[] { FirstArticle });
+            await Assert.ThrowsAsync<InvalidDataException>(() => JorfStock.AcceptAsync(dataSource,
+                snapshot with { Document = snapshot.Document with { Url = "https://example.test/other" } }, default, selection));
+            await Assert.ThrowsAsync<InvalidDataException>(() => JorfStock.AcceptAsync(dataSource,
+                snapshot, default, (Guid.NewGuid(), [FirstArticle])));
+            var pick = await JorfStock.AcceptAsync(dataSource, snapshot, default, selection);
             Assert.Equal("accepted", pick.Outcome);
+            Assert.Equal(pick.BatchId, (await JorfStock.AcceptAsync(dataSource, snapshot, default, selection)).BatchId);
+            Assert.Contains($":articles:{accepted.BatchId:D}:", await db.QuerySingleAsync<string>("""
+                SELECT d.version FROM ingestion.batch b JOIN ingestion.document d ON d.id = b.document_id WHERE b.id = @BatchId
+                """, new { pick.BatchId }));
             await projection.ProjectAsync(ObservationBatchAccepted.Create(pick.BatchId!.Value, "jorf", pick.Revision), default);
             await new SnapshotStore(dataSource).WithdrawAsync("jorf", "document", FirstArticle, default);
-            Assert.Equal("withdrawn", (await JorfStock.AcceptAsync(dataSource, snapshot, default, [FirstArticle])).Outcome);
+            Assert.Equal("withdrawn", (await JorfStock.AcceptAsync(dataSource, snapshot, default, selection)).Outcome);
             Assert.Equal("jorf:decision:" + secondFact.Id, await db.QuerySingleAsync<string>(decisions));
             Assert.True(await projection.RebuildAsync("jorf", default));
             Assert.Equal("jorf:decision:" + secondFact.Id, await db.QuerySingleAsync<string>(decisions));
@@ -73,12 +82,14 @@ public sealed class JorfStockTests
         WithDatabase(async (dataSource, db) =>
         {
             var snapshot = Stock('a');
-            Assert.Equal("accepted", (await JorfStock.AcceptAsync(dataSource, snapshot, default)).Outcome);
+            var stock = await JorfStock.AcceptAsync(dataSource, snapshot, default);
+            Assert.Equal("accepted", stock.Outcome);
+            await new IdentityProjection(dataSource).ProjectAsync(ObservationBatchAccepted.Create(stock.BatchId!.Value, "jorf", stock.Revision), default);
 
             await Assert.ThrowsAsync<InvalidDataException>(() => JorfStock.AcceptAsync(dataSource,
                 Stock('b', day: 9) with { Acts = [], Texts = 0, Articles = 0 }, default));
             await Assert.ThrowsAsync<InvalidDataException>(() => JorfStock.AcceptAsync(dataSource,
-                Stock('b'), default, [FirstArticle]));
+                Stock('b'), default, (stock.BatchId.Value, [FirstArticle])));
             await Assert.ThrowsAsync<InvalidDataException>(() => JorfStock.AcceptAsync(dataSource,
                 Stock('b') with { Stock = new("stock:2026", new DateOnly(2026, 1, 1), snapshot.Stock!.End) }, default));
             Assert.Equal("unchanged", (await JorfStock.AcceptAsync(dataSource, snapshot, default)).Outcome);
