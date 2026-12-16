@@ -16,6 +16,7 @@ internal sealed record ObservationSnapshot(
     public bool ReviewOnly { get; init; }
     public bool Overlapping { get; init; }
     public Guid? SupplementOf { get; init; }
+    public IReadOnlySet<string>? ChangedDocuments { get; init; }
     public IReadOnlyList<AssignmentProof> AssignmentProofs { get; init; } = [];
     public IReadOnlyDictionary<string, int>? RetainedCoverage { get; init; }
 

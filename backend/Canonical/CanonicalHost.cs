@@ -45,10 +45,9 @@ internal static class CanonicalHost
             return 2;
         }
         var archive = (jorf || directoryArchive) && args.Length == 3 ? args[2] : null;
-        if (jorf && archive is not null and not "auto" &&
-            (!archive.StartsWith("stock", StringComparison.Ordinal) || !JorfConnector.IsArchiveSelector(archive)))
+        if (jorf && archive is not null and not "auto" && !JorfConnector.IsArchiveSelector(archive))
         {
-            Console.Error.WriteLine("Indiquer auto, stock, stock:AAAA, stock:AAAA-AAAA ou stock:articles:JORFARTI…");
+            Console.Error.WriteLine("Indiquer auto, stock, stock:AAAA, stock:AAAA-AAAA, stock:articles:JORFARTI… ou JORF_aaaaMMdd-HHmmss.tar.gz.");
             return 2;
         }
         var contractPeriod = importContracts && args.Length == 3 ? args[2] : null;
@@ -78,7 +77,7 @@ internal static class CanonicalHost
             or ["retry-registry-followup", "directory" or "careers"] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import dila [AAAA-MM-JJ]|import <hatvp|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import jorf [auto|stock|stock:AAAA[-AAAA]|stock:articles:JORFARTI…]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|verify senat-agas|enrich <hatvp|bodacc|entreprises>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import dila [AAAA-MM-JJ]|import <hatvp|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import jorf [auto|stock|stock:AAAA[-AAAA]|stock:articles:JORFARTI…|JORF_aaaaMMdd-HHmmss.tar.gz]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|verify senat-agas|enrich <hatvp|bodacc|entreprises>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
             return 2;
         }
 

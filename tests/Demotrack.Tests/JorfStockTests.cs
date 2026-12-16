@@ -10,6 +10,7 @@ using Demotrack.Ingestion;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
 using Xunit;
 using static Demotrack.Tests.PostgreSqlTest;
 
@@ -82,6 +83,140 @@ public sealed class JorfStockTests
                 Stock('b') with { Stock = new("stock:2026", new DateOnly(2026, 1, 1), snapshot.Stock!.End) }, default));
             Assert.Equal("unchanged", (await JorfStock.AcceptAsync(dataSource, snapshot, default)).Outcome);
             Assert.Single(await db.QueryAsync<string>("SELECT source FROM events.event_journal WHERE source = 'jorf'"));
+        });
+
+    [PostgreSqlFact]
+    public Task UneReeditionCibleeConserveLaCitationAttesteeEtEcarteLaPreuveAnterieure() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string decisions = "SELECT article_id FROM read_model.jorf_decision ORDER BY article_id";
+            var projection = new IdentityProjection(dataSource);
+            var stock = Stock('a');
+            var act = stock.Acts.Single();
+            var scope = FirstScope(act);
+            await AcceptAndProjectAsync(dataSource, projection, stock);
+            await AcceptAndProjectAsync(dataSource, projection, Daily('b', 9) with { ReplacedArticles = [scope] });
+            Assert.Equal(new[] { FirstArticle, SecondArticle }, await db.QueryAsync<string>(decisions));
+
+            var corrected = scope with { Segments = ["Article modifié sans mesure nominative."] };
+            await AcceptAndProjectAsync(dataSource, projection, Daily('c', 11) with { ReplacedArticles = [corrected] });
+            Assert.Equal(SecondArticle, await db.QuerySingleAsync<string>(decisions));
+
+            await AcceptAndProjectAsync(dataSource, projection, Appointment(act, 'd', 10));
+            Assert.Equal(SecondArticle, await db.QuerySingleAsync<string>(decisions));
+            Assert.True(await projection.RebuildAsync("jorf", default));
+            Assert.Equal(SecondArticle, await db.QuerySingleAsync<string>(decisions));
+        });
+
+    [PostgreSqlFact]
+    public Task UnStockBorneA2025NePrimePasSurLaQuotidienneCorrigeantUnArticleDe2026() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string historicalText = "JORFTEXT990000000004";
+            const string historicalArticle = "JORFARTI990000000005";
+            const string decisions = "SELECT article_id FROM read_model.jorf_decision ORDER BY article_id";
+            var projection = new IdentityProjection(dataSource);
+            var stock = Stock('a');
+            var act = stock.Acts.Single();
+            var historical = Stock('b', day: 12);
+            await AcceptAndProjectAsync(dataSource, projection, stock);
+            historical = historical with
+            {
+                ArchiveKey = $"jorf:{historical.Document.Sha256}:year:2025",
+                Stock = new("stock:2025", new DateOnly(2025, 1, 1), new DateOnly(2025, 12, 31)),
+                Acts = [act with
+                {
+                    Id = "jorf:act:" + historicalText,
+                    JorfText = historicalText,
+                    Nor = "TESX2500001D",
+                    Url = "https://www.legifrance.gouv.fr/jorf/id/" + historicalText,
+                    PublishedAt = "2025-11-02",
+                    SignedAt = "2025-10-28",
+                    Facts = [act.Facts[1] with { Id = "jorf:fact:" + new string('3', 64), ArticleId = historicalArticle }]
+                }],
+                Articles = 1
+            };
+            await AcceptAndProjectAsync(dataSource, projection, historical);
+            Assert.Equal(new[] { FirstArticle, SecondArticle, historicalArticle }, await db.QueryAsync<string>(decisions));
+
+            await AcceptAndProjectAsync(dataSource, projection, Daily('c', 10) with
+            {
+                Acts = historical.Acts,
+                ReplacedArticles =
+                [
+                    FirstScope(act) with { Segments = ["Article modifié sans mesure nominative."] },
+                    new(historicalText, historicalArticle, new DateOnly(2025, 11, 2))
+                ]
+            });
+            Assert.Equal(new[] { SecondArticle, historicalArticle }, await db.QueryAsync<string>(decisions));
+        });
+
+    [PostgreSqlFact]
+    public Task LeRetraitParCleNueDuneQuotidienneResisteALaCollecteEtALaReconstruction() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string decisions = "SELECT article_id FROM read_model.jorf_decision ORDER BY article_id";
+            var projection = new IdentityProjection(dataSource);
+            var store = new SnapshotStore(dataSource);
+            var stock = Stock('a');
+            var act = stock.Acts.Single();
+
+            await AcceptAndProjectAsync(dataSource, projection, stock with
+            {
+                Acts = [act with { Facts = [act.Facts[1]] }],
+                Articles = 1
+            });
+            var withdrawnBeforeAcceptance = Appointment(act, 'b', 9);
+            await store.WithdrawAsync("jorf", "document", withdrawnBeforeAcceptance.ArchiveKey, default);
+            Assert.Equal("withdrawn", (await JorfStock.AcceptAsync(dataSource, withdrawnBeforeAcceptance, default)).Outcome);
+            Assert.Equal(SecondArticle, await db.QuerySingleAsync<string>(decisions));
+
+            var withdrawnAfterAcceptance = Appointment(act, 'c', 10);
+            await AcceptAndProjectAsync(dataSource, projection, withdrawnAfterAcceptance);
+            Assert.Equal(new[] { FirstArticle, SecondArticle }, await db.QueryAsync<string>(decisions));
+            await store.WithdrawAsync("jorf", "document", withdrawnAfterAcceptance.ArchiveKey, default);
+            Assert.Equal(SecondArticle, await db.QuerySingleAsync<string>(decisions));
+            Assert.Equal("withdrawn", (await JorfStock.AcceptAsync(dataSource, withdrawnAfterAcceptance, default)).Outcome);
+            Assert.True(await projection.RebuildAsync("jorf", default));
+            Assert.Equal(SecondArticle, await db.QuerySingleAsync<string>(decisions));
+        });
+
+    [PostgreSqlFact]
+    public Task LeManifestePrimeSurLaPreuveDuJourEtLeRetraitPermanentSurLaSuivante() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string decisions = "SELECT DISTINCT article_id FROM read_model.jorf_decision";
+            const string journal = "SELECT count(*) FROM events.event_journal WHERE source = 'jorf'";
+            var projection = new IdentityProjection(dataSource);
+            var stock = Stock('e');
+            var act = stock.Acts.Single();
+
+            var initial = Appointment(act, 'a', 9);
+            await Assert.ThrowsAsync<InvalidDataException>(() => JorfStock.AcceptAsync(dataSource, initial, default));
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>(journal));
+            await AcceptAndProjectAsync(dataSource, projection, stock with { Acts = initial.Acts });
+            await AcceptAndProjectAsync(dataSource, projection, initial);
+            Assert.Equal(FirstArticle, await db.QuerySingleAsync<string>(decisions));
+            Assert.Equal("unchanged", (await JorfStock.AcceptAsync(dataSource, initial, default)).Outcome);
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                JorfStock.AcceptAsync(dataSource, Appointment(act, 'f', 9), default));
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>(journal));
+
+            await AcceptAndProjectAsync(dataSource, projection, Appointment(act, 'b', 10) with
+            {
+                RemovedNominalObjects = [new(JorfNominalObjectKind.Article, FirstArticle)]
+            });
+            Assert.Empty(await db.QueryAsync<string>(decisions));
+
+            await AcceptAndProjectAsync(dataSource, projection, Appointment(act, 'c', 11));
+            Assert.Equal(FirstArticle, await db.QuerySingleAsync<string>(decisions));
+            await new SnapshotStore(dataSource).WithdrawAsync("jorf", "document", FirstArticle, default);
+            Assert.Empty(await db.QueryAsync<string>(decisions));
+
+            await AcceptAndProjectAsync(dataSource, projection, Appointment(act, 'd', 12));
+            Assert.Empty(await db.QueryAsync<string>(decisions));
+            Assert.True(await projection.RebuildAsync("jorf", default));
+            Assert.Empty(await db.QueryAsync<string>(decisions));
         });
 
     [PostgreSqlFact]
@@ -440,6 +575,37 @@ public sealed class JorfStockTests
                 Content = new StringContent($"""<a href="{Filename}">DILA</a>""")
             });
         }
+    }
+
+    private static async Task AcceptAndProjectAsync(NpgsqlDataSource dataSource, IdentityProjection projection, JorfSnapshot snapshot)
+    {
+        var result = await JorfStock.AcceptAsync(dataSource, snapshot, default);
+        Assert.Equal("accepted", result.Outcome);
+        await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, "jorf", result.Revision), default);
+    }
+
+    private static JorfArticleScope FirstScope(JorfAct act) => new(TextId, FirstArticle, new DateOnly(2026, 11, 2))
+    {
+        Title = act.Title,
+        Segments = [act.Facts[0].ContextExcerpt!, act.Facts[0].Excerpt]
+    };
+
+    private static JorfSnapshot Appointment(JorfAct act, char fingerprint, int day) => Daily(fingerprint, day) with
+    {
+        Acts = [act with { Facts = [act.Facts[0]] }],
+        ReplacedArticles = [FirstScope(act)]
+    };
+
+    private static JorfSnapshot Daily(char fingerprint, int day)
+    {
+        var filename = $"JORF_202611{day:00}-212854.tar.gz";
+        var date = $"2026-11-{day:00}";
+        var hash = new string(fingerprint, 64);
+        var archiveKey = "jorf:" + hash;
+        var document = new SourceDocument($"{archiveKey}:rules:{JorfConnector.ExtractionVersion}", "DILA", "JORF",
+            filename, JorfConnector.ExportBaseUrl + filename, "Édition JORF synthétique", "2026-11-13T08:00:00Z",
+            date, filename, "Licence ouverte Etalab 2.0", hash);
+        return new(document, [], 1, 1, null, archiveKey);
     }
 
     private static JorfSnapshot Stock(char fingerprint, int day = 8)
