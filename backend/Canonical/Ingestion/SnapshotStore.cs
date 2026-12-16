@@ -307,12 +307,19 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             || await DocumentWithdrawnAsync())
             return new SnapshotResult(null, revision, "withdrawn", 0);
 
+        await SaveAssignmentsAsync(connection, transaction, batchId, snapshot.AssignmentProofs, cancellationToken);
         await connection.ExecuteAsync(Command("UPDATE ingestion.source SET revision = @Revision WHERE key = @Source",
             new { snapshot.Source, Revision = nextRevision }));
         await PostgreSqlOutbox.RecordAsync(connection, transaction,
             ObservationBatchAccepted.Create(batchId, snapshot.Source, nextRevision), cancellationToken);
         return new SnapshotResult(batchId, nextRevision, "accepted", count);
     }
+
+    internal static Task SaveAssignmentsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid batch,
+        IReadOnlyList<AssignmentProof> proofs, CancellationToken token) =>
+        proofs.Count == 0 ? Task.CompletedTask : connection.ExecuteAsync(new CommandDefinition(
+            "SELECT ingestion.save_assignment_proofs(@batch, @data::json)",
+            new { batch, data = JsonSerializer.Serialize(proofs) }, transaction, cancellationToken: token));
 
     public async Task WithdrawAsync(string source, string scope, string key, CancellationToken token)
     {

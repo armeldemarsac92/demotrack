@@ -56,6 +56,112 @@ public sealed class CitedAppointmentTests
             Assert.Equal((canonical, alias), Assert.Single(await LinksAsync(db, alias)));
         });
 
+    [PostgreSqlFact]
+    public Task AppointmentInAnotherBulletinNeedsTheMatchingInstitutionForHomonymousOffices() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string directorySource = "annuaire-territorial-fictif";
+            const string bulletinSource = "bulletin-territorial-fictif";
+            const string person = "btf:personne:7";
+            const string parent = "btf:direction:1";
+            const string otherParent = "btf:direction:2";
+            const string office = "btf:service:1";
+            const string otherOffice = "btf:service:2";
+            const string affiliation = "btf:rattachement:1";
+            const string assignment = "btf:affectation:1";
+            const string otherAssignment = "btf:affectation:2";
+            const string decision = "btf:nomination:42";
+            const string article = "btf:article:42-1";
+            const string institution = "Direction de l’éducation";
+            const string service = "Service des études";
+            const string role = "Responsable des études";
+            const string officeToken = "btf:fonction-titulaire:7-3";
+            const string citation = "btf:publication:2026:42:1";
+            const string recordUrl = "https://bulletin.example/2026/42#1";
+            var observed = new DateOnly(2026, 10, 10);
+            var published = new DateOnly(2026, 10, 2);
+            var effective = new DateOnly(2026, 10, 4);
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+
+            ObservationEvidence DirectoryEvidence(string id, params string[] references) =>
+                new(id, "notice 7", "official_record", observed, references);
+            OrganizationObservation OrganizationAt(string id, string name) =>
+                new(DirectoryEvidence(id), id, name, "administrative_service", "public", null, [], []);
+            PositionObservation AssignmentAt(string id, string serviceId) =>
+                new(DirectoryEvidence(id, recordUrl), person, serviceId, role,
+                    "administrative_assignment", "observed_current", AffiliationReference: true);
+            ObservationSnapshot Snapshot(string source, char fingerprint, DateOnly publishedOn, Observation[] rows) =>
+                new(source, new(source, "1", source, source, $"https://example.test/{source}", "Licence ouverte",
+                        new DateTimeOffset(2026, 10, 10, 8, 0, 0, TimeSpan.Zero), publishedOn, new string(fingerprint, 64)),
+                    rows, rows.Length, 0, new Dictionary<string, int>());
+
+            var directory = Snapshot(directorySource, 'a', observed,
+            [
+                new PersonObservation(DirectoryEvidence(person), person, "Camille", "Casfictif"),
+                OrganizationAt(parent, institution),
+                OrganizationAt(otherParent, "Direction des sports"),
+                OrganizationAt(office, service),
+                OrganizationAt(otherOffice, service),
+                new RelationshipObservation(DirectoryEvidence(affiliation), office, parent, "PART_OF"),
+                new RelationshipObservation(DirectoryEvidence("btf:rattachement:2"), otherOffice, otherParent, "PART_OF"),
+                AssignmentAt(otherAssignment, otherOffice),
+                AssignmentAt(assignment, office)
+            ]) with
+            {
+                AssignmentProofs = [new(otherAssignment, 1, officeToken, [citation]), new(assignment, 1, officeToken, [citation])]
+            };
+            var bulletin = Snapshot(bulletinSource, 'b', published,
+            [
+                new PersonObservation(new(person, "notice 42", "official_record", published, []),
+                    person, "Camille", "Casfictif"),
+                new NominalDecisionObservation(new(decision, "article 1", "official_decision", published, [recordUrl],
+                        SourceRecordId: article), person, "nomination", "btf:texte:42", article, "Décision individuelle",
+                    "Extrait du bulletin territorial fictif.", published, EffectiveOn: effective, ExtractedRoleTitle: role)
+            ]) with
+            {
+                Overlapping = true,
+                AssignmentProofs = [new(decision, 1, officeToken, [citation], ObservationNames.Normalize(institution), recordUrl)]
+            };
+            foreach (var snapshot in new[] { directory, bulletin })
+            {
+                var accepted = await store.AcceptAsync(snapshot, default, scope: snapshot.Overlapping ? "bulletin:42" : "");
+                Assert.Equal("accepted", accepted.Outcome);
+                await projection.ProjectAsync(
+                    ObservationBatchAccepted.Create(accepted.BatchId!.Value, snapshot.Source, accepted.Revision), default);
+            }
+
+            await CheckAsync([(assignment, citation, recordUrl)]);
+            await RebuildAsync();
+            await CheckAsync([(assignment, citation, recordUrl)]);
+
+            await store.WithdrawAsync(directorySource, "observation", affiliation, default);
+            await CheckAsync([]);
+            await RebuildAsync();
+            await CheckAsync([]);
+
+            async Task RebuildAsync()
+            {
+                Assert.True(await projection.RebuildAsync(directorySource, default));
+                Assert.True(await projection.RebuildAsync(bulletinSource, default));
+            }
+
+            async Task CheckAsync((string Assignment, string Citation, string? RecordUrl)[] expected)
+            {
+                var (key, articleId, subject) = Assert.Single(await db.QueryAsync<(string, string, Guid)>(
+                    "SELECT external_id, article_id, subject_id FROM read_model.nominal_decision"));
+                Assert.Equal((decision, article), (key, articleId));
+                Assert.Equal(expected.Length, (await LinksAsync(db, subject)).Count());
+                Assert.Equal(expected, await db.QueryAsync<(string, string, string?)>("""
+                    SELECT claim.external_id, link.reference_id, piece.record_url
+                    FROM read_model.cited_assignment link
+                    JOIN ingestion.observation claim ON claim.id = link.claim_observation_id
+                    LEFT JOIN LATERAL read_model.cited_assignment_pieces(link.canonical_id, link.alias_id) piece
+                        ON piece.kind = 'appointment'
+                    """));
+            }
+        });
+
     private static Task<IEnumerable<(Guid CanonicalId, Guid AliasId)>> LinksAsync(NpgsqlConnection db, Guid alias) =>
         db.QueryAsync<(Guid, Guid)>(
             "SELECT canonical_id, alias_id FROM read_model.current_person_link WHERE alias_id = @alias",
@@ -65,7 +171,8 @@ public sealed class CitedAppointmentTests
         SnapshotStore store, IdentityProjection projection, bool includeCessation = false)
     {
         var directory = Directory();
-        await ProjectAsync(directory.Source, await store.AcceptAsync(directory, default));
+        await ProjectAsync(directory.Source, await store.AcceptAsync(
+            directory with { AssignmentProofs = OfficialAppointments.Directory(directory.Observations) }, default));
         await ProjectAsync(JorfConnector.Source, await JorfStock.AcceptAsync(dataSource, Stock(includeCessation), default));
 
         var canonical = await db.QuerySingleAsync<Guid>("""

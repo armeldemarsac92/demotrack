@@ -1,4 +1,69 @@
--- The name, office and citation are normalized independently at projection.
+-- The SQL migration only records schema. A change to a reader advances its
+-- own revision and resumes from stored observations in a separate transaction.
+CREATE TABLE operations.official_appointment_mapping (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    revision integer NOT NULL CHECK (revision >= 0)
+);
+INSERT INTO operations.official_appointment_mapping(revision) VALUES (0);
+
+CREATE TABLE ingestion.assignment_proof (
+    observation_id bigint PRIMARY KEY REFERENCES ingestion.observation(id) ON DELETE CASCADE,
+    version integer NOT NULL CHECK (version > 0),
+    office text NOT NULL CHECK (btrim(office) <> ''),
+    refs text[] NOT NULL CHECK (cardinality(refs) > 0 AND NOT ('' = ANY(refs)) AND array_position(refs, NULL) IS NULL),
+    institution text CHECK (btrim(institution) <> ''),
+    record_url text
+);
+
+CREATE FUNCTION ingestion.save_assignment_proofs(batch uuid, proofs json)
+RETURNS void LANGUAGE sql AS $$
+    INSERT INTO ingestion.assignment_proof AS old
+    SELECT o.id, p."Version", p."Office", p."References", p."Institution", p."RecordUrl"
+    FROM json_to_recordset(proofs) p("ExternalId" text, "Version" integer, "Office" text, "References" text[],
+                                    "Institution" text, "RecordUrl" text)
+    JOIN ingestion.observation o ON o.batch_id = batch AND o.external_id = p."ExternalId"
+    WHERE o.kind IN ('position', 'nominal_decision') AND o.visibility = 'public' AND btrim(o.locator) <> ''
+    ON CONFLICT (observation_id) DO UPDATE SET version = EXCLUDED.version, office = EXCLUDED.office,
+        refs = EXCLUDED.refs, institution = EXCLUDED.institution, record_url = EXCLUDED.record_url
+    WHERE old.version < EXCLUDED.version;
+$$;
+
+-- An unqualified appointment needs an unambiguous office. An explicit
+-- institutional qualifier needs its own public organizational attachment.
+CREATE FUNCTION knowledge.assignment_context(claim bigint, institution text)
+RETURNS TABLE(relation_id bigint, parent_id bigint)
+LANGUAGE plpgsql STABLE ROWS 1 SET jit = off AS $$
+DECLARE
+    unit record;
+BEGIN
+    SELECT o.* INTO unit FROM read_model.projected_position p
+    JOIN read_model.projected_identity o ON o.entity_id = p.organization_id
+    WHERE p.observation_id = claim;
+    IF NOT FOUND THEN
+        RETURN;
+    END IF;
+    IF institution IS NULL THEN
+        RETURN QUERY SELECT NULL::bigint, NULL::bigint WHERE NOT EXISTS (
+            SELECT FROM read_model.projected_identity other
+            WHERE (other.source, other.kind, other.normalized_name) = (unit.source, unit.kind, unit.normalized_name)
+              AND other.entity_id <> unit.entity_id
+        );
+    ELSE
+        RETURN QUERY
+        SELECT min(r.observation_id), min(parent.observation_id)
+        FROM read_model.projected_relationship r
+        JOIN ingestion.relationship_observation link USING (observation_id)
+        JOIN read_model.projected_identity parent ON parent.entity_id = r.object_id
+        WHERE r.subject_id = unit.entity_id AND (r.source, r.revision) = (unit.source, unit.revision)
+          AND link.relationship_type = 'PART_OF' AND parent.normalized_name = institution
+          AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = r.observation_id OFFSET 0)
+          AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = parent.observation_id OFFSET 0)
+        HAVING count(*) = 1;
+    END IF;
+END;
+$$;
+
+-- The adapter has independently normalized the holder, office and citation.
 -- A second reading of one statement keeps the same target in the shared index.
 CREATE FUNCTION knowledge.reconcile_assignments(offices text[], replaced bigint[] DEFAULT '{}') RETURNS void LANGUAGE plpgsql SET jit = off AS $$
 BEGIN
@@ -28,44 +93,46 @@ BEGIN
         -- The unevaluated tail can include a rival's sole candidate.
         SELECT DISTINCT office, citations FROM hits
         WHERE targets > 20 AND knowledge.candidate_is_current('episode', observation_id, NULL)
-    ), eligible AS (
+    ), eligible AS MATERIALIZED (
         SELECT h.observation_id AS claim, h.appointment AS decision, h.person_id AS claimant, d.subject_id AS subject,
                h.representative, citation.id AS reference,
+               EXISTS (SELECT FROM knowledge.assignment_context(h.observation_id, statement.institution)) AS agrees,
                NOT EXISTS (
                    SELECT FROM deferred other WHERE other.office = h.office
-                     AND (a.text_id = ANY(other.citations) OR a.article_id = ANY(other.citations)
-                          OR a.text_id || '#' || a.article_id = ANY(other.citations))
+                     AND statement.refs && other.citations
                ) AS uncontested
         FROM hits h
         JOIN read_model.projected_nominal_decision d ON d.observation_id = h.appointment
         JOIN ingestion.nominal_decision_observation a ON a.observation_id = h.appointment
+        JOIN ingestion.assignment_proof statement ON statement.observation_id = h.appointment
         CROSS JOIN LATERAL (
-            SELECT id FROM unnest(h.citations) AS cited(id)
-            WHERE id IN (a.text_id, a.article_id, a.text_id || '#' || a.article_id)
-            ORDER BY length(id) DESC, id LIMIT 1
+            SELECT id FROM unnest(statement.refs) WITH ORDINALITY AS cited(id, priority)
+            WHERE id = ANY(h.citations) ORDER BY priority LIMIT 1
         ) citation
         WHERE h.targets <= 20 AND knowledge.candidate_is_current('episode', h.observation_id, NULL)
           AND a.effective_on <= h.observed_on AND (h.effective_to IS NULL OR h.effective_to >= a.effective_on)
           AND (h.effective_from IS NULL OR h.effective_from = a.effective_on)
           AND NOT EXISTS (
               SELECT FROM knowledge.reconciliation_candidate_evidence stop
+              JOIN ingestion.assignment_proof cessation USING (observation_id)
               CROSS JOIN LATERAL (
                   SELECT * FROM read_model.nominal_decision
                   WHERE observation_id = stop.observation_id LIMIT 1
               ) ending
               WHERE (stop.visibility_scope, stop.target_kind, stop.block_kind, stop.block_value) =
                     ('public', 'assignment-end', 'cited-assignment', jsonb_build_array(h.office, '')::text)
+                AND (cessation.institution IS NULL OR EXISTS (
+                    SELECT FROM knowledge.assignment_context(h.observation_id, cessation.institution)))
                 AND ending.published_on <= h.observed_on AND (
                     (ending.effective_on BETWEEN a.effective_on AND h.observed_on AND
                      (h.effective_to IS NULL OR ending.effective_on < h.effective_to)) OR
-                    (ending.effective_on IS NULL AND (ending.text_id = ANY(h.citations)
-                       OR ending.article_id = ANY(h.citations)
-                       OR ending.text_id || '#' || ending.article_id = ANY(h.citations))))
+                    (ending.effective_on IS NULL AND cessation.refs && h.citations))
           )
     ), pairs AS MATERIALIZED (
         SELECT claim, decision, claimant, subject, reference,
-               CASE WHEN uncontested AND count(*) OVER (PARTITION BY claim) = 1
-                              AND count(*) OVER (PARTITION BY representative) = 1
+               CASE WHEN agrees AND uncontested
+                          AND count(*) FILTER (WHERE agrees) OVER (PARTITION BY claim) = 1
+                          AND count(*) FILTER (WHERE agrees) OVER (PARTITION BY representative) = 1
                     THEN 'confirmed' ELSE 'ambiguous' END AS state
         FROM eligible
     ), retired AS (
@@ -84,33 +151,54 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION knowledge.index_assignments(batch uuid, previous uuid, inputs json)
+CREATE FUNCTION knowledge.index_assignments(batch uuid, previous uuid)
 RETURNS void LANGUAGE plpgsql SET jit = off AS $$
 DECLARE
     retired text[];
     replaced bigint[];
     arriving text[];
 BEGIN
+    IF batch IS NOT NULL AND NOT EXISTS (
+        SELECT FROM ingestion.observation o JOIN ingestion.assignment_proof proof ON proof.observation_id = o.id
+        WHERE o.batch_id IN (batch, previous)
+    ) THEN
+        RETURN;
+    END IF;
     WITH prior AS (
         DELETE FROM knowledge.reconciliation_candidate_evidence old
         USING ingestion.observation proof
         WHERE old.block_kind = 'cited-assignment' AND old.visibility_scope = 'public'
-          AND old.observation_id = proof.id AND proof.batch_id = previous
+          AND old.observation_id = proof.id AND (batch IS NULL OR proof.batch_id = previous)
         RETURNING old.block_value, old.target_kind, old.observation_id
     )
     SELECT array_agg(DISTINCT block_value::jsonb ->> 0),
            array_agg(DISTINCT observation_id) FILTER (WHERE target_kind = 'assignment')
     INTO retired, replaced FROM prior;
 
-    WITH additions AS (
+    WITH inputs AS MATERIALIZED (
+        SELECT o.id, o.external_id, edition.source, mapped.office, mapped.refs,
+               CASE WHEN p.observation_id IS NOT NULL THEN 'assignment'
+                    WHEN act.decision_kind = 'nomination' THEN 'appointment' ELSE 'assignment-end' END AS target
+        FROM ingestion.assignment_proof mapped
+        JOIN ingestion.observation o ON o.id = mapped.observation_id
+        JOIN ingestion.batch edition ON edition.id = o.batch_id
+        LEFT JOIN ingestion.position_observation p ON p.observation_id = o.id
+        LEFT JOIN ingestion.nominal_decision_observation act ON act.observation_id = o.id
+        WHERE (batch IS NULL OR o.batch_id = batch) AND (
+            (p.position_kind = 'administrative_assignment' AND p.temporal_status = 'observed_current'
+             AND o.assertion_kind = 'official_record' AND o.observed_on IS NOT NULL
+             AND EXISTS (SELECT FROM read_model.projected_position WHERE observation_id = o.id))
+            OR (act.decision_kind IN ('nomination', 'fin_fonctions') AND o.assertion_kind = 'official_decision'
+                AND btrim(act.excerpt) <> ''
+                AND EXISTS (SELECT FROM read_model.projected_nominal_decision WHERE observation_id = o.id))
+        )
+    ), additions AS (
         INSERT INTO knowledge.reconciliation_candidate_evidence
         SELECT 'public', item.target, 'cited-assignment', jsonb_build_array(item.office, ref)::text,
                CASE WHEN item.target = 'assignment' THEN item.office
-                    ELSE jsonb_build_array(edition.source, proof.external_id)::text END, proof.id
-        FROM json_to_recordset(inputs) item("Id" bigint, target text, office text, refs text[])
-        JOIN ingestion.observation proof ON proof.id = item."Id" AND (batch IS NULL OR proof.batch_id = batch)
-        JOIN ingestion.batch edition ON edition.id = proof.batch_id
-        CROSS JOIN unnest(item.refs) ref
+                    ELSE jsonb_build_array(item.source, item.external_id)::text END, item.id
+        FROM inputs item
+        CROSS JOIN unnest(CASE WHEN item.target = 'assignment-end' THEN ARRAY[''] ELSE item.refs END) ref
         ON CONFLICT DO NOTHING
         RETURNING block_value
     )
@@ -177,6 +265,12 @@ BEGIN
         FROM affected a
         JOIN knowledge.identity_evidence e ON e.observation_id = a.id
         JOIN read_model.projected_position p ON e.entity_id IN (p.person_id, p.organization_id)
+        UNION
+        SELECT p.observation_id
+        FROM read_model.projected_relationship r
+        JOIN read_model.projected_position p ON p.organization_id = r.subject_id
+        WHERE r.observation_id IN (SELECT id FROM affected) OR r.object_id IN (
+            SELECT e.entity_id FROM affected a JOIN knowledge.identity_evidence e ON e.observation_id = a.id)
     )
     SELECT array_agg(DISTINCT item.block_value::jsonb ->> 0)
     INTO offices
@@ -202,6 +296,8 @@ CREATE VIEW read_model.supported_assignment AS
 SELECT c.claimant_id AS canonical_id, c.subject_id AS alias_id,
        c.claim_observation_id, c.decision_observation_id, c.reference_id, c.rule_version
 FROM knowledge.identity_candidate c
+JOIN ingestion.assignment_proof proof ON proof.observation_id = c.decision_observation_id
+CROSS JOIN LATERAL knowledge.assignment_context(c.claim_observation_id, proof.institution) context
 WHERE (c.method, c.rule_version, c.state) = ('nominal_document', 3, 'confirmed')
   AND c.reference_id <> ''
   AND knowledge.candidate_is_current('episode', c.claim_observation_id, NULL)
@@ -296,11 +392,15 @@ LANGUAGE sql STABLE STRICT SET jit = off AS $$
     JOIN ingestion.observation claim ON claim.id = c.claim_observation_id
     JOIN ingestion.observation proof ON proof.id = c.decision_observation_id
     JOIN ingestion.nominal_decision_observation d ON d.observation_id = proof.id
+    LEFT JOIN ingestion.assignment_proof mapped ON mapped.observation_id = proof.id
+    LEFT JOIN LATERAL knowledge.assignment_context(claim.id, mapped.institution) context ON mapped.institution IS NOT NULL
+    LEFT JOIN ingestion.observation relation ON relation.id = context.relation_id
+    LEFT JOIN ingestion.observation parent ON parent.id = context.parent_id
     CROSS JOIN LATERAL (VALUES
         (1, 'assignment', claim.id, claim.locator, NULL::text, NULL::text),
-        (2, 'appointment', proof.id, proof.locator, d.context_locator,
-            CASE WHEN d.article_id ~ '^JORFARTI[0-9]{12}$'
-                 THEN 'https://www.legifrance.gouv.fr/jorf/article_jo/' || d.article_id END)
+        (2, 'appointment', proof.id, proof.locator, d.context_locator, mapped.record_url),
+        (3, 'attachment', relation.id, relation.locator, NULL, NULL),
+        (4, 'institution', parent.id, parent.locator, NULL, NULL)
     ) piece
-    WHERE (c.canonical_id, c.alias_id) = (canonical, alias);
+    WHERE piece.column3 IS NOT NULL AND (c.canonical_id, c.alias_id) = (canonical, alias);
 $$;

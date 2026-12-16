@@ -14,6 +14,7 @@ internal sealed record ObservationSnapshot(
     public const int ContractVersion = 1;
     public bool ReviewOnly { get; init; }
     public bool Overlapping { get; init; }
+    public IReadOnlyList<AssignmentProof> AssignmentProofs { get; init; } = [];
     public IReadOnlyDictionary<string, int>? RetainedCoverage { get; init; }
 
     // Each fact follows the proofs of its participants, including across SQL writes.
@@ -51,6 +52,11 @@ internal sealed record ObservationSnapshot(
         }
     }
 }
+
+// The mapper verifies the holder and office against the source before issuing
+// the key. An institution, when stated, still needs independent evidence.
+internal sealed record AssignmentProof(string ExternalId, int Version, string Office, string[] References,
+    string? Institution = null, string? RecordUrl = null);
 
 internal sealed record CapturedStatement(Ingestion.DocumentApproval Approval, string[] References,
     Ingestion.RawCitation[] Citations);

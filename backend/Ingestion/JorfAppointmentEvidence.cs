@@ -4,34 +4,35 @@ using System.Text.RegularExpressions;
 
 namespace Demotrack.Ingestion;
 
-internal sealed record JorfAppointmentClause(string Role, DateOnly? EffectiveDate);
+internal sealed record JorfAppointmentClause(string Role, DateOnly? EffectiveDate, string? Institution = null);
 
 internal static partial class JorfAppointmentEvidence
 {
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
     private const string OnRequest = ", à sa demande";
-    private const string AdministrativeLocation =
-        @"(?:du conseil d'etat|(?:a l'administration centrale|a la direction generale|au sein) " +
-        @"(?:du |de la |de l'|des |d')" +
-        @"(?![^,;:.]*\b(?:qui|ou|pour|avec|sous|est|sera|chargee? (?:de|d')|et (?:exerce|assure|mene))\b)[^,;:.!?]+)";
 
     public static string Holder(string name) => Normalize(name, foldAccents: false);
 
     public static bool SameName(string left, string right) => Holder(left) == Holder(right);
 
+    public static string? Institution(string value)
+    {
+        var name = OrganizationAcronym().Replace(Normalize(value, foldCase: false), "");
+        return name.Length == 0 ? null : name.ToLowerInvariant();
+    }
+
     public static string? Assignment(string role, string organization)
     {
         role = Normalize(role);
-        organization = Normalize(OrganizationAcronym().Replace(organization, ""));
-        if (role.Length == 0 || organization.Length == 0)
+        if (role.Length == 0 || Institution(organization) is not { } office)
             return null;
 
         // The title may already name the same cabinet as the organization's label.
-        var includesCabinet = organization.StartsWith("cabinet ", StringComparison.Ordinal)
-            && (role.EndsWith(" au " + organization, StringComparison.Ordinal)
-                || role.EndsWith(" du " + organization, StringComparison.Ordinal));
-        var assignment = includesCabinet ? role : RoleAtOrganization(role, organization);
-        return assignment is null ? null : CitationKey(assignment);
+        var includesCabinet = office.StartsWith("cabinet ", StringComparison.Ordinal)
+            && (role.EndsWith(" au " + office, StringComparison.Ordinal)
+                || role.EndsWith(" du " + office, StringComparison.Ordinal));
+        var assignment = includesCabinet ? role : RoleAtOrganization(role, office);
+        return assignment is not null && IsUnambiguousAssignment(assignment) ? CitationKey(assignment) : null;
     }
 
     public static JorfAppointmentClause? Measure(string excerpt, string personName, string kind)
@@ -69,8 +70,7 @@ internal static partial class JorfAppointmentEvidence
             return null;
         }
 
-        return CitationKey(Normalize(clause), allowLocation: true) is { } key
-            ? new JorfAppointmentClause(key, effective) : null;
+        return MeasureAssignment(clause, effective);
     }
 
     public static JorfAppointmentClause? Read(string excerpt, string personName, string kind, string dilaRole, string dilaOrganization)
@@ -89,7 +89,9 @@ internal static partial class JorfAppointmentEvidence
         }
 
         var role = Normalize(dilaRole);
-        var organization = Normalize(OrganizationAcronym().Replace(dilaOrganization, ""));
+        var organization = Institution(dilaOrganization);
+        if (organization is null)
+            return null;
         var expected = RoleAtOrganization(role, organization);
         if (expected is null)
         {
@@ -115,19 +117,53 @@ internal static partial class JorfAppointmentEvidence
         match.Groups["date"].Value.Replace("1er ", "1 ", StringComparison.Ordinal), "d MMMM yyyy",
         French, DateTimeStyles.None, out var date) ? date : null;
 
-    private static string? CitationKey(string role, bool allowLocation = false)
+    private static JorfAppointmentClause? MeasureAssignment(string clause, DateOnly? effective)
     {
-        if (PreviousAssignment().IsMatch(role) || EffectiveDateMention().IsMatch(role)
-            || ConditionalOrFixedTerm().IsMatch(role) || OtherPerson().IsMatch(role))
+        clause = Normalize(clause, foldCase: false);
+        if (!IsUnambiguousAssignment(clause.ToLowerInvariant()))
             return null;
 
-        // The measure may append an administrative location to the office itself.
-        if (allowLocation && AssignmentLocationSuffix().Match(role) is { Success: true, Index: > 0 } location)
-            role = role[..location.Index];
+        var first = AssignmentQualification().Match(clause);
+        if (!first.Success)
+            return new JorfAppointmentClause(CitationKey(clause), effective);
+        if (first.Index == 0)
+            return null;
 
-        // The entire title and office must agree, including lists and repeated terms.
-        return role.Length == 0 ? null : role.Replace(", au cabinet ", " au cabinet ", StringComparison.Ordinal);
+        var role = CitationKey(clause[..first.Index]);
+        var location = first;
+        var groupBeforeLocation = first.Groups["group"].Success;
+        if (groupBeforeLocation)
+        {
+            var groupEnd = first.Index + first.Length;
+            if (groupEnd == clause.Length)
+                return new JorfAppointmentClause(role, effective);
+
+            location = first.NextMatch();
+            if (!location.Success || location.Index != groupEnd || location.Groups["group"].Success)
+                return null;
+        }
+
+        // A single administrative qualification may be accompanied by a function group.
+        var following = location.NextMatch();
+        if (following.Success && (groupBeforeLocation || !following.Groups["group"].Success
+            || following.Index + following.Length != clause.Length))
+            return null;
+
+        var name = location.Groups["name"];
+        var start = name.Success ? name.Index : location.Index + location.Length;
+        var end = following.Success ? following.Index : clause.Length;
+        var institution = Institution(clause[start..end]);
+        if (institution is null || UnclearInstitution().IsMatch(institution)
+            || (location.Groups["council"].Success && !institution.Equals(name.Value, StringComparison.OrdinalIgnoreCase)))
+            return null;
+
+        return new JorfAppointmentClause(role, effective, institution);
     }
+
+    private static bool IsUnambiguousAssignment(string role) => role.Length > 0 && !PreviousAssignment().IsMatch(role)
+        && !EffectiveDateMention().IsMatch(role) && !ConditionalOrFixedTerm().IsMatch(role) && !OtherPerson().IsMatch(role);
+
+    private static string CitationKey(string role) => role.ToLowerInvariant().Replace(", au cabinet ", " au cabinet ", StringComparison.Ordinal);
 
     private static string? ReadIndividualRole(string excerpt, string personName, string kind)
     {
@@ -193,7 +229,7 @@ internal static partial class JorfAppointmentEvidence
         return null;
     }
 
-    private static string Normalize(string value, bool foldAccents = true)
+    private static string Normalize(string value, bool foldAccents = true, bool foldCase = true)
     {
         var typography = value.Replace('’', '\'').Replace('‐', '-').Replace('‑', '-');
         var normalized = typography.Normalize(foldAccents ? NormalizationForm.FormD : NormalizationForm.FormC);
@@ -202,7 +238,7 @@ internal static partial class JorfAppointmentEvidence
         {
             if (!foldAccents || CharUnicodeInfo.GetUnicodeCategory(character) != UnicodeCategory.NonSpacingMark)
             {
-                text.Append(char.ToLowerInvariant(character));
+                text.Append(foldCase ? char.ToLowerInvariant(character) : character);
             }
         }
 
@@ -243,9 +279,17 @@ internal static partial class JorfAppointmentEvidence
         RegexOptions.CultureInvariant)]
     private static partial Regex PreviousAssignment();
 
-    [GeneratedRegex(@"(?: \(groupe [ivx]+\)(?:,? " + AdministrativeLocation + @"(?:, " + AdministrativeLocation + @")*)?|" +
-        @",? " + AdministrativeLocation + @"(?:, " + AdministrativeLocation + @")*)\z", RegexOptions.CultureInvariant, 1000)]
-    private static partial Regex AssignmentLocationSuffix();
+    [GeneratedRegex(@"(?:\A|,? )(?:(?<group>\(groupe [ivx]+\))|du (?<name>(?<council>conseil d'etat))\b|" +
+        @"a la (?<name>direction generale)(?= (?:de |du |des |d'))|" +
+        @"(?:a l'administration centrale|au sein) (?:de la |de l'|du |des |de |d'))",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex AssignmentQualification();
+
+    [GeneratedRegex(@"[,;:.!?()]|\b(?:qui|ou|pour|avec|sous|est|sera|chargee? (?:de|d')|" +
+        @"et (?:exerce|assure|mene|(?:du |de la |de l'|des |d'|de )?" +
+        @"(?:ministere|direction generale|administration centrale|cabinet|conseil|sous-direction|section|service)))\b",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex UnclearInstitution();
 
     [GeneratedRegex(@"(?: \([A-Z0-9][A-Z0-9/-]{1,14}\)| - [A-Z0-9][A-Z0-9/-]{1,14})\z", RegexOptions.CultureInvariant)]
     private static partial Regex OrganizationAcronym();

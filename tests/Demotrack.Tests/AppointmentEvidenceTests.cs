@@ -11,21 +11,38 @@ public sealed class AppointmentEvidenceTests
 
     [Theory]
     [InlineData("Présidente", "Section des études, des concours et des archives",
-        "présidente de la section des études, des concours et des archives du Conseil d’État", "presidente de la section des etudes, des concours et des archives")]
+        "présidente de la section des études, des concours et des archives du Conseil d’État",
+        "presidente de la section des etudes, des concours et des archives", "Conseil d’État")]
     [InlineData("Directeur du cabinet adjoint", "Cabinet du ministre des archives",
-        "directeur du cabinet adjoint au cabinet du ministre des archives", "directeur du cabinet adjoint au cabinet du ministre des archives")]
+        "directeur du cabinet adjoint au cabinet du ministre des archives", "directeur du cabinet adjoint au cabinet du ministre des archives", null)]
     [InlineData("Directrice générale", "Direction générale des études (DGE)",
-        "directrice générale des études à l’administration centrale du ministère des archives", "directrice generale des etudes")]
-    [InlineData("Cheffe de service", "Service des études", "cheffe du service des études (groupe II)", "cheffe du service des etudes")]
+        "directrice générale des études à l’administration centrale du ministère des archives", "directrice generale des etudes", "Ministère des archives")]
+    [InlineData("Cheffe de service", "Service des études", "cheffe du service des études (groupe II)", "cheffe du service des etudes", null)]
     [InlineData("Conseillère technique au cabinet du ministre des archives", "Cabinet du ministre des archives",
-        "conseillère technique, au cabinet du ministre des archives", "conseillere technique au cabinet du ministre des archives")]
-    public void ReadsTheSameAssignmentFromTheDirectoryAndTheCitedAppointment(string role, string organization, string excerptRole, string key)
+        "conseillère technique, au cabinet du ministre des archives", "conseillere technique au cabinet du ministre des archives", null)]
+    [InlineData("Sous-directrice", "Sous-direction des études", "sous-directrice des études au sein du ministère des archives",
+        "sous-directrice des etudes", "Ministère des archives")]
+    [InlineData("Sous-directrice", "Sous-direction des études", "sous-directrice des études au sein du ministère des transports",
+        "sous-directrice des etudes", "Ministère des transports")]
+    [InlineData("Cheffe de service", "Service des études", "cheffe du service des études (groupe II), à la direction générale de l’instruction (DGI)",
+        "cheffe du service des etudes", "Direction générale de l’instruction - DGI")]
+    public void ReadsTheSameAssignmentFromTheDirectoryAndTheCitedAppointment(
+        string role, string organization, string excerptRole, string key, string? institution)
     {
         Assert.Equal(key, JorfAppointmentEvidence.Assignment(role, organization));
-        Assert.Equal(new JorfAppointmentClause(key, new DateOnly(2025, 1, 1)), JorfAppointmentEvidence.Measure(
+        Assert.Equal(new JorfAppointmentClause(key, new DateOnly(2025, 1, 1),
+            institution is null ? null : JorfAppointmentEvidence.Institution(institution)), JorfAppointmentEvidence.Measure(
             $"Mme Élia D'ARGELUNE, directrice des médiathèques, est nommée {excerptRole}, à compter du 1er janvier 2025.",
             Holder, "nomination"));
     }
+
+    [Theory]
+    [InlineData("  Direction générale de l’instruction\u00a0(DGI)  ", "direction generale de l'instruction")]
+    [InlineData("  Ministère des archives ", "ministere des archives")]
+    [InlineData("Ministère des transports", "ministere des transports")]
+    [InlineData(" \u00a0", null)]
+    public void NormalizesInstitutionNamesAndRemovesDirectoryAcronyms(string name, string? expected) =>
+        Assert.Equal(expected, JorfAppointmentEvidence.Institution(name));
 
     [Theory]
     [InlineData("directrice générale des études.")]
@@ -34,6 +51,9 @@ public sealed class AppointmentEvidenceTests
     [InlineData("directrice générale des études, sous réserve de son acceptation, à compter du 1er janvier 2025.")]
     [InlineData("directrice générale des études et Mme Noa Castorive, à compter du 1er janvier 2025.")]
     [InlineData("directrice générale des études, auparavant au cabinet du ministre des archives, à compter du 1er janvier 2025.")]
+    [InlineData("directrice générale des études au sein du ministère des archives, au sein du ministère des transports, à compter du 1er janvier 2025.")]
+    [InlineData("directrice générale des études au sein du ministère des archives et du ministère des transports, à compter du 1er janvier 2025.")]
+    [InlineData("directrice générale des études au sein du ministère des archives, avec une mission dans un autre ministère, à compter du 1er janvier 2025.")]
     public void RequiresAnExplicitUnconditionalAppointmentOfTheNamedHolder(string excerptRole)
     {
         Assert.Null(JorfAppointmentEvidence.Measure($"Mme {Holder} est nommée {excerptRole}", Holder, "nomination"));

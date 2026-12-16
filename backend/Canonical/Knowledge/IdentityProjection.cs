@@ -1,5 +1,4 @@
 using Dapper;
-using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
 using Npgsql;
@@ -132,7 +131,6 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         // Keep the receipt and all writes atomic. Each set operation has its own ordinary command timeout.
         foreach (var sql in Projection)
             await connection.ExecuteAsync(new CommandDefinition(sql, edition, transaction, cancellationToken: token));
-        await DocumentedAssignments.IndexAsync(connection, transaction, edition.ImportId, edition.PreviousImport, token);
     }
 
     private static readonly string[] Projection =
@@ -362,6 +360,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         SELECT knowledge.reconcile_provider_people(@Source) WHERE @Scope = '';
         SELECT knowledge.recheck_provider_links('observation_batch') WHERE @Scope = '';
         SELECT knowledge.index_candidates(@ImportId);
+        SELECT knowledge.index_assignments(@ImportId, @PreviousImport);
 
         SELECT knowledge.refresh_legal_units(ARRAY[@ImportId, CAST(@PreviousImport AS uuid)],
             NULLIF(@ImportId, CAST(@PreviousImport AS uuid)));
