@@ -113,6 +113,7 @@ internal static class CanonicalHost
                 args[0] == "qualify-document", token);
 
         await app.Services.GetRequiredService<PostgreSqlMigrator>().ApplyAsync(token);
+        await OfficialAppointmentRecovery.ApplyAsync(app.Services.GetRequiredService<NpgsqlDataSource>(), token);
         if (collectLegalUnit)
             return await RunLegalUnitCollectionAsync(args, app.Services, token);
         if (args is ["enrich", BodaccMandates.Source])

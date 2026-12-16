@@ -349,7 +349,9 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                       + greatest(relation.reltuples, 0) * current_setting('autovacuum_analyze_scale_factor')::real
             ) THEN
                 -- Candidate blocks join both the incoming roles and their proofs before autovacuum may see them.
-                ANALYZE ingestion.observation (id), ingestion.position_observation (batch_id, temporal_status), ingestion.withdrawal,
+                ANALYZE ingestion.observation (id), ingestion.position_observation (batch_id, temporal_status),
+                        ingestion.person_observation (batch_id, source_entity_id),
+                        ingestion.organization_observation (batch_id, source_entity_id), ingestion.withdrawal,
                         read_model.projected_identity, read_model.projected_position, read_model.projected_relationship;
             END IF;
         END $projection$;
@@ -358,6 +360,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         SELECT knowledge.reconcile_provider_people(@Source) WHERE @Scope = '';
         SELECT knowledge.recheck_provider_links('observation_batch') WHERE @Scope = '';
         SELECT knowledge.index_candidates(@ImportId);
+        SELECT knowledge.index_assignments(@ImportId, @PreviousImport);
 
         SELECT knowledge.refresh_legal_units(ARRAY[@ImportId, CAST(@PreviousImport AS uuid)],
             NULLIF(@ImportId, CAST(@PreviousImport AS uuid)));

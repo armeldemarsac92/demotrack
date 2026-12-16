@@ -70,7 +70,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
             throw new InvalidDataException("Le stock JORF est incomplet ou sa période est invalide.");
 
         var selected = articles?.ToHashSet(StringComparer.Ordinal);
-        var observations = Decisions(snapshot, selected, token);
+        var (observations, proofs) = Decisions(snapshot, selected, token);
         if (observations.Count == 0)
             throw new InvalidDataException("Aucune mesure nominative vérifiable dans le stock.");
 
@@ -87,7 +87,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         var received = decisions.Count();
         var editionSnapshot = new ObservationSnapshot(JorfConnector.Source, input, observations, received, 0,
             new Dictionary<string, int> { ["nominal_decision"] = 1 })
-        { Overlapping = true };
+        { Overlapping = true, AssignmentProofs = proofs };
 
         await using var db = await dataSource.OpenConnectionAsync(token);
         await using var tx = await db.BeginTransactionAsync(token);
@@ -164,9 +164,11 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         return result;
     }
 
-    private static List<Observation> Decisions(JorfSnapshot snapshot, HashSet<string>? selected, CancellationToken token)
+    private static (List<Observation>, List<AssignmentProof>) Decisions(JorfSnapshot snapshot, HashSet<string>? selected,
+        CancellationToken token)
     {
         var items = new List<Observation>();
+        var proofs = new List<AssignmentProof>();
         var decisions = new Dictionary<string, (JorfAct Act, JorfFact Fact)>(StringComparer.Ordinal);
         static DateOnly? ReadDate(string? date) => date is null ? null :
             DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -194,8 +196,12 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                 var cabinet = fact.Cabinet;
                 items.Add(new PersonObservation(evidence with { ExternalId = person, WithdrawalAliases = null },
                     person, "", fact.PersonName));
+                var effective = ReadDate(fact.EffectiveAt);
+                if (OfficialAppointments.Measure(key, fact.PersonName, fact.Kind, fact.Excerpt, act.JorfText,
+                    fact.ArticleId, effective) is { } proof)
+                    proofs.Add(proof);
                 items.Add(new NominalDecisionObservation(evidence, person, fact.Kind, act.JorfText, fact.ArticleId,
-                    act.Title, fact.Excerpt, published, ReadDate(act.SignedAt), ReadDate(fact.EffectiveAt),
+                    act.Title, fact.Excerpt, published, ReadDate(act.SignedAt), effective,
                     fact.ContextLocator, fact.ContextExcerpt, act.Nor, fact.ExtractedRoleTitle, fact.GovernmentRole,
                     cabinet is null ? null : JsonSerializer.SerializeToElement(new
                     {
@@ -217,6 +223,6 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                 items.Add(role with { PersonKey = person, Evidence = Linked(role.Evidence), SourcePublishedOn = published });
             }
         }
-        return items;
+        return (items, proofs);
     }
 }

@@ -66,7 +66,8 @@ internal sealed class DilaObservations(DilaConnector connector, SnapshotStore st
         return new ObservationSnapshot(DilaConnector.Source,
             new ObservationDocument(document.ExternalId, MappingVersion + document.Filename, document.Producer, document.Title,
                 document.Url, document.License, collected, edition, document.Sha256, providerUpdatedAt),
-            observations, snapshot.Received, snapshot.Rejected, MinimumCoverage);
+            observations, snapshot.Received, snapshot.Rejected, MinimumCoverage)
+        { AssignmentProofs = OfficialAppointments.Directory(observations) };
     }
 
     private static string[] RegistryIdentifiers(DilaOrganization organization)
