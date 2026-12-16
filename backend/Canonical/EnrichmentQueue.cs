@@ -17,6 +17,37 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
         FOR UPDATE
         """;
 
+    // Only public BODACC lookups are replayable. Leave uncertain model submissions untouched.
+    public async Task RecoverExpiredBodaccAsync(int size, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        var recovered = await connection.ExecuteAsync(new CommandDefinition("""
+            WITH expired AS MATERIALIZED (
+                SELECT r.request_key
+                FROM knowledge.enrichment_request AS r
+                JOIN events.event_journal AS e ON (e.event_id, e.revision) = (r.admission_event_id, r.input_revision)
+                JOIN ingestion.observation AS o ON (o.batch_id, o.external_id) = (e.import_id, r.request_key)
+                CROSS JOIN LATERAL (
+                    SELECT FROM ingestion.bodacc_mandate_request
+                    WHERE position_observation_id = o.id LIMIT 1
+                ) AS live
+                WHERE r.kind = 'bodacc' AND r.attempts = @MaxAttempts AND r.outcome IS NULL
+                  AND r.lease_token IS NOT NULL AND r.lease_expires_at <= statement_timestamp()
+                  AND r.continuation IS NULL AND r.next_attempt_at <= statement_timestamp()
+                ORDER BY r.lease_expires_at, r.request_key
+                LIMIT @size FOR UPDATE OF r SKIP LOCKED
+            )
+            UPDATE knowledge.enrichment_request AS request
+            SET outcome = 'retry', attempts = 0, lease_token = NULL, lease_expires_at = NULL,
+                next_attempt_at = greatest(request.lease_expires_at + interval '24 hours',
+                    (SELECT blocked_until FROM knowledge.enrichment_provider_cooldown WHERE provider = 'bodacc'))
+            FROM expired
+            WHERE request.kind = 'bodacc' AND request.request_key = expired.request_key
+            """, new { MaxAttempts, size }, cancellationToken: token));
+        if (recovered > 0)
+            ReportExhaustion(BodaccMandates.Source, recovered);
+    }
+
     public async Task<EnrichmentClaim?> ClaimAsync(string kind, CancellationToken token, string? requestKey = null,
         bool requireAdmission = false, bool archivedOnly = true)
     {
@@ -129,10 +160,13 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
             reset = due is not null && (!retry || exhausted)
         }, transaction, cancellationToken: token));
         if (finished == 1 && exhausted && nextCycle is not null)
-            Telemetry.ProviderErrors.Add(1, new KeyValuePair<string, object?>("source", claim.Kind),
-                new KeyValuePair<string, object?>("reason", "retry-cycle-exhausted"));
+            ReportExhaustion(claim.Kind, 1);
         return finished == 1;
     }
+
+    private static void ReportExhaustion(string kind, int count) =>
+        Telemetry.ProviderErrors.Add(count, new KeyValuePair<string, object?>("source", kind),
+            new KeyValuePair<string, object?>("reason", "retry-cycle-exhausted"));
 }
 
 internal sealed record EnrichmentClaim(string Kind, string RequestKey, long InputRevision, int Attempts, Guid LeaseToken,

@@ -37,7 +37,8 @@ public sealed class BodaccCorrectionTests
             await using var services = new ServiceCollection().BuildServiceProvider();
             var clock = TimeProvider.System;
             var export = await new HatvpConnector(provider, clock).ReadAsync(default);
-            var snapshot = HatvpObservations.BuildSnapshot(export, default) with
+            var entered = clock.GetUtcNow().AddDays(-1);
+            var snapshot = HatvpObservations.BuildSnapshot(export with { ExportLastModified = entered }, default) with
             {
                 MinimumCoverage = new Dictionary<string, int> { ["declaration"] = 1 }
             };
@@ -94,6 +95,54 @@ public sealed class BodaccCorrectionTests
             await db.ExecuteAsync(makeDue, request);
             Assert.Equal("no-result", await restarted.RunAsync(1, default));
             Assert.Equal(7, provider.BodaccRequests);
+
+            // A crash on the last claim leaves no worker to finish the cycle.
+            var queue = new EnrichmentQueue(dataSource);
+            foreach (var renewExport in new[] { false, true })
+            {
+                var calls = provider.BodaccRequests;
+                await db.ExecuteAsync("""
+                    UPDATE knowledge.enrichment_request SET attempts = 5, next_attempt_at = statement_timestamp()
+                    WHERE kind = 'bodacc' AND request_key = @RequestKey
+                    """, request);
+                var lost = await queue.ClaimAsync("bodacc", default, requireAdmission: true);
+                Assert.NotNull(lost);
+                Assert.Equal(6, lost.Attempts);
+                Assert.Equal("idle", await restarted.RunAsync(1, default));
+
+                var expiry = await db.QuerySingleAsync<DateTime>("""
+                    UPDATE knowledge.enrichment_request SET lease_expires_at = statement_timestamp() - interval '1 second'
+                    WHERE lease_token = @LeaseToken RETURNING lease_expires_at
+                    """, new { lost.LeaseToken });
+                Assert.False(await queue.FinishAsync(lost, "refused", default));
+                var recovered = new BodaccMandates(dataSource, provider, clock, services);
+                if (renewExport)
+                {
+                    using var renewed = new MandateProvider(xml + "\n", retryAfter);
+                    var next = await new HatvpConnector(renewed, clock).ReadAsync(default);
+                    var same = HatvpObservations.BuildSnapshot(next with { ExportLastModified = entered.AddHours(1) }, default)
+                        with
+                    { MinimumCoverage = snapshot.MinimumCoverage };
+                    var edition = await new SnapshotStore(dataSource).AcceptAsync(same, default);
+                    Assert.Equal("accepted", edition.Outcome);
+                    Assert.Equal("idle", await recovered.RunAsync(1, default));
+                    await new IdentityProjection(dataSource).ProjectAsync(
+                        ObservationBatchAccepted.Create(edition.BatchId!.Value, same.Source, edition.Revision), default,
+                        deliveryGeneration: 0);
+                }
+
+                Assert.Equal("idle", await recovered.RunAsync(1, default));
+                var due = await db.QuerySingleAsync<DateTime>("""
+                    SELECT next_attempt_at FROM knowledge.enrichment_request
+                    WHERE kind = 'bodacc' AND request_key = @RequestKey AND attempts = 0 AND outcome = 'retry'
+                      AND lease_token IS NULL AND lease_expires_at IS NULL
+                    """, request);
+                Assert.Equal(expiry.AddDays(1), due);
+                Assert.Equal(calls, provider.BodaccRequests);
+                await db.ExecuteAsync(makeDue, request);
+                Assert.Equal("no-result", await recovered.RunAsync(1, default));
+                Assert.Equal(calls + 1, provider.BodaccRequests);
+            }
         });
 
     [Theory]
