@@ -84,6 +84,7 @@ internal static class CanonicalWorker
 
         using var host = worker.Build();
         await CanonicalHost.InitializeDatabaseAsync(host.Services, CancellationToken.None);
+        await JorfStock.RecoverJournalAsync(host.Services.GetRequiredService<NpgsqlDataSource>(), CancellationToken.None);
         await HatvpParliamentChecks.RecheckAsync(host.Services.GetRequiredService<NpgsqlDataSource>(),
             "startup_recheck", CancellationToken.None);
         await host.RunAsync();

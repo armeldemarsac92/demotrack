@@ -220,6 +220,90 @@ public sealed class JorfStockTests
         });
 
     [PostgreSqlFact]
+    public Task LeJournalHistoriqueConserveLesRetraitsEtLesArchivesDeStructureDejaProjetes() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            await JorfStock.AcceptAsync(dataSource, Stock('a'), default);
+            var removal = Daily('b', 9) with { RemovedNominalObjects = [new(JorfNominalObjectKind.Article, FirstArticle)] };
+            await JorfStock.AcceptAsync(dataSource, removal, default);
+            await JorfStock.AcceptAsync(dataSource, Daily('c', 10) with
+            {
+                ReplacedTexts = [new(TextId, new DateOnly(2026, 11, 2))]
+            }, default);
+            var withdrawn = Daily('d', 11) with { RemovedNominalObjects = removal.RemovedNominalObjects };
+            await JorfStock.AcceptAsync(dataSource, withdrawn, default);
+
+            // V counted received facts before deduplication and could accept
+            // removals before analysis, or a complete archive of structure only.
+            await db.ExecuteAsync("""
+                DELETE FROM events.outbox;
+                DELETE FROM events.event_journal;
+                DELETE FROM ingestion.source_scope WHERE source = 'jorf';
+                ALTER TABLE ingestion.batch ADD COLUMN IF NOT EXISTS nominal_text_scope_complete boolean DEFAULT false;
+                UPDATE ingestion.batch SET publication_scope = '', native_publication = false,
+                    publication_mode = CASE WHEN revision = 1 THEN 'snapshot' ELSE 'incremental' END,
+                    received = CASE WHEN revision = 1 THEN received + 1 ELSE 0 END,
+                    nominal_text_scope_complete = revision = 3 WHERE source = 'jorf';
+                UPDATE ingestion.document d SET version = 'rules:27:daily-removals' FROM ingestion.batch b
+                WHERE d.id = b.document_id AND b.source = 'jorf' AND b.revision IN (2, 4);
+                DELETE FROM ingestion.nominal_text_scope;
+                DELETE FROM ingestion.batch_coverage WHERE kind = 'changed_document';
+                INSERT INTO knowledge.source_projection (source, revision) VALUES ('jorf', 4)
+                """);
+            await new SnapshotStore(dataSource).WithdrawAsync("jorf", "document", withdrawn.ArchiveKey, default);
+
+            Assert.Equal(3, await JorfStock.RecoverJournalAsync(dataSource, default));
+            Assert.Equal(new long[] { 1, 2, 3 }, await db.QueryAsync<long>(
+                "SELECT revision FROM events.event_journal WHERE source = 'jorf' ORDER BY revision"));
+            Assert.Equal(0, await JorfStock.RecoverJournalAsync(dataSource, default));
+        });
+
+    [PostgreSqlFact]
+    public Task LaRepriseDuJournalConserveLesRetraitsEtLesEditionsSansDecision() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var stock = Stock('a');
+            var initial = await JorfStock.AcceptAsync(dataSource, stock, default);
+            var daily = await JorfStock.AcceptAsync(dataSource, Appointment(stock.Acts.Single(), 'b', 9), default);
+            var removal = await JorfStock.AcceptAsync(dataSource, Daily('c', 10) with
+            {
+                RemovedNominalObjects = [new(JorfNominalObjectKind.Article, FirstArticle)]
+            }, default);
+            var withdrawn = Appointment(stock.Acts.Single(), 'd', 11);
+            await JorfStock.AcceptAsync(dataSource, withdrawn, default);
+            await new SnapshotStore(dataSource).WithdrawAsync("jorf", "document", withdrawn.ArchiveKey, default);
+            var incomplete = await JorfStock.AcceptAsync(dataSource, Daily('e', 12) with
+            {
+                ReplacedTexts = [new(TextId, new DateOnly(2026, 11, 2))]
+            }, default);
+            await db.ExecuteAsync("""
+                DELETE FROM events.outbox USING events.event_journal j
+                WHERE outbox.event_id = j.event_id AND j.source = 'jorf';
+                DELETE FROM events.event_journal WHERE source = 'jorf';
+                DELETE FROM ingestion.batch_coverage WHERE batch_id = @BatchId
+                """, new { incomplete.BatchId });
+
+            using var provider = new StockCatalogue();
+            var reader = new JorfStock(dataSource, new JorfConnector(provider, TimeProvider.System), new JorfCatalogueReader(provider));
+            Assert.Equal("unchanged", (await reader.ImportAsync("auto", default)).Outcome);
+            Assert.Equal(new[] { initial.BatchId, daily.BatchId, removal.BatchId }, await db.QueryAsync<Guid?>("""
+                SELECT import_id FROM events.event_journal JOIN events.outbox USING (event_id)
+                WHERE source = 'jorf' AND status = 'pending' ORDER BY revision
+                """));
+
+            var projection = new IdentityProjection(dataSource);
+            foreach (var batch in new[] { removal, daily, initial })
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(batch.BatchId!.Value, "jorf", batch.Revision), default);
+            Assert.Equal("unchanged", (await reader.ImportAsync("auto", default)).Outcome);
+            Assert.Equal(SecondArticle, await db.QuerySingleAsync<string>("SELECT article_id FROM read_model.jorf_decision"));
+            Assert.Equal((5, 3, 3), await db.QuerySingleAsync<(int, int, int)>("""
+                SELECT count(*), count(j.event_id), count(c.event_id)
+                FROM ingestion.batch b LEFT JOIN events.event_journal j ON j.import_id = b.id
+                LEFT JOIN events.consumer_receipts c ON c.event_id = j.event_id WHERE b.source = 'jorf'
+                """));
+        });
+
+    [PostgreSqlFact]
     public Task LeControleDuStockCompletRespecteSonEcheanceApresRedemarrage() =>
         WithDatabase(async (dataSource, db) =>
         {

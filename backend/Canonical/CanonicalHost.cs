@@ -493,7 +493,13 @@ internal static class CanonicalHost
         }
 
         if (args is ["rebuild", var source])
-            return await new IdentityProjection(dataSource).RebuildAsync(source, token) ? 0 : 1;
+        {
+            var queued = source == JorfConnector.Source ? await JorfStock.RecoverJournalAsync(dataSource, token) : 0;
+            if (queued > 0)
+                Console.WriteLine($"{queued} édition(s) JORF en attente de projection.");
+            var rebuilt = await new IdentityProjection(dataSource).RebuildAsync(source, token);
+            return rebuilt || queued > 0 ? 0 : 1;
+        }
 
         if (args is ["withdraw", var withdrawalSource, var scope])
         {
