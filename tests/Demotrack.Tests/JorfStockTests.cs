@@ -8,6 +8,8 @@ using Demotrack.Canonical.Knowledge;
 using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using static Demotrack.Tests.PostgreSqlTest;
 
@@ -92,6 +94,18 @@ public sealed class JorfStockTests
                 "SELECT accepted_at FROM ingestion.batch WHERE id = @BatchId", new { accepted.BatchId });
             const string confirmation = "SELECT last_confirmed_at FROM ingestion.batch WHERE id = @BatchId";
             using var provider = new StockCatalogue();
+            var clock = new CollectionClock();
+            var registrations = new ServiceCollection()
+                .AddSingleton(dataSource)
+                .AddSingleton<TimeProvider>(clock);
+            CanonicalHost.RegisterImports(registrations, [JorfConnector.Source]);
+            registrations.AddSingleton<IHttpClientFactory>(provider);
+            await using var services = registrations.BuildServiceProvider();
+            var disabled = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Sync:Sources:jorf"] = "false",
+                ["Sync:Sources:jorf-history"] = "false"
+            }).Build();
             var historyOnly = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Sync:Sources:jorf"] = "false",
@@ -104,6 +118,7 @@ public sealed class JorfStockTests
             }).Build();
             Assert.True(JorfStock.IsEnabled(historyOnly));
             Assert.True(JorfStock.IsEnabled(automatic));
+            Assert.DoesNotContain(CanonicalWorker.EnabledSchedules(disabled), schedule => schedule.Source == JorfConnector.Source);
 
             var weeklyCheck = acceptedAt.AddDays(7);
             await CollectAfterRestartAsync(historyOnly, weeklyCheck.AddMinutes(-1));
@@ -131,9 +146,72 @@ public sealed class JorfStockTests
             await CollectAfterRestartAsync(historyOnly, dailyCheck.AddDays(8));
             Assert.Equal(3, provider.Checks);
 
-            async Task<TimeSpan> CollectAfterRestartAsync(IConfiguration configuration, DateTimeOffset now) =>
-                (await new JorfStock(dataSource, new JorfConnector(provider, TimeProvider.System),
-                    new JorfCatalogueReader(provider)).CollectAsync(configuration, now, default)).Delay;
+            async Task<TimeSpan> CollectAfterRestartAsync(IConfiguration configuration, DateTimeOffset now)
+            {
+                clock.Now = now;
+                var schedules = CanonicalWorker.EnabledSchedules(configuration);
+                var schedule = Assert.Single(schedules, item => item.Source == JorfConnector.Source);
+                using var worker = new CanonicalWorker.SnapshotCollection(schedules, services, dataSource, clock,
+                    NullLogger<CanonicalWorker.SnapshotCollection>.Instance);
+                return await worker.RunOnceAsync(schedule, default);
+            }
+        });
+
+    [PostgreSqlFact]
+    public Task UneTacheFictiveConserveSonEcheanceEtRecoitLAnnulation() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string source = "bulletin-fictif";
+            const string version = "edition-v1";
+            const string lastAcquisition = "SELECT max(accepted_at) FROM ingestion.batch WHERE source = @source";
+            var cadence = TimeSpan.FromMinutes(37);
+            var clock = new CollectionClock { Now = DateTimeOffset.UtcNow };
+            using var cancellation = new CancellationTokenSource();
+            await using var services = new ServiceCollection()
+                .AddSingleton(new SnapshotStore(dataSource))
+                .BuildServiceProvider();
+            var acquisitions = 0;
+            var schedule = new CanonicalWorker.CollectionSchedule(source, version, TimeSpan.FromDays(1),
+                Collect: async (provider, now, token) =>
+                {
+                    Assert.Equal(cancellation.Token, token);
+                    token.ThrowIfCancellationRequested();
+                    var last = await db.QuerySingleAsync<DateTime?>(new CommandDefinition(lastAcquisition,
+                        new { source }, cancellationToken: token));
+                    if (last is { } acquired && acquired + cadence > now.UtcDateTime)
+                        return (acquired + cadence - now.UtcDateTime, null);
+
+                    acquisitions++;
+                    var store = provider.GetRequiredService<SnapshotStore>();
+                    foreach (var scope in new[] { "recueil", "index" })
+                    {
+                        var document = new ObservationDocument(scope, version, "Atelier fictif", scope,
+                            $"https://bulletin.example/{scope}", "Licence ouverte", now, null, new string('a', 64));
+                        var office = new OrganizationObservation(new(scope, "page 1", "official_record", null, []),
+                            scope, "Service fictif", "administrative_service", "public", null, [], []);
+                        var snapshot = new ObservationSnapshot(source, document, [office], 1, 0,
+                            new Dictionary<string, int> { ["organization"] = 1 })
+                        { Overlapping = true };
+                        Assert.Equal("accepted", (await store.AcceptAsync(snapshot, token, scope: scope)).Outcome);
+                    }
+                    return (cadence, "accepted");
+                });
+
+            Assert.Equal(cadence, await CollectAfterRestartAsync());
+            Assert.Equal(new[] { "index", "recueil" }, await db.QueryAsync<string>(
+                "SELECT scope FROM ingestion.source_scope WHERE source = @source ORDER BY scope", new { source }));
+            clock.Now = (await db.QuerySingleAsync<DateTime>(lastAcquisition, new { source })).AddMinutes(7);
+            Assert.Equal(TimeSpan.FromMinutes(30), await CollectAfterRestartAsync());
+            cancellation.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(CollectAfterRestartAsync);
+            Assert.Equal(1, acquisitions);
+
+            async Task<TimeSpan> CollectAfterRestartAsync()
+            {
+                using var worker = new CanonicalWorker.SnapshotCollection([schedule], services, dataSource, clock,
+                    NullLogger<CanonicalWorker.SnapshotCollection>.Instance);
+                return await worker.RunOnceAsync(schedule, cancellation.Token);
+            }
         });
 
     [PostgreSqlFact]
@@ -338,6 +416,12 @@ public sealed class JorfStockTests
                     """, new { subject, roleKey, roleTitle }));
             }
         });
+
+    private sealed class CollectionClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; }
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
 
     private sealed class StockCatalogue : HttpMessageHandler, IHttpClientFactory
     {

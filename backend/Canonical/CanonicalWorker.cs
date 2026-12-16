@@ -73,37 +73,7 @@ internal static class CanonicalWorker
         }
         if (syncEnabled)
         {
-            CollectionSchedule[] schedules =
-            [
-                new(HatvpConnector.Source, HatvpObservations.MappingVersion, TimeSpan.FromDays(1)),
-                new(HatvpParliamentChecks.Source, "", TimeSpan.FromHours(1)),
-                new(HatvpMunicipalChecks.Source, "", TimeSpan.FromMinutes(15)),
-                new(BodaccMandates.Source, "", TimeSpan.FromHours(1)),
-                new(LobbyingConnector.Source, LobbyingPeopleObservations.MappingVersion, TimeSpan.FromDays(1)),
-                new(DilaConnector.Source, DilaObservations.MappingVersion, TimeSpan.FromDays(1)),
-                new(JorfConnector.Source, JorfStock.MappingVersion, TimeSpan.FromDays(1)),
-                new(AssembleeConnector.Source, AssembleeObservations.MappingVersion, TimeSpan.FromHours(12)),
-                new(AssembleeConnector.ArchiveSource,
-                    AssembleeObservations.ArchiveVersion(Path.GetFileName(AssembleeConnector.ArchiveUrl)), TimeSpan.FromDays(7)),
-                new(AssembleeVotes.Source, Path.GetFileName(AssembleeConnector.VotesUrl) + ":", TimeSpan.FromHours(12)),
-                new(AmendmentsConnector.AssembleeSource, Path.GetFileName(AmendmentsConnector.AssembleeUrl) + ":", TimeSpan.FromHours(12)),
-                new(SenatConnector.Source, SenatObservations.MappingVersion, TimeSpan.FromHours(12)),
-                new(SenatVotes.Source, "dosleg.sql:", TimeSpan.FromHours(12)),
-                new(AmendmentsConnector.SenatSource, Path.GetFileName(AmendmentsConnector.SenatUrl) + ":", TimeSpan.FromHours(12)),
-                new(SenatAgasConnector.Source, "", TimeSpan.FromDays(1)),
-                new(DecpConnector.Source, "", TimeSpan.FromDays(1))
-            ];
-            var enabled = schedules.Where(schedule =>
-            {
-                if (schedule.Source == JorfConnector.Source)
-                    return JorfStock.IsEnabled(worker.Configuration);
-                if (schedule.Source == SenatAgasConnector.Source && !worker.Configuration.GetValue<bool>(SenatAgasConnector.EnabledKey))
-                    return false;
-                return worker.Configuration.GetValue($"Sync:Sources:{schedule.Source}",
-                    schedule.Source == BodaccMandates.Source
-                        ? worker.Configuration.GetValue("Sync:Sources:hatvp-bodacc", worker.Configuration.GetValue("Sync:Sources:hatvp", true))
-                        : schedule.Source is not (HatvpParliamentChecks.Source or HatvpMunicipalChecks.Source) || worker.Configuration.GetValue("Sync:Sources:hatvp", true));
-            }).ToArray();
+            var enabled = EnabledSchedules(worker.Configuration);
             if (enabled.Length > 0)
             {
                 CanonicalHost.RegisterImports(worker.Services, enabled.Select(schedule => schedule.Source));
@@ -120,7 +90,45 @@ internal static class CanonicalWorker
         return 0;
     }
 
-    internal sealed record CollectionSchedule(string Source, string MappingVersion, TimeSpan Interval);
+    internal sealed record CollectionSchedule(string Source, string MappingVersion, TimeSpan Interval,
+        bool? Enabled = null,
+        Func<IServiceProvider, DateTimeOffset, CancellationToken, Task<(TimeSpan Delay, string? Outcome)>>? Collect = null);
+
+    internal static CollectionSchedule[] EnabledSchedules(IConfiguration configuration)
+    {
+        CollectionSchedule[] schedules =
+        [
+            new(HatvpConnector.Source, HatvpObservations.MappingVersion, TimeSpan.FromDays(1)),
+            new(HatvpParliamentChecks.Source, "", TimeSpan.FromHours(1)),
+            new(HatvpMunicipalChecks.Source, "", TimeSpan.FromMinutes(15)),
+            new(BodaccMandates.Source, "", TimeSpan.FromHours(1)),
+            new(LobbyingConnector.Source, LobbyingPeopleObservations.MappingVersion, TimeSpan.FromDays(1)),
+            new(DilaConnector.Source, DilaObservations.MappingVersion, TimeSpan.FromDays(1)),
+            new(JorfConnector.Source, JorfStock.MappingVersion, TimeSpan.FromDays(1), JorfStock.IsEnabled(configuration),
+                (services, now, token) => services.GetRequiredService<JorfStock>().CollectAsync(configuration, now, token)),
+            new(AssembleeConnector.Source, AssembleeObservations.MappingVersion, TimeSpan.FromHours(12)),
+            new(AssembleeConnector.ArchiveSource,
+                AssembleeObservations.ArchiveVersion(Path.GetFileName(AssembleeConnector.ArchiveUrl)), TimeSpan.FromDays(7)),
+            new(AssembleeVotes.Source, Path.GetFileName(AssembleeConnector.VotesUrl) + ":", TimeSpan.FromHours(12)),
+            new(AmendmentsConnector.AssembleeSource, Path.GetFileName(AmendmentsConnector.AssembleeUrl) + ":", TimeSpan.FromHours(12)),
+            new(SenatConnector.Source, SenatObservations.MappingVersion, TimeSpan.FromHours(12)),
+            new(SenatVotes.Source, "dosleg.sql:", TimeSpan.FromHours(12)),
+            new(AmendmentsConnector.SenatSource, Path.GetFileName(AmendmentsConnector.SenatUrl) + ":", TimeSpan.FromHours(12)),
+            new(SenatAgasConnector.Source, "", TimeSpan.FromDays(1)),
+            new(DecpConnector.Source, "", TimeSpan.FromDays(1))
+        ];
+        return schedules.Where(schedule =>
+        {
+            if (schedule.Enabled is { } enabled)
+                return enabled;
+            if (schedule.Source == SenatAgasConnector.Source && !configuration.GetValue<bool>(SenatAgasConnector.EnabledKey))
+                return false;
+            return configuration.GetValue($"Sync:Sources:{schedule.Source}",
+                schedule.Source == BodaccMandates.Source
+                    ? configuration.GetValue("Sync:Sources:hatvp-bodacc", configuration.GetValue("Sync:Sources:hatvp", true))
+                    : schedule.Source is not (HatvpParliamentChecks.Source or HatvpMunicipalChecks.Source) || configuration.GetValue("Sync:Sources:hatvp", true));
+        }).ToArray();
+    }
 
     internal sealed class SnapshotCollection(CollectionSchedule[] schedules, IServiceProvider services, NpgsqlDataSource dataSource,
         TimeProvider clock, ILogger<SnapshotCollection> logger) : BackgroundService
@@ -177,10 +185,9 @@ internal static class CanonicalWorker
 
         private async Task<TimeSpan> CollectAsync(CollectionSchedule schedule, CancellationToken token)
         {
-            if (schedule.Source == JorfConnector.Source)
+            if (schedule.Collect is { } collect)
             {
-                var (delay, outcome) = await services.GetRequiredService<JorfStock>().CollectAsync(
-                    services.GetRequiredService<IConfiguration>(), clock.GetUtcNow(), token);
+                var (delay, outcome) = await collect(services, clock.GetUtcNow(), token);
                 if (outcome is not null)
                     logger.LogInformation("Collecte {Source} {Outcome}", schedule.Source, outcome);
                 return delay;
