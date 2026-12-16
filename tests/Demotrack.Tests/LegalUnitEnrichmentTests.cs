@@ -5,6 +5,7 @@ using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Knowledge;
 using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using static Demotrack.Tests.PostgreSqlTest;
@@ -14,6 +15,8 @@ namespace Demotrack.Tests;
 public sealed class LegalUnitEnrichmentTests
 {
     private const string Siren = "123456782";
+    private const string VerifiedHolder = "123456790";
+    private const string UnverifiedHolder = "123456808";
 
     [PostgreSqlFact]
     public Task DeuxAttestationsDemandentUneSeuleInscriptionEtReutilisentLeStock() =>
@@ -63,6 +66,98 @@ public sealed class LegalUnitEnrichmentTests
             Assert.Equal("superseded", await db.QuerySingleAsync<string>("SELECT state FROM knowledge.identity_candidate"));
             Assert.True(await projection.RebuildAsync("entreprises", default));
             Assert.Null(await worker.ProcessNextAsync(default));
+        });
+
+    [PostgreSqlFact]
+    public Task LeDossierRneResteEnRevueEtUneRestrictionMasqueSonEdition() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            var holders = Attestation("lobbying", VerifiedHolder);
+            await Publish(store, projection, Attestation("dila"));
+            await Publish(store, projection, holders with
+            {
+                Observations = [.. holders.Observations, .. Attestation("lobbying", UnverifiedHolder, 1).Observations],
+                Received = 2
+            });
+
+            using var provider = new RneProvider();
+            var clock = TimeProvider.System;
+            using var registry = new LegalUnitEnrichment(dataSource, new EntrepriseConnector(provider, clock), clock);
+            Assert.Equal("checked", await registry.ImportAsync(VerifiedHolder, default));
+            await projection.ProjectAsync(await db.QuerySingleAsync<ObservationBatchAccepted>("""
+                SELECT event_id AS "EventId", import_id AS "ImportId", source AS "Source", revision AS "Revision",
+                       contract_version AS "ContractVersion"
+                FROM events.event_journal WHERE source = 'entreprises'
+                """), default);
+            Assert.Equal(VerifiedHolder, await db.QuerySingleAsync<string>("""
+                SELECT siren FROM read_model.verified_legal_unit_registration
+                """));
+
+            var authorized = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Inpi:Username"] = "test",
+                ["Inpi:Password"] = "test"
+            }).Build();
+            RneImport Importer(IConfiguration configuration) => new(dataSource, new EntrepriseConnector(provider, clock),
+                new InpiConnector(provider, configuration, clock));
+            Task Project(SnapshotResult result) => projection.ProjectAsync(
+                ObservationBatchAccepted.Create(result.BatchId!.Value, "inpi", result.Revision), default);
+
+            var importer = Importer(authorized);
+            var accepted = await importer.ImportAsync(Siren, default);
+            Assert.Equal("accepted", accepted.Outcome);
+            Assert.Equal(2, accepted.Observations);
+            await Project(accepted);
+            const string review = """
+                SELECT kind, locator FROM ingestion.current_documentary_review
+                WHERE source = 'inpi' AND publication_scope = @Siren ORDER BY kind
+                """;
+            Assert.Equal(new[]
+            {
+                ("registry_mandate", "$.content.personneMorale.composition.pouvoirs[0]"),
+                ("registry_unit", "$.content.personneMorale")
+            }, await db.QueryAsync<(string Kind, string Locator)>(review, new { Siren }));
+            Assert.Equal((Siren, VerifiedHolder, "30", "2025-01-15"),
+                await db.QuerySingleAsync<(string, string, string, string)>("""
+                    SELECT mandate.registered_siren, mandate.holder_siren, mandate.role_code, mandate.effective_date::text
+                    FROM ingestion.current_documentary_review AS review
+                    JOIN ingestion.registry_mandate_observation AS mandate ON mandate.observation_id = review.id
+                    WHERE review.source = 'inpi' AND review.publication_scope = @Siren
+                    """, new { Siren }));
+            Assert.False(await db.QuerySingleAsync<bool>("""
+                SELECT EXISTS (
+                    SELECT FROM ingestion.public_observation AS proof JOIN ingestion.batch AS batch ON batch.id = proof.batch_id
+                    WHERE batch.source = 'inpi'
+                    UNION ALL SELECT FROM read_model.identity WHERE source = 'inpi'
+                    UNION ALL SELECT FROM read_model.graph_relation WHERE source = 'inpi'
+                )
+                """));
+            Assert.Equal("unchanged", (await importer.ImportAsync(Siren, default)).Outcome);
+
+            var mandateKey = await db.QuerySingleAsync<string>(
+                "SELECT external_id FROM ingestion.current_documentary_review WHERE kind = 'registry_mandate'");
+            await store.WithdrawAsync("inpi", "observation", mandateKey, default);
+            provider.Edition = "2025-02-02";
+            var renewed = await importer.ImportAsync(Siren, default);
+            Assert.Equal(1, renewed.Observations);
+            await Project(renewed);
+            Assert.Equal("registry_unit", await db.QuerySingleAsync<string>(review, new { Siren }));
+
+            await store.WithdrawAsync("inpi", "document", "https://recherche-entreprises.api.gouv.fr/search?q=" + Siren, default);
+            provider.Diffusion = "P";
+            var restricted = await Importer(new ConfigurationBuilder().Build()).ImportAsync(Siren, default);
+            Assert.Equal("accepted", restricted.Outcome);
+            Assert.Empty(await db.QueryAsync(review, new { Siren }));
+            await Project(restricted);
+            Assert.Empty(await db.QueryAsync(review, new { Siren }));
+
+            provider.Diffusion = "O";
+            provider.Edition = "2025-01-30";
+            Assert.Equal("superseded", (await importer.ImportAsync(Siren, default)).Outcome);
+            Assert.True(await projection.RebuildAsync("inpi", default));
+            Assert.Empty(await db.QueryAsync(review, new { Siren }));
         });
 
     [PostgreSqlFact]
@@ -395,17 +490,58 @@ public sealed class LegalUnitEnrichmentTests
         return new("hatvp", doc, observations, 1, 0, new Dictionary<string, int>());
     }
 
-    private static ObservationSnapshot Attestation(string source)
+    private static ObservationSnapshot Attestation(string source, string siren = Siren, int publicationIndex = 0)
     {
         var service = source == "dila";
-        var id = service ? "service" : "lobbying:org:SIREN:" + Siren;
+        var id = service ? "service" : "lobbying:org:SIREN:" + siren;
         var url = service ? "https://example.test/annuaire" : "https://www.hatvp.fr/agora/opendata/agora_repertoire_opendata.json";
         var doc = new ObservationDocument(source, "1", source, source, url, "Test", DateTimeOffset.UtcNow, null,
             new string(service ? 'a' : 'b', 64));
-        var entry = new OrganizationObservation(new(id, service ? "ligne 1" : "$.publications[0]",
+        var entry = new OrganizationObservation(new(id, service ? "ligne 1" : $"$.publications[{publicationIndex}]",
             service ? "official_record" : "declaration", null, []), id, "Atelier",
-            service ? "administrative_service" : "registered_interest_organization", "public", null, [], ["siren:" + Siren]);
+            service ? "administrative_service" : "registered_interest_organization", "public", null, [], ["siren:" + siren]);
         return new(source, doc, [entry], 1, 0, new Dictionary<string, int>());
+    }
+
+    private sealed class RneProvider : HttpMessageHandler, IHttpClientFactory
+    {
+        public string Diffusion { get; set; } = "O";
+        public string Edition { get; set; } = "2025-02-01";
+
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false)
+        {
+            BaseAddress = new Uri("https://registre-national-entreprises.inpi.fr/api/")
+        };
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var url = request.RequestUri!.AbsoluteUri;
+            var body = url switch
+            {
+                "https://recherche-entreprises.api.gouv.fr/search?q=" + Siren => Directory(Siren, Diffusion),
+                "https://recherche-entreprises.api.gouv.fr/search?q=" + VerifiedHolder => Directory(VerifiedHolder, "O"),
+                "https://registre-national-entreprises.inpi.fr/api/sso/login" => """{"token":"test"}""",
+                "https://registre-national-entreprises.inpi.fr/api/companies/" + Siren => $$$$"""
+                    {"siren":"{{{{Siren}}}}","diffusionINSEE":"O","historique":[{"dateIntegration":"{{{{Edition}}}}"}],
+                     "content":{"personneMorale":{
+                       "identite":{"entreprise":{"denomination":"Société synthétique","formeJuridique":"5710"}},
+                       "composition":{"pouvoirs":[
+                         {"typeDePersonne":"ENTREPRISE","entreprise":{"siren":"{{{{VerifiedHolder}}}}"},
+                          "roleEntreprise":"30","dateEffet":"2025-01-15"},
+                         {"typeDePersonne":"ENTREPRISE","entreprise":{"siren":"{{{{UnverifiedHolder}}}}"},
+                          "roleEntreprise":"30","dateEffet":"2025-01-15"}
+                       ]}
+                     }}}
+                    """,
+                _ => throw new InvalidOperationException("Requête inattendue dans le scénario RNE.")
+            };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+        }
+
+        private static string Directory(string siren, string diffusion) => $$"""
+            {"total_results":1,"results":[{"siren":"{{siren}}","statut_diffusion":"{{diffusion}}",
+                                            "nom_raison_sociale":"Atelier","nature_juridique":"5710","etat_administratif":"A"}]}
+            """;
     }
 
     private sealed class Register(Func<Task>? beforeResponse = null, string? nameSearchResponse = null,

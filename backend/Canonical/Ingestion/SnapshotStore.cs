@@ -44,7 +44,11 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         if (isCapture)
             document = document with { Version = FormattableString.Invariant($"{document.Version}:capture:{nextRevision}") };
 
-        Task<bool> DocumentWithdrawnAsync() => connection.QuerySingleAsync<bool>(Command("""
+        // A restriction is a rights decision with no facts. A retired notice must never prevent revocation.
+        var registry = snapshot.Source == InpiConnector.Source;
+        Task<bool> DocumentWithdrawnAsync() => registry && snapshot.ReviewOnly
+            ? Task.FromResult(false)
+            : connection.QuerySingleAsync<bool>(Command("""
             SELECT EXISTS (
                 SELECT FROM ingestion.withdrawal
                 WHERE source = @Source AND scope = 'document'
@@ -274,7 +278,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             }
         }
 
-        if ((isCapture && count != snapshot.Observations.Count) || await DocumentWithdrawnAsync())
+        // RNE validates the unit under the same lock. A withdrawn mandate only excludes that mandate.
+        if ((isCapture && count != snapshot.Observations.Count && (!registry || count == 0)) || await DocumentWithdrawnAsync())
             return new SnapshotResult(null, revision, "withdrawn", 0);
 
         await connection.ExecuteAsync(Command("UPDATE ingestion.source SET revision = @Revision WHERE key = @Source",
@@ -374,6 +379,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         LobbyingExerciseObservation => "lobbying_exercise",
         LobbyingActivityObservation => "lobbying_activity",
         LobbyingClientObservation => "lobbying_client",
+        RegistryObservation registry => registry.Kind,
         _ => throw new InvalidDataException("Type d’observation non pris en charge.")
     };
 
@@ -397,7 +403,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 PositionObservation office => office.Title,
                 LobbyingActivityObservation activity => $"{activity.Subject} {string.Join(' ', activity.Domains)}",
                 LobbyingClientObservation mention => $"{mention.Name} {mention.Identifier}",
-                RelationshipObservation or DeclarationObservation or InterestObservation or LobbyingExerciseObservation => "",
+                RelationshipObservation or DeclarationObservation or InterestObservation or LobbyingExerciseObservation or RegistryObservation => "",
                 _ => throw new InvalidDataException("Type d’observation non pris en charge.")
             };
             return new
