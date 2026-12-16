@@ -207,7 +207,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
             SELECT d.external_id, b.edition_order, 'announced'
             FROM ingestion.batch b JOIN ingestion.document d ON d.id = b.document_id
             WHERE b.source = 'jorf' AND b.edition_order >= coalesce(@boundary::timestamp, '-infinity')
-              AND substring(d.version FROM '^rules:([0-9]{1,9}):daily$')::integer < @MappingRevision
+              AND ingestion.jorf_daily_reader(d.version) < @MappingRevision
             ON CONFLICT (archive) DO NOTHING
             """, new { files = listed.Keys.ToArray(), orders = listed.Values.ToArray(), boundary, MappingRevision },
             cancellationToken: token));
@@ -239,7 +239,8 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
             CROSS JOIN LATERAL (SELECT split_part(d.version, ':', 3) AS kind) AS archive
             WHERE e.id = b.id
               AND d.url = @ExportBaseUrl || d.external_id AND d.published_on = b.edition_order::date
-              AND d.version ~ '^rules:[0-9]{1,9}:(stock(:.*)?|daily|daily-removals)$'
+              AND (d.version ~ '^rules:[0-9]{1,9}:(stock(:.*)?|daily-removals)$'
+                   OR ingestion.jorf_daily_reader(d.version) IS NOT NULL)
               AND d.external_id = CASE archive.kind WHEN 'stock' THEN 'Freemium_jorf_global_' ELSE 'JORF_' END
                   || to_char(b.edition_order, 'YYYYMMDD-HH24MISS') || '.tar.gz'
               AND CASE WHEN e.replayable THEN EXISTS (
@@ -327,19 +328,20 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
             window.End > DateOnly.FromDateTime(edition) || window.Start > window.End)
             throw new InvalidDataException("Le stock JORF est incomplet ou sa période est invalide.");
 
-        var selected = selection?.Articles.ToHashSet(StringComparer.Ordinal);
-        var (observations, proofs) = Decisions(snapshot, selected, token);
-        var decisions = observations.OfType<NominalDecisionObservation>();
-        var received = decisions.Count();
-        if (window is not null && received == 0)
-            throw new InvalidDataException("Aucune mesure nominative vérifiable dans le stock.");
-
         var version = window is null ? DailyVersion : MappingVersion + window.Selector["stock".Length..];
         var publication = DateOnly.FromDateTime(edition);
         await using var db = await dataSource.OpenConnectionAsync(token);
         await using var tx = await db.BeginTransactionAsync(token);
         CommandDefinition Command(string sql, object args) => new(sql, args, tx, cancellationToken: token);
         var revision = await SnapshotStore.LockSourceAsync(db, tx, JorfConnector.Source, token);
+
+        var readings = await JorfReading.ReadAsync(db, tx, snapshot, edition, selection?.Articles, token);
+        var selected = selection?.Articles.ToHashSet(StringComparer.Ordinal);
+        var (observations, proofs) = Decisions(snapshot, selected, readings, token);
+        var decisions = observations.OfType<NominalDecisionObservation>();
+        var received = decisions.Count();
+        if (window is not null && received == 0)
+            throw new InvalidDataException("Aucune mesure nominative vérifiable dans le stock.");
 
         JorfChanges? changes = null;
         if (window is null)
@@ -351,6 +353,8 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
             {
                 var retained = changes.Articles.Select(a => a.ArticleId).ToHashSet(StringComparer.Ordinal);
                 var covered = decisions.Where(d => !retained.Contains(d.ArticleId)).Select(d => d.Evidence.ExternalId).ToHashSet();
+                foreach (var key in readings.Keys.Where(id => !retained.Contains(readings[id].Fact.ArticleId)).ToArray())
+                    readings.Remove(key);
                 observations.RemoveAll(o => covered.Contains(o.Evidence.SourceRecordId!));
                 proofs.RemoveAll(p => covered.Contains(p.ExternalId));
             }
@@ -407,6 +411,13 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                 throw new InvalidDataException("La couverture du stock JORF est anormalement réduite.");
         }
 
+        if (readings.Count > 0)
+        {
+            var supports = string.Join('\n', readings.OrderBy(r => r.Key, StringComparer.Ordinal)
+                .Select(r => $"{r.Key}:{r.Value.Binding:D}"));
+            version += ":readings:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(supports)));
+        }
+
         var input = new ObservationDocument(document.ExternalId, version, document.Producer, document.Title,
             document.Url, document.License, DateTimeOffset.Parse(document.CollectedAt, CultureInfo.InvariantCulture),
             publication, document.Sha256, snapshot.ProviderUpdatedAt)
@@ -452,6 +463,18 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
             end = selected is null ? window?.End.ToDateTime(TimeOnly.MinValue) : null
         }));
 
+        if (readings.Count > 0)
+            await db.ExecuteAsync(Command("""
+                UPDATE ingestion.nominal_decision_observation n SET analysis_binding_id = r.binding
+                FROM unnest(@keys, @bindings) r(key, binding)
+                JOIN ingestion.observation o ON o.external_id = r.key AND o.batch_id = @BatchId
+                WHERE n.observation_id = o.id
+                """, new
+            {
+                result.BatchId,
+                keys = readings.Keys.Select(id => "jorf:decision:" + id).ToArray(),
+                bindings = readings.Values.Select(r => r.Binding).ToArray()
+            }));
         if (changes is not null)
             await changes.SaveAsync(db, tx, result.BatchId!.Value, token);
         await db.ExecuteAsync(Command("SELECT ingestion.apply_jorf_changes(@BatchId)", new { result.BatchId }));
@@ -464,21 +487,41 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
     }
 
     private static (List<Observation>, List<AssignmentProof>) Decisions(JorfSnapshot snapshot, HashSet<string>? selected,
-        CancellationToken token)
+        Dictionary<string, JorfReading> readings, CancellationToken token)
     {
         var items = new List<Observation>();
         var proofs = new List<AssignmentProof>();
         var decisions = new Dictionary<string, (JorfAct Act, JorfFact Fact)>(StringComparer.Ordinal);
         static DateOnly? ReadDate(string? date) => date is null ? null :
             DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture);
-        foreach (var act in snapshot.Acts)
+        var local = readings.Count == 0 ? [] : snapshot.Acts.SelectMany(a => a.Facts)
+            .Select(f => f.Id).Where(readings.ContainsKey).ToHashSet(StringComparer.Ordinal);
+        var additional = readings.Values.Where(r => !local.Contains(r.Fact.Id)).Select(r => r.Act).ToArray();
+        foreach (var act in snapshot.Acts.Concat(additional))
         {
             var published = DateOnly.ParseExact(act.PublishedAt, "yyyy-MM-dd", CultureInfo.InvariantCulture);
-            foreach (var fact in act.Facts)
+            foreach (var original in act.Facts)
             {
                 token.ThrowIfCancellationRequested();
-                if (selected is not null && !selected.Contains(fact.ArticleId))
+                if (selected is not null && !selected.Contains(original.ArticleId))
                     continue;
+
+                var fact = original;
+                if (readings.TryGetValue(original.Id, out var reading) && local.Contains(original.Id))
+                {
+                    if (original.ExtractedRoleTitle is null && reading.Fact.ExtractedRoleTitle is { } recoveredRole &&
+                        original.PersonName == reading.Fact.PersonName && original.ArticleId == reading.Fact.ArticleId &&
+                        original.Excerpt == reading.Fact.Excerpt && original.ContextExcerpt == reading.Fact.ContextExcerpt &&
+                        original.Locator == reading.Fact.Locator && original.ContextLocator == reading.Fact.ContextLocator &&
+                        original.Kind == reading.Fact.Kind && act.JorfText == reading.Act.JorfText &&
+                        act.Title == reading.Act.Title && act.PublishedAt == reading.Act.PublishedAt)
+                        fact = original with { ExtractedRoleTitle = recoveredRole };
+                    else
+                    {
+                        readings.Remove(original.Id);
+                        reading = null;
+                    }
+                }
 
                 var person = "jorf:person:" + fact.Id;
                 var key = "jorf:decision:" + fact.Id;
@@ -502,7 +545,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                 items.Add(new NominalDecisionObservation(evidence, person, fact.Kind, act.JorfText, fact.ArticleId,
                     act.Title, fact.Excerpt, published, ReadDate(act.SignedAt), effective,
                     fact.ContextLocator, fact.ContextExcerpt, act.Nor, fact.ExtractedRoleTitle, fact.GovernmentRole,
-                    cabinet is null ? null : JsonSerializer.SerializeToElement(new
+                    cabinet is null ? (local.Contains(fact.Id) ? null : reading?.Issuer) : JsonSerializer.SerializeToElement(new
                     {
                         authorityLocator = cabinet.AuthorityLocator,
                         authorityExcerpt = cabinet.AuthorityExcerpt,

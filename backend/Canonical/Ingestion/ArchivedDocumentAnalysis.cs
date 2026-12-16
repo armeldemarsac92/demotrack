@@ -6,7 +6,8 @@ internal sealed record ArchivedDocumentAnalysis(Guid AttemptId, JsonElement Inpu
 {
     public override string ToString() => nameof(ArchivedDocumentAnalysis);
 
-    internal static ArchivedDocumentAnalysis? Read(Guid attemptId, string model, string requestJson, string responseJson)
+    internal static ArchivedDocumentAnalysis? Read(Guid attemptId, string model, string requestJson, string responseJson,
+        bool singleItemArray = false)
     {
         try
         {
@@ -16,6 +17,12 @@ internal sealed record ArchivedDocumentAnalysis(Guid AttemptId, JsonElement Inpu
                 ReadString(body) is not { } json || ReadCompletedText(responseJson) is not { } text)
                 return null;
             var input = JsonElement.Parse(json, options);
+            if (singleItemArray)
+            {
+                if (input.ValueKind != JsonValueKind.Array || input.GetArrayLength() != 1)
+                    return null;
+                input = input[0];
+            }
             var result = JsonElement.Parse(text, options);
             return input.ValueKind == JsonValueKind.Object && result.ValueKind == JsonValueKind.Object
                 ? new(attemptId, input, result) : null;

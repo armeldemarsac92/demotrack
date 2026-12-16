@@ -610,8 +610,10 @@ internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProv
             ArticleLocator(path, id, index), excerpt, contextLocator, contextExcerpt, governmentRole, extractedRoleTitle);
     }
 
-    private static string ArticleLocator(string path, string id, int index) =>
-        $"{path} :: /ARTICLE/BLOC_TEXTUEL/CONTENU, segment {index + 1} ({id})";
+    internal static string ArticleLocator(string path, string id, int index, int? lastIndex = null) =>
+        lastIndex > index
+            ? $"{path} :: /ARTICLE/BLOC_TEXTUEL/CONTENU, segments {index + 1}–{lastIndex + 1} ({id})"
+            : $"{path} :: /ARTICLE/BLOC_TEXTUEL/CONTENU, segment {index + 1} ({id})";
 
     private static string[] ArticleLines(XElement content)
     {

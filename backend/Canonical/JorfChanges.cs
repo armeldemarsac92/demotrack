@@ -26,7 +26,7 @@ internal sealed record JorfChanges(IReadOnlyList<JorfArticleScope> Articles, IRe
             new CommandDefinition("""
             SELECT b.edition_order, b.coverage_start::timestamp, b.coverage_end::timestamp,
                    b.coverage_start IS NULL AND (d.external_id, d.sha256) <> (@ExternalId, @Sha256),
-                   substring(d.version FROM '^rules:([0-9]{1,9}):daily$')::integer
+                   ingestion.jorf_daily_reader(d.version)
             FROM ingestion.batch b JOIN ingestion.document d ON d.id = b.document_id
             WHERE b.source = 'jorf' AND b.edition_order IS NOT NULL AND (
                 b.coverage_start IS NOT NULL AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document w WHERE w.id = d.id)
