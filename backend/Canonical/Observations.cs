@@ -15,6 +15,7 @@ internal sealed record ObservationSnapshot(
     public const int ContractVersion = 1;
     public bool ReviewOnly { get; init; }
     public bool Overlapping { get; init; }
+    public Guid? SupplementOf { get; init; }
     public IReadOnlyList<AssignmentProof> AssignmentProofs { get; init; } = [];
     public IReadOnlyDictionary<string, int>? RetainedCoverage { get; init; }
 

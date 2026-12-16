@@ -77,6 +77,39 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         if (await DocumentWithdrawnAsync())
             return new SnapshotResult(null, revision, "withdrawn", 0);
 
+        // A second reading can add evidence to the same public edition, never
+        // replace it. Identical withdrawal keys keep both readings revocable together.
+        if (snapshot.SupplementOf is { } original && (!overlapping ||
+            !await connection.ExecuteScalarAsync<bool>(Command("""
+                SELECT EXISTS (
+                    SELECT FROM ingestion.batch b JOIN ingestion.document d ON d.id = b.document_id
+                    LEFT JOIN ingestion.document target
+                      ON (target.source, target.external_id, target.version, target.sha256)
+                       = (d.source, d.external_id, @Version, d.sha256)
+                    WHERE b.id = @original AND b.source = @Source AND b.publication_mode = 'overlapping'
+                      AND b.publication_scope <> @scope AND d.version <> @Version
+                      AND (d.external_id, d.sha256, d.producer, d.license) = (@ExternalId, @Sha256, @Producer, @License)
+                      AND d.published_on IS NOT DISTINCT FROM CAST(@PublishedOn AS date)
+                      AND (target.id IS NULL OR (target.producer, target.license, target.published_on, target.url)
+                          IS NOT DISTINCT FROM (d.producer, d.license, d.published_on, d.url))
+                      AND ingestion.edition_keys(d.source, d.external_id, d.version, d.sha256, d.url)
+                        = ingestion.edition_keys(d.source, d.external_id, @Version, d.sha256, @Url)
+                )
+                """, new
+            {
+                original,
+                snapshot.Source,
+                scope,
+                document.Version,
+                document.ExternalId,
+                document.Sha256,
+                document.Producer,
+                document.License,
+                PublishedOn = document.PublishedOn?.ToDateTime(TimeOnly.MinValue),
+                document.Url
+            }))))
+            throw new InvalidDataException("Le complément ne correspond pas à l’édition publique indiquée.");
+
         var existing = await connection.QuerySingleOrDefaultAsync<SnapshotResult>(Command("""
             SELECT batch.id AS "BatchId", batch.revision AS "Revision", 'unchanged' AS "Outcome", 0 AS "Observations"
             FROM ingestion.document AS document
@@ -134,14 +167,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             if (category is not null && category != kind && snapshot.MinimumCoverage.ContainsKey(category))
                 counts[category] = counts.GetValueOrDefault(category) + 1;
         }
-        // An empty register can attest that a previously incomplete edition
-        // contains no identifiers. It cannot replace any published facts.
-        var emptySupplement = overlapping && snapshot.Received == 0 && counts.Count == 0 &&
-            await connection.ExecuteScalarAsync<bool>(Command("""
-                SELECT EXISTS (SELECT FROM ingestion.incomplete_identifier_register
-                    WHERE (source, correction_scope, sha256, external_id) = (@Source, @scope, @Sha256, @ExternalId))
-                """, new { snapshot.Source, scope, document.Sha256, document.ExternalId }));
-        if (!streamed && !emptySupplement && EditionError(snapshot, previous, counts, correctedRevision) is { } error)
+        if (!streamed && EditionError(snapshot, previous, counts, correctedRevision) is { } error)
         {
             if (correctedRevision is null)
                 throw new InvalidDataException(error);
@@ -367,7 +393,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
     {
         if (snapshot.ReviewOnly && (snapshot.Received <= 0 || counts.Count != 0))
             return "Une revue interne exige des lignes reçues et aucune observation à publier.";
-        if (counts.Count == 0 && !snapshot.ReviewOnly)
+        if (counts.Count == 0 && !snapshot.ReviewOnly &&
+            (snapshot.SupplementOf is null || snapshot.Received != 0 || snapshot.Rejected != 0))
             return "Une édition vide ne peut pas remplacer les observations courantes.";
 
         if (previous.FirstOrDefault() is { } current)
