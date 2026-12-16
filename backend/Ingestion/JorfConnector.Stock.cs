@@ -14,11 +14,13 @@ internal sealed partial class JorfConnector
     // The complete November 2026 stock retains 338 MiB with signature delegations enabled.
     private const long MaxStockRetainedBytes = 384L * 1024 * 1024;
 
-    internal Task<JorfSnapshot> ReadStockAsync(string filename, bool recent, CancellationToken token) =>
-        ReadLatestStockAsync(recent ? null : (1990, null), token, filename);
+    internal Task<JorfSnapshot> ReadStockAsync(string filename, bool recent, CancellationToken token,
+        IReadOnlySet<string>? articles = null) =>
+        ReadLatestStockAsync(recent ? null : (1990, null), token, articles, filename);
 
     private async Task<JorfSnapshot> ReadLatestStockAsync(
-        (int FirstYear, int? LastYear)? years, CancellationToken cancellationToken, string? filename = null)
+        (int FirstYear, int? LastYear)? years, CancellationToken cancellationToken, IReadOnlySet<string>? articles,
+        string? filename = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromMinutes(20));
@@ -49,7 +51,7 @@ internal sealed partial class JorfConnector
         using var gzip = new GZipStream(archive, CompressionMode.Decompress, leaveOpen: true);
         using var tar = new StockReadStream(gzip, MaxStockTarBytes, timeout.Token);
         using var activity = Telemetry.Activities.StartActivity("ingestion.parse");
-        var parsed = await ParseAsync(tar, "jorf/global/", window, stock: true, timeout.Token);
+        var parsed = await ParseAsync(tar, "jorf/global/", window, stock: true, timeout.Token, articles);
         // The tar reader stops at its end marker. Drain gzip and hash the full HTTP body.
         await tar.CopyToAsync(Stream.Null, timeout.Token);
         await archive.CopyToAsync(Stream.Null, timeout.Token);

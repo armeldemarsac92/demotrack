@@ -165,6 +165,19 @@ internal static partial class JorfAppointmentEvidence
 
     private static string CitationKey(string role) => role.ToLowerInvariant().Replace(", au cabinet ", " au cabinet ", StringComparison.Ordinal);
 
+    internal static string? EndingRole(string clause, string holder)
+    {
+        var prefix = Cessation().Match(clause);
+        if (!prefix.Success)
+            return null;
+        const string marker = " exercées par ";
+        var pos = clause.IndexOf(marker, prefix.Length, StringComparison.Ordinal);
+        if (pos <= prefix.Length)
+            return null;
+        var subject = clause[(pos + marker.Length)..];
+        return subject == $"M. {holder}" || subject == $"Mme {holder}"
+            ? clause[prefix.Length..pos].TrimEnd(',') : null;
+    }
     private static string? ReadIndividualRole(string excerpt, string personName, string kind)
     {
         var prefix = kind == "fin_fonctions" ? Cessation().Match(excerpt) : null;

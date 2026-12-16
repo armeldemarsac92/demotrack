@@ -80,6 +80,109 @@ public sealed class JorfStockTests
         });
 
     [PostgreSqlFact]
+    public Task LeStockPublieSeulementLaNominationAttribueeParLaLectureAutorisee() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string holder = "Camille Casdémonstratif";
+            const string role = "responsable de la coordination";
+            const string effective = "2026-11-03";
+            const string appointment = $"Mme {holder} est nommée {role}, à compter du 3 novembre 2026.";
+            const string otherAppointment = "Mme Ariane Casinventé, juriste, quitte son poste. Mme Lou Casfictif, ingénieure, est nommée responsable du suivi.";
+            var snapshot = Stock('a');
+            var act = snapshot.Acts.Single();
+            var native = act.Facts[0];
+            var article = new JorfArticleScope(TextId, SecondArticle, new DateOnly(2026, 11, 2))
+            {
+                Path = $"jorf/arti/JORF/ARTI/99/00/00/00/03/{SecondArticle}.xml",
+                Title = act.Title,
+                Segments = [appointment, otherAppointment]
+            };
+            snapshot = snapshot with { Acts = [act with { Facts = [native], Readings = [article] }] };
+            var raw = new RawFact("Nomination à la coordination", [new(2, appointment)]);
+            var rawOther = new RawFact("Nomination au suivi", [new(3, otherAppointment)]);
+            var nomination = new NormalizedFact(1, "nomination", "affirme", holder, role,
+                Date: new("3 novembre 2026", effective));
+            var wrongHolder = new NormalizedFact(2, "nomination", "affirme", "Ariane Casinventé", "responsable du suivi");
+            using var transport = new StockReadingReplies(
+                JsonSerializer.Serialize(raw) + "\n" + JsonSerializer.Serialize(rawOther),
+                JsonSerializer.Serialize(nomination, JsonSerializerOptions.Web) + "\n" +
+                    JsonSerializer.Serialize(wrongHolder, JsonSerializerOptions.Web));
+            using var client = new HttpClient(transport);
+            var luna = new LunaResponses(client, "test", "qualification", europe: false);
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection().Build();
+            var grant = JorfStock.Authorizations + ":0:";
+            configuration[grant + "Id"] = SecondArticle;
+            configuration[grant + "Sha256"] = new string('b', 64);
+            configuration[grant + "Destination"] = luna.Destination;
+            configuration[grant + "Reference"] = "qualification-jorf";
+            configuration[grant + "MayPublish"] = "true";
+
+            using var catalogue = new StockCatalogue();
+            var stock = new JorfStock(dataSource, new JorfConnector(catalogue, TimeProvider.System),
+                new JorfCatalogueReader(catalogue), configuration, new DocumentExtraction(dataSource, luna));
+            var projection = new IdentityProjection(dataSource);
+            var expectedNative = (FirstArticle, native.PersonName, native.Kind, native.Excerpt, native.EffectiveAt, native.ExtractedRoleTitle);
+            (string, string, string, string, string?, string?) expectedReading =
+                (SecondArticle, holder, "nomination", appointment, effective, role);
+
+            async Task Project(SnapshotResult result)
+            {
+                Assert.Equal("accepted", result.Outcome);
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, "jorf", result.Revision), default);
+            }
+
+            Task<IEnumerable<(string, string, string, string, string?, string?)>> Decisions() => db.QueryAsync<
+                (string, string, string, string, string?, string?)>("""
+                SELECT article_id, subject_name, decision_kind, excerpt, effective_on::text, extracted_role_title
+                FROM read_model.jorf_decision ORDER BY article_id
+                """);
+
+            var baseline = await stock.ImportSnapshotAsync(snapshot, default);
+            await Project(baseline);
+            Assert.Equal(0, transport.Calls);
+            Assert.Equal([expectedNative], await Decisions());
+
+            configuration[grant + "Sha256"] = snapshot.Document.Sha256;
+            var selection = (baseline.BatchId!.Value, new[] { SecondArticle });
+            await Assert.ThrowsAsync<InvalidDataException>(() => stock.ImportSnapshotAsync(
+                snapshot with { Document = snapshot.Document with { Url = "https://example.test/other" } }, default, selection));
+            Assert.Equal(0, transport.Calls);
+
+            Assert.Equal("unchanged", (await stock.ImportSnapshotAsync(snapshot, default)).Outcome);
+            Assert.Equal(0, transport.Calls);
+
+            configuration["Canonical:DocumentAnalysis:Region"] = "Global";
+            configuration["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
+            Assert.Equal("unchanged", (await stock.ImportSnapshotAsync(snapshot, default)).Outcome);
+            Assert.Equal(1, transport.Calls);
+            var resumed = await JorfReading.ResumeAsync(dataSource, configuration, new DocumentExtraction(dataSource, luna),
+                [SecondArticle], default);
+            await Project(Assert.IsType<SnapshotResult>(resumed));
+            Assert.Equal(3, transport.Calls);
+            Assert.Equal([expectedNative, expectedReading], await Decisions());
+
+            configuration["Canonical:DocumentAnalysis:Region"] = null;
+            configuration["Canonical:DocumentAnalysis:ProjectId"] = null;
+            Assert.Equal("unchanged", (await stock.ImportSnapshotAsync(snapshot, default)).Outcome);
+
+            // The very same reading can back a published claim and an unprojected selection.
+            var pending = await stock.ImportSnapshotAsync(snapshot, default, selection);
+            Assert.Equal(3, transport.Calls);
+            Assert.Equal(1, await db.ExecuteAsync("""
+                UPDATE knowledge.enrichment_request SET outcome = NULL
+                WHERE kind = 'document-facts' AND outcome = 'documented'
+                """));
+            await Project(pending);
+            Assert.Equal([expectedNative, expectedReading], await Decisions());
+
+            var readingKey = await db.QuerySingleAsync<string>("""
+                SELECT external_id FROM ingestion.document WHERE analysis_input ->> 'ArticleId' = @SecondArticle
+                """, new { SecondArticle });
+            await new SnapshotStore(dataSource).WithdrawAsync("jorf", "document", readingKey, default);
+            Assert.Equal([expectedNative], await Decisions());
+        });
+
+    [PostgreSqlFact]
     public Task LeRejeuCibleRecupereLaFonctionAttesteeSansModifierLArticleVoisin() =>
         WithDatabase(async (dataSource, db) =>
         {
@@ -1072,6 +1175,37 @@ public sealed class JorfStockTests
     {
         public DateTimeOffset Now { get; set; }
         public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class StockReadingReplies(string raw, string normalized) : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            if (Calls++ == 0)
+                return new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+                {
+                    Headers = { RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.Zero) }
+                };
+            Assert.InRange(Calls, 2, 3);
+            using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            var instructions = Calls == 2 ? DocumentExtraction.Instructions : DocumentNormalization.Instructions;
+            Assert.Equal(instructions, payload.RootElement.GetProperty("instructions").GetString());
+            var answer = Calls == 2 ? raw : normalized;
+            const string status = "completed";
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new
+                {
+                    model = LunaResponses.Model,
+                    status,
+                    output = new[] { new { type = "message", role = "assistant", status, content = new[] { new { type = "output_text", text = answer } } } },
+                    usage = new { input_tokens = 20, input_tokens_details = new { cached_tokens = 0, cache_write_tokens = 0 }, output_tokens = 32 }
+                })
+            };
+        }
     }
 
     private sealed class StockCatalogue : HttpMessageHandler, IHttpClientFactory
