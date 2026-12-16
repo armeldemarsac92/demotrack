@@ -64,15 +64,29 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 snapshot.Observations.Count > 0 && snapshot.Observations.All(o => !o.Evidence.IsPublic) => "private_facts",
             _ => throw new InvalidDataException("La décision de droits ne correspond pas à la capture privée.")
         };
-        Task<bool> DocumentWithdrawnAsync() => privateAdmission == PrivateAdmission.Restriction
-            ? Task.FromResult(false)
-            : connection.QuerySingleAsync<bool>(Command("""
-            SELECT EXISTS (
-                SELECT FROM ingestion.withdrawal
-                WHERE source = @Source AND scope = 'document'
-                  AND external_id = ANY(ingestion.edition_keys(@Source, @ExternalId, @Version, @Sha256, @Url))
-            )
-            """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256, document.Url }));
+        var aliases = document.WithdrawalAliases.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        if (aliases.Any(string.IsNullOrWhiteSpace))
+            throw new InvalidDataException("Une clé de retrait ne peut pas être vide.");
+
+        async Task<bool> DocumentWithdrawnAsync()
+        {
+            if (privateAdmission == PrivateAdmission.Restriction)
+                return false;
+            var (withdrawn, changed) = await connection.QuerySingleAsync<(bool, bool)>(Command("""
+                SELECT EXISTS (
+                    SELECT FROM ingestion.withdrawal
+                    WHERE source = @Source AND scope = 'document'
+                      AND external_id = ANY(ingestion.edition_keys(@Source, @ExternalId, @Version, @Sha256, @Url) || @aliases)
+                ), EXISTS (
+                    SELECT FROM ingestion.document
+                    WHERE (source, external_id, version, sha256) = (@Source, @ExternalId, @Version, @Sha256)
+                      AND withdrawal_aliases <> @aliases
+                )
+                """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256, document.Url, aliases }));
+            if (changed)
+                throw new InvalidDataException("Les clés de retrait ont changé pour une même édition.");
+            return withdrawn;
+        }
 
         if (await DocumentWithdrawnAsync())
             return new SnapshotResult(null, revision, "withdrawn", 0);
@@ -90,6 +104,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                       AND b.publication_scope <> @scope AND d.version <> @Version
                       AND (d.external_id, d.sha256, d.producer, d.license) = (@ExternalId, @Sha256, @Producer, @License)
                       AND d.published_on IS NOT DISTINCT FROM CAST(@PublishedOn AS date)
+                      AND d.withdrawal_aliases = @aliases
                       AND (target.id IS NULL OR (target.producer, target.license, target.published_on, target.url)
                           IS NOT DISTINCT FROM (d.producer, d.license, d.published_on, d.url))
                       AND ingestion.edition_keys(d.source, d.external_id, d.version, d.sha256, d.url)
@@ -98,6 +113,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 """, new
             {
                 original,
+                aliases,
                 snapshot.Source,
                 scope,
                 document.Version,
@@ -229,9 +245,9 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
 
         var documentId = await connection.QuerySingleAsync<long>(Command("""
             INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at,
-                                            published_on, sha256, provider_updated_at)
+                                            published_on, sha256, provider_updated_at, withdrawal_aliases)
             VALUES (@Source, @ExternalId, @Version, @Producer, @Title, @Url, @License, @CollectedAt,
-                    CAST(@PublishedOn AS date), @Sha256, @ProviderUpdatedAt)
+                    CAST(@PublishedOn AS date), @Sha256, @ProviderUpdatedAt, @aliases)
             ON CONFLICT (source, external_id, version, sha256) DO UPDATE SET sha256 = EXCLUDED.sha256
             RETURNING id
             """, new
@@ -244,6 +260,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             document.Url,
             document.License,
             CollectedAt = document.CollectedAt.ToUniversalTime(),
+            aliases,
             PublishedOn = document.PublishedOn?.ToDateTime(TimeOnly.MinValue),
             document.Sha256,
             ProviderUpdatedAt = document.ProviderUpdatedAt?.ToUniversalTime()

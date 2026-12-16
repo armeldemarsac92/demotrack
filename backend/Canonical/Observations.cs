@@ -6,7 +6,10 @@ namespace Demotrack.Canonical;
 
 internal sealed record ObservationDocument(
     string ExternalId, string Version, string Producer, string Title, string Url, string License,
-    DateTimeOffset CollectedAt, DateOnly? PublishedOn, string Sha256, DateTimeOffset? ProviderUpdatedAt = null);
+    DateTimeOffset CollectedAt, DateOnly? PublishedOn, string Sha256, DateTimeOffset? ProviderUpdatedAt = null)
+{
+    public string[] WithdrawalAliases { get; init; } = [];
+}
 
 internal sealed record ObservationSnapshot(
     string Source, ObservationDocument Document, IReadOnlyList<Observation> Observations,
