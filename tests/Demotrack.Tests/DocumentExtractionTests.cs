@@ -601,6 +601,7 @@ public sealed class DocumentExtractionTests
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.SetMinimumLevel(LogLevel.Error);
         builder.Services.AddSingleton(dataSource);
+        builder.Services.AddSingleton<JournalRecovery>();
         builder.Services.AddSingleton<CanonicalReads>();
         builder.Services.AddHttpClient(HatvpConnector.Source).ConfigurePrimaryHttpMessageHandler(() => reply);
         builder.Services.AddSingleton(clock);

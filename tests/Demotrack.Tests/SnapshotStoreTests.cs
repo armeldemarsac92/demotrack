@@ -91,10 +91,12 @@ public sealed class SnapshotStoreTests
                 .AddSingleton(dataSource)
                 .AddSingleton<PostgreSqlMigrator>()
                 .AddSingleton<PostgreSqlOutbox>()
+                .AddSingleton<JournalRecovery>()
                 .AddSingleton(new JournalSource(source, completeEdition))
                 .AddSingleton(new JournalSource(neighbor, completeEdition))
                 .BuildServiceProvider();
             var outbox = services.GetRequiredService<PostgreSqlOutbox>();
+            var recovery = services.GetRequiredService<JournalRecovery>();
 
             async Task<ObservationBatchAccepted> AcceptEditionAsync(string producer, string documentKey, int day, char digest)
             {
@@ -140,13 +142,15 @@ public sealed class SnapshotStoreTests
             await projection.ProjectAsync(expected, default, claim.ProjectionGeneration);
             Assert.Equal("published", await outbox.SettleAsync(claim, null, retryable: false, default));
 
-            var counts = await Task.WhenAll(CanonicalHost.RecoverJournalAsync(services, neighbor, default),
-                CanonicalHost.RecoverJournalAsync(services, neighbor, default));
+            var counts = await Task.WhenAll(recovery.RecoverAsync(neighbor, default), recovery.RecoverAsync(neighbor, default));
             Assert.Equal([0, 1], counts.Order());
             Assert.Equal(new[] { expected, separate }, await JournalAsync());
 
             await ForgetAsync(separate.EventId);
-            await CanonicalWorker.InitializeAsync(services, default);
+            using var startup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await recovery.StartAsync(startup.Token);
+            await Assert.IsAssignableFrom<Task>(recovery.ExecuteTask).WaitAsync(startup.Token);
+            await recovery.StopAsync(startup.Token);
 
             Assert.Equal(new[] { expected, separate }, await JournalAsync());
             Assert.Equal((expected.EventId, claim.ProjectionGeneration), await db.QuerySingleAsync<(Guid, long)>("""
@@ -155,6 +159,49 @@ public sealed class SnapshotStoreTests
             Assert.Equal(separate.EventId, (await outbox.ClaimAsync(default))?.EventId);
             Assert.Null(await outbox.ClaimAsync(default));
             await AssertReplayAsync(db, projection, source);
+        });
+
+    [PostgreSqlFact]
+    public Task StartupRecoversAnotherSourceAndCanStopWhileOneSourceIsLocked() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string locked = "fictional-journal-locked";
+            const string neighbor = "fictional-journal-neighbor";
+            var store = new SnapshotStore(dataSource);
+            Assert.Equal("accepted", (await store.AcceptAsync(Edition(1, 'a') with { Source = locked }, default)).Outcome);
+            Assert.Equal("accepted", (await store.AcceptAsync(Edition(1, 'a') with { Source = neighbor }, default)).Outcome);
+            Assert.Equal(2, await db.ExecuteAsync("DELETE FROM events.outbox"));
+            Assert.Equal(2, await db.ExecuteAsync("DELETE FROM events.event_journal"));
+
+            using var recovery = new JournalRecovery(dataSource,
+                [new JournalSource(locked, "true"), new JournalSource(neighbor, "true")], NullLogger<JournalRecovery>.Instance);
+            await using var busy = await db.BeginTransactionAsync();
+            Assert.True(await db.ExecuteScalarAsync<bool>(
+                "SELECT true FROM ingestion.source WHERE key = @locked FOR NO KEY UPDATE", new { locked }, busy));
+
+            using var startup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await recovery.StartAsync(startup.Token);
+            var execution = Assert.IsAssignableFrom<Task>(recovery.ExecuteTask);
+            try
+            {
+                while (!await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+                    SELECT EXISTS (SELECT FROM events.event_journal WHERE source = @neighbor)
+                    """, new { neighbor }, busy, cancellationToken: startup.Token)))
+                {
+                    Assert.False(execution.IsCompleted);
+                    await Task.Delay(TimeSpan.FromMilliseconds(50), startup.Token);
+                }
+
+                Assert.False(execution.IsCompleted);
+            }
+            finally
+            {
+                using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await recovery.StopAsync(shutdown.Token);
+            }
+
+            Assert.True(execution.IsCompletedSuccessfully || execution.IsCanceled);
+            Assert.Equal(neighbor, await db.QuerySingleAsync<string>("SELECT source FROM events.event_journal", transaction: busy));
         });
 
     [PostgreSqlFact]
