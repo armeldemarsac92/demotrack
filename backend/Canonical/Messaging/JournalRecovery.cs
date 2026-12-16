@@ -10,30 +10,42 @@ internal sealed record JournalSource(string Source, string Criteria, object? Par
     internal void LogRecovery(ILogger logger, int count) =>
         logger.LogInformation("Reprise du journal {Source} {Count}", Source, count);
 
-    internal async Task<int> RecoverAsync(NpgsqlConnection db, NpgsqlTransaction tx, CancellationToken token, Guid? batchId = null,
-        bool waitForLock = true)
+    internal async Task<int?> RecoverAsync(NpgsqlConnection db, NpgsqlTransaction tx, CancellationToken token, Guid? batchId = null,
+        ILogger? startupLog = null)
     {
         if (!await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
             SELECT true FROM ingestion.source WHERE key = @source AND EXISTS (
                 SELECT FROM ingestion.batch b WHERE b.source = @source
                   AND NOT EXISTS (SELECT FROM events.event_journal WHERE import_id = b.id)
             ) FOR NO KEY UPDATE
-            """ + (waitForLock ? "" : " NOWAIT"), new { Source }, tx, cancellationToken: token)))
+            """ + (startupLog is null ? "" : " NOWAIT"), new { Source }, tx, cancellationToken: token)))
             return 0;
 
         var args = new DynamicParameters(Parameters);
         args.AddDynamicParams(new { Source, ObservationSnapshot.ContractVersion, batchId });
-        var missing = (await db.QueryAsync<(Guid Id, long Revision)>(new CommandDefinition($"""
-            SELECT b.id, b.revision
-            FROM ingestion.batch b
-            JOIN ingestion.document d ON d.id = b.document_id AND d.source = b.source
-            WHERE b.source = @source AND b.contract_version = @ContractVersion
-              AND (b.id = @batchId OR @batchId IS NULL)
-              AND NOT EXISTS (SELECT FROM events.event_journal WHERE import_id = b.id)
-              AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = d.id)
-              AND ({Criteria})
-            ORDER BY b.revision
-            """, args, tx, cancellationToken: token))).AsList();
+        List<(Guid Id, long Revision)> missing;
+        try
+        {
+            missing = (await db.QueryAsync<(Guid Id, long Revision)>(new CommandDefinition($"""
+                SELECT b.id, b.revision
+                FROM ingestion.batch b
+                JOIN ingestion.document d ON d.id = b.document_id AND d.source = b.source
+                WHERE b.source = @source AND b.contract_version = @ContractVersion
+                  AND (b.id = @batchId OR @batchId IS NULL)
+                  AND NOT EXISTS (SELECT FROM events.event_journal WHERE import_id = b.id)
+                  AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = d.id)
+                  AND ({Criteria})
+                ORDER BY b.revision
+                """, args, tx, cancellationToken: token))).AsList();
+        }
+        // Only the adapter's selection can reject local data. Never mask a failed journal write.
+        catch (PostgresException error) when (startupLog is not null &&
+            (error.SqlState.StartsWith("22", StringComparison.Ordinal) || error.SqlState == PostgresErrorCodes.RaiseException))
+        {
+            token.ThrowIfCancellationRequested();
+            startupLog.LogError("Données invalides à la reprise du journal {Source} ({SqlState})", Source, error.SqlState);
+            return null;
+        }
         foreach (var (id, revision) in missing)
             await PostgreSqlOutbox.RecordAsync(db, tx, ObservationBatchAccepted.Create(id, Source, revision), token);
         return missing.Count;
@@ -48,14 +60,15 @@ internal sealed class JournalRecovery(NpgsqlDataSource dataSource, IEnumerable<J
         var journal = sources.SingleOrDefault(item => item.Source == source);
         return journal is null || (importing && journal.ExactReplay)
             ? Task.FromResult(0)
-            : RecoverAsync(journal, token, waitForLock: true);
+            : RecoverAsync(journal, token);
     }
 
-    private async Task<int> RecoverAsync(JournalSource journal, CancellationToken token, bool waitForLock)
+    private async Task<int> RecoverAsync(JournalSource journal, CancellationToken token, bool startup = false)
     {
         await using var db = await dataSource.OpenConnectionAsync(token);
         await using var tx = await db.BeginTransactionAsync(token);
-        var count = await journal.RecoverAsync(db, tx, token, waitForLock: waitForLock);
+        if (await journal.RecoverAsync(db, tx, token, startupLog: startup ? logger : null) is not { } count)
+            return 0;
         await tx.CommitAsync(token);
         journal.LogRecovery(logger, count);
         return count;
@@ -71,7 +84,7 @@ internal sealed class JournalRecovery(NpgsqlDataSource dataSource, IEnumerable<J
             {
                 try
                 {
-                    await RecoverAsync(journal, stoppingToken, waitForLock: false);
+                    await RecoverAsync(journal, stoppingToken, startup: true);
                     pending.Remove(journal);
                 }
                 catch (NpgsqlException error)

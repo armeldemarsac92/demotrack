@@ -205,6 +205,37 @@ public sealed class SnapshotStoreTests
         });
 
     [PostgreSqlFact]
+    public Task StartupSkipsSourceWithInvalidFilterDataAndExplicitRecoveryRestoresItsEvent() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string invalid = "fictional-journal-invalid";
+            const string neighbor = "fictional-journal-neighbor";
+            var store = new SnapshotStore(dataSource);
+            Assert.Equal("accepted", (await store.AcceptAsync(Edition(1, 'a') with { Source = invalid }, default)).Outcome);
+            Assert.Equal("accepted", (await store.AcceptAsync(Edition(1, 'a') with { Source = neighbor }, default)).Outcome);
+            Assert.Equal(2, await db.ExecuteAsync("DELETE FROM events.outbox"));
+            Assert.Equal(2, await db.ExecuteAsync("DELETE FROM events.event_journal"));
+
+            var invalidFilter = new JournalSource(invalid, "d.version::integer > 0");
+            var neighborFilter = new JournalSource(neighbor, "true");
+            using var recovery = new JournalRecovery(dataSource, [invalidFilter, neighborFilter], NullLogger<JournalRecovery>.Instance);
+            using var startup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await recovery.StartAsync(startup.Token);
+            await Assert.IsAssignableFrom<Task>(recovery.ExecuteTask).WaitAsync(startup.Token);
+            await recovery.StopAsync(startup.Token);
+
+            Assert.Equal(neighbor, await db.QuerySingleAsync<string>("SELECT source FROM events.event_journal"));
+
+            var error = await Assert.ThrowsAsync<PostgresException>(() => recovery.RecoverAsync(invalid, default));
+            Assert.Equal(PostgresErrorCodes.InvalidTextRepresentation, error.SqlState);
+            var correctedFilter = invalidFilter with { Criteria = "d.version = 'edition-1'" };
+            using var corrected = new JournalRecovery(dataSource, [correctedFilter, neighborFilter], NullLogger<JournalRecovery>.Instance);
+            Assert.Equal(1, await corrected.RecoverAsync(invalid, default));
+            Assert.Equal(new[] { invalid, neighbor },
+                await db.QueryAsync<string>("SELECT source FROM events.event_journal ORDER BY source"));
+        });
+
+    [PostgreSqlFact]
     public Task EmptySupplementCommitsOnceAndRequiresAnAvailableOriginal() =>
         WithDatabase(async (dataSource, db) =>
         {
