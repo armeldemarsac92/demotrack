@@ -57,13 +57,20 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         var confirmed = last is { Current: true, Withdrawn: false } ? last.CheckedAt : DateTime.MinValue;
         var stockDelay = stockInterval - (now.UtcDateTime - confirmed);
         var dailyDelay = TimeSpan.MaxValue;
+        var deferred = false;
         if (daily)
         {
             await using var db = dataSource.CreateConnection();
-            var (checkedAt, pending) = await db.QuerySingleAsync<(DateTime?, bool)>(new CommandDefinition("""
-                SELECT (SELECT catalogue_checked_at FROM ingestion.source WHERE key = 'jorf'),
+            var (checkedAt, failedAt, pending) = await db.QuerySingleAsync<(DateTime?, DateTime?, bool)>(new CommandDefinition("""
+                SELECT catalogue_checked_at, stock_failed_at,
                        EXISTS (SELECT FROM ingestion.pending_jorf_daily_issues(@MappingRevision) WHERE first_check)
+                FROM ingestion.source WHERE key = 'jorf'
                 """, new { MappingRevision }, cancellationToken: token));
+            if (!bootstrap && failedAt > confirmed)
+            {
+                stockDelay = stockInterval - (now.UtcDateTime - failedAt.Value);
+                deferred = stockDelay > TimeSpan.Zero;
+            }
             dailyDelay = pending ? TimeSpan.Zero :
                 interval - (now.UtcDateTime - (checkedAt > confirmed ? checkedAt.Value : confirmed));
         }
@@ -73,10 +80,10 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         var checkStock = stockDelay <= TimeSpan.Zero;
         // The separate daily/history schedule keeps the larger daily pass.
         var limit = split ? DailyRefreshLimit : CatchUpLimit;
-        var result = await RefreshAsync(last, recent || bootstrap, checkStock, daily ? limit : 0, now, token);
+        var (result, more) = await RefreshAsync(last, recent || bootstrap, checkStock, daily ? limit : 0, now, deferred, token);
         if (bootstrap && result.BatchId is not null)
             return (TimeSpan.Zero, result.Outcome);
-        if (result.Outcome == "catch-up")
+        if (more)
             return (TimeSpan.FromSeconds(15), result.Outcome);
         if (checkStock)
             stockDelay = stockInterval;
@@ -85,8 +92,8 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         return (stockDelay < dailyDelay ? stockDelay : dailyDelay, result.Outcome);
     }
 
-    private async Task<SnapshotResult> RefreshAsync(Stock? last, bool recent, bool checkStock, int dailyLimit,
-        DateTimeOffset? now, CancellationToken token)
+    private async Task<(SnapshotResult Result, bool More)> RefreshAsync(Stock? last, bool recent, bool checkStock,
+        int dailyLimit, DateTimeOffset? now, bool incomplete, CancellationToken token)
     {
         var listing = await catalogue.ReadAsync(token);
         // A recent stock is enough to process daily notices while the first full stock is unavailable.
@@ -97,7 +104,6 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
             throw new InvalidDataException("Le catalogue du JORF est antérieur au stock accepté.");
 
         var result = available is { Withdrawn: false } ? new SnapshotResult(available.Id, available.Revision, "unchanged", 0) : null;
-        var incomplete = false;
         if (checkStock && (last?.Filename != listing.LatestStock || last is { Current: false, Withdrawn: false }))
         {
             try
@@ -115,16 +121,20 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
             }
         }
         if (result is null || result.Outcome is not ("accepted" or "unchanged"))
-            return result ?? new(null, last?.Revision ?? 0, "withdrawn", 0);
+            return (result ?? new(null, last?.Revision ?? 0, "withdrawn", 0), false);
 
         await using var db = dataSource.CreateConnection();
+        if (now.HasValue && checkStock && incomplete)
+            await db.ExecuteAsync(new CommandDefinition("""
+                UPDATE ingestion.source SET stock_failed_at = greatest(stock_failed_at, @now) WHERE key = 'jorf'
+                """, new { now }, cancellationToken: token));
         if (now.HasValue && checkStock && !incomplete && result.Outcome == "unchanged")
             await db.ExecuteAsync(new CommandDefinition("""
                 UPDATE ingestion.batch SET last_confirmed_at = @now
                 WHERE id = @BatchId AND (last_confirmed_at IS NULL OR last_confirmed_at < @now)
                 """, new { result.BatchId, now }, cancellationToken: token));
         if (dailyLimit == 0)
-            return result;
+            return (result, false);
 
         var pending = (await db.QueryAsync<string>(new CommandDefinition("""
             SELECT archive FROM ingestion.pending_jorf_daily_issues(@MappingRevision)
@@ -166,14 +176,14 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         if (revision.HasValue)
             result = result with { BatchId = id, Revision = revision.Value };
         if (more && !incomplete)
-            return result with { Outcome = "catch-up" };
+            return (result with { Outcome = "catch-up" }, true);
         if (now.HasValue && !more)
             await db.ExecuteAsync(new CommandDefinition("""
                 UPDATE ingestion.source SET catalogue_checked_at = greatest(catalogue_checked_at, @now) WHERE key = 'jorf'
                 """, new { now }, cancellationToken: token));
         if (incomplete || unresolved)
-            return result with { Outcome = accepted ? "partial" : "invalid-edition" };
-        return result with { Outcome = accepted ? "accepted" : "unchanged" };
+            return (result with { Outcome = accepted ? "partial" : "invalid-edition" }, more);
+        return (result with { Outcome = accepted ? "accepted" : "unchanged" }, false);
     }
 
     private static bool ArchiveError(Exception error, CancellationToken token) =>
@@ -289,8 +299,8 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
     {
         await RecoverJournalAsync(dataSource, token);
         if (selector is null or "auto")
-            return await RefreshAsync(await LastStockAsync(false, token), recent: false, checkStock: true,
-                dailyLimit: selector == "auto" ? CatchUpLimit : 0, now: null, token);
+            return (await RefreshAsync(await LastStockAsync(false, token), recent: false, checkStock: true,
+                dailyLimit: selector == "auto" ? CatchUpLimit : 0, now: null, incomplete: false, token)).Result;
 
         if (JorfConnector.ReadStockArticleSelection(selector) is { } articles)
         {
