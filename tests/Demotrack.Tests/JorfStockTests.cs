@@ -252,10 +252,12 @@ public sealed class JorfStockTests
                 """);
             await new SnapshotStore(dataSource).WithdrawAsync("jorf", "document", withdrawn.ArchiveKey, default);
 
-            Assert.Equal(3, await JorfStock.RecoverJournalAsync(dataSource, default));
+            await using var services = new ServiceCollection().AddLogging()
+                .AddSingleton(dataSource).AddSingleton(JorfStock.Journal).BuildServiceProvider();
+            Assert.Equal(3, await CanonicalHost.RecoverJournalAsync(services, "jorf", default));
             Assert.Equal(new long[] { 1, 2, 3 }, await db.QueryAsync<long>(
                 "SELECT revision FROM events.event_journal WHERE source = 'jorf' ORDER BY revision"));
-            Assert.Equal(0, await JorfStock.RecoverJournalAsync(dataSource, default));
+            Assert.Equal(0, await CanonicalHost.RecoverJournalAsync(services, "jorf", default));
         });
 
     [PostgreSqlFact]
@@ -285,7 +287,9 @@ public sealed class JorfStockTests
 
             using var provider = new StockCatalogue();
             var reader = new JorfStock(dataSource, new JorfConnector(provider, TimeProvider.System), new JorfCatalogueReader(provider));
-            Assert.Equal("unchanged", (await reader.ImportAsync("auto", default)).Outcome);
+            await using var services = new ServiceCollection().AddLogging()
+                .AddSingleton(dataSource).AddSingleton(JorfStock.Journal).AddSingleton(reader).BuildServiceProvider();
+            Assert.Equal("unchanged", (await CanonicalHost.ImportAsync(services, "jorf", default, archive: "auto"))?.Outcome);
             Assert.Equal(new[] { initial.BatchId, daily.BatchId, removal.BatchId }, await db.QueryAsync<Guid?>("""
                 SELECT import_id FROM events.event_journal JOIN events.outbox USING (event_id)
                 WHERE source = 'jorf' AND status = 'pending' ORDER BY revision
@@ -294,7 +298,7 @@ public sealed class JorfStockTests
             var projection = new IdentityProjection(dataSource);
             foreach (var batch in new[] { removal, daily, initial })
                 await projection.ProjectAsync(ObservationBatchAccepted.Create(batch.BatchId!.Value, "jorf", batch.Revision), default);
-            Assert.Equal("unchanged", (await reader.ImportAsync("auto", default)).Outcome);
+            Assert.Equal("unchanged", (await CanonicalHost.ImportAsync(services, "jorf", default, archive: "auto"))?.Outcome);
             Assert.Equal(SecondArticle, await db.QuerySingleAsync<string>("SELECT article_id FROM read_model.jorf_decision"));
             Assert.Equal((5, 3, 3), await db.QuerySingleAsync<(int, int, int)>("""
                 SELECT count(*), count(j.event_id), count(c.event_id)

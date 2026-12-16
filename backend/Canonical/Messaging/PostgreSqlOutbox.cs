@@ -4,6 +4,41 @@ using Npgsql;
 
 namespace Demotrack.Canonical.Messaging;
 
+// Criteria are static SQL from the registered adapters, over batch b and document d.
+internal sealed record JournalSource(string Source, string Criteria, object? Parameters = null, bool ExactReplay = false)
+{
+    internal void LogRecovery(ILogger logger, int count) =>
+        logger.LogInformation("Reprise du journal {Source} {Count}", Source, count);
+
+    internal async Task<int> RecoverAsync(NpgsqlConnection db, NpgsqlTransaction tx, CancellationToken token, Guid? batchId = null)
+    {
+        if (!await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT true FROM ingestion.source WHERE key = @source AND EXISTS (
+                SELECT FROM ingestion.batch b WHERE b.source = @source
+                  AND NOT EXISTS (SELECT FROM events.event_journal WHERE import_id = b.id)
+            ) FOR NO KEY UPDATE
+            """, new { Source }, tx, cancellationToken: token)))
+            return 0;
+
+        var args = new DynamicParameters(Parameters);
+        args.AddDynamicParams(new { Source, ObservationSnapshot.ContractVersion, batchId });
+        var missing = (await db.QueryAsync<(Guid Id, long Revision)>(new CommandDefinition($"""
+            SELECT b.id, b.revision
+            FROM ingestion.batch b
+            JOIN ingestion.document d ON d.id = b.document_id AND d.source = b.source
+            WHERE b.source = @source AND b.contract_version = @ContractVersion
+              AND (b.id = @batchId OR @batchId IS NULL)
+              AND NOT EXISTS (SELECT FROM events.event_journal WHERE import_id = b.id)
+              AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = d.id)
+              AND ({Criteria})
+            ORDER BY b.revision
+            """, args, tx, cancellationToken: token))).AsList();
+        foreach (var (id, revision) in missing)
+            await PostgreSqlOutbox.RecordAsync(db, tx, ObservationBatchAccepted.Create(id, Source, revision), token);
+        return missing.Count;
+    }
+}
+
 internal sealed class PostgreSqlOutbox(NpgsqlDataSource dataSource)
 {
     private const int LeaseSeconds = 30;
