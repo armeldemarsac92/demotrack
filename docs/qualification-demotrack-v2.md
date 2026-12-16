@@ -1890,3 +1890,15 @@ La migration 477 réutilise le mode du lot et identifie les anciennes captures p
 - Les 16 empreintes du stock V2, les 907 reçus et les 211 lots reconstructibles sont inchangés. Une première forme de la vue parcourait 1,9 million d’observations en 174 ms. Le filtre et l’index des seules observations restreintes ramènent la lecture générale à 1,03 ms. La lecture du dossier actif passe de 131 à 94 ms. Les premiers contrôles sans l’index embarqué ont été écartés. Le SHA-256 du SQL final sur les copies neuves correspond au fichier compilé après les deux passages de migration.
 
 En cas de retour, rétablir ensemble l’adaptateur et le stockage, conserver les modes et les restrictions et rétablir les lectures de 473 en respectant les droits. Les réponses du fournisseur sont simulées. L’essai réel sous compte habilité et licence acceptée reste bloquant en 19.
+
+## 18.08-29-c06 · Livrer les événements indépendamment du suivi du registre
+
+Le [premier retour de #165](https://github.com/armeldemarsac92/demotrack/pull/165#issuecomment-7757125053) est reproduit sur `cac07a5`. Avec le relais et le consommateur seuls, MassTransit en mémoire et PostgreSQL, les quatre livraisons vidaient aussi les deux travaux du registre. Le même montage corrigé livre les quatre événements, garde quatre reçus et laisse les deux travaux au suivi.
+
+`ObservationOutboxRelay` perd sa dépendance directe à la source de données, la boucle du registre et l’attente conjointe. `RegistryFollowup` exécute la boucle existante dans le même worker. Les deux traitements locaux sont enregistrés indépendamment. Les acquisitions externes restent conditionnées par `Sync:Enabled`. Les verrous, délais, reprises et contrôles de révision ne changent pas. Deux boucles avant et après, aucun processus ni file supplémentaire, 23 lignes ajoutées et 25 supprimées avec le test.
+
+- 14 tests réussis, dont livraison seule, rollback avec le reçu, échec du suivi, reprise et événement tardif.
+- Sur deux bases isolées de même contenu, worker complet et RabbitMQ, `Sync:Enabled=false`. Avant et après, quatre événements, quatre reçus, aucun suivi restant, trois demandes de registre et aucune tentative d’acquisition. Les deux traitements terminent en 3,40 puis 3,39 s sur cet essai.
+- Un premier arrêt à la vidange du courtier laissait deux travaux locaux. Au redémarrage, ils terminent en 1,14 s sans doublon. Le contrôle final attend la livraison et la fin du suivi séparément.
+
+Un retour restaure la composition précédente et le constructeur du relais ensemble, sans modifier les travaux ni les reçus. Le second point de #165 sur le contrat de lecture est indépendant.

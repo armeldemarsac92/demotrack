@@ -1,37 +1,16 @@
 using System.Diagnostics;
 using MassTransit;
-using Npgsql;
 
 namespace Demotrack.Canonical.Messaging;
 
 internal sealed class ObservationOutboxRelay(
-    PostgreSqlOutbox outbox, IBus bus, NpgsqlDataSource dataSource, ILogger<ObservationOutboxRelay> logger) : BackgroundService
+    PostgreSqlOutbox outbox, IBus bus, ILogger<ObservationOutboxRelay> logger) : BackgroundService
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan PublishTimeout = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan SettlementTimeout = TimeSpan.FromSeconds(5);
 
-    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
-        Task.WhenAll(DispatchAsync(stoppingToken), FollowupsAsync(stoppingToken));
-
-    private async Task FollowupsAsync(CancellationToken token)
-    {
-        while (!token.IsCancellationRequested)
-        {
-            try
-            {
-                if (await RegistryFollowup.RunNextAsync(dataSource, logger, token))
-                    continue;
-            }
-            catch (Exception exception) when (!token.IsCancellationRequested)
-            {
-                logger.LogError("Suivi du registre interrompu ({ExceptionType})", exception.GetType().Name);
-            }
-            await Task.Delay(PollInterval, token);
-        }
-    }
-
-    private async Task DispatchAsync(CancellationToken stoppingToken)
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
         {
