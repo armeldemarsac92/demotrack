@@ -151,6 +151,15 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             return new SnapshotResult(null, revision, "superseded", 0);
 
         var counts = new Dictionary<string, int>();
+        // A publisher can replace or revoke a document without publishing a new fact.
+        // The adapter records the cited objects in this transaction.
+        if (snapshot.ChangedDocuments is { } changes)
+        {
+            if (!overlapping || snapshot.SupplementOf is not null || changes.Count == 0 ||
+                changes.Any(string.IsNullOrWhiteSpace) || changes.Count != snapshot.Received || snapshot.Rejected != 0)
+                throw new InvalidDataException("Le relevé des modifications ne correspond pas aux documents reçus.");
+            counts.Add("changed_document", changes.Count);
+        }
         var keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var observation in snapshot.Observations)
         {

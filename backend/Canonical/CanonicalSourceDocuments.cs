@@ -129,6 +129,8 @@ internal static class CanonicalSourceDocuments
                       WHEN 'person' THEN EXISTS (SELECT FROM read_model.identity WHERE observation_id = proof.id OFFSET 0)
                       WHEN 'organization' THEN EXISTS (SELECT FROM read_model.identity WHERE observation_id = proof.id OFFSET 0)
                       WHEN 'position' THEN read_model.career_position_is_public(proof.id)
+                      WHEN 'nominal_decision' THEN EXISTS (
+                          SELECT FROM read_model.nominal_decision WHERE observation_id = proof.id OFFSET 0)
                       WHEN 'institutional_attachment' THEN EXISTS (
                           SELECT FROM read_model.institutional_attachment WHERE observation_id = proof.id OFFSET 0)
                       WHEN 'relationship' THEN EXISTS (SELECT FROM read_model.relationship WHERE observation_id = proof.id OFFSET 0)

@@ -33,7 +33,7 @@ internal sealed partial class JorfConnector
     }
 
     private static JorfFact WithStockCabinet(JorfFact fact, string textId, TextVersion version,
-        StockCabinetEvidence evidence, StockRetention retention)
+        StockCabinetEvidence evidence, StockRetention? retention)
     {
         if (fact.Kind != "nomination" || version.SignedAt is not { } signedAt || ParseDate(fact.EffectiveAt) is not { } effectiveAt)
         {
@@ -48,7 +48,7 @@ internal sealed partial class JorfConnector
             return fact;
         }
 
-        retention.Add(336 + 2L * appointment.Role.Length);
+        retention?.Add(336 + 2L * appointment.Role.Length);
         return fact with { Cabinet = cabinet, ExtractedRoleTitle = appointment.Role };
     }
 

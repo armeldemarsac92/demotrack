@@ -11,7 +11,9 @@ namespace Demotrack.Canonical;
 
 internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector connector, JorfCatalogueReader catalogue)
 {
-    internal const string MappingVersion = "rules:36:stock";
+    internal const int MappingRevision = 36;
+    internal static readonly string MappingVersion = $"rules:{MappingRevision}:stock";
+    internal static readonly string DailyVersion = $"rules:{MappingRevision}:daily";
 
     internal static bool IsEnabled(IConfiguration configuration) =>
         configuration.GetValue("Sync:Sources:jorf", true) || configuration.GetValue<bool>("Sync:Sources:jorf-history");
@@ -124,17 +126,26 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         CancellationToken token, string[]? articles = null)
     {
         var document = snapshot.Document;
-        if (snapshot.Stock is not { } window || snapshot.Texts <= 0 || snapshot.Articles <= 0 ||
-            !JorfConnector.TryStockEditionOrder(document.ExternalId, out var edition) ||
+        var window = snapshot.Stock;
+        DateTime edition;
+        if (window is null)
+        {
+            if (articles is not null || !JorfConnector.TryDailyEditionOrder(document.ExternalId, out edition))
+                throw new InvalidDataException("Le nom de l’édition quotidienne JORF est invalide.");
+        }
+        else if (snapshot.Texts <= 0 || snapshot.Articles <= 0 ||
+            !JorfConnector.TryStockEditionOrder(document.ExternalId, out edition) ||
             window.End > DateOnly.FromDateTime(edition) || window.Start > window.End)
             throw new InvalidDataException("Le stock JORF est incomplet ou sa période est invalide.");
 
         var selected = articles?.ToHashSet(StringComparer.Ordinal);
         var (observations, proofs) = Decisions(snapshot, selected, token);
-        if (observations.Count == 0)
+        var decisions = observations.OfType<NominalDecisionObservation>();
+        var received = decisions.Count();
+        if (window is not null && received == 0)
             throw new InvalidDataException("Aucune mesure nominative vérifiable dans le stock.");
 
-        var version = MappingVersion + window.Selector["stock".Length..];
+        var version = window is null ? DailyVersion : MappingVersion + window.Selector["stock".Length..];
         if (selected is not null)
         {
             var keys = string.Join('\n', selected.Order(StringComparer.Ordinal));
@@ -143,18 +154,27 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         var input = new ObservationDocument(document.ExternalId, version, document.Producer, document.Title,
             document.Url, document.License, DateTimeOffset.Parse(document.CollectedAt, CultureInfo.InvariantCulture),
             DateOnly.FromDateTime(edition), document.Sha256, snapshot.ProviderUpdatedAt);
-        var decisions = observations.OfType<NominalDecisionObservation>();
-        var received = decisions.Count();
-        var editionSnapshot = new ObservationSnapshot(JorfConnector.Source, input, observations, received, 0,
-            new Dictionary<string, int> { ["nominal_decision"] = 1 })
-        { Overlapping = true, AssignmentProofs = proofs };
 
         await using var db = await dataSource.OpenConnectionAsync(token);
         await using var tx = await db.BeginTransactionAsync(token);
         CommandDefinition Command(string sql, object args) => new(sql, args, tx, cancellationToken: token);
         var revision = await SnapshotStore.LockSourceAsync(db, tx, JorfConnector.Source, token);
 
-        if (selected is not null)
+        JorfChanges? changes = null;
+        if (window is null)
+        {
+            changes = await JorfChanges.ReadAsync(db, tx, snapshot, decisions, edition, token);
+            if (changes is null)
+                return new(null, revision, "superseded", 0);
+            if (changes.Articles.Count != snapshot.ReplacedArticles?.Count && received > 0)
+            {
+                var retained = changes.Articles.Select(a => a.ArticleId).ToHashSet(StringComparer.Ordinal);
+                var covered = decisions.Where(d => !retained.Contains(d.ArticleId)).Select(d => d.Evidence.ExternalId).ToHashSet();
+                observations.RemoveAll(o => covered.Contains(o.Evidence.SourceRecordId!));
+                proofs.RemoveAll(p => covered.Contains(p.ExternalId));
+            }
+        }
+        else if (selected is not null)
         {
             var stock = await db.QuerySingleOrDefaultAsync<(string Filename, string Hash)>(Command(
                 PublishedStock, new { }));
@@ -188,7 +208,12 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         }
 
         // Separate archive and selection receipts. An omitted fact is not a withdrawal.
-        var scope = "stock:" + document.Sha256 + ":" + version;
+        var scope = changes is null ? "stock:" + document.Sha256 + ":" + version :
+            "daily:" + document.ExternalId + ":" + version;
+        var documents = changes?.DocumentKeys();
+        var editionSnapshot = new ObservationSnapshot(JorfConnector.Source, input, observations, documents?.Count ?? received, 0,
+            new Dictionary<string, int> { [changes is null ? "nominal_decision" : "changed_document"] = 1 })
+        { Overlapping = true, AssignmentProofs = proofs, ChangedDocuments = documents };
         var result = await SnapshotStore.AcceptAsync(db, tx, editionSnapshot, scope, null, token);
         async Task<bool> SelectionWithdrawnAsync() =>
             selected is not null && await db.ExecuteScalarAsync<int>(Command("""
@@ -201,7 +226,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
             return new(null, revision, "withdrawn", 0);
         if (result.Outcome != "accepted")
             return result;
-        if (result.Observations == 0)
+        if (changes is null && result.Observations == 0)
             return new(null, revision, "withdrawn", 0);
 
         await db.ExecuteAsync(Command("""
@@ -213,9 +238,13 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         {
             result.BatchId,
             edition,
-            start = selected is null ? window.Start.ToDateTime(TimeOnly.MinValue) : (DateTime?)null,
-            end = selected is null ? window.End.ToDateTime(TimeOnly.MinValue) : (DateTime?)null
+            start = selected is null ? window?.Start.ToDateTime(TimeOnly.MinValue) : null,
+            end = selected is null ? window?.End.ToDateTime(TimeOnly.MinValue) : null
         }));
+
+        if (changes is not null)
+            await changes.SaveAsync(db, tx, result.BatchId!.Value, token);
+        await db.ExecuteAsync(Command("SELECT ingestion.apply_jorf_changes(@BatchId)", new { result.BatchId }));
 
         if (await SelectionWithdrawnAsync())
             return new(null, revision, "withdrawn", 0);
