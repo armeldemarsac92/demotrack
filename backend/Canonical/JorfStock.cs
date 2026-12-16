@@ -25,9 +25,12 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         var interval = TimeSpan.FromDays(Math.Max(1, configuration.GetValue("Sync:CadenceDays:jorf", 1)));
         await using var db = dataSource.CreateConnection();
 
-        // The default daily check covers the entire stock. An explicit history setting
-        // selects the older split between the initial recent stock and historical catch-up.
-        if (history.HasValue || historyDays.HasValue)
+        // Default to the full stock. With history disabled, keep checking new
+        // editions at the daily cadence but restrict each reading to the recent window.
+        var recentOnly = history == false;
+        if (!daily && history != true)
+            return (interval, null);
+        if (!recentOnly && (history.HasValue || historyDays.HasValue))
         {
             if (!await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
                 SELECT EXISTS (
@@ -40,22 +43,18 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
             {
                 if (!daily)
                     return (interval, null);
-                var recent = await ImportAsync("stock", token);
-                var catchUp = history != false && recent.Outcome == "accepted";
-                return (catchUp ? TimeSpan.Zero : interval, recent.Outcome);
+                var recent = await ImportLatestAsync(recent: true, token);
+                return (recent.Outcome == "accepted" ? TimeSpan.Zero : interval, recent.Outcome);
             }
-            if (history == false)
-                return (interval, null);
-
             interval = TimeSpan.FromDays(Math.Max(1, historyDays ?? 7));
         }
 
         var last = await db.QuerySingleOrDefaultAsync<DateTime?>(new CommandDefinition($"""
             SELECT latest.checked_at
-            {LatestFullStock}
+            {LatestStock(recentOnly)}
             WHERE starts_with(d.version, @MappingVersion)
               AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = d.id)
-            """, new { MappingVersion }, cancellationToken: token));
+            """, new { MappingVersion, JorfConnector.RecentPublicationDays }, cancellationToken: token));
         if (last.HasValue)
         {
             var remaining = interval - (now.UtcDateTime - last.Value);
@@ -63,7 +62,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                 return (remaining, null);
         }
 
-        var result = await ImportAsync("auto", token);
+        var result = await ImportLatestAsync(recentOnly, token);
         if (result.Outcome == "unchanged")
             await db.ExecuteAsync(new CommandDefinition("""
                 UPDATE ingestion.batch SET last_confirmed_at = @now
@@ -72,24 +71,24 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         return (interval, result.Outcome);
     }
 
+    private async Task<SnapshotResult> ImportLatestAsync(bool recent, CancellationToken token)
+    {
+        var latest = (await catalogue.ReadAsync(token)).LatestStock;
+        await using var db = dataSource.CreateConnection();
+        var current = await db.QuerySingleOrDefaultAsync<SnapshotResult>(new CommandDefinition($"""
+            SELECT latest.id AS "BatchId", latest.revision AS "Revision",
+                   CASE WHEN EXISTS (SELECT FROM ingestion.withdrawn_document w WHERE w.id = d.id)
+                        THEN 'withdrawn' ELSE 'unchanged' END AS "Outcome", 0 AS "Observations"
+            {LatestStock(recent)}
+            WHERE d.external_id = @latest AND starts_with(d.version, @MappingVersion)
+            """, new { latest, MappingVersion, JorfConnector.RecentPublicationDays }, cancellationToken: token));
+        return current ?? await AcceptAsync(dataSource, await connector.ReadStockAsync(latest, recent, token), token);
+    }
+
     public async Task<SnapshotResult> ImportAsync(string? selector, CancellationToken token)
     {
         if (selector is null or "auto")
-        {
-            var latest = (await catalogue.ReadAsync(token)).LatestStock;
-            SnapshotResult? current;
-            await using (var db = await dataSource.OpenConnectionAsync(token))
-                current = await db.QuerySingleOrDefaultAsync<SnapshotResult>(new CommandDefinition($"""
-                    SELECT latest.id AS "BatchId", latest.revision AS "Revision",
-                           CASE WHEN EXISTS (SELECT FROM ingestion.withdrawn_document w WHERE w.id = d.id)
-                                THEN 'withdrawn' ELSE 'unchanged' END AS "Outcome", 0 AS "Observations"
-                    {LatestFullStock}
-                    WHERE d.external_id = @latest AND starts_with(d.version, @MappingVersion)
-                    """, new { latest, MappingVersion }, cancellationToken: token));
-            if (current is not null)
-                return current;
-            return await AcceptAsync(dataSource, await connector.ReadFullStockAsync(token, latest), token);
-        }
+            return await ImportLatestAsync(recent: false, token);
 
         if (JorfConnector.ReadStockArticleSelection(selector) is { } articles)
         {
@@ -99,23 +98,24 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                 PublishedStock, cancellationToken: token));
             if (filename is null)
                 throw new InvalidDataException("Aucun stock intégral publié pour relire ces articles.");
-            return await AcceptAsync(dataSource, await connector.ReadFullStockAsync(token, filename), token, articles);
+            return await AcceptAsync(dataSource, await connector.ReadStockAsync(filename, recent: false, token), token, articles);
         }
         return await AcceptAsync(dataSource, await connector.ReadAsync(selector, token), token);
     }
 
-    private const string LatestFullStock = """
+    private static string LatestStock(bool recent) => $"""
         FROM (
             SELECT b.id, b.document_id, b.source, b.revision,
                    greatest(b.accepted_at, b.last_confirmed_at) AS checked_at
             FROM ingestion.batch b JOIN ingestion.document edition ON edition.id = b.document_id
-            WHERE b.source = 'jorf' AND b.coverage_start = DATE '1990-01-01' AND b.coverage_end = edition.published_on
+            WHERE b.source = 'jorf' AND b.coverage_end = edition.published_on
+              AND {(recent ? "b.coverage_start <= edition.published_on - @RecentPublicationDays" : "b.coverage_start = DATE '1990-01-01'")}
             ORDER BY b.edition_order DESC, b.revision DESC LIMIT 1
         ) latest
         JOIN ingestion.document d ON d.id = latest.document_id
         """;
 
-    private const string PublishedStock = "SELECT d.external_id, d.sha256 " + LatestFullStock + "\n" + """
+    private static readonly string PublishedStock = "SELECT d.external_id, d.sha256 " + LatestStock(false) + "\n" + """
         JOIN read_model.directory_current_revision live ON (live.source, live.revision) = (latest.source, latest.revision)
         WHERE NOT EXISTS (SELECT FROM ingestion.withdrawn_document w WHERE w.id = d.id)
         """;

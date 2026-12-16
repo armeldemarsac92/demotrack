@@ -98,6 +98,10 @@ public sealed class JorfStockTests
                 ["Sync:Sources:jorf-history"] = "true"
             }).Build();
             var automatic = new ConfigurationBuilder().Build();
+            var recentOnly = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Sync:Sources:jorf-history"] = "false"
+            }).Build();
             Assert.True(JorfStock.IsEnabled(historyOnly));
             Assert.True(JorfStock.IsEnabled(automatic));
 
@@ -117,13 +121,15 @@ public sealed class JorfStockTests
             Assert.Equal(2, provider.Checks);
             Assert.Equal(dailyCheck.UtcDateTime,
                 await db.QuerySingleAsync<DateTime>(confirmation, new { accepted.BatchId }));
-            await CollectAfterRestartAsync(automatic, dailyCheck.AddHours(1));
+            await CollectAfterRestartAsync(recentOnly, dailyCheck.AddHours(1));
             Assert.Equal(2, provider.Checks);
+            await CollectAfterRestartAsync(recentOnly, dailyCheck.AddDays(1));
+            Assert.Equal(3, provider.Checks);
             Assert.Single(await db.QueryAsync<string>("SELECT source FROM events.event_journal WHERE source = 'jorf'"));
 
             await new SnapshotStore(dataSource).WithdrawAsync("jorf", "document", Filename, default);
-            await CollectAfterRestartAsync(historyOnly, dailyCheck.AddDays(7));
-            Assert.Equal(2, provider.Checks);
+            await CollectAfterRestartAsync(historyOnly, dailyCheck.AddDays(8));
+            Assert.Equal(3, provider.Checks);
 
             async Task<TimeSpan> CollectAfterRestartAsync(IConfiguration configuration, DateTimeOffset now) =>
                 (await new JorfStock(dataSource, new JorfConnector(provider, TimeProvider.System),
