@@ -21,8 +21,8 @@ internal static class CanonicalHost
         var runApi = args is [] or ["api"];
         var verifyAgas = args is ["verify", SenatAgasConnector.Source];
         var importProofs = args is ["import", HatvpParliamentChecks.Source] or ["import", HatvpParliamentChecks.Source, _];
-        var collectLegalUnit = args is ["import", EntrepriseConnector.Source, _] or ["enrich", EntrepriseConnector.Source];
-        if (args is ["import" or "rebuild", EntrepriseConnector.Source, var siren] && !EntrepriseConnector.IsSiren(siren))
+        var collectLegalUnit = args is ["import", EntrepriseConnector.Source or InpiConnector.Source, _] or ["enrich", EntrepriseConnector.Source];
+        if (args is ["import" or "rebuild", EntrepriseConnector.Source or InpiConnector.Source, var siren] && !EntrepriseConnector.IsSiren(siren))
         {
             Console.Error.WriteLine("Indiquer un SIREN valide de neuf chiffres.");
             return 2;
@@ -63,7 +63,7 @@ internal static class CanonicalHost
             or ["retry-registry-followup", "directory" or "careers"] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|hatvp|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import entreprises <SIREN>|verify senat-agas|enrich <hatvp|bodacc|entreprises>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import <dila|hatvp|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|verify senat-agas|enrich <hatvp|bodacc|entreprises>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
             return 2;
         }
 
@@ -80,6 +80,12 @@ internal static class CanonicalHost
             RegisterImports(builder.Services, [BodaccMandates.Source]);
         if (collectLegalUnit)
             RegisterLegalUnits(builder.Services);
+        if (args is ["import", InpiConnector.Source, _])
+        {
+            InpiConnector.AddClient(builder.Services).RemoveAllLoggers();
+            builder.Services.AddSingleton<InpiConnector>();
+            builder.Services.AddSingleton<RneImport>();
+        }
 
         var redis = builder.Configuration.GetConnectionString("Redis");
         if (runApi)
@@ -100,7 +106,7 @@ internal static class CanonicalHost
 
         await app.Services.GetRequiredService<PostgreSqlMigrator>().ApplyAsync(token);
         if (collectLegalUnit)
-            return await RunLegalUnitCollectionAsync(args, app.Services.GetRequiredService<LegalUnitEnrichment>(), token);
+            return await RunLegalUnitCollectionAsync(args, app.Services, token);
         if (args is ["enrich", BodaccMandates.Source])
         {
             var outcome = await app.Services.GetRequiredService<BodaccMandates>().RunAsync(1, token);
@@ -212,22 +218,30 @@ internal static class CanonicalHost
         }
     }
 
-    private static async Task<int> RunLegalUnitCollectionAsync(string[] args, LegalUnitEnrichment enrichment,
+    private static async Task<int> RunLegalUnitCollectionAsync(string[] args, IServiceProvider services,
         CancellationToken token)
     {
         try
         {
-            var outcome = args is ["import", EntrepriseConnector.Source, var siren]
-                ? await enrichment.ImportAsync(siren, token)
-                : await enrichment.ProcessNextAsync(token);
-            Console.WriteLine($"Demotrack canonical {EntrepriseConnector.Source} {outcome ?? "empty"}");
+            var outcome = args switch
+            {
+                ["import", InpiConnector.Source, var siren] => (await services.GetRequiredService<RneImport>().ImportAsync(siren, token)).Outcome,
+                ["import", EntrepriseConnector.Source, var siren] => await services.GetRequiredService<LegalUnitEnrichment>().ImportAsync(siren, token),
+                _ => await services.GetRequiredService<LegalUnitEnrichment>().ProcessNextAsync(token)
+            };
+            Console.WriteLine($"Demotrack canonical {args[1]} {outcome ?? "empty"}");
             return outcome is null or EntrepriseObservation.Found or EntrepriseObservation.Restricted or EntrepriseObservation.OutsideScope
                 or EntrepriseObservation.NoResult or "withdrawn" or "superseded"
-                or "no-match" or "awaiting-evidence" or "ambiguous" ? 0 : 1;
+                or "no-match" or "awaiting-evidence" or "ambiguous" or "accepted" or "unchanged" ? 0 : 1;
+        }
+        catch (InvalidOperationException error) when (error.Message == InpiConnector.AccessPrerequisite)
+        {
+            Console.Error.WriteLine(InpiConnector.AccessPrerequisite);
+            return 1;
         }
         catch (Exception error) when (!token.IsCancellationRequested)
         {
-            Console.Error.WriteLine($"Demotrack canonical {EntrepriseConnector.Source} interrompu ({error.GetType().Name}).");
+            Console.Error.WriteLine($"Demotrack canonical {args[1]} interrompu ({error.GetType().Name}).");
             return 1;
         }
     }
