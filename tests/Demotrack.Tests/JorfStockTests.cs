@@ -264,11 +264,11 @@ public sealed class JorfStockTests
             await new SnapshotStore(dataSource).WithdrawAsync("jorf", "document", withdrawn.ArchiveKey, default);
 
             await using var services = new ServiceCollection().AddLogging()
-                .AddSingleton(dataSource).AddSingleton(JorfStock.Journal).BuildServiceProvider();
-            Assert.Equal(3, await CanonicalHost.RecoverJournalAsync(services, "jorf", default));
+                .AddSingleton(dataSource).AddSingleton<JournalRecovery>().AddSingleton(JorfStock.Journal).BuildServiceProvider();
+            Assert.Equal(3, await services.GetRequiredService<JournalRecovery>().RecoverAsync("jorf", default));
             Assert.Equal(new long[] { 1, 2, 3 }, await db.QueryAsync<long>(
                 "SELECT revision FROM events.event_journal WHERE source = 'jorf' ORDER BY revision"));
-            Assert.Equal(0, await CanonicalHost.RecoverJournalAsync(services, "jorf", default));
+            Assert.Equal(0, await services.GetRequiredService<JournalRecovery>().RecoverAsync("jorf", default));
         });
 
     [PostgreSqlFact]
@@ -299,7 +299,7 @@ public sealed class JorfStockTests
             using var provider = new StockCatalogue();
             var reader = new JorfStock(dataSource, new JorfConnector(provider, TimeProvider.System), new JorfCatalogueReader(provider));
             await using var services = new ServiceCollection().AddLogging()
-                .AddSingleton(dataSource).AddSingleton(JorfStock.Journal).AddSingleton(reader).BuildServiceProvider();
+                .AddSingleton(dataSource).AddSingleton<JournalRecovery>().AddSingleton(JorfStock.Journal).AddSingleton(reader).BuildServiceProvider();
             Assert.Equal("unchanged", (await CanonicalHost.ImportAsync(services, "jorf", default, archive: "auto"))?.Outcome);
             Assert.Equal(new[] { initial.BatchId, daily.BatchId, removal.BatchId }, await db.QueryAsync<Guid?>("""
                 SELECT import_id FROM events.event_journal JOIN events.outbox USING (event_id)
@@ -402,7 +402,8 @@ public sealed class JorfStockTests
             var schedules = CanonicalWorker.EnabledSchedules(config);
             var schedule = Assert.Single(schedules, item => item.Source == JorfConnector.Source);
             JorfStock Reader() => new(dataSource, new JorfConnector(provider, clock), new JorfCatalogueReader(provider));
-            await using var services = new ServiceCollection().AddSingleton(Reader()).BuildServiceProvider();
+            await using var services = new ServiceCollection().AddLogging()
+                .AddSingleton(dataSource).AddSingleton<JournalRecovery>().AddSingleton(Reader()).BuildServiceProvider();
             using var worker = new CanonicalWorker.SnapshotCollection(schedules, services, dataSource, clock,
                 NullLogger<CanonicalWorker.SnapshotCollection>.Instance);
 
@@ -434,8 +435,8 @@ public sealed class JorfStockTests
             const string confirmation = "SELECT last_confirmed_at FROM ingestion.batch WHERE id = @BatchId";
             using var provider = new StockCatalogue();
             var clock = new CollectionClock();
-            var registrations = new ServiceCollection()
-                .AddSingleton(dataSource)
+            var registrations = new ServiceCollection().AddLogging()
+                .AddSingleton(dataSource).AddSingleton<JournalRecovery>()
                 .AddSingleton<TimeProvider>(clock);
             CanonicalHost.RegisterImports(registrations, [JorfConnector.Source]);
             registrations.AddSingleton<IHttpClientFactory>(provider);
@@ -506,7 +507,8 @@ public sealed class JorfStockTests
             var cadence = TimeSpan.FromMinutes(37);
             var clock = new CollectionClock { Now = DateTimeOffset.UtcNow };
             using var cancellation = new CancellationTokenSource();
-            await using var services = new ServiceCollection()
+            await using var services = new ServiceCollection().AddLogging()
+                .AddSingleton(dataSource).AddSingleton<JournalRecovery>()
                 .AddSingleton(new SnapshotStore(dataSource))
                 .BuildServiceProvider();
             var acquisitions = 0;

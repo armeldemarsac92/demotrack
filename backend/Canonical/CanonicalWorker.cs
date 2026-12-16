@@ -63,6 +63,7 @@ internal static class CanonicalWorker
         });
         worker.Services.Configure<MassTransitHostOptions>(options => options.WaitUntilStarted = true);
         worker.Services.AddHostedService<ObservationOutboxRelay>();
+        worker.Services.AddHostedService(provider => provider.GetRequiredService<JournalRecovery>());
         // Local projections of admitted events must finish even when external collection is disabled.
         worker.Services.AddHostedService<RegistryFollowup>();
         var syncEnabled = worker.Configuration.GetValue("Sync:Enabled", true);
@@ -83,17 +84,12 @@ internal static class CanonicalWorker
         }
 
         using var host = worker.Build();
-        await InitializeAsync(host.Services, CancellationToken.None);
+        await CanonicalHost.InitializeDatabaseAsync(host.Services, CancellationToken.None);
         await HatvpParliamentChecks.RecheckAsync(host.Services.GetRequiredService<NpgsqlDataSource>(),
             "startup_recheck", CancellationToken.None);
+        var recovery = host.Services.GetRequiredService<JournalRecovery>();
         await host.RunAsync();
-        return 0;
-    }
-
-    internal static async Task InitializeAsync(IServiceProvider services, CancellationToken token)
-    {
-        await CanonicalHost.InitializeDatabaseAsync(services, token);
-        await CanonicalHost.RecoverJournalAsync(services, null, token);
+        return recovery.ExecuteTask is { IsFaulted: true } ? 1 : 0;
     }
 
     internal sealed record CollectionSchedule(string Source, string MappingVersion, TimeSpan Interval,
@@ -191,7 +187,7 @@ internal static class CanonicalWorker
 
         private async Task<TimeSpan> CollectAsync(CollectionSchedule schedule, CancellationToken token)
         {
-            await CanonicalHost.RecoverJournalAsync(services, schedule.Source, token);
+            await services.GetRequiredService<JournalRecovery>().RecoverAsync(schedule.Source, token);
             if (schedule.Collect is { } collect)
             {
                 var (delay, outcome) = await collect(services, clock.GetUtcNow(), token);

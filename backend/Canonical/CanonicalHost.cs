@@ -267,25 +267,6 @@ internal static class CanonicalHost
         }
     }
 
-    internal static async Task<int> RecoverJournalAsync(IServiceProvider services, string? source, CancellationToken token,
-        bool importing = false)
-    {
-        var recovered = 0;
-        foreach (var journal in services.GetServices<JournalSource>())
-        {
-            if ((source is not null && source != journal.Source) || (importing && journal.ExactReplay))
-                continue;
-
-            await using var db = await services.GetRequiredService<NpgsqlDataSource>().OpenConnectionAsync(token);
-            await using var tx = await db.BeginTransactionAsync(token);
-            var count = await journal.RecoverAsync(db, tx, token);
-            await tx.CommitAsync(token);
-            journal.LogRecovery(services.GetRequiredService<ILogger<PostgreSqlOutbox>>(), count);
-            recovered += count;
-        }
-        return recovered;
-    }
-
     private static async Task<int> RunImportAsync(IServiceProvider services, string source, int? amendmentYear,
         string? contractPeriod, string? archive, CancellationToken token)
     {
@@ -308,7 +289,7 @@ internal static class CanonicalHost
     internal static async Task<SnapshotResult?> ImportAsync(IServiceProvider services, string source, CancellationToken token,
         DateTimeOffset? modifiedSince = null, int? amendmentYear = null, string? contractPeriod = null, string? archive = null)
     {
-        await RecoverJournalAsync(services, source, token, importing: true);
+        await services.GetRequiredService<JournalRecovery>().RecoverAsync(source, token, importing: true);
         return source switch
         {
             JorfConnector.Source => await services.GetRequiredService<JorfStock>().ImportAsync(archive, token),
@@ -520,7 +501,7 @@ internal static class CanonicalHost
 
         if (args is ["rebuild", var source])
         {
-            var queued = await RecoverJournalAsync(services, source, token);
+            var queued = await services.GetRequiredService<JournalRecovery>().RecoverAsync(source, token);
             var rebuilt = await new IdentityProjection(dataSource).RebuildAsync(source, token);
             return rebuilt || queued > 0 ? 0 : 1;
         }
@@ -545,6 +526,7 @@ internal static class CanonicalHost
     {
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(ConnectionString(builder.Configuration, maxPoolSize, prepareReads)));
         builder.Services.AddSingleton<PostgreSqlMigrator>();
+        builder.Services.AddSingleton<JournalRecovery>();
         builder.Services.AddSingleton(JorfStock.Journal);
         builder.Services.AddSingleton(PublicContracts.Journal);
         builder.Services.AddHttpClient(nameof(LunaResponses), http => http.Timeout = Timeout.InfiniteTimeSpan)
