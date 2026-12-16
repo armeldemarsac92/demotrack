@@ -1171,13 +1171,105 @@ public sealed class JorfStockTests
             }
         });
 
+    [PostgreSqlFact]
+    public Task LaRepriseVaDeLaCaptureAuRecuSansRefacturerLaLecture() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string holder = "Camille Casdémonstratif";
+            const string role = "responsable de la coordination";
+            const string appointment = $"Mme {holder} est nommée {role}, à compter du 3 novembre 2026.";
+            var snapshot = Stock('a');
+            var act = snapshot.Acts.Single();
+            var native = act.Facts[0];
+            var article = new JorfArticleScope(TextId, SecondArticle, new DateOnly(2026, 11, 2))
+            {
+                Path = $"jorf/arti/JORF/ARTI/99/00/00/00/03/{SecondArticle}.xml",
+                Title = act.Title,
+                Segments = [appointment]
+            };
+            act = act with { Facts = [native], Readings = [article] };
+            snapshot = snapshot with { Acts = [act] };
+            var raw = new RawFact("Nomination à la coordination", [new(2, appointment)]);
+            var nomination = new NormalizedFact(1, "nomination", "affirme", holder, role,
+                Date: new("3 novembre 2026", "2026-11-03"));
+            using var transport = new StockReadingReplies(JsonSerializer.Serialize(raw),
+                JsonSerializer.Serialize(nomination, JsonSerializerOptions.Web), HttpStatusCode.Forbidden);
+            using var client = new HttpClient(transport);
+            var luna = new LunaResponses(client, "test", "qualification", europe: false);
+            var reader = new DocumentExtraction(dataSource, luna);
+            const string grant = JorfStock.Authorizations + ":0:";
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Canonical:DocumentAnalysis:Region"] = "Global",
+                ["Canonical:DocumentAnalysis:ProjectId"] = "qualification",
+                [grant + "Id"] = SecondArticle,
+                [grant + "Sha256"] = snapshot.Document.Sha256,
+                [grant + "Destination"] = luna.Destination,
+                [grant + "Reference"] = "qualification-jorf",
+                [grant + "MayPublish"] = "false"
+            }).Build();
+            using var catalogue = new StockCatalogue();
+            var stock = new JorfStock(dataSource, new JorfConnector(catalogue, TimeProvider.System),
+                new JorfCatalogueReader(catalogue), configuration, reader);
+            var projection = new IdentityProjection(dataSource);
+            var baseline = await JorfStock.AcceptAsync(dataSource, snapshot, default);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(baseline.BatchId!.Value, "jorf", baseline.Revision), default);
+            Task<SnapshotResult?> Resume() => JorfReading.ResumeAsync(dataSource, configuration, reader, [SecondArticle], default);
+
+            // Commit the preceding step, then interrupt the first write of the next one.
+            await db.ExecuteAsync("""
+                CREATE FUNCTION ingestion.interrupt() RETURNS trigger LANGUAGE plpgsql AS
+                    $$ BEGIN RAISE EXCEPTION 'interrupted'; END $$;
+                CREATE TRIGGER capture BEFORE INSERT ON knowledge.enrichment_request
+                    FOR EACH ROW WHEN (NEW.kind = 'document-facts') EXECUTE FUNCTION ingestion.interrupt();
+                CREATE TRIGGER normalization BEFORE UPDATE OF reconciliation ON knowledge.document_analysis_binding
+                    FOR EACH ROW WHEN (NEW.reconciliation IS NOT NULL) EXECUTE FUNCTION ingestion.interrupt();
+                CREATE TRIGGER admission BEFORE INSERT ON ingestion.batch
+                    FOR EACH ROW WHEN (NEW.source = 'jorf' AND NEW.revision = 2) EXECUTE FUNCTION ingestion.interrupt();
+                """);
+            Assert.Equal("interrupted", (await Assert.ThrowsAsync<PostgresException>(
+                () => stock.ImportSnapshotAsync(snapshot, default))).MessageText);
+            await db.ExecuteAsync("DROP TRIGGER capture ON knowledge.enrichment_request");
+            Assert.Null(await Resume()); // The first HTTP 403 schedules a retry.
+            Assert.Null(await Resume());
+            Assert.Equal(1, transport.Calls);
+            Assert.Equal(1, await db.ExecuteAsync("""
+                UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp()
+                WHERE kind = 'document-facts' AND next_attempt_at > statement_timestamp()
+                """));
+            Assert.Equal("interrupted", (await Assert.ThrowsAsync<PostgresException>(Resume)).MessageText);
+            await db.ExecuteAsync("DROP TRIGGER normalization ON knowledge.document_analysis_binding");
+            Assert.Null(await Resume());
+            const string work = "SELECT outcome FROM knowledge.enrichment_request WHERE kind = 'document-admission'";
+            Assert.Equal("publication-pending", await db.QuerySingleAsync<string>(work));
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.jorf_decision"));
+            Assert.Equal(3, transport.Calls);
+
+            configuration[grant + "MayPublish"] = "true";
+            configuration[grant + "Reference"] = "autre-accord";
+            Assert.Null(await Resume());
+            Assert.Equal(3, transport.Calls);
+            configuration[grant + "Reference"] = "qualification-jorf";
+            Assert.Equal("interrupted", (await Assert.ThrowsAsync<PostgresException>(Resume)).MessageText);
+            await db.ExecuteAsync("DROP TRIGGER admission ON ingestion.batch");
+            var resumed = Assert.IsType<SnapshotResult>(await Resume());
+            Assert.Equal("admitted", await db.QuerySingleAsync<string>(work));
+            Assert.Null(await Resume());
+            Assert.Equal(3, transport.Calls);
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.event_journal"));
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(resumed.BatchId!.Value, "jorf", resumed.Revision), default);
+            Assert.Equal([FirstArticle, SecondArticle], await db.QueryAsync<string>(
+                "SELECT article_id FROM read_model.jorf_decision ORDER BY article_id"));
+        });
+
     private sealed class CollectionClock : TimeProvider
     {
         public DateTimeOffset Now { get; set; }
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
-    private sealed class StockReadingReplies(string raw, string normalized) : HttpMessageHandler
+    private sealed class StockReadingReplies(string raw, string normalized,
+        HttpStatusCode first = HttpStatusCode.TooManyRequests) : HttpMessageHandler
     {
         public int Calls { get; private set; }
 
@@ -1185,7 +1277,7 @@ public sealed class JorfStockTests
         {
             Assert.Equal(HttpMethod.Post, request.Method);
             if (Calls++ == 0)
-                return new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+                return new HttpResponseMessage(first)
                 {
                     Headers = { RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.Zero) }
                 };
