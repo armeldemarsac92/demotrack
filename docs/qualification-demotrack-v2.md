@@ -1866,3 +1866,15 @@ Deux fichiers officiels conservés, servis par transport local sur PostgreSQL is
 Après une nouvelle simulation, la course import et collecte donne un seul envoi, avec un téléchargement par l’import et aucun par le collecteur. Après retrait du mois, les deux voies le laissent sans événement. L’année reste intacte, le second rejeu annuel évite le téléchargement. Sur la copie V2, trois lots et 173 333 lignes reçues, la requête mensuelle prend 0,538 ms. Elle lit les clés des trois portées et parcourt les 907 événements sans parcourir les marchés. Les 32 tests de stockage et de marchés passent, puis le cas de reprise renforcé vérifie un autre mois valide, le mois retiré et l’année.
 
 Le retour arrière rétablit les deux appelants en conservant les événements valides. Suspendre d’abord la reprise automatique des lots retirés. Ce contrôle local ne vaut ni collecte en production ni qualification des paliers de 19.
+
+## 18.08-29-c04 · Séparer l’éligibilité du mandat et la reprise du bail
+
+Sur `2011834`, le [retour de #185](https://github.com/armeldemarsac92/demotrack/pull/185#issuecomment-7756986950) est confirmé. La file dépendait du type BODACC, de sa vue de mandats et de son délai. Le module fournit désormais sa condition SQL constante et sa durée de 24 heures pour le dernier essai interrompu comme pour l’échec enregistré. En production, seul ce module demande la reprise d’une tentative abandonnée.
+
+`RecoverExpiredBodaccAsync` disparaît. `EnrichmentQueue.RecoverExpiredAsync` ne réarme que les demandes du type autorisé sans résultat ni continuation, arrivées à échéance avec leur sixième bail expiré. Il conserve le verrou, la révision, la génération, le maximum des deux échéances et une mesure par fin de cycle. Le code exécuté ajoute 25 lignes et en supprime 18. Aucune nouvelle file, migration ou forme de soumission.
+
+- 24 tests réussis, dont le renouvellement à empreinte égale, le résultat tardif, le refus de rejouer une soumission IA incertaine et la reprise sélective à quatre heures d’un autre type fictif.
+- Sur 1 889 demandes de la copie de travail, deux relèves simultanées par échéance, deux cycles à 24 et 48 heures, un signal par cycle, aucun appel anticipé, quatre requêtes simulées à échéance et deux mandats corroborés. Aucun réarmement pour un bail actif, un refus, un retrait de mandat ou de document ou une échéance future. La nouvelle projection légitime retrouve un seul bail. Sur une copie avec le mandat retiré, deux relèves n’envoient rien et gardent l’autre mandat.
+- Sur le même état PostgreSQL, 47,80 puis 48,69 ms pour une reprise, 2,07 puis 2,12 ms à vide, hors planification. Sur la copie V2, 4,25 puis 3,69 ms sans reprise. Aucune expiration. Les parcours restent à mesurer sous la charge finale de 19.
+
+Un retour rétablit les deux fichiers C# ensemble et garde les échéances et reçus persistés.

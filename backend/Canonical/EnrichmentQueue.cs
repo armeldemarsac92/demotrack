@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Dapper;
 using Demotrack.Canonical.Ingestion;
 using Npgsql;
@@ -17,21 +18,17 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
         FOR UPDATE
         """;
 
-    // Only public BODACC lookups are replayable. Leave uncertain model submissions untouched.
-    public async Task RecoverExpiredBodaccAsync(int size, CancellationToken token)
+    // The caller supplies its eligibility check for the locked candidate r. A continuation may represent a paid submission.
+    internal async Task RecoverExpiredAsync(string kind, int size, int retryHours, [ConstantExpected] string eligible,
+        CancellationToken token)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
-        var recovered = await connection.ExecuteAsync(new CommandDefinition("""
+        var recovered = await connection.ExecuteAsync(new CommandDefinition($"""
             WITH expired AS MATERIALIZED (
-                SELECT r.request_key
+                SELECT r.request_key, r.input_revision, r.documentary_generation
                 FROM knowledge.enrichment_request AS r
-                JOIN events.event_journal AS e ON (e.event_id, e.revision) = (r.admission_event_id, r.input_revision)
-                JOIN ingestion.observation AS o ON (o.batch_id, o.external_id) = (e.import_id, r.request_key)
-                CROSS JOIN LATERAL (
-                    SELECT FROM ingestion.bodacc_mandate_request
-                    WHERE position_observation_id = o.id LIMIT 1
-                ) AS live
-                WHERE r.kind = 'bodacc' AND r.attempts = @MaxAttempts AND r.outcome IS NULL
+                CROSS JOIN LATERAL ({eligible} LIMIT 1) AS live
+                WHERE r.kind = @kind AND r.attempts = @MaxAttempts AND r.outcome IS NULL
                   AND r.lease_token IS NOT NULL AND r.lease_expires_at <= statement_timestamp()
                   AND r.continuation IS NULL AND r.next_attempt_at <= statement_timestamp()
                 ORDER BY r.lease_expires_at, r.request_key
@@ -39,13 +36,14 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
             )
             UPDATE knowledge.enrichment_request AS request
             SET outcome = 'retry', attempts = 0, lease_token = NULL, lease_expires_at = NULL,
-                next_attempt_at = greatest(request.lease_expires_at + interval '24 hours',
-                    (SELECT blocked_until FROM knowledge.enrichment_provider_cooldown WHERE provider = 'bodacc'))
+                next_attempt_at = greatest(request.lease_expires_at + @retryHours * interval '1 hour',
+                    (SELECT blocked_until FROM knowledge.enrichment_provider_cooldown WHERE provider = @kind))
             FROM expired
-            WHERE request.kind = 'bodacc' AND request.request_key = expired.request_key
-            """, new { MaxAttempts, size }, cancellationToken: token));
+            WHERE (request.kind, request.request_key, request.input_revision, request.documentary_generation)
+                = (@kind, expired.request_key, expired.input_revision, expired.documentary_generation)
+            """, new { kind, MaxAttempts, size, retryHours }, cancellationToken: token));
         if (recovered > 0)
-            ReportExhaustion(BodaccMandates.Source, recovered);
+            ReportExhaustion(kind, recovered);
     }
 
     public async Task<EnrichmentClaim?> ClaimAsync(string kind, CancellationToken token, string? requestKey = null,
