@@ -13,6 +13,65 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
 {
     internal const string MappingVersion = "rules:36:stock";
 
+    internal static bool IsEnabled(IConfiguration configuration) =>
+        configuration.GetValue("Sync:Sources:jorf", true) || configuration.GetValue<bool>("Sync:Sources:jorf-history");
+
+    internal async Task<(TimeSpan Delay, string? Outcome)> CollectAsync(
+        IConfiguration configuration, DateTimeOffset now, CancellationToken token)
+    {
+        var daily = configuration.GetValue("Sync:Sources:jorf", true);
+        var history = configuration.GetValue<bool?>("Sync:Sources:jorf-history");
+        var historyDays = configuration.GetValue<int?>("Sync:CadenceDays:jorf-history");
+        var interval = TimeSpan.FromDays(Math.Max(1, configuration.GetValue("Sync:CadenceDays:jorf", 1)));
+        await using var db = dataSource.CreateConnection();
+
+        // The default daily check covers the entire stock. An explicit history setting
+        // selects the older split between the initial recent stock and historical catch-up.
+        if (history.HasValue || historyDays.HasValue)
+        {
+            if (!await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+                SELECT EXISTS (
+                    SELECT FROM ingestion.batch b JOIN ingestion.document d ON d.id = b.document_id
+                    WHERE b.source = 'jorf' AND b.coverage_end = d.published_on
+                      AND b.coverage_start <= d.published_on - @RecentPublicationDays
+                      AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = d.id)
+                )
+                """, new { JorfConnector.RecentPublicationDays }, cancellationToken: token)))
+            {
+                if (!daily)
+                    return (interval, null);
+                var recent = await ImportAsync("stock", token);
+                var catchUp = history != false && recent.Outcome == "accepted";
+                return (catchUp ? TimeSpan.Zero : interval, recent.Outcome);
+            }
+            if (history == false)
+                return (interval, null);
+
+            interval = TimeSpan.FromDays(Math.Max(1, historyDays ?? 7));
+        }
+
+        var last = await db.QuerySingleOrDefaultAsync<DateTime?>(new CommandDefinition($"""
+            SELECT latest.checked_at
+            {LatestFullStock}
+            WHERE starts_with(d.version, @MappingVersion)
+              AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = d.id)
+            """, new { MappingVersion }, cancellationToken: token));
+        if (last.HasValue)
+        {
+            var remaining = interval - (now.UtcDateTime - last.Value);
+            if (remaining > TimeSpan.Zero)
+                return (remaining, null);
+        }
+
+        var result = await ImportAsync("auto", token);
+        if (result.Outcome == "unchanged")
+            await db.ExecuteAsync(new CommandDefinition("""
+                UPDATE ingestion.batch SET last_confirmed_at = @now
+                WHERE id = @BatchId AND (last_confirmed_at IS NULL OR last_confirmed_at < @now)
+                """, new { result.BatchId, now }, cancellationToken: token));
+        return (interval, result.Outcome);
+    }
+
     public async Task<SnapshotResult> ImportAsync(string? selector, CancellationToken token)
     {
         if (selector is null or "auto")
@@ -47,7 +106,8 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
 
     private const string LatestFullStock = """
         FROM (
-            SELECT b.id, b.document_id, b.source, b.revision
+            SELECT b.id, b.document_id, b.source, b.revision,
+                   greatest(b.accepted_at, b.last_confirmed_at) AS checked_at
             FROM ingestion.batch b JOIN ingestion.document edition ON edition.id = b.document_id
             WHERE b.source = 'jorf' AND b.coverage_start = DATE '1990-01-01' AND b.coverage_end = edition.published_on
             ORDER BY b.edition_order DESC, b.revision DESC LIMIT 1

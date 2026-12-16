@@ -7,6 +7,7 @@ using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Knowledge;
 using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
+using Microsoft.Extensions.Configuration;
 using Xunit;
 using static Demotrack.Tests.PostgreSqlTest;
 
@@ -79,6 +80,54 @@ public sealed class JorfStockTests
                 Stock('b') with { Stock = new("stock:2026", new DateOnly(2026, 1, 1), snapshot.Stock!.End) }, default));
             Assert.Equal("unchanged", (await JorfStock.AcceptAsync(dataSource, snapshot, default)).Outcome);
             Assert.Single(await db.QueryAsync<string>("SELECT source FROM events.event_journal WHERE source = 'jorf'"));
+        });
+
+    [PostgreSqlFact]
+    public Task LeControleDuStockCompletRespecteSonEcheanceApresRedemarrage() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var accepted = await JorfStock.AcceptAsync(dataSource, Stock('a'), default);
+            Assert.Equal("accepted", accepted.Outcome);
+            DateTimeOffset acceptedAt = await db.QuerySingleAsync<DateTime>(
+                "SELECT accepted_at FROM ingestion.batch WHERE id = @BatchId", new { accepted.BatchId });
+            const string confirmation = "SELECT last_confirmed_at FROM ingestion.batch WHERE id = @BatchId";
+            using var provider = new StockCatalogue();
+            var historyOnly = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Sync:Sources:jorf"] = "false",
+                ["Sync:Sources:jorf-history"] = "true"
+            }).Build();
+            var automatic = new ConfigurationBuilder().Build();
+            Assert.True(JorfStock.IsEnabled(historyOnly));
+            Assert.True(JorfStock.IsEnabled(automatic));
+
+            var weeklyCheck = acceptedAt.AddDays(7);
+            await CollectAfterRestartAsync(historyOnly, weeklyCheck.AddMinutes(-1));
+            Assert.Equal(0, provider.Checks);
+
+            await CollectAfterRestartAsync(historyOnly, weeklyCheck);
+            Assert.Equal(1, provider.Checks);
+            Assert.Equal(weeklyCheck.UtcDateTime,
+                await db.QuerySingleAsync<DateTime>(confirmation, new { accepted.BatchId }));
+            var dailyCheck = weeklyCheck.AddDays(1);
+            Assert.Equal(TimeSpan.FromMinutes(1), await CollectAfterRestartAsync(automatic, dailyCheck.AddMinutes(-1)));
+            await CollectAfterRestartAsync(historyOnly, dailyCheck);
+            Assert.Equal(1, provider.Checks);
+            await CollectAfterRestartAsync(automatic, dailyCheck);
+            Assert.Equal(2, provider.Checks);
+            Assert.Equal(dailyCheck.UtcDateTime,
+                await db.QuerySingleAsync<DateTime>(confirmation, new { accepted.BatchId }));
+            await CollectAfterRestartAsync(automatic, dailyCheck.AddHours(1));
+            Assert.Equal(2, provider.Checks);
+            Assert.Single(await db.QueryAsync<string>("SELECT source FROM events.event_journal WHERE source = 'jorf'"));
+
+            await new SnapshotStore(dataSource).WithdrawAsync("jorf", "document", Filename, default);
+            await CollectAfterRestartAsync(historyOnly, dailyCheck.AddDays(7));
+            Assert.Equal(2, provider.Checks);
+
+            async Task<TimeSpan> CollectAfterRestartAsync(IConfiguration configuration, DateTimeOffset now) =>
+                (await new JorfStock(dataSource, new JorfConnector(provider, TimeProvider.System),
+                    new JorfCatalogueReader(provider)).CollectAsync(configuration, now, default)).Delay;
         });
 
     [PostgreSqlFact]
@@ -283,6 +332,25 @@ public sealed class JorfStockTests
                     """, new { subject, roleKey, roleTitle }));
             }
         });
+
+    private sealed class StockCatalogue : HttpMessageHandler, IHttpClientFactory
+    {
+        public int Checks { get; private set; }
+
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal(new Uri(JorfConnector.ExportBaseUrl), request.RequestUri);
+            Checks++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                RequestMessage = request,
+                Content = new StringContent($"""<a href="{Filename}">DILA</a>""")
+            });
+        }
+    }
 
     private static JorfSnapshot Stock(char fingerprint, int day = 8)
     {
