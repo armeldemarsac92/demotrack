@@ -131,6 +131,51 @@ public sealed class SnapshotStoreTests
         });
 
     [PostgreSqlFact]
+    public Task HistoricalDocumentAliasesWithdrawAnEditionAndItsSupplement() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string alias = "old-bulletin-reference";
+            var store = new SnapshotStore(dataSource);
+            var edition = Edition(1, 'a');
+            var original = edition with
+            {
+                Overlapping = true,
+                Document = edition.Document with { WithdrawalAliases = [alias] }
+            };
+            var accepted = await store.AcceptAsync(original, default, scope: "bulletin");
+            var supplement = original with
+            {
+                Document = original.Document with { Version = "indexed" },
+                SupplementOf = accepted.BatchId
+            };
+            var missingAlias = supplement with { Document = supplement.Document with { WithdrawalAliases = [] } };
+            await Assert.ThrowsAsync<InvalidDataException>(() => store.AcceptAsync(missingAlias, default, scope: "index"));
+            var indexed = await store.AcceptAsync(supplement, default, scope: "index");
+            Assert.Equal("accepted", indexed.Outcome);
+
+            var independent = Edition(2, 'b') with { Overlapping = true };
+            var separate = await store.AcceptAsync(independent, default, scope: "independent");
+            Assert.Equal("accepted", separate.Outcome);
+
+            Task<IEnumerable<Guid>> PublicBatches() => db.QueryAsync<Guid>("""
+                SELECT id FROM ingestion.batch AS batch WHERE source = @source
+                  AND EXISTS (SELECT FROM ingestion.public_observation WHERE batch_id = batch.id)
+                ORDER BY revision
+                """, new { original.Source });
+            Assert.Equal(new[] { accepted.BatchId!.Value, indexed.BatchId!.Value, separate.BatchId!.Value }, await PublicBatches());
+
+            await store.WithdrawAsync(original.Source, "document", alias, default);
+            var newReading = original with { Document = original.Document with { Version = "revised" } };
+            Assert.Equal("withdrawn", (await store.AcceptAsync(newReading, default, scope: "revised")).Outcome);
+            await Assert.ThrowsAsync<InvalidDataException>(() => store.AcceptAsync(
+                original with { Document = edition.Document }, default, scope: "bulletin"));
+
+            Assert.Equal("withdrawn", (await store.AcceptAsync(original, default, scope: "bulletin")).Outcome);
+            Assert.Equal("withdrawn", (await store.AcceptAsync(supplement, default, scope: "index")).Outcome);
+            Assert.Equal(new[] { separate.BatchId!.Value }, await PublicBatches());
+        });
+
+    [PostgreSqlFact]
     public Task AReceiptWithAnotherWithdrawalUrlCannotStandInForTheSupplement() =>
         WithDatabase(async (dataSource, _) =>
         {

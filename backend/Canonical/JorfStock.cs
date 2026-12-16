@@ -353,7 +353,10 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         }
         var input = new ObservationDocument(document.ExternalId, version, document.Producer, document.Title,
             document.Url, document.License, DateTimeOffset.Parse(document.CollectedAt, CultureInfo.InvariantCulture),
-            DateOnly.FromDateTime(edition), document.Sha256, snapshot.ProviderUpdatedAt);
+            DateOnly.FromDateTime(edition), document.Sha256, snapshot.ProviderUpdatedAt)
+        {
+            WithdrawalAliases = [snapshot.ArchiveKey, $"{snapshot.ArchiveKey}:rules:{MappingRevision}"]
+        };
 
         await using var db = await dataSource.OpenConnectionAsync(token);
         await using var tx = await db.BeginTransactionAsync(token);
