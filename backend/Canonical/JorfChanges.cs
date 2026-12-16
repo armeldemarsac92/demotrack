@@ -62,8 +62,8 @@ internal sealed record JorfChanges(IReadOnlyList<JorfArticleScope> Articles, IRe
         // Keep only the fingerprints needed to recheck a cited passage, including on late arrival.
         static string Digest(string line) => @"\x" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(line)));
         return db.ExecuteAsync(new CommandDefinition("""
-            INSERT INTO ingestion.nominal_article_scope(batch_id, text_id, article_id, published_on, citations)
-            SELECT @batch, text_id, article_id, published_on, citations
+            INSERT INTO ingestion.nominal_article_scope(batch_id, text_id, article_id, published_on, citations, citations_ordered)
+            SELECT @batch, text_id, article_id, published_on, citations, true
             FROM json_to_recordset(@articles::json) item(text_id text, article_id text, published_on date, citations bytea[]);
 
             INSERT INTO ingestion.nominal_text_scope(batch_id, text_id, published_on, title_hash, signed_on, nor, issuer_hash)
@@ -80,7 +80,7 @@ internal sealed record JorfChanges(IReadOnlyList<JorfArticleScope> Articles, IRe
                 text_id = a.TextId,
                 article_id = a.ArticleId,
                 published_on = a.PublishedOn,
-                citations = a.Segments?.Select(s => Digest(a.Title + "\n" + s)).Distinct()
+                citations = a.Segments?.Select(s => Digest(a.Title + "\n" + s))
             })),
             texts = JsonSerializer.Serialize(Texts.Select(t => new
             {
