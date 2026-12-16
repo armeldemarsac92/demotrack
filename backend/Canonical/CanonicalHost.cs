@@ -112,8 +112,7 @@ internal static class CanonicalHost
             return await QualifyAsync(app.Services,
                 args[0] == "qualify-document", token);
 
-        await app.Services.GetRequiredService<PostgreSqlMigrator>().ApplyAsync(token);
-        await OfficialAppointmentRecovery.ApplyAsync(app.Services.GetRequiredService<NpgsqlDataSource>(), token);
+        await InitializeDatabaseAsync(app.Services, token);
         if (collectLegalUnit)
             return await RunLegalUnitCollectionAsync(args, app.Services, token);
         if (args is ["enrich", BodaccMandates.Source])
@@ -166,6 +165,12 @@ internal static class CanonicalHost
             CanonicalReads.MapCanonicalReads(app);
         await app.RunAsync();
         return 0;
+    }
+
+    internal static async Task InitializeDatabaseAsync(IServiceProvider services, CancellationToken token)
+    {
+        await services.GetRequiredService<PostgreSqlMigrator>().ApplyAsync(token);
+        await OfficialAppointmentRecovery.ApplyAsync(services.GetRequiredService<NpgsqlDataSource>(), token);
     }
 
     internal static async Task<int> VerifySenatAgasAsync(WebApplication app, bool requireUniqueMandate)

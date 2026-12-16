@@ -38,6 +38,56 @@ public sealed class CitedAppointmentTests
         });
 
     [PostgreSqlFact]
+    public Task RecheckingIncludesAnAcceptedDirectoryAwaitingItsFirstDelivery() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var pending = await store.AcceptAsync(Directory(), default);
+            var bulletin = await JorfStock.AcceptAsync(dataSource, Stock(false), default);
+            await OfficialAppointmentRecovery.ApplyAsync(dataSource, default);
+
+            var projection = new IdentityProjection(dataSource);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(bulletin.BatchId!.Value,
+                JorfConnector.Source, bulletin.Revision), default);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(pending.BatchId!.Value,
+                DilaConnector.Source, pending.Revision), default);
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.cited_identity"));
+            Assert.True(await projection.RebuildAsync(DilaConnector.Source, default));
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.cited_identity"));
+        });
+
+    [PostgreSqlFact]
+    public Task RecheckingAConflictingArticleRemovesOnlyThePriorDerivedProof() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var directory = Directory();
+            var earlier = Assert.Single(OfficialAppointments.Directory(directory.Observations)) with { Version = 1 };
+            var position = Assert.Single(directory.Observations.OfType<PositionObservation>());
+            var conflicting = position.Evidence with { References = [OfficialUrl(AppointmentArticle) + "#" + CessationArticle] };
+            directory = directory with
+            {
+                Observations = [.. directory.Observations.Except([position]), position with { Evidence = conflicting }],
+                AssignmentProofs = [earlier]
+            };
+            var projection = new IdentityProjection(dataSource);
+            var (canonical, alias) = await PublishAsync(dataSource, db, new SnapshotStore(dataSource), projection,
+                directory: directory);
+            await db.ExecuteAsync("UPDATE operations.official_appointment_mapping SET revision = 1");
+            Assert.Equal((canonical, alias), Assert.Single(await LinksAsync(db, alias)));
+
+            await OfficialAppointmentRecovery.ApplyAsync(dataSource, default);
+            Assert.Empty(await LinksAsync(db, alias));
+            Assert.Equal("nominal_decision", await db.QuerySingleAsync<string>("""
+                SELECT o.kind FROM ingestion.assignment_proof p JOIN ingestion.observation o ON o.id = p.observation_id
+                """));
+            Assert.Equal(conflicting.References, await db.QuerySingleAsync<string[]>(
+                "SELECT document_references FROM ingestion.observation WHERE external_id = @DirectoryPosition",
+                new { DirectoryPosition }));
+            Assert.True(await projection.RebuildAsync(directory.Source, default));
+            Assert.Empty(await LinksAsync(db, alias));
+        });
+
+    [PostgreSqlFact]
     public Task RetiringAnUnstaffedOfficeReleasesItsNamesakeBeforeRebuild() =>
         WithDatabase(async (dataSource, db) =>
         {
@@ -154,6 +204,7 @@ public sealed class CitedAppointmentTests
             }
 
             await CheckAsync([(assignment, citation, recordUrl)]);
+            await OfficialAppointmentRecovery.ApplyAsync(dataSource, default);
             await RebuildAsync();
             await CheckAsync([(assignment, citation, recordUrl)]);
 
@@ -194,8 +245,9 @@ public sealed class CitedAppointmentTests
         ObservationSnapshot? directory = null)
     {
         directory ??= Directory();
-        await ProjectAsync(directory.Source, await store.AcceptAsync(
-            directory with { AssignmentProofs = OfficialAppointments.Directory(directory.Observations) }, default));
+        if (directory.AssignmentProofs.Count == 0)
+            directory = directory with { AssignmentProofs = OfficialAppointments.Directory(directory.Observations) };
+        await ProjectAsync(directory.Source, await store.AcceptAsync(directory, default));
         await ProjectAsync(JorfConnector.Source, await JorfStock.AcceptAsync(dataSource, Stock(includeCessation), default));
 
         var canonical = await db.QuerySingleAsync<Guid>("""
