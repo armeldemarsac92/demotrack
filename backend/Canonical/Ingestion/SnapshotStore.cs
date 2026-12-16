@@ -134,7 +134,14 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             if (category is not null && category != kind && snapshot.MinimumCoverage.ContainsKey(category))
                 counts[category] = counts.GetValueOrDefault(category) + 1;
         }
-        if (!streamed && EditionError(snapshot, previous, counts, correctedRevision) is { } error)
+        // An empty register can attest that a previously incomplete edition
+        // contains no identifiers. It cannot replace any published facts.
+        var emptySupplement = overlapping && snapshot.Received == 0 && counts.Count == 0 &&
+            await connection.ExecuteScalarAsync<bool>(Command("""
+                SELECT EXISTS (SELECT FROM ingestion.incomplete_identifier_register
+                    WHERE (source, correction_scope, sha256, external_id) = (@Source, @scope, @Sha256, @ExternalId))
+                """, new { snapshot.Source, scope, document.Sha256, document.ExternalId }));
+        if (!streamed && !emptySupplement && EditionError(snapshot, previous, counts, correctedRevision) is { } error)
         {
             if (correctedRevision is null)
                 throw new InvalidDataException(error);
@@ -491,7 +498,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 subject_key = link?.SubjectKey ?? attachment?.OfficeKey,
                 object_key = link?.ObjectKey ?? attachment?.ParentKey,
                 alternate_key = attachment?.AlternateKey,
-                institution = attachment is null ? null : ObservationNames.Institution(attachment.Institution),
+                institution = attachment?.Institution is { } institution ? ObservationNames.Institution(institution) : null,
                 updated_on = attachment?.UpdatedOn,
                 relationship_type = link?.RelationshipType,
                 person_key = position?.PersonKey ?? declaration?.PersonKey ?? interest?.PersonKey ?? decision?.PersonKey,

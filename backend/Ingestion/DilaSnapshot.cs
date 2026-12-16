@@ -21,5 +21,5 @@ internal sealed record DilaPosition(
 internal sealed record DilaHierarchy(string ChildId, string ParentId, string Locator, bool IsDirectoryGrouping = false);
 
 internal sealed record DilaAttachment(
-    string OfficeKey, string? AlternateKey, string OfficeName, string ParentKey, string Institution,
+    string OfficeKey, string? AlternateKey, string OfficeName, string? ParentKey, string? Institution,
     string Locator, DateOnly? UpdatedOn);

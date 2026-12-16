@@ -1,3 +1,5 @@
+using System.IO.Compression;
+using System.Net;
 using Dapper;
 using Demotrack.Canonical;
 using Demotrack.Canonical.Ingestion;
@@ -14,6 +16,8 @@ public sealed class CitedAppointmentTests
 {
     private const string DirectoryPerson = "dila:person:exemple-casfictif";
     private const string DirectoryPosition = "dila:position:etudes";
+    private const string DirectoryServiceId = "00000000-0000-4000-8000-000000000001";
+    private const string DirectoryService = "dila:org:" + DirectoryServiceId;
     private const string AppointmentText = "JORFTEXT990000000011";
     private const string AppointmentArticle = "JORFARTI990000000012";
     private const string CessationText = "JORFTEXT990000000013";
@@ -126,6 +130,164 @@ public sealed class CitedAppointmentTests
             Assert.Equal((canonical, alias), Assert.Single(await LinksAsync(db, alias)));
             Assert.True(await projection.RebuildAsync(JorfConnector.Source, default));
             Assert.Equal((canonical, alias), Assert.Single(await LinksAsync(db, alias)));
+        });
+
+    [PostgreSqlFact]
+    public Task AnArchiveWithoutIdentifiersCanCompleteItsOlderReceiptEvenWithoutAnOpenCandidate() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var date = new DateOnly(2026, 11, 6);
+            using var provider = new DilaArchiveProvider();
+            provider.Add(date, "json", $$"""
+                {"service":[{"id":"{{DirectoryServiceId}}","nom":"{{Organization}}","hierarchie":[]},
+                  {"id":"00000000-0000-4000-8000-000000000003","nom":"Direction des fonds fictifs",
+                   "hierarchie":[{"type_hierarchie":"Service Fils","service":"{{DirectoryServiceId}}"}]}]}
+                """);
+            var connector = new DilaConnector(provider, TimeProvider.System);
+            var (document, rows) = await connector.ReadAttachmentsAsync(date, default);
+            var parent = Assert.Single(rows);
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            var previous = new ObservationSnapshot(DilaConnector.Source,
+                new(document.ExternalId, "rules:2:" + document.Filename, document.Producer, document.Title,
+                    document.Url, document.License, DateTimeOffset.UtcNow, date, document.Sha256),
+                [new InstitutionalAttachmentObservation(new("attachment", parent.Locator, "official_record", date, []),
+                    parent.OfficeKey, null, parent.OfficeName, parent.ParentKey, parent.Institution)],
+                1, 0, new Dictionary<string, int>())
+            { Overlapping = true };
+            await PublishAsync(await store.AcceptAsync(previous, default, scope: "attachments:20261106"));
+            const string pending = "SELECT pending FROM ingestion.incomplete_identifier_register";
+            Assert.True(await db.QuerySingleAsync<bool>(pending));
+            var importer = new DilaObservations(connector, store, dataSource);
+            var correction = Assert.IsType<SnapshotResult>(await importer.ImportAttachmentsAsync(date, default));
+            Assert.Equal(0, correction.Observations);
+            Assert.True(await db.QuerySingleAsync<bool>(pending));
+            await PublishAsync(correction);
+            Assert.False(await db.QuerySingleAsync<bool>(pending));
+            Assert.Single(await db.QueryAsync<long>("SELECT observation_id FROM read_model.institutional_attachment"));
+            Assert.Equal("unchanged", (await importer.ImportAttachmentsAsync(date, default))?.Outcome);
+
+            async Task PublishAsync(SnapshotResult accepted)
+            {
+                Assert.Equal("accepted", accepted.Outcome);
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(
+                    accepted.BatchId!.Value, DilaConnector.Source, accepted.Revision), default);
+            }
+        });
+
+    [PostgreSqlFact]
+    public Task PublishedIdentifierConflictRevokesTheCitedAppointmentUntilWithdrawal() =>
+        CheckArchivedIdentifierConflictAsync(conflictFirst: false);
+
+    [PostgreSqlFact]
+    public Task AParentlessIdentifierConflictBlocksTheCitedAppointmentWhenPublishedFirst() =>
+        CheckArchivedIdentifierConflictAsync(conflictFirst: true);
+
+    private static Task CheckArchivedIdentifierConflictAsync(bool conflictFirst) =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string institution = "Ministère des archives fictives";
+            const string legacyId = "970000001";
+            const string legacyService = "http://lannuaire.service-public.fr/" + legacyId;
+            const string legacyMinistry = "http://lannuaire.service-public.fr/970000002";
+            const string rivalId = "00000000-0000-4000-8000-000000000002";
+            const string rivalName = "Service des inventaires";
+            var before = new DateOnly(2026, 11, 3);
+            var after = new DateOnly(2026, 11, 5);
+            var unique = new DateOnly(2026, 11, 6);
+            var conflict = new DateOnly(2026, 11, 7);
+            using var provider = new DilaArchiveProvider();
+            foreach (var date in new[] { before, after })
+                provider.Add(date, "rdf", $$"""
+                    <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+                             xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
+                             xmlns:df="http://www.df.gouv.fr/administration_francaise/annuaire#"
+                             xmlns:bo="http://www.mondeca.com/system/basicontology#">
+                      <!-- Édition {{date:yyyy-MM-dd}} -->
+                      <rdf:Description rdf:about="{{legacyService}}">
+                        <rdfs:label>{{Organization}}</rdfs:label>
+                        <df:ministereDeRattachement rdf:resource="urn:autorite:fictive"/>
+                        <bo:updated_the>2026-10-29</bo:updated_the>
+                      </rdf:Description>
+                      <rdf:Description rdf:about="urn:autorite:fictive">
+                        <rdfs:label>{{institution}} &lt;&lt; tutelle</rdfs:label>
+                        <bo:updated_the>2026-10-29</bo:updated_the>
+                      </rdf:Description>
+                      <rdf:Description rdf:about="{{legacyMinistry}}">
+                        <rdfs:label>{{institution}}</rdfs:label>
+                        <df:ministereDeRattachement rdf:resource="urn:autorite:fictive"/>
+                        <bo:updated_the>2026-10-29</bo:updated_the>
+                      </rdf:Description>
+                    </rdf:RDF>
+                    """);
+
+            var offices = $$"""{"id":"{{DirectoryServiceId}}","nom":"{{Organization}}","itm_identifiant":"{{legacyId}}","hierarchie":[]}""";
+            var rival = $$"""{"id":"{{rivalId}}","nom":"{{rivalName}}","itm_identifiant":{{legacyId}},"hierarchie":[]}""";
+            var child = $$"""{"type_hierarchie":"Service Fils","service":"{{DirectoryServiceId}}"}""";
+            var rivalChild = $$"""{"type_hierarchie":"Service Fils","service":"{{rivalId}}"}""";
+            provider.Add(unique, "json", JsonEdition(offices, child));
+            provider.Add(conflict, "json", JsonEdition(offices + "," + rival,
+                conflictFirst ? child : child + "," + rivalChild));
+
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            var (canonical, alias) = await PublishAsync(dataSource, db, store, projection, appointmentInstitution: institution);
+            var importer = new DilaObservations(new DilaConnector(provider, TimeProvider.System), store, dataSource);
+            await ImportAsync(before);
+            await ImportAsync(after);
+            Assert.Empty(await LinksAsync(db, alias));
+
+            if (conflictFirst)
+                await ImportAsync(conflict);
+            await ImportAsync(unique);
+            if (!conflictFirst)
+            {
+                await CheckLinkedAsync();
+                await ImportAsync(conflict);
+            }
+            Assert.Empty(await LinksAsync(db, alias));
+            Assert.Equal(new[] { DirectoryService, "dila:org:" + rivalId }, await db.QueryAsync<string>("""
+                SELECT a.office_key FROM read_model.institutional_attachment a
+                JOIN ingestion.observation o ON o.id = a.observation_id
+                WHERE a.observed_on = CAST(@date AS date) AND a.alternate_key = @legacyService
+                  AND a.parent_key IS NULL AND a.institution IS NULL
+                  AND o.locator LIKE '%itm_identifiant 970000001%'
+                ORDER BY a.office_key
+                """, new { date = conflict.ToDateTime(TimeOnly.MinValue), legacyService }));
+            Assert.True(await projection.RebuildAsync(DilaConnector.Source, default));
+            Assert.Empty(await LinksAsync(db, alias));
+
+            await store.WithdrawAsync(DilaConnector.Source, "document", Filename(conflict) + ".json", default);
+            await CheckLinkedAsync();
+            Assert.True(await projection.RebuildAsync(DilaConnector.Source, default));
+            await CheckLinkedAsync();
+
+            static string JsonEdition(string services, string children) => $$"""
+                {"service":[{{services}},
+                  {"id":"00000000-0000-4000-8000-000000000003","nom":"Direction des fonds fictifs","hierarchie":[{{children}}]}]}
+                """;
+
+            async Task ImportAsync(DateOnly date)
+            {
+                var result = Assert.IsType<SnapshotResult>(await importer.ImportAttachmentsAsync(date, default));
+                Assert.Equal("accepted", result.Outcome);
+                var batch = result.BatchId!.Value;
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(batch, DilaConnector.Source, result.Revision),
+                    default);
+            }
+
+            async Task CheckLinkedAsync()
+            {
+                Assert.Equal((canonical, alias), Assert.Single(await LinksAsync(db, alias)));
+                Assert.Equal(new[] { Filename(before) + ".rdf", Filename(after) + ".rdf", Filename(unique) + ".json" },
+                    await db.QueryAsync<string>("""
+                        SELECT d.external_id FROM read_model.cited_assignment_pieces(@canonical, @alias) piece
+                        JOIN ingestion.observation o ON o.id = piece.observation_id
+                        JOIN ingestion.batch b ON b.id = o.batch_id
+                        JOIN ingestion.document d ON d.id = b.document_id
+                        WHERE piece.kind IN ('attachment', 'identifier') ORDER BY piece.ordinal
+                        """, new { canonical, alias }));
+            }
         });
 
     [PostgreSqlFact]
@@ -247,6 +409,12 @@ public sealed class CitedAppointmentTests
             await store.WithdrawAsync(directorySource, "document", "réattribué", default);
             await CheckAsync([(assignment, citation, recordUrl)]);
 
+            await PublishAttachmentAsync("partagé", '7', observed, "btf:service:5", "Autre service",
+                alternate: former, competing: true);
+            await CheckAsync([]);
+            await store.WithdrawAsync(directorySource, "document", "partagé", default);
+            await CheckAsync([(assignment, citation, recordUrl)]);
+
             await PublishAttachmentAsync("renommé", '5', observed.AddDays(-1), office, "Autre service",
                 alternate: "btf:ancien:8");
             await CheckAsync([]);
@@ -259,14 +427,14 @@ public sealed class CitedAppointmentTests
 
             Task PublishAttachmentAsync(string edition, char fingerprint, DateOnly date, string officeKey,
                 string officeName, string? parentKey = null, string? parentName = null,
-                string? alternate = null, DateOnly? updatedOn = null)
+                string? alternate = null, DateOnly? updatedOn = null, bool competing = false)
             {
-                var snapshot = Snapshot(directorySource, fingerprint, date,
-                [
-                    new InstitutionalAttachmentObservation(new(edition + ":rattachement", "notice de service",
-                        "official_record", date, []), officeKey, alternate, officeName, parentKey ?? parent,
-                        parentName ?? institution, updatedOn)
-                ]);
+                InstitutionalAttachmentObservation Row(string key, string name) =>
+                    new(new(edition + ":" + key, "notice de service", "official_record", date, []),
+                        key, alternate, name, alternate is null ? parentKey ?? parent : null,
+                        alternate is null ? parentName ?? institution : null, updatedOn);
+                var snapshot = Snapshot(directorySource, fingerprint, date, competing
+                    ? [Row(office, service), Row(officeKey, officeName)] : [Row(officeKey, officeName)]);
                 return PublishSnapshotAsync(snapshot with
                 {
                     Overlapping = true,
@@ -319,13 +487,14 @@ public sealed class CitedAppointmentTests
 
     private static async Task<(Guid Canonical, Guid Alias)> PublishAsync(NpgsqlDataSource dataSource, NpgsqlConnection db,
         SnapshotStore store, IdentityProjection projection, bool includeCessation = false,
-        ObservationSnapshot? directory = null)
+        ObservationSnapshot? directory = null, string? appointmentInstitution = null)
     {
         directory ??= Directory();
         if (directory.AssignmentProofs.Count == 0)
             directory = directory with { AssignmentProofs = OfficialAppointments.Directory(directory.Observations) };
         await ProjectAsync(directory.Source, await store.AcceptAsync(directory, default));
-        await ProjectAsync(JorfConnector.Source, await JorfStock.AcceptAsync(dataSource, Stock(includeCessation), default));
+        await ProjectAsync(JorfConnector.Source,
+            await JorfStock.AcceptAsync(dataSource, Stock(includeCessation, appointmentInstitution), default));
 
         var canonical = await db.QuerySingleAsync<Guid>("""
             SELECT entity_id FROM read_model.identity WHERE source = @source AND source_entity_id = @DirectoryPerson
@@ -345,7 +514,6 @@ public sealed class CitedAppointmentTests
 
     private static ObservationSnapshot Directory()
     {
-        const string organization = "dila:service:etudes";
         var observed = new DateOnly(2026, 11, 10);
         var document = new ObservationDocument("annuaire-test", "1", "DILA", "Annuaire fictif",
             "https://example.test/annuaire", "Licence ouverte", new DateTimeOffset(2026, 11, 10, 8, 0, 0, TimeSpan.Zero),
@@ -354,16 +522,16 @@ public sealed class CitedAppointmentTests
         return new(DilaConnector.Source, document,
             [
                 new PersonObservation(Evidence(DirectoryPerson), DirectoryPerson, "Exemple", "Casfictif"),
-                new OrganizationObservation(Evidence(organization), organization, Organization, "administrative_service",
+                new OrganizationObservation(Evidence(DirectoryService), DirectoryService, Organization, "administrative_service",
                     "public", null, [], []),
                 new PositionObservation(Evidence(DirectoryPosition) with { References = [OfficialUrl(AppointmentText)] },
-                    DirectoryPerson, organization, Title, "administrative_assignment", "observed_current",
+                    DirectoryPerson, DirectoryService, Title, "administrative_assignment", "observed_current",
                     AffiliationReference: true)
             ],
             1, 0, new Dictionary<string, int> { ["position"] = 1 });
     }
 
-    private static JorfSnapshot Stock(bool includeCessation)
+    private static JorfSnapshot Stock(bool includeCessation, string? appointmentInstitution = null)
     {
         const string filename = "Freemium_jorf_global_20261108-140000.tar.gz";
         var hash = new string('b', 64);
@@ -371,11 +539,12 @@ public sealed class CitedAppointmentTests
         var document = new SourceDocument($"{archive}:rules:{JorfConnector.ExtractionVersion}", "DILA", "JORF",
             filename, JorfConnector.ExportBaseUrl + filename, "Stock JORF fictif", "2026-11-08T15:00:00Z",
             "2026-11-08", filename, "Licence ouverte", hash);
+        var institution = appointmentInstitution is null ? "" : $" au sein du {appointmentInstitution}";
         List<JorfAct> acts =
         [
             Act(AppointmentText, AppointmentArticle, '1', "Décret portant nomination", "nomination",
                 "2026-11-02", "2026-11-04",
-                "Mme Exemple Casfictif est nommée sous-directrice des études à compter du 4 novembre 2026.")
+                $"Mme Exemple Casfictif est nommée sous-directrice des études{institution} à compter du 4 novembre 2026.")
         ];
         if (includeCessation)
             acts.Add(Act(CessationText, CessationArticle, '2', "Décret portant cessation de fonctions", "fin_fonctions",
@@ -393,4 +562,30 @@ public sealed class CitedAppointmentTests
                 "article 1, segment 1", excerpt, ExtractedRoleTitle: "sous-directrice des études")]);
 
     private static string OfficialUrl(string text) => "https://www.legifrance.gouv.fr/jorf/id/" + text;
+
+    private static string Filename(DateOnly date) =>
+        FormattableString.Invariant($"dila_refOrga_admin_Etat_fr_{date:yyyyMMdd}");
+
+    private sealed class DilaArchiveProvider : HttpMessageHandler, IHttpClientFactory
+    {
+        private readonly Dictionary<string, byte[]> archives = [];
+
+        public void Add(DateOnly date, string format, string content)
+        {
+            var name = Filename(date);
+            using var buffer = new MemoryStream();
+            using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
+            using (var writer = new StreamWriter(zip.CreateEntry(name + "." + format).Open()))
+                writer.Write(content);
+            archives.Add(name + ".zip", buffer.ToArray());
+        }
+
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(archives[Path.GetFileName(request.RequestUri!.AbsolutePath)])
+            });
+    }
 }

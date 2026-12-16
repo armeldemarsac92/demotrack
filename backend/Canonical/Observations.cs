@@ -85,7 +85,7 @@ internal sealed record InterestObservation(
 
 internal sealed record InstitutionalAttachmentObservation(
     ObservationEvidence Evidence, string OfficeKey, string? AlternateKey, string OfficeName,
-    string ParentKey, string Institution, DateOnly? UpdatedOn = null) : Observation(Evidence);
+    string? ParentKey, string? Institution, DateOnly? UpdatedOn = null) : Observation(Evidence);
 
 internal sealed record NominalDecisionObservation(
     ObservationEvidence Evidence, string PersonKey, string DecisionKind, string TextId, string ArticleId,
