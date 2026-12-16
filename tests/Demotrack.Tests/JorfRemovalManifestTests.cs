@@ -145,7 +145,11 @@ public sealed class JorfRemovalManifestTests
         <SIGNATAIRES><CONTENU><p>Fait le 9 décembre 2026.</p><p>{signer}</p></CONTENU></SIGNATAIRES>
         """);
 
-    internal static byte[] StructureArchive() => Archive(Structure());
+    internal static byte[] StructureArchive(string edition = Edition)
+    {
+        var (path, bytes) = Structure();
+        return Archive((edition + path[Edition.Length..], bytes));
+    }
 
     private static byte[] Cabinet() => Archive(
         Structure(), CabinetVersion("Nestor IMAGINAIRE"),

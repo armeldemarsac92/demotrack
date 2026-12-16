@@ -370,6 +370,45 @@ public sealed class JorfStockTests
         });
 
     [PostgreSqlFact]
+    public Task LeStockEnEchecEtLesPremieresTentativesQuotidiennesOntDesEcheancesDistinctes() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var end = new DateOnly(2026, 11, 8);
+            var recent = Stock('a') with { Stock = new("stock", end.AddDays(-JorfConnector.RecentPublicationDays), end) };
+            await JorfStock.AcceptAsync(dataSource, recent, default);
+            using var provider = new StockCatalogue();
+            var archives = Enumerable.Range(10, 6).Select(day => $"JORF_202612{day}-114907.tar.gz").ToArray();
+            foreach (var name in archives)
+                provider.Daily[name] = JorfRemovalManifestTests.StructureArchive(name[5..20]);
+            await new SnapshotStore(dataSource).WithdrawAsync("jorf", "document", archives[3], default);
+
+            var clock = new CollectionClock { Now = new DateTimeOffset(2026, 12, 16, 8, 0, 0, TimeSpan.Zero) };
+            var config = new ConfigurationBuilder().Build();
+            var schedules = CanonicalWorker.EnabledSchedules(config);
+            var schedule = Assert.Single(schedules, item => item.Source == JorfConnector.Source);
+            JorfStock Reader() => new(dataSource, new JorfConnector(provider, clock), new JorfCatalogueReader(provider));
+            await using var services = new ServiceCollection().AddSingleton(Reader()).BuildServiceProvider();
+            using var worker = new CanonicalWorker.SnapshotCollection(schedules, services, dataSource, clock,
+                NullLogger<CanonicalWorker.SnapshotCollection>.Instance);
+
+            var delay = await worker.RunOnceAsync(schedule, default);
+            Assert.Equal(TimeSpan.FromSeconds(15), delay);
+            Assert.Equal(new[] { Filename, archives[0], archives[1], archives[2] }, provider.Requests);
+
+            clock.Now += delay;
+            var resumed = await Reader().CollectAsync(config, clock.Now, default);
+            Assert.Equal("partial", resumed.Outcome);
+            Assert.Equal(TimeSpan.FromDays(1) - delay, resumed.Delay);
+            Assert.Equal(new[] { Filename, archives[0], archives[1], archives[2], archives[4], archives[5] }, provider.Requests);
+
+            clock.Now += resumed.Delay;
+            Assert.Equal(TimeSpan.FromDays(1), await worker.RunOnceAsync(schedule, default));
+            Assert.Equal(2, provider.Requests.Count(name => name == Filename));
+            Assert.Equal(7, provider.Requests.Count);
+            Assert.Equal(6, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.event_journal WHERE source = 'jorf'"));
+        });
+
+    [PostgreSqlFact]
     public Task LeControleDuStockCompletRespecteSonEcheanceApresRedemarrage() =>
         WithDatabase(async (dataSource, db) =>
         {
