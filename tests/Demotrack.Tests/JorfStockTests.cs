@@ -106,6 +106,14 @@ public sealed class JorfStockTests
             [(0, grant), (1, holders)], owners)?.Id);
         Assert.Equal((grant, holders, second), (deputy.ContextExcerpt, deputy.Excerpt, deputy.PersonName));
         Assert.Null(deputy.EffectiveAt);
+
+        const string dated = "Délégation est donnée aux personnes suivantes, à l’effet de signer les actes à compter du 3 novembre 2026 :";
+        const string exception = $"Mme {first}, à compter du 4 novembre 2026.";
+        JorfFact Dated(string day) => Assert.IsType<JorfFact>(JorfConnector.CitedMeasure(
+            article with { Segments = [dated, exception] }, 1, first, "delegation_signature", day, [(0, dated), (1, exception)]));
+        Assert.Null(Dated("2026-11-03").EffectiveAt);
+        Assert.Equal("2026-11-04", Dated("2026-11-04").EffectiveAt);
+
         Assert.Null(JorfConnector.CitedMeasure(article, 1, second, "delegation_signature", null, [(1, holders)]));
         Assert.Null(JorfConnector.CitedMeasure(article, 2, "Zoé Exemplefictif", "delegation_signature", null, [(2, excluded)]));
     }
@@ -144,6 +152,12 @@ public sealed class JorfStockTests
         };
         Assert.Null(JorfConnector.CitedMeasure(article, 1, "Zoé Exemplefictif", "autre", null,
             [(0, power), (1, subject)]));
+
+        const string direct = "Délégation de signature est donnée à Mme Alix Signatairefictive pour signer les décisions concernant les agents et Mme Zoé Exemplefictif.";
+        JorfFact? Read(string holder) => JorfConnector.CitedMeasure(article with { Segments = [direct] }, 0, holder,
+            "delegation_signature", null, [(0, direct)]);
+        Assert.Null(Read("Zoé Exemplefictif"));
+        Assert.NotNull(Read("Alix Signatairefictive"));
 
         foreach (var task in new[] { "désigner des agents", "signer uniquement lorsque la directrice est empêchée" })
         {

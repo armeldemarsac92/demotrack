@@ -97,7 +97,11 @@ internal sealed partial class JorfConnector
 
         var lines = article.Segments!;
         var statement = CabinetLine(lines[index]);
-        var persons = MeasureSubjects().Matches(statement);
+        // A person named in the acts to be signed does not receive the delegation.
+        var beneficiaries = kind == SignatureDelegation
+            ? statement.Split([" pour ", " à l'effet de ", " à l’effet de "], 2, StringSplitOptions.None)[0]
+            : statement;
+        var persons = MeasureSubjects().Matches(beneficiaries);
         if (persons.Where(m => m.Groups["name"].Value == holder).ToArray() is not [var person] ||
             ExcludedScope().IsMatch(statement) || ConditionalMeasure().IsMatch(statement) || CompoundDecision().IsMatch(statement))
             return null;
@@ -126,11 +130,17 @@ internal sealed partial class JorfConnector
                 return null;
             if (evidence.Any(c => c.Index >= 0 && c.Index != index && c.Index != header))
                 return null; // Never shorten a cited scope that spans multiple clauses.
-            // A date inside the recipient's job description can concern a different appointment.
-            var grant = statement[after..].TrimStart(' ', ',');
-            if (!grant.StartsWith("à compter du ", StringComparison.OrdinalIgnoreCase))
-                grant = grant.Split([" signer ", " signer,"], 2, StringSplitOptions.None).ElementAtOrDefault(1) ?? "";
-            day = context is null ? ReadMeasureEffectiveDate(grant.TrimEnd('.', ';')) : ReadCabinetEffectiveDate(context);
+            var clause = statement[after..].TrimEnd('.', ';');
+            if (context is not null)
+                day = ReadMeasureEffectiveDate(clause, ReadCabinetEffectiveDate(context));
+            else
+            {
+                // A date inside the recipient's job description can concern a different appointment.
+                var grant = clause.TrimStart(' ', ',');
+                if (!grant.StartsWith("à compter du ", StringComparison.OrdinalIgnoreCase))
+                    grant = statement[beneficiaries.Length..];
+                day = ReadMeasureEffectiveDate(grant.TrimEnd('.', ';'));
+            }
         }
         else
         {
