@@ -28,7 +28,7 @@ internal sealed partial class CanonicalGraph
                     continue;
 
                 var links = await graph.LinksAsync([(root.Id, root.Kind)], new Filter("both", null, null, null, null),
-                    edgeId - 1, 1, []);
+                    edgeId - 1, 1, [], key);
                 if (links is [{ EdgeId: var found } link] && found == edgeId)
                     return await graph.EvidencePageAsync(root, link, key, cursor, limit ?? 25);
             }

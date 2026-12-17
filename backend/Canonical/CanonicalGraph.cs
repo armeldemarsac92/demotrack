@@ -259,7 +259,8 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
             SELECT entity_id AS Id, kind, display_name AS Name FROM read_model.resolve_public_graph_node(@id)
             """, new { id }));
 
-    private async Task<Link[]> LinksAsync((Guid Id, string Kind)[] roots, Filter filter, long after, int limit, HashSet<long> used)
+    private async Task<Link[]> LinksAsync((Guid Id, string Kind)[] roots, Filter filter, long after, int limit,
+        HashSet<long> used, ProofKey? proof = null)
     {
         var query = filter.Direction switch
         {
@@ -272,6 +273,8 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
             ids = roots.Select(root => root.Id).ToArray(),
             kinds = roots.Select(root => root.Kind).ToArray(),
             excluded = used.ToArray(),
+            proofFrom = proof?.FromId,
+            proofTo = proof?.ToId,
             after,
             limit,
             filter.RelationshipType,
@@ -307,7 +310,12 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
             ? $"read_model.graph_related_edges(member.id, {(outgoing ? "true" : "false")}, @after, coalesce(@RelationshipType, ''))"
             : "read_model.graph_relation";
         var type = related ? "edge.relationship_type" : "edge.public_type";
-        var match = additional ? "member.id = root.id AND edge.edge_id = ANY(scope.additional)" : $"edge.{local} = member.id";
+        // A proof names both endpoints before alias resolution. An additional office
+        // can still reach the edge from a root that isn't either raw endpoint.
+        var endpoint = outgoing ? "@proofFrom" : "@proofTo";
+        var match = additional
+            ? "member.id = root.id AND edge.edge_id = ANY(scope.additional)"
+            : $"edge.{local} = member.id AND ({endpoint}::uuid IS NULL OR member.id = {endpoint})";
         if (related)
             match += """
                  AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = edge.observation_id)
