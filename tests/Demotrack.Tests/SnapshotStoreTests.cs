@@ -479,8 +479,8 @@ public sealed class SnapshotStoreTests
                 var document = Edition(6, digest).Document with { ExternalId = $"nomination-{side}" };
                 var evidence = new ObservationEvidence(side, "article 1", "official_decision", document.PublishedOn, [document.Url]);
                 return new(side, document, [
-                    new PersonObservation(evidence, side, "", holder),
-                    new NominalDecisionObservation(evidence with { ExternalId = "nomination" }, side, "nomination", act, "section-1",
+                    new PersonObservation(evidence, "titulaire", "", holder),
+                    new NominalDecisionObservation(evidence with { ExternalId = "nomination" }, "titulaire", "nomination", act, "section-1",
                         "Décision", $"{holder} est nommée {role}.", document.PublishedOn!.Value, signed,
                         ExtractedRoleTitle: role, IdentifierAuthority: authority)
                 ], 2, 0, new Dictionary<string, int>())
@@ -513,6 +513,12 @@ public sealed class SnapshotStoreTests
             async Task<string> Proof(Guid person)
             {
                 var profile = await client.GetFromJsonAsync<JsonElement>($"/api/canonical/entities/{person}/identity");
+                Assert.Equal(new[] { canonical, alias }.Order(),
+                    profile.GetProperty("identities").EnumerateArray().Select(row => row.GetProperty("id").GetGuid()).Order());
+                var legacy = await client.GetFromJsonAsync<JsonElement>($"/api/persons/{person}/verified-identity");
+                var identities = legacy.GetProperty("identities").EnumerateArray().ToArray();
+                Assert.Equal(["est", "ouest"], identities.Select(row => row.GetProperty("source").GetString()).Order());
+                Assert.All(identities, row => Assert.Equal("titulaire", row.GetProperty("id").GetString()));
                 var link = Assert.Single(profile.GetProperty("links").EnumerateArray());
                 Assert.Equal("official_holder_attestation", link.GetProperty("method").GetString());
                 Assert.Equal(act, link.GetProperty("referenceId").GetString());
