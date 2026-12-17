@@ -530,7 +530,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 member_key = evidence.WithdrawalMember,
                 member_aliases = evidence.MemberAliases,
                 source_entity_id = person?.SourceEntityId ?? organization?.SourceEntityId,
-                identifier_authority = person?.IdentifierAuthority ?? attestation?.IdentifierAuthority,
+                identifier_authority = person?.IdentifierAuthority ?? decision?.IdentifierAuthority ?? attestation?.IdentifierAuthority,
                 profile_url = person?.ProfileUrl,
                 given_name = person?.GivenName,
                 family_name = person?.FamilyName,
@@ -773,10 +773,10 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             INSERT INTO ingestion.nominal_decision_observation (
                 observation_id, batch_id, person_key, decision_kind, text_id, article_id, title, nor, excerpt,
                 signed_on, effective_on, published_on, context_locator, context_excerpt,
-                extracted_role_title, government_role, cabinet_issuer)
+                extracted_role_title, government_role, cabinet_issuer, identifier_authority)
             SELECT observed.id, @BatchId, person_key, decision_kind, text_id, article_id, title, nor, excerpt,
                    signed_on, effective_from, source_published_on, context_locator, context_excerpt,
-                   extracted_role_title, government_role, cabinet_issuer
+                   extracted_role_title, government_role, cabinet_issuer, identifier_authority
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'nominal_decision'
         ), attestations AS (

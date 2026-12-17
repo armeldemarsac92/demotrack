@@ -336,6 +336,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         SELECT knowledge.recheck_provider_links('observation_batch') WHERE @Scope = '';
         SELECT knowledge.index_candidates(@ImportId);
         SELECT knowledge.index_assignments(@ImportId, @PreviousImport);
+        SELECT knowledge.index_holder_appointments(@ImportId, @PreviousImport);
         SELECT knowledge.reconcile_assignments(array_agg(DISTINCT proof.office))
         FROM knowledge.attachment_claim item
         JOIN ingestion.assignment_proof proof ON proof.observation_id = item.claim

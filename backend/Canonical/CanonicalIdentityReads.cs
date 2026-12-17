@@ -136,6 +136,8 @@ internal static class CanonicalIdentityReads
                     SELECT * FROM read_model.career_identity WHERE canonical_id = root.canonical_id
                     UNION ALL
                     SELECT * FROM read_model.cited_identity WHERE canonical_id = root.canonical_id
+                    UNION ALL
+                    SELECT * FROM read_model.holder_identity WHERE canonical_id = root.canonical_id
                     OFFSET 0
                 ) d
                 WHERE NOT root.conflict
@@ -152,15 +154,17 @@ internal static class CanonicalIdentityReads
                 FROM links AS link
                 CROSS JOIN LATERAL (
                     SELECT * FROM read_model.projected_identity
-                    WHERE (entity_id, observation_id) = (link.canonical_id, link.canonical_observation_id) LIMIT 1
+                    WHERE entity_id = link.canonical_id
+                      AND (link.method = 'official_holder_attestation' OR observation_id = link.canonical_observation_id) LIMIT 1
                 ) AS actor
                 CROSS JOIN LATERAL (
                     SELECT * FROM read_model.projected_identity
-                    WHERE (entity_id, observation_id) = (link.alias_id, link.alias_observation_id) LIMIT 1
+                    WHERE entity_id = link.alias_id
+                      AND (link.method = 'official_holder_attestation' OR observation_id = link.alias_observation_id) LIMIT 1
                 ) AS author
                 LEFT JOIN ingestion.person_observation AS roster ON roster.observation_id = actor.observation_id
-                JOIN ingestion.observation AS a ON a.id = actor.observation_id
-                JOIN ingestion.observation AS f ON f.id = author.observation_id
+                JOIN ingestion.observation AS a ON a.id = link.canonical_observation_id
+                JOIN ingestion.observation AS f ON f.id = link.alias_observation_id
                 LEFT JOIN LATERAL (
                     SELECT * FROM read_model.parliament_proofs_for_pair(link.canonical_id, link.alias_id)
                     WHERE link.method = 'exact_hatvp_parliament_declaration' OFFSET 0
@@ -185,18 +189,23 @@ internal static class CanonicalIdentityReads
                    p.actor_locator AS ActorLocator, p.alias_locator AS AliasLocator, p.valid_until AS ValidUntil,
                    p.declaration_id AS DeclarationId, p.declaration_version AS DeclarationVersion, p.dossier_url AS DossierUrl,
                    coalesce(p.profile_url = p.dossier_url, false) AS ProfileConfirms,
-                   piece.role, doc.id AS DocumentId, doc.external_id AS DocumentKey, doc.source AS Dataset, doc.producer, doc.title,
+                   piece.role, doc.id AS DocumentId, doc.external_id AS DocumentKey, doc.source AS Dataset, doc.producer,
+                   doc.title, piece.title AS ActTitle,
                    doc.url, doc.version, doc.sha256, doc.license, doc.collected_at AS CollectedAt,
                    coalesce(piece.locator, observation.locator) AS Locator, coalesce(piece.revision, batch.revision) AS Revision,
                    coalesce(piece.external_id, observation.external_id) AS ObservationKey,
                    coalesce(p.is_documentary, false) AS IsDocumentary, observation.id AS ObservationId,
                    observation.kind AS ObservationKind, observation.assertion_kind AS AssertionKind,
-                   batch.source AS ObservationSource, piece.context_locator AS ContextLocator, piece.record_url AS RecordUrl
+                   batch.source AS ObservationSource, piece.context_locator AS ContextLocator, piece.record_url AS RecordUrl,
+                   piece.excerpt, piece.context_excerpt AS ContextExcerpt,
+                   piece.signature_excerpt AS SignatureExcerpt, piece.citation_locator AS CitationLocator
             FROM root LEFT JOIN pairs AS p ON true
             LEFT JOIN ingestion.observation AS filing ON filing.id = p.declaration_observation_id
             LEFT JOIN LATERAL (
                 SELECT parliamentary.*, NULL::bigint AS observation_id, NULL::integer AS ordinal,
-                       NULL::text AS context_locator, NULL::text AS record_url
+                       NULL::text AS context_locator, NULL::text AS record_url,
+                       NULL::text AS title, NULL::text AS excerpt, NULL::text AS context_excerpt,
+                       NULL::text AS signature_excerpt, NULL::text AS citation_locator
                 FROM (VALUES
                     ('actor', p.actor_document_id, p.actor_locator, p.actor_revision, p.actor_record),
                     ('index', p.index_document_id, p.index_locator, NULL, NULL),
@@ -206,20 +215,27 @@ internal static class CanonicalIdentityReads
                 ) AS parliamentary(role, document_id, locator, revision, external_id)
                 WHERE NOT p.is_documentary AND parliamentary.document_id IS NOT NULL
                 UNION ALL
-                SELECT endpoint.role, NULL, NULL, NULL, NULL, endpoint.observation_id, endpoint.ordinal, NULL, NULL
+                SELECT endpoint.role, NULL, NULL, NULL, NULL, endpoint.observation_id, endpoint.ordinal,
+                       NULL, NULL, NULL, NULL, NULL, NULL, NULL
                 FROM (VALUES ('actor', p.canonical_observation_id, -2), ('filing', p.alias_observation_id, -1))
                     AS endpoint(role, observation_id, ordinal)
                 WHERE p.is_documentary
                 UNION ALL
                 SELECT proof.kind, NULL, proof.locator, NULL, NULL, proof.observation_id, proof.ordinal,
-                       proof.context_locator, proof.record_url
+                       proof.context_locator, proof.record_url, NULL, NULL, NULL, NULL, NULL
                 FROM read_model.career_proof_pieces(p.canonical_id, p.alias_id) AS proof
-                WHERE p.is_documentary AND p.method <> 'nominal_document'
+                WHERE p.is_documentary AND p.method NOT IN ('nominal_document', 'official_holder_attestation')
                 UNION ALL
                 SELECT proof.kind, NULL, proof.locator, NULL, NULL, proof.observation_id, proof.ordinal,
-                       proof.context_locator, proof.record_url
+                       proof.context_locator, proof.record_url, NULL, NULL, NULL, NULL, NULL
                 FROM read_model.cited_assignment_pieces(p.canonical_id, p.alias_id) AS proof
                 WHERE p.method = 'nominal_document'
+                UNION ALL
+                SELECT proof.kind, NULL, proof.locator, NULL, NULL, proof.observation_id, proof.ordinal,
+                       proof.context_locator, proof.record_url, proof.title, proof.excerpt, proof.context_excerpt,
+                       proof.signature_excerpt, proof.citation_locator
+                FROM read_model.holder_pieces(p.canonical_id, p.alias_id) AS proof
+                WHERE p.method = 'official_holder_attestation'
             ) AS piece ON true
             LEFT JOIN LATERAL (
                 SELECT id, batch_id, kind, assertion_kind, external_id, locator
@@ -246,7 +262,11 @@ internal static class CanonicalIdentityReads
             actor.Method,
             actor.RuleVersion,
             actor.ReferenceId,
-            providerEntityId = actor.ActorKey,
+            providerEntityId = actor.HolderLink ? null : actor.ActorKey,
+            claimEvidenceId = actor.HolderLink ? actor.ActorEvidenceId : null,
+            decisionEvidenceId = actor.HolderLink ? actor.AliasEvidenceId : null,
+            claimLocator = actor.HolderLink ? actor.ActorLocator : null,
+            decisionLocator = actor.HolderLink ? actor.AliasLocator : null,
             canonicalEvidenceId = actor.ActorEvidenceId,
             canonicalLocator = actor.ActorLocator,
             canonicalDocumentId = actor.DocumentId,
@@ -279,13 +299,16 @@ internal static class CanonicalIdentityReads
         Guid? AliasId, string? AliasKey, string? AliasName, string? AliasSource, string? Method, int? RuleVersion,
         string? ReferenceId, long? ActorEvidenceId, long? AliasEvidenceId, string? ActorLocator, string? AliasLocator,
         DateTime? ValidUntil, string? DeclarationId, string? DeclarationVersion, string? DossierUrl, bool ProfileConfirms, string? Role,
-        long? DocumentId, string? DocumentKey, string? Dataset, string? Producer, string? Title, string? Url, string? Version,
+        long? DocumentId, string? DocumentKey, string? Dataset, string? Producer, string? Title, string? ActTitle,
+        string? Url, string? Version,
         string? Sha256, string? License, DateTime? CollectedAt, string? Locator, long? Revision, string? ObservationKey,
         bool IsDocumentary, long? ObservationId, string? ObservationKind, string? AssertionKind, string? ObservationSource,
-        string? ContextLocator, string? RecordUrl)
+        string? ContextLocator, string? RecordUrl, string? Excerpt, string? ContextExcerpt,
+        string? SignatureExcerpt, string? CitationLocator)
     {
         public bool IsEndpoint => Role is "actor" or "filing";
-        public bool IsEvidenceSource => Method != "nominal_document" || !IsEndpoint;
+        public bool HolderLink => Method == "official_holder_attestation";
+        public bool IsEvidenceSource => !IsEndpoint || (Method != "nominal_document" && !HolderLink);
 
         public string? DossierLocator => ProfileConfirms && ActorLocator is not null
             ? ActorLocator.Replace(".etatCivil.ident", ".uri_hatvp", StringComparison.Ordinal) : null;
@@ -297,6 +320,7 @@ internal static class CanonicalIdentityReads
             key = DocumentKey,
             Producer,
             document = Title,
+            ActTitle,
             source = Dataset,
             License,
             Version,
@@ -305,6 +329,10 @@ internal static class CanonicalIdentityReads
             Locator,
             documentUrl = Url,
             ContextLocator,
+            Excerpt,
+            ContextExcerpt,
+            SignatureExcerpt,
+            CitationLocator,
             url = RecordUrl ?? Url
         };
 
@@ -320,10 +348,20 @@ internal static class CanonicalIdentityReads
             var target = Revision is { } revision && ObservationKey is not null
                 ? CanonicalReads.Reference(kind, ObservationSource ?? Dataset!, revision, ObservationKey) : null;
             if (IsDocumentary)
+            {
+                var title = Role switch
+                {
+                    "appointment" when HolderLink => $"Acte de nomination · {ActTitle ?? Title}",
+                    "official_holder_attestation" => $"Décret d’attributions · {ActTitle ?? Title}",
+                    _ => Title
+                };
                 return new Evidence(target ?? $"{DocumentKey}:{ReferenceId}", target is not null, Dataset, Producer,
-                    DocumentKey, Title, Url, License, CollectedAt, Locator,
+                    DocumentKey, title, Url, License, CollectedAt, Locator,
+                    CitationLocator is not null ? [Locator!, CitationLocator, ContextLocator!] :
                     ContextLocator is { } context ? [Locator!, context] : null,
-                    CanonicalReads.EvidenceNature(AssertionKind!), RecordUrl, Version, Sha256);
+                    HolderLink ? "official-act" : CanonicalReads.EvidenceNature(AssertionKind!),
+                    RecordUrl, Version, Sha256, Excerpt, ContextExcerpt, SignatureExcerpt);
+            }
 
             return new Evidence(target ?? $"{DocumentKey}:{ReferenceId}", target is not null, Dataset, Producer,
                 DocumentKey, Title, Url, License, CollectedAt, Locator,
@@ -341,5 +379,6 @@ internal static class CanonicalIdentityReads
 
     private sealed record Evidence(string Id, bool PublicReference, string? Dataset, string? Producer, string? ExternalId,
         string? Title, string? Url, string? License, DateTime? CollectedAt, string? Locator, string[]? Locators,
-        string Nature, string? RecordUrl, string? Version, string? Sha256);
+        string Nature, string? RecordUrl, string? Version, string? Sha256,
+        string? Excerpt = null, string? ContextExcerpt = null, string? SignatureExcerpt = null);
 }

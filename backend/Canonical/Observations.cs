@@ -50,6 +50,11 @@ internal sealed record ObservationSnapshot(
                 documents.Add(attestation.TextId);
                 documents.Add(attestation.ArticleId);
             }
+            if (item is NominalDecisionObservation { IdentifierAuthority: not null } act)
+            {
+                documents.Add(act.TextId);
+                documents.Add(act.ArticleId);
+            }
             foreach (var party in parties.OfType<ObservationEvidence>())
             {
                 aliases.Add(party.ExternalId);
@@ -122,7 +127,7 @@ internal sealed record NominalDecisionObservation(
     string Title, string Excerpt, DateOnly PublishedOn, DateOnly? SignedOn = null, DateOnly? EffectiveOn = null,
     string? ContextLocator = null, string? ContextExcerpt = null, string? Nor = null,
     string? ExtractedRoleTitle = null, string? GovernmentRole = null,
-    System.Text.Json.JsonElement? CabinetIssuer = null) : Observation(Evidence);
+    System.Text.Json.JsonElement? CabinetIssuer = null, string? IdentifierAuthority = null) : Observation(Evidence);
 
 // Set only by a mapping that has verified the legal unit and the issuing register.
 internal enum SirenEvidence { Register, Attestation }
