@@ -30,7 +30,7 @@ internal sealed partial record JorfReading
 
     internal static DocumentBatchSource BatchSource(NpgsqlDataSource dataSource, IConfiguration configuration)
     {
-        return new(JorfConnector.Source, () => BatchEnabled(configuration), Allowed,
+        return new(JorfConnector.Source, () => BatchOptions(configuration).Enabled, Allowed,
             (reader, token) => ResumeAsync(dataSource, configuration, reader, null, token));
 
         async Task<HashSet<long>> Allowed(NpgsqlConnection db, long[] documents, CancellationToken token)
@@ -58,11 +58,19 @@ internal sealed partial record JorfReading
         }
     }
 
-    private static bool BatchEnabled(IConfiguration configuration)
+    private static (bool Enabled, bool Daily) BatchOptions(IConfiguration configuration)
     {
-        if (configuration[BatchStock] is not { } value)
-            return false;
-        return bool.TryParse(value, out var enabled) ? enabled : throw new InvalidDataException(BatchStock);
+        bool Read(string key, bool fallback)
+        {
+            if (configuration[key] is not { } value)
+                return fallback;
+            return bool.TryParse(value, out var enabled) ? enabled : throw new InvalidDataException(key);
+        }
+
+        if (!Read(BatchStock, false))
+            return (false, false);
+        var jorf = Read("Sync:Sources:jorf", true);
+        return (true, Read("Sync:Enabled", true) && jorf);
     }
 
     internal static async Task<SnapshotResult?> ResumeAsync(NpgsqlDataSource dataSource, IConfiguration configuration,
@@ -70,8 +78,7 @@ internal sealed partial record JorfReading
     {
         await using var db = dataSource.CreateConnection();
         var follow = articles is null;
-        var enabled = BatchEnabled(configuration);
-        var daily = enabled && configuration.GetValue("Sync:Enabled", true) && configuration.GetValue("Sync:Sources:jorf", true);
+        var (enabled, daily) = BatchOptions(configuration);
         var grants = configuration.GetSection(JorfStock.Authorizations).GetChildren()
             .Where(item => item["Id"] is { } id && (articles is null || articles.Contains(id))).ToArray();
         if (follow && (grants.Length == 0 || daily && await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
@@ -144,7 +151,20 @@ internal sealed partial record JorfReading
         if (article is not { Path: { }, Segments: { Length: > 0 } segments } || Find() is not { } authorization)
             return null;
 
-        bool Permitted() => Find() == authorization;
+        var options = BatchOptions(configuration);
+        bool Permitted()
+        {
+            // A reload between the raw response and normalization must not strand a reservation.
+            try
+            {
+                return BatchOptions(configuration) == options && Find() == authorization;
+            }
+            catch (InvalidDataException)
+            {
+                return false;
+            }
+        }
+
         var url = "https://www.legifrance.gouv.fr/jorf/article_jo/" + article.ArticleId;
         await using var db = await dataSource.OpenConnectionAsync(token);
         DocumentApproval? approval;
@@ -260,7 +280,7 @@ internal sealed partial record JorfReading
         {
             // A live client can outlast its configuration. Offline approvals
             // can bind archived answers but can never prepare a submission.
-            var enabled = BatchEnabled(configuration);
+            var enabled = options.Enabled;
             var batch = !historical && snapshot.Stock is not null && (enabled || follow);
             var reader = authorization.Online && !historical && (follow ? enabled : !batch)
                 ? extraction : new DocumentExtraction(dataSource, null);

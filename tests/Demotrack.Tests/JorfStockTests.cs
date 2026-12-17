@@ -11,6 +11,7 @@ using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Xunit;
@@ -328,6 +329,11 @@ public sealed class JorfStockTests
             configuration["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
             Assert.Equal("unchanged", (await stock.ImportSnapshotAsync(snapshot, default)).Outcome);
             Assert.Equal(1, transport.Calls);
+            transport.OnRaw = () => configuration[JorfReading.BatchStock] = "invalide";
+            Assert.Null(await JorfReading.ResumeAsync(dataSource, configuration, new DocumentExtraction(dataSource, luna),
+                [SecondArticle], default));
+            Assert.Equal(2, transport.Calls);
+            configuration[JorfReading.BatchStock] = "false";
             var resumed = await JorfReading.ResumeAsync(dataSource, configuration, new DocumentExtraction(dataSource, luna),
                 [SecondArticle], default);
             await Project(Assert.IsType<SnapshotResult>(resumed));
@@ -406,6 +412,8 @@ public sealed class JorfStockTests
             configuration["Canonical:DocumentAnalysis:Region"] = "Global";
             configuration["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
             configuration[JorfReading.BatchStock] = "true";
+            configuration["Sync:Enabled"] = "true";
+            configuration["Sync:Sources:jorf"] = "true";
 
             using var catalogue = new StockCatalogue();
             var stock = new JorfStock(dataSource, new JorfConnector(catalogue, TimeProvider.System),
@@ -435,9 +443,9 @@ public sealed class JorfStockTests
 
             DocumentBatchSource[] sources = [jorf];
             var published = false;
-            async Task Follow()
+            async Task Follow(ILogger? logger = null)
             {
-                foreach (var resumed in await extraction.FollowAsync(sources, default))
+                foreach (var resumed in await extraction.FollowAsync(sources, default, logger))
                 {
                     Assert.False(published);
                     await Project(resumed);
@@ -531,13 +539,41 @@ public sealed class JorfStockTests
             await FollowUntil(() => transport.Uploads.Any(file => !file.FromMinutes && file.Normalization));
             var stopped = Assert.Single(transport.Uploads, file => !file.FromMinutes && file.Normalization);
             configuration[JorfReading.BatchStock] = "false";
-            transport.CompleteMinutes = true;
-            await FollowUntil(() => minutesResumed && transport.Deleted.Contains($"/v1/files/input-{stopped.Number}"));
+            transport.CompleteMinutesRaw = true;
+            await FollowUntil(() => transport.Deleted.Contains($"/v1/files/input-{stopped.Number}") &&
+                transport.Submissions.Any(file => file.FromMinutes && file.Normalization));
             Assert.DoesNotContain(stopped, transport.Submissions);
-            Assert.False(published);
-            Assert.Single(transport.Submissions, file => !file.FromMinutes);
 
             configuration[JorfReading.BatchStock] = "true";
+            await Follow();
+            Assert.True(await db.ExecuteScalarAsync<bool>("""
+                SELECT EXISTS (
+                    SELECT FROM knowledge.document_analysis_attempt a
+                    JOIN knowledge.document_analysis_binding b ON b.attempt_id = a.id
+                    WHERE b.kind = 'jorf' AND a.contract_version = 'normalized-facts-v1'
+                      AND a.status = 'submission_started' AND a.remote_batch_id IS NULL)
+                """));
+            var jorfFiles = transport.Uploads.Where(file => !file.FromMinutes).ToArray();
+
+            configuration["Sync:Sources:jorf"] = "invalide";
+            transport.CompleteMinutesNormalization = true;
+            await FollowUntil(() => minutesResumed && transport.Submissions.Where(file => file.FromMinutes).All(file =>
+                transport.Deleted.Contains($"/v1/files/input-{file.Number}") &&
+                transport.Deleted.Contains($"/v1/files/output-{file.Number}")));
+            minutesResumed = false;
+            await Follow(NullLogger.Instance);
+            Assert.True(minutesResumed);
+            Assert.False(published);
+            Assert.Equal(jorfFiles, transport.Uploads.Where(file => !file.FromMinutes));
+            Assert.Single(transport.Submissions, file => !file.FromMinutes);
+            Assert.Equal((2, 0.000018m), await db.QuerySingleAsync<(int, decimal)>("""
+                SELECT count(*)::int, sum(a.settled_cost_usd)
+                FROM knowledge.document_analysis_attempt a
+                JOIN knowledge.document_analysis_binding b ON b.attempt_id = a.id
+                WHERE b.input_document_id = @DocumentId AND a.settled_cost_usd > 0
+                """, minutes));
+
+            configuration["Sync:Sources:jorf"] = "true";
             await FollowUntil(() => transport.Submissions.Any(file => !file.FromMinutes && file.Normalization));
             configuration[JorfReading.BatchStock] = "false";
             await FollowUntil(() => published && transport.Deleted.Count >= 10);
@@ -1723,6 +1759,7 @@ public sealed class JorfStockTests
         HttpStatusCode first = HttpStatusCode.TooManyRequests) : HttpMessageHandler
     {
         public int Calls { get; private set; }
+        public Action? OnRaw { get; set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -1736,6 +1773,8 @@ public sealed class JorfStockTests
             using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
             var instructions = Calls == 2 ? DocumentExtraction.Instructions : DocumentNormalization.Instructions;
             Assert.Equal(instructions, payload.RootElement.GetProperty("instructions").GetString());
+            if (Calls == 2)
+                OnRaw?.Invoke();
             var answer = Calls == 2 ? raw : normalized;
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(Answer(answer, "completed")) };
         }
@@ -1759,7 +1798,8 @@ public sealed class JorfStockTests
 
         public int Calls { get; private set; }
         public int UnavailableReads { get; private set; }
-        public bool CompleteMinutes { get; set; }
+        public bool CompleteMinutesRaw { get; set; }
+        public bool CompleteMinutesNormalization { get; set; }
         public List<File> Uploads { get; } = [];
         public List<File> Submissions { get; } = [];
         public List<string> Deleted { get; } = [];
@@ -1816,7 +1856,8 @@ public sealed class JorfStockTests
             {
                 var batch = Submissions.SingleOrDefault(file => path == $"/v1/batches/batch-{file.Number}");
                 if (batch is not null)
-                    return Batch(batch, completed: !batch.FromMinutes || CompleteMinutes);
+                    return Batch(batch, completed: !batch.FromMinutes ||
+                        (batch.Normalization ? CompleteMinutesNormalization : CompleteMinutesRaw));
 
                 if (Submissions.Any(file => file.HasErrorFile && path == $"/v1/files/error-{file.Number}/content"))
                 {

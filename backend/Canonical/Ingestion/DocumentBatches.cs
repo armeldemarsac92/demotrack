@@ -13,10 +13,10 @@ internal sealed record DocumentBatchSource(string Source, Func<bool> CanSubmit,
 {
     internal bool DataError(Exception error, ILogger? logger, CancellationToken token)
     {
-        if (logger is null || token.IsCancellationRequested || error is not (JsonException or InvalidDataException or FormatException
+        if (token.IsCancellationRequested || error is not (JsonException or InvalidDataException or FormatException
             or PostgresException { SqlState: "P0001" } or PostgresException { SqlState: ['2', '2', ..] }))
             return false;
-        logger.LogWarning("Lecture documentaire {Source} interrompue ({ExceptionType})", Source, error.GetType().Name);
+        logger?.LogWarning("Lecture documentaire {Source} interrompue ({ExceptionType})", Source, error.GetType().Name);
         return true;
     }
 }
