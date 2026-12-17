@@ -169,7 +169,8 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
                 ORDER BY a.prompt_version DESC, a.id LIMIT 1
                 """, new { approval.DocumentId, LunaResponses.Model, scope.ContentKey }, cancellationToken: token)) ?? Instructions;
         }
-        var operation = $"{contract}:{LunaResponses.Model}:{instructions}";
+        var compatible = raw is null ? instructions : DocumentNormalization.CompatibleQuestion;
+        var operation = $"{contract}:{LunaResponses.Model}:{compatible}";
         if (scope.Notice is not null)
             operation += ":" + Digest(JsonSerializer.Serialize(scope.Notice));
         var key = Digest($"{operation}:{approval.DocumentId}:{approval.Sha256}:{approval.InputSha256}{version}");
@@ -195,7 +196,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         }
 
         var reuseKey = Digest($"{operation}:{scope.ContentKey}{version}");
-        var input = new DocumentAnalysisInput(reuseKey, LunaResponses.Model, contract, verification is not null ? (repeated ? "2" : "1") : raw is null ? "2" : "3", "1", approval, rawAttemptId, rawFactsSha256);
+        var input = new DocumentAnalysisInput(reuseKey, LunaResponses.Model, contract, verification is not null ? (repeated ? "2" : "1") : raw is null ? "2" : "4", "1", approval, rawAttemptId, rawFactsSha256);
         var request = luna?.Destination == scope.Destination && (raw is not null || verification is not null || instructions == Instructions)
             && permitted?.Invoke() is not false
             ? luna.Prepare(instructions, verification is not null
