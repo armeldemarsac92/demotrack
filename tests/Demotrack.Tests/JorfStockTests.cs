@@ -79,6 +79,85 @@ public sealed class JorfStockTests
             Assert.Equal("jorf:decision:" + secondFact.Id, await db.QuerySingleAsync<string>(decisions));
         });
 
+    [Fact]
+    public void LaDelegationConserveLesDeuxTitulairesEtLeurPorteeSansInclureLesRemplacants()
+    {
+        const string first = "Alix Signatairefictive";
+        const string second = "Alex Casdémonstratif";
+        const string grant = "Délégation est donnée aux personnes suivantes, à l’effet de signer les actes de gestion :";
+        const string holders = $"Mme {first}, directrice, et M. {second}, directeur adjoint.";
+        const string excluded = "En cas d’absence, délégation est donnée à Mme Zoé Exemplefictif à l’effet de signer les actes.";
+        var article = new JorfArticleScope(TextId, SecondArticle, new DateOnly(2026, 11, 2))
+        {
+            Title = "Arrêté du 28 octobre 2026 portant délégation de signature",
+            Path = "article.xml",
+            Segments = [grant, holders, excluded]
+        };
+
+        JorfFact? Read(string name) => JorfConnector.CitedMeasure(article, 1, name, "delegation_signature", null,
+            [(0, grant), (1, holders)]);
+        var deputy = Assert.IsType<JorfFact>(Read(second));
+        var director = Assert.IsType<JorfFact>(Read(first));
+        Assert.NotEqual(director.Id, deputy.Id);
+        var owners = new Dictionary<string, string> { ["jorf:person:" + director.Id] = second };
+        Assert.Equal(director.Id, JorfConnector.CitedMeasure(article, 1, second, "autre", null,
+            [(0, grant), (1, holders)], owners)?.Id);
+        Assert.NotEqual(director.Id, JorfConnector.CitedMeasure(article, 1, first, "autre", null,
+            [(0, grant), (1, holders)], owners)?.Id);
+        Assert.Equal((grant, holders, second), (deputy.ContextExcerpt, deputy.Excerpt, deputy.PersonName));
+        Assert.Null(deputy.EffectiveAt);
+        Assert.Null(JorfConnector.CitedMeasure(article, 1, second, "delegation_signature", null, [(1, holders)]));
+        Assert.Null(JorfConnector.CitedMeasure(article, 2, "Zoé Exemplefictif", "delegation_signature", null, [(2, excluded)]));
+    }
+
+    [Fact]
+    public void LaPersonneConcerneeParUnActeNeRecoitPasLePouvoirDeSigner()
+    {
+        const string power = "Délégation de signature est donnée à Mme Alix Signatairefictive pour les actes suivants :";
+        const string subject = "les décisions concernant Mme Zoé Exemplefictif.";
+        var article = new JorfArticleScope(TextId, SecondArticle, new DateOnly(2026, 11, 2))
+        {
+            Title = "Arrêté du 28 octobre 2026 portant délégation de signature",
+            Path = "article.xml",
+            Segments = [power, subject]
+        };
+        Assert.Null(JorfConnector.CitedMeasure(article, 1, "Zoé Exemplefictif", "autre", null,
+            [(0, power), (1, subject)]));
+
+        foreach (var task in new[] { "désigner des agents", "signer uniquement lorsque la directrice est empêchée" })
+        {
+            var clause = $"Délégation est donnée à Mme Zoé Exemplefictif pour {task}.";
+            Assert.Null(JorfConnector.CitedMeasure(article with { Segments = [clause] }, 0, "Zoé Exemplefictif",
+                "delegation_signature", null, [(0, clause)]));
+        }
+    }
+
+    [Fact]
+    public void LeMaintienSansFonctionNeReprendQueLaDateDEffetAttestee()
+    {
+        const string holder = "Iris Nomimaginaire";
+        const string measure = $"Mme {holder} et Mme Aude Fictivedeux sont maintenues en détachement, à compter du 3 novembre 2026.";
+        var article = new JorfArticleScope(TextId, SecondArticle, new DateOnly(2026, 11, 2))
+        {
+            Title = "Arrêté du 28 octobre 2026 portant maintien en détachement",
+            Path = "article.xml",
+            Segments = [measure]
+        };
+
+        JorfFact? Read(string day) => JorfConnector.CitedMeasure(article, 0, holder, "maintien_detachement", day, [(0, measure)]);
+        var fact = Assert.IsType<JorfFact>(Read("2026-11-03"));
+        Assert.Equal("2026-11-03", fact.EffectiveAt);
+        Assert.Null(fact.ExtractedRoleTitle);
+        Assert.Null(Assert.IsType<JorfFact>(Read("2026-11-02")).EffectiveAt);
+
+        const string other = $"Mme {holder} est maintenue dans ses fonctions après son retour de détachement.";
+        Assert.Null(JorfConnector.CitedMeasure(article with { Segments = [other] }, 0, holder, "autre", null, [(0, other)]));
+        const string prior = $"Mme {holder}, affectée au service à compter du 3 novembre 2026, est maintenue en détachement.";
+        var continued = JorfConnector.CitedMeasure(article with { Segments = [prior] }, 0, holder,
+            "maintien_detachement", "2026-11-03", [(0, prior)]);
+        Assert.Null(Assert.IsType<JorfFact>(continued).EffectiveAt);
+    }
+
     [PostgreSqlFact]
     public Task LeStockPublieSeulementLaNominationAttribueeParLaLectureAutorisee() =>
         WithDatabase(async (dataSource, db) =>

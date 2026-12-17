@@ -261,6 +261,14 @@ internal sealed partial record JorfReading
             requests = prepared.Select(i => i.Request).ToArray(),
             DocumentNormalization.Generation
         }, tx, cancellationToken: token));
+        var owners = (await db.QueryAsync<(string Key, string Name)>(new CommandDefinition("""
+            SELECT DISTINCT ON (n.person_key) n.person_key, btrim(concat_ws(' ', p.given_name, p.family_name))
+            FROM ingestion.nominal_decision_observation n
+            JOIN ingestion.person_observation p ON (p.batch_id, p.source_entity_id) = (n.batch_id, n.person_key)
+            WHERE n.article_id = ANY(@articles) AND n.decision_kind IN ('delegation_signature', 'maintien_detachement')
+            ORDER BY n.person_key, n.observation_id
+            """, new { articles = prepared.Select(i => i.Article.ArticleId).ToArray() }, tx, cancellationToken: token)))
+            .ToDictionary(p => p.Key, p => p.Name);
         foreach (var row in rows)
         {
             var item = byId[row.Id];
@@ -270,20 +278,18 @@ internal sealed partial record JorfReading
             var proposals = JsonSerializer.Deserialize<NormalizedFact[]>(row.Facts, JsonSerializerOptions.Web)!;
             foreach (var fact in DocumentNormalization.Check(proposals, raw))
             {
-                if (Verify(item.Act, item.Article, fact, raw) is { } decision)
+                if (Verify(item.Act, item.Article, fact, raw, owners) is { } decision)
                     readings.TryAdd(decision.Id, new(row.Binding, item.Act with { Facts = [decision] }, decision, null));
             }
         }
         return readings;
     }
 
-    private static JorfFact? Verify(JorfAct act, JorfArticleScope article, NormalizedFact proposal, RawFact[] raw)
+    private static JorfFact? Verify(JorfAct act, JorfArticleScope article, NormalizedFact proposal, RawFact[] raw,
+        IReadOnlyDictionary<string, string> owners)
     {
-        if (proposal is not
-            {
-                Modalite: "affirme", Nature: "nomination" or "fin_fonctions", Titulaire: { } holder,
-                Fonction: { } role
-            } || article.Segments is not { } lines || article.Path is null ||
+        if (proposal is not { Modalite: "affirme", Nature: { } nature, Titulaire: { } holder } ||
+            article.Segments is not { } lines || article.Path is null ||
             article.TextId != act.JorfText || article.Title != act.Title)
             return null;
 
@@ -292,10 +298,22 @@ internal sealed partial record JorfReading
             !(c.Passage == 1 ? act.Title : lines[c.Passage - 2]).Contains(c.Quote, StringComparison.Ordinal)))
             return null;
 
+        var appointment = nature is "nomination" or "fin_fonctions";
         var direct = raw[proposal.N - 1].Citations.Where(c => c.Passage > 1 &&
-            DocumentNormalization.Literal([c], holder) is not null && DocumentNormalization.Literal([c], role) is not null)
+            DocumentNormalization.Literal([c], holder) is not null &&
+            (!appointment || DocumentNormalization.Literal([c], proposal.Fonction) is not null))
             .Select(c => c.Passage - 2).Distinct().ToArray();
         if (direct is not [var index])
+            return null;
+
+        if (!appointment)
+        {
+            var measure = JorfConnector.CitedMeasure(article, index, holder, nature, proposal.Date?.Valeur,
+                citations.Select(c => (c.Passage - 2, c.Quote)).ToArray(), owners);
+            return measure is null || act.Facts.Any(f => f.Kind == measure.Kind && f.Locator == measure.Locator &&
+                JorfAppointmentEvidence.SameName(f.PersonName, holder)) ? null : measure;
+        }
+        if (proposal.Fonction is not { } role)
             return null;
 
         var statement = JorfConnector.CabinetLine(lines[index]);

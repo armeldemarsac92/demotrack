@@ -87,7 +87,7 @@ internal sealed record JorfChanges(IReadOnlyList<JorfArticleScope> Articles, IRe
                 article_id = a.ArticleId,
                 published_on = a.PublishedOn,
                 citations = a.Segments?.Select(s => Digest(a.Title + "\n" + s)),
-                collective = a.Segments is not { Length: > 0 } lines ? null : JorfConnector.CabinetEntries(lines)
+                collective = a.Segments is not { Length: > 0 } lines ? null : JorfConnector.CollectiveEntries(a.Title, lines)
                     .Select(entry => Digest(JorfConnector.CabinetLine(lines[entry.Header]) + "\n" +
                         JorfConnector.CabinetLine(lines[entry.Index])))
             })),
