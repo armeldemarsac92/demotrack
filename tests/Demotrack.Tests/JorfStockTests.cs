@@ -159,7 +159,7 @@ public sealed class JorfStockTests
         Assert.Null(Read("Zoé Exemplefictif"));
         Assert.NotNull(Read("Alix Signatairefictive"));
 
-        foreach (var task in new[] { "désigner des agents", "signer uniquement lorsque la directrice est empêchée" })
+        foreach (var task in new[] { "désigner des agents", "signer uniquement lorsque la directrice est empêchée", "signer les actes pendant l’absence du directeur" })
         {
             var clause = $"Délégation est donnée à Mme Zoé Exemplefictif pour {task}.";
             Assert.Null(JorfConnector.CitedMeasure(article with { Segments = [clause] }, 0, "Zoé Exemplefictif",
@@ -179,18 +179,19 @@ public sealed class JorfStockTests
             Segments = [measure]
         };
 
-        JorfFact? Read(string day) => JorfConnector.CitedMeasure(article, 0, holder, "maintien_detachement", day, [(0, measure)]);
+        JorfFact? Read(string day, string line = measure) => JorfConnector.CitedMeasure(
+            article with { Segments = [line] }, 0, holder, "maintien_detachement", day, [(0, line)]);
         var fact = Assert.IsType<JorfFact>(Read("2026-11-03"));
         Assert.Equal("2026-11-03", fact.EffectiveAt);
         Assert.Null(fact.ExtractedRoleTitle);
         Assert.Null(Assert.IsType<JorfFact>(Read("2026-11-02")).EffectiveAt);
 
         const string other = $"Mme {holder} est maintenue dans ses fonctions après son retour de détachement.";
-        Assert.Null(JorfConnector.CitedMeasure(article with { Segments = [other] }, 0, holder, "autre", null, [(0, other)]));
+        Assert.Null(Read("2026-11-03", other));
         const string prior = $"Mme {holder}, affectée au service à compter du 3 novembre 2026, est maintenue en détachement.";
-        var continued = JorfConnector.CitedMeasure(article with { Segments = [prior] }, 0, holder,
-            "maintien_detachement", "2026-11-03", [(0, prior)]);
-        Assert.Null(Assert.IsType<JorfFact>(continued).EffectiveAt);
+        const string after = $"Mme {holder} et Mme Aude Fictivedeux sont maintenues en détachement auprès du service où elles avaient été affectées à compter du 3 novembre 2026.";
+        Assert.Null(Assert.IsType<JorfFact>(Read("2026-11-03", prior)).EffectiveAt);
+        Assert.Null(Assert.IsType<JorfFact>(Read("2026-11-03", after)).EffectiveAt);
     }
 
     [PostgreSqlFact]

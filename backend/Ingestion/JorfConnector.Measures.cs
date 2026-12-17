@@ -103,7 +103,8 @@ internal sealed partial class JorfConnector
             : statement;
         var persons = MeasureSubjects().Matches(beneficiaries);
         if (persons.Where(m => m.Groups["name"].Value == holder).ToArray() is not [var person] ||
-            ExcludedScope().IsMatch(statement) || ConditionalMeasure().IsMatch(statement) || CompoundDecision().IsMatch(statement))
+            ExcludedScope().IsMatch(statement) || CompoundDecision().IsMatch(statement) ||
+            (kind == SignatureDelegation ? ConditionalDelegation(statement) : ConditionalMeasure().IsMatch(statement)))
             return null;
 
         var first = persons[0];
@@ -116,7 +117,7 @@ internal sealed partial class JorfConnector
 
         var header = index;
         string? context = null;
-        string? day;
+        string operation;
         if (kind == SignatureDelegation)
         {
             if (prefix is not ("Délégation est donnée à " or "Délégation de signature est donnée à "))
@@ -130,17 +131,10 @@ internal sealed partial class JorfConnector
                 return null;
             if (evidence.Any(c => c.Index >= 0 && c.Index != index && c.Index != header))
                 return null; // Never shorten a cited scope that spans multiple clauses.
-            var clause = statement[after..].TrimEnd('.', ';');
-            if (context is not null)
-                day = ReadMeasureEffectiveDate(clause, ReadCabinetEffectiveDate(context));
-            else
-            {
-                // A date inside the recipient's job description can concern a different appointment.
-                var grant = clause.TrimStart(' ', ',');
-                if (!grant.StartsWith("à compter du ", StringComparison.OrdinalIgnoreCase))
-                    grant = statement[beneficiaries.Length..];
-                day = ReadMeasureEffectiveDate(grant.TrimEnd('.', ';'));
-            }
+            // Descriptions of the recipient may date a different appointment.
+            operation = statement[after..];
+            if (context is null && !operation.TrimStart(' ', ',').StartsWith("à compter du ", StringComparison.OrdinalIgnoreCase))
+                operation = statement[beneficiaries.Length..];
         }
         else
         {
@@ -152,9 +146,10 @@ internal sealed partial class JorfConnector
             var description = statement[after..action.Index].Trim();
             if (description.Length > 0 && !(description.StartsWith(',') && description.EndsWith(',')))
                 return null;
-            day = ReadCabinetEffectiveDate(statement[(action.Index + action.Length)..]);
+            operation = statement[(action.Index + action.Length)..];
         }
 
+        var day = ReadMeasureEffectiveDate(operation.TrimEnd('.', ';'), context is null ? null : ReadCabinetEffectiveDate(context));
         var fact = CreateFact(article.ArticleId, article.Path!, index, kind, holder, statement, effective == day ? day : null,
             context is null ? null : ArticleLocator(article.Path!, article.ArticleId, header), context);
 
@@ -172,6 +167,9 @@ internal sealed partial class JorfConnector
     internal static IEnumerable<(int Index, int Header)> CollectiveEntries(string? title, string[] lines) =>
         ReadAdditionalMeasureKind(title) == SignatureDelegation ? DelegationEntries(lines) : CabinetEntries(lines);
 
+    private static bool ConditionalDelegation(string line) =>
+        ConditionalMeasure().IsMatch(line) || CabinetCondition().IsMatch(line) || line.Contains(" lorsque ", StringComparison.OrdinalIgnoreCase);
+
     private static IEnumerable<(int Index, int Header)> DelegationEntries(string[] lines)
     {
         var header = -1;
@@ -181,12 +179,12 @@ internal sealed partial class JorfConnector
             if (line.EndsWith(':'))
             {
                 header = SignatureGrant().IsMatch(line) && !OtherCabinetSubject().IsMatch(line) &&
-                    !ConditionalMeasure().IsMatch(line) && DelegateList().IsMatch(line) ? i : -1;
+                    !ConditionalDelegation(line) && DelegateList().IsMatch(line) ? i : -1;
             }
             else if (header >= 0)
             {
                 var member = MeasureSubjects().Match(line);
-                if (!member.Success || !ListPrefix().IsMatch(line[..member.Index]) || ConditionalMeasure().IsMatch(line))
+                if (!member.Success || !ListPrefix().IsMatch(line[..member.Index]) || ConditionalDelegation(line))
                 {
                     header = -1;
                     continue;
@@ -249,7 +247,7 @@ internal sealed partial class JorfConnector
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex SecondmentContinuation();
 
-    [GeneratedRegex(@"\b(?:en cas d(?:e |u |es |['’])|en l['’]absence|sous réserve|à condition|à défaut|dans le cas où|lorsque|si|" +
+    [GeneratedRegex(@"\b(?:en cas d(?:e |u |es |['’])|en l['’]absence|sous réserve|à condition|à défaut|dans le cas où|si|" +
         @"dès lors que|pour autant que|(?:et|puis) (?:(?:il|elle) )?(?:(?:est|sera) )?réintégré(?:e)?)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ConditionalMeasure();
