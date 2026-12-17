@@ -17,6 +17,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
     private readonly NpgsqlDataSource dataSource = canonicalDataSource;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private const int MaxEncodedKeyLength = 2048;
+    private const string OfficialHolderProofKind = "official_holder_attestation";
 
     public static void MapCanonicalReads(WebApplication app)
     {
@@ -209,8 +210,11 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                         evidence.ExternalId.EndsWith(".rdf", StringComparison.OrdinalIgnoreCase)) &&
                         evidence.Version.EndsWith(evidence.ExternalId, StringComparison.Ordinal) ? evidence.ExternalId : null,
                 recordUrl = evidence.RecordUrl,
-                references = evidence.RecordUrl is null ? evidence.References : Array.Empty<string>(),
+                references = reference.Kind == OfficialHolderProofKind
+                    ? evidence.References.Cast<string>().Where(link => link != evidence.RecordUrl && link != evidence.Url).ToArray()
+                    : evidence.RecordUrl is null ? evidence.References : Array.Empty<string>(),
                 nature = reference.Kind == "public_contract" ? "procurement-record" :
+                    reference.Kind == OfficialHolderProofKind ? "official-act" :
                     reference.Kind is "ballot" or "vote" or "amendment" or "amendment-author"
                     || (reference.Kind == CanonicalDeclaredCollaborations.ProofKind && evidence.AssertionKind == "official_record")
                     ? "parliamentary-record" : EvidenceNature(evidence.AssertionKind)
@@ -241,7 +245,8 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             edgeId = edge;
         else if (kind is not ("position" or "organization" or "person" or "relationship" or "entity" or "decision" or "institutional_attachment" or
             "declaration" or "interest" or "ballot" or "vote" or "amendment" or "amendment-author" or
-            "lobbying_exercise" or "lobbying_activity" or "lobbying_client" or "public_contract" or CanonicalDeclaredCollaborations.ProofKind))
+            "lobbying_exercise" or "lobbying_activity" or "lobbying_client" or "public_contract" or OfficialHolderProofKind or
+            CanonicalDeclaredCollaborations.ProofKind))
             return null;
 
         try
@@ -855,15 +860,17 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             """, new { id, after, limit }, token);
 
     private const string EvidenceQuery = """
-        SELECT document.title, document.producer, document.external_id AS ExternalId,
+        SELECT coalesce(holder.title, document.title) AS Title, document.producer, document.external_id AS ExternalId,
                document.url, document.version, document.license, document.collected_at AS CollectedAt,
-               CASE WHEN position.position_kind = 'parliamentary_mandate' THEN position.source_published_on
+               CASE WHEN holder.observation_id IS NOT NULL THEN evidence.observed_on
+                    WHEN position.position_kind = 'parliamentary_mandate' THEN position.source_published_on
                     WHEN @Kind IN ('lobbying_activity', 'lobbying_exercise', 'lobbying_client') THEN evidence.observed_on
                     ELSE coalesce(position.source_published_on, detail.published_on, document.published_on) END::text AS PublishedAt,
                document.provider_updated_at AS UpdatedAt, evidence.observed_on::text AS ObservedAt,
                coalesce(allowed.detail_locator, evidence.locator) AS Locator,
                evidence.document_references AS References, evidence.assertion_kind AS AssertionKind,
                CASE WHEN @Kind = 'interest' THEN read_model.declaration_url(filing.provider_id, filing.provider_version)
+                    WHEN holder.observation_id IS NOT NULL THEN evidence.document_references[1]
                     WHEN decision.article_id ~ '^JORFARTI[0-9]{12}$'
                         THEN 'https://www.legifrance.gouv.fr/jorf/article_jo/' || decision.article_id
                     WHEN @Kind IN ('amendment', 'amendment-author') THEN (
@@ -873,7 +880,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                    WHERE notice.observation_id = evidence.id AND notice.organization_kind IN ('administrative_service', 'directory_group')
                ) THEN evidence.document_references[1] END AS RecordUrl,
                CASE WHEN allowed.detail_locator IS NOT NULL THEN evidence.locator ELSE detail.context_locator END AS ContextLocator,
-               detail.excerpt, coalesce(declared.filed_value, detail.filed_at) AS FiledAt,
+               coalesce(holder.article_excerpt, detail.excerpt) AS Excerpt, coalesce(declared.filed_value, detail.filed_at) AS FiledAt,
                coalesce(declared.provider_id, filing.provider_id) AS DeclarationId,
                coalesce(declared.provider_version, filing.provider_version) AS DeclarationVersion,
                CASE WHEN evidence.assertion_kind = 'declaration' THEN position.declared_retained END AS DeclaredRetained,
@@ -907,6 +914,9 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                CASE WHEN decision.observation_id IS NOT NULL THEN
                        array_remove(ARRAY[decision.cabinet_issuer ->> 'authorityLocator', decision.context_locator,
                            evidence.locator, decision.cabinet_issuer ->> 'signatureLocator'], NULL)
+                   WHEN holder.observation_id IS NOT NULL THEN
+                       array_remove(ARRAY[evidence.locator, holder.structure_locator] || allowed.citation_locators
+                           || ARRAY[holder.signature_locator], NULL)
                    WHEN @Source = 'lobbying' AND @Kind = 'lobbying_activity' THEN
                    ARRAY[evidence.locator] || ARRAY(
                        SELECT locator FROM ingestion.lobbying_action_detail
@@ -917,13 +927,15 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                        (SELECT lobbying_locators FROM ingestion.organization_observation WHERE observation_id = evidence.id)
                END AS Locators, decision.context_excerpt AS ContextExcerpt,
                decision.cabinet_issuer ->> 'authorityExcerpt' AS AuthorityExcerpt,
-               decision.cabinet_issuer ->> 'signatureExcerpt' AS SignatureExcerpt
+               coalesce(holder.signature_excerpt, decision.cabinet_issuer ->> 'signatureExcerpt') AS SignatureExcerpt
         FROM allowed
         CROSS JOIN LATERAL (
             SELECT * FROM ingestion.public_observation WHERE id = allowed.id LIMIT 1
         ) AS evidence
         JOIN ingestion.document AS document ON (document.source, document.id) = (@Source, allowed.document_id)
         LEFT JOIN ingestion.nominal_decision_observation AS decision ON @Kind = 'decision' AND decision.observation_id = evidence.id
+        LEFT JOIN ingestion.official_holder_attestation AS holder
+          ON @Kind = 'official_holder_attestation' AND evidence.kind = @Kind AND holder.observation_id = evidence.id
         LEFT JOIN ingestion.position_observation AS position ON position.observation_id = evidence.id
         """ + "\n" + PositionDeclarationEvidence + "\n" + """
         LEFT JOIN ingestion.observation AS declaration
@@ -939,6 +951,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
           ON filing.observation_id = CASE WHEN detail.kind = 'declaration' THEN detail.observation_id
               WHEN detail.kind = 'interest' THEN declaration.id END
         WHERE (@Kind NOT IN ('decision', 'interest', 'declaration') OR detail.observation_id IS NOT NULL)
+          AND (@Kind <> 'official_holder_attestation' OR holder.observation_id IS NOT NULL)
           AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = document.id OFFSET 0)
         """;
 
@@ -979,6 +992,19 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
               AND contract.observation_key || ':modification:' || modification.modification_ordinal = @ObservationKey
         ) AS detail
         WHERE key.source = 'decp'
+        """;
+
+    private const string OfficialHolderProof = ObservationKey + """
+
+        SELECT key.id, coalesce(linked.document_id, key.document_id) AS document_id, citations.locators AS citation_locators
+        FROM observation_key AS key
+        CROSS JOIN LATERAL (
+            SELECT array_agg(DISTINCT support.citation_locator ORDER BY support.citation_locator) AS locators
+            FROM read_model.holder_support AS support
+            WHERE support.witness_observation_id = key.id
+            HAVING count(*) > 0
+        ) AS citations
+        LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = key.id
         """;
 
     // Complete editions cite the selected identity. An independently published
@@ -1098,6 +1124,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             (_, "ballot" or "vote") => ballotProof,
             (_, "amendment" or "amendment-author") => amendmentProof,
             (_, "public_contract") => ProcurementProof,
+            (_, OfficialHolderProofKind) => OfficialHolderProof,
             (_, "lobbying_exercise" or "lobbying_activity" or "lobbying_client") => ObservationKey + "\n" + VisibleObservation +
                 "\nAND read_model.source_document_typed_proof_is_public(key.id, @Kind)",
             (_, CanonicalDeclaredCollaborations.ProofKind) => DeclaredEmploymentProof,
@@ -1113,10 +1140,18 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
 
         async Task<DocumentaryEvidence?> ReadAsync(string allowed)
         {
-            if (reference.Kind is not ("ballot" or "vote" or "amendment" or "amendment-author" or "public_contract"))
-                allowed = $"SELECT proof.*, NULL::text AS detail_locator FROM ({allowed}) AS proof";
+            var detailLocator = reference.Kind is "ballot" or "vote" or "amendment" or "amendment-author" or "public_contract"
+                ? "proof.detail_locator" : "NULL::text";
+            var citationLocators = reference.Kind == OfficialHolderProofKind ? "proof.citation_locators" : "NULL::text[]";
             return (await CanonicalDirectoryReads.ReadRowsAsync<DocumentaryEvidence>(dataSource,
-                $"WITH allowed AS MATERIALIZED ({allowed})\n{EvidenceQuery}", reference, token)).SingleOrDefault();
+                $"""
+                WITH allowed AS MATERIALIZED (
+                    SELECT proof.id, proof.document_id, {detailLocator} AS detail_locator,
+                           {citationLocators} AS citation_locators
+                    FROM ({allowed}) AS proof
+                )
+                {EvidenceQuery}
+                """, reference, token)).SingleOrDefault();
         }
 
         var evidence = await ReadAsync(publication);

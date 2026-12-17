@@ -417,6 +417,113 @@ public sealed class SnapshotStoreTests
     }
 
     [PostgreSqlFact]
+    public async Task OfficialHolderLinkSurvivesUntilItsLastIndependentAttestationIsWithdrawn()
+    {
+        await Check(false);
+        await Check(true);
+
+        static Task Check(bool attestationFirst) => WithDatabase(async (dataSource, db) =>
+        {
+            const string authority = "registre-fictif", act = "acte-12", holder = "Alix Casfictif";
+            const string combined = "Ministre auprès de la direction de l’Est et auprès de la direction de l’Ouest";
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            var signed = new DateOnly(2026, 1, 5);
+            var east = Appointment("est", 'a', "Ministre auprès de la direction de l’Est");
+            var west = Appointment("ouest", 'b', "Ministre auprès de la direction de l’Ouest");
+            var first = Attestation("est", 10, 'c');
+            var second = Attestation("ouest", 11, 'd');
+            if (attestationFirst)
+            {
+                await Publish(first);
+                // A scoped capture without publication rights must not corroborate two people.
+                await Publish(east with { Source = "capture-est", Overlapping = false });
+                await Publish(west with { Source = "capture-ouest", Overlapping = false });
+                Assert.Empty(await Links());
+            }
+            await Publish(east);
+            Assert.Empty(await Links());
+            await Publish(west);
+            if (!attestationFirst)
+            {
+                Assert.Empty(await Links());
+                await Publish(first);
+            }
+
+            var (canonical, alias) = Assert.Single(await Links());
+            Assert.Equal(alias, await db.QuerySingleAsync<Guid>("SELECT alias_id FROM read_model.directory_alias_candidate"));
+            Assert.Equal(canonical, await db.QuerySingleAsync<Guid>("SELECT canonical_id FROM read_model.search_alias"));
+            var contradiction = Attestation("est", 12, 'e', "Eli Exemple") with { Source = "autre" };
+            await Publish(contradiction);
+            Assert.Empty(await Links());
+            await store.WithdrawAsync(contradiction.Source, "document", contradiction.Document.ExternalId, default);
+            Assert.Equal((canonical, alias), Assert.Single(await Links()));
+            await using var app = await StartApiAsync(dataSource);
+            using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var firstProof = await Proof(canonical);
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(firstProof)).StatusCode);
+            await Publish(second);
+            await store.WithdrawAsync(first.Source, "document", first.Document.ExternalId, default);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(firstProof)).StatusCode);
+            var survivor = await Proof(alias);
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(survivor)).StatusCode);
+            await store.WithdrawAsync(second.Source, "document", second.Document.ExternalId, default);
+            Assert.Empty(await Links());
+            Assert.True(await projection.RebuildAsync(east.Source, default));
+            Assert.Empty(await Links());
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(survivor)).StatusCode);
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.nominal_decision WHERE read_model.observation_is_published(observation_id)"));
+
+            ObservationSnapshot Appointment(string side, char digest, string role)
+            {
+                var document = Edition(6, digest).Document with { ExternalId = $"nomination-{side}" };
+                var evidence = new ObservationEvidence(side, "article 1", "official_decision", document.PublishedOn, [document.Url]);
+                return new(side, document, [
+                    new PersonObservation(evidence, side, "", holder),
+                    new NominalDecisionObservation(evidence with { ExternalId = "nomination" }, side, "nomination", act, "section-1",
+                        "Décision", $"{holder} est nommée {role}.", document.PublishedOn!.Value, signed,
+                        ExtractedRoleTitle: role, IdentifierAuthority: authority)
+                ], 2, 0, new Dictionary<string, int>())
+                { Overlapping = true };
+            }
+
+            ObservationSnapshot Attestation(string producer, int day, char digest, string name = holder)
+            {
+                var key = $"confirmation-{producer}";
+                var document = Edition(day, digest).Document with { ExternalId = key };
+                var evidence = new ObservationEvidence(key, "article 2", "official_record", document.PublishedOn, [document.Url]);
+                return new(producer, document, [
+                    new OfficialHolderAttestationObservation(evidence, authority, key, key + "-2", name, combined, signed.AddDays(2),
+                        "Attributions", $"{name}, {combined}.", $"{combined}, {name}", "signature", "annexe",
+                        [new(act, signed, "visa")])
+                ], 1, 0, new Dictionary<string, int>())
+                { Overlapping = true };
+            }
+
+            async Task Publish(ObservationSnapshot input)
+            {
+                var result = await store.AcceptAsync(input, default, scope: input.Document.ExternalId);
+                Assert.Equal("accepted", result.Outcome);
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, input.Source, result.Revision), default);
+            }
+
+            Task<IEnumerable<(Guid, Guid)>> Links() => db.QueryAsync<(Guid, Guid)>(
+                "SELECT canonical_id, alias_id FROM read_model.current_person_link");
+
+            async Task<string> Proof(Guid person)
+            {
+                var profile = await client.GetFromJsonAsync<JsonElement>($"/api/canonical/entities/{person}/identity");
+                var link = Assert.Single(profile.GetProperty("links").EnumerateArray());
+                Assert.Equal("official_holder_attestation", link.GetProperty("method").GetString());
+                Assert.Equal(act, link.GetProperty("referenceId").GetString());
+                Assert.Equal(["appointment", "appointment", "official_holder_attestation"],
+                    link.GetProperty("documentaryProofs").EnumerateArray().Select(p => p.GetProperty("kind").GetString()));
+                return "/api/canonical/sources/" + link.GetProperty("sources")[2].GetProperty("id").GetString();
+            }
+        });
+    }
+
+    [PostgreSqlFact]
     public Task AReceiptWithAnotherWithdrawalUrlCannotStandInForTheSupplement() =>
         WithDatabase(async (dataSource, _) =>
         {

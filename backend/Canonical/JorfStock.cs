@@ -716,7 +716,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                         authorityExcerpt = cabinet.AuthorityExcerpt,
                         signatureLocator = cabinet.SignatureLocator,
                         signatureExcerpt = cabinet.SignatureExcerpt
-                    })));
+                    }), IdentifierAuthority: JorfConnector.Source));
                 if (cabinet is null || CabinetMandates.Appointment(cabinet) is not
                     [_, OrganizationObservation office, PositionObservation role])
                     continue;
