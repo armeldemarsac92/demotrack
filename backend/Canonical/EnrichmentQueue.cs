@@ -10,6 +10,21 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
     private const int LeaseSeconds = 120;
     internal const int MaxAttempts = 6;
 
+    internal const string ProviderReady = """
+        NOT EXISTS (SELECT FROM knowledge.enrichment_provider_cooldown
+                    WHERE provider = @Kind AND blocked_until > statement_timestamp())
+        """;
+
+    // The provider's deadline still applies if the triggering claim was superseded.
+    internal const string Cooldown = """
+        cooldown AS (
+            INSERT INTO knowledge.enrichment_provider_cooldown AS provider (provider, blocked_until)
+            SELECT @Kind, @BlockedUntil::timestamptz WHERE @BlockedUntil IS NOT NULL
+            ON CONFLICT (provider) DO UPDATE
+            SET blocked_until = greatest(provider.blocked_until, EXCLUDED.blocked_until)
+        )
+        """;
+
     private const string LockClaimLease = """
         SELECT lease_expires_at, continuation
         FROM knowledge.enrichment_request
@@ -50,7 +65,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
         bool requireAdmission = false, bool archivedOnly = true)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
-        return await connection.QuerySingleOrDefaultAsync<EnrichmentClaim>(new CommandDefinition("""
+        return await connection.QuerySingleOrDefaultAsync<EnrichmentClaim>(new CommandDefinition($"""
             WITH candidate AS (
                 SELECT request.kind, request.request_key, attempt.status AS analysis_status
                 FROM knowledge.enrichment_request AS request
@@ -65,9 +80,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                   AND (attempt.status = 'response_received' OR (
                       (request.continuation IS NULL OR attempt.status IN ('retryable_failure', 'permanent_failure'))
                       AND request.attempts < @MaxAttempts
-                      AND NOT EXISTS (
-                          SELECT FROM knowledge.enrichment_provider_cooldown
-                          WHERE provider = @Kind AND blocked_until > statement_timestamp())
+                      AND {ProviderReady}
                       AND ((request.analysis_budget_wait_usd IS NULL AND request.next_attempt_at <= statement_timestamp())
                            OR (request.analysis_budget_wait_usd IS NOT NULL AND (
                                COALESCE((SELECT budget.settled_usd + budget.reserved_usd
@@ -124,13 +137,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
         var exhausted = retry && claim.Attempts >= MaxAttempts;
         var due = exhausted ? nextCycle : next;
         var finished = await connection.ExecuteAsync(new CommandDefinition($"""
-            WITH locked AS MATERIALIZED ({LockClaimLease}), cooldown AS (
-                -- The provider's deadline still applies if the triggering claim was superseded.
-                INSERT INTO knowledge.enrichment_provider_cooldown AS provider (provider, blocked_until)
-                SELECT @Kind, @BlockedUntil::timestamptz WHERE @BlockedUntil IS NOT NULL
-                ON CONFLICT (provider) DO UPDATE
-                SET blocked_until = greatest(provider.blocked_until, EXCLUDED.blocked_until)
-            )
+            WITH locked AS MATERIALIZED ({LockClaimLease}), {Cooldown}
             UPDATE knowledge.enrichment_request AS request
             SET outcome = @Outcome, continuation = NULL,
                 next_attempt_at = @due,

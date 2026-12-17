@@ -22,19 +22,20 @@ internal sealed class DocumentBatches(NpgsqlDataSource dataSource, LunaResponses
     internal async Task ProcessAsync(bool submit, CancellationToken token)
     {
         await using var db = await dataSource.OpenConnectionAsync(token);
-        var scope = new { client.Destination, client.BatchPricingVersion };
+        var scope = new { client.Destination, client.BatchPricingVersion, DocumentExtraction.Kind, submit };
         const string key = "hashtextextended('document-batches:' || @Destination, 0)";
         if (!await db.ExecuteScalarAsync<bool>(new CommandDefinition($"SELECT pg_try_advisory_lock({key})",
                 scope, cancellationToken: token)))
             return;
         try
         {
-            var batch = await db.QuerySingleOrDefaultAsync<Batch>(new CommandDefinition("""
+            var batch = await db.QuerySingleOrDefaultAsync<Batch>(new CommandDefinition($"""
                 UPDATE knowledge.document_analysis_remote_batch SET next_check_at = clock_timestamp() + interval '15 seconds'
                 WHERE id = (
                     SELECT id FROM knowledge.document_analysis_remote_batch
                     WHERE (project_id, pricing_version) = (@Destination, @BatchPricingVersion)
                       AND phase <> 'done' AND next_check_at <= statement_timestamp()
+                      AND (phase <> 'uploaded' OR NOT @submit OR {EnrichmentQueue.ProviderReady})
                     ORDER BY next_check_at, id LIMIT 1)
                 RETURNING id, phase, input_file_id AS "Input", remote_id AS "Remote", output_file_id AS "Output",
                     error_file_id AS "Errors", created_at AS "CreatedAt",
@@ -69,23 +70,31 @@ internal sealed class DocumentBatches(NpgsqlDataSource dataSource, LunaResponses
     // Leave the manifest and reservation intact. An error after a POST is not
     // evidence of non-execution. Other batches and local admission can proceed.
     private static Task PostponeAsync(NpgsqlConnection db, Guid id, Exception error, CancellationToken token) =>
-        db.ExecuteAsync(new CommandDefinition("""
+        db.ExecuteAsync(new CommandDefinition($"""
+            WITH {EnrichmentQueue.Cooldown}
             UPDATE knowledge.document_analysis_remote_batch
             SET next_check_at = greatest(next_check_at, @next)
             WHERE id = @id AND phase <> 'done'
-            """, new { id, next = (error as OpenAiBatchException)?.RetryAt ?? DateTimeOffset.UtcNow.AddMinutes(1) },
-            cancellationToken: token));
+            """, new
+        {
+            id,
+            DocumentExtraction.Kind,
+            next = (error as OpenAiBatchException)?.RetryAt ?? DateTimeOffset.UtcNow.AddMinutes(1),
+            BlockedUntil = error is OpenAiBatchException { StatusCode: HttpStatusCode.TooManyRequests } rateLimit
+                ? (DateTimeOffset?)rateLimit.RetryAt : null
+        }, cancellationToken: token));
 
     private async Task PrepareAsync(NpgsqlConnection db, bool submit, CancellationToken token)
     {
-        var lines = (await db.QueryAsync<Line>(new CommandDefinition("""
+        var lines = (await db.QueryAsync<Line>(new CommandDefinition($"""
             SELECT id, request_json AS "Body", request_sha256 AS "Digest",
                    budget_day = (statement_timestamp() AT TIME ZONE 'Europe/Paris')::date AS "Today"
             FROM knowledge.document_analysis_attempt
             WHERE (batch_project_id, pricing_version) = (@Destination, @BatchPricingVersion)
               AND remote_batch_id IS NULL AND status = 'submission_started'
+              AND (NOT @submit OR {EnrichmentQueue.ProviderReady})
             ORDER BY budget_day, submitted_at, id LIMIT 50000
-            """, new { client.Destination, client.BatchPricingVersion }, cancellationToken: token))).ToArray();
+            """, new { client.Destination, client.BatchPricingVersion, DocumentExtraction.Kind, submit }, cancellationToken: token))).ToArray();
         if (lines.Length == 0)
             return;
 

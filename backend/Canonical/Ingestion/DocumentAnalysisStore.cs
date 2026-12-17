@@ -217,8 +217,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                 """, new { ids }, currentTransaction, cancellationToken: token));
         }
 
-        await db.ExecuteAsync(new CommandDefinition("""
-            WITH failed AS (
+        await db.ExecuteAsync(new CommandDefinition($"""
+            WITH {EnrichmentQueue.Cooldown}, failed AS (
                 UPDATE knowledge.document_analysis_attempt
                 SET status = @status, settled_cost_usd = 0, validation_outcome = @outcome,
                     validated_at = clock_timestamp(), updated_at = clock_timestamp()
@@ -236,7 +236,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                              THEN (failed.budget_day + 1)::timestamp AT TIME ZONE 'Europe/Paris' END) END
                 FROM failed
                 WHERE @batch
-                  AND failed.payload_redacted_at IS NULL AND request.kind = 'document-facts'
+                  AND failed.payload_redacted_at IS NULL AND request.kind = @Kind
                   AND request.lease_token IS NULL AND request.continuation = failed.id::text
                   AND EXISTS (
                       SELECT FROM knowledge.document_analysis_binding AS binding
@@ -257,6 +257,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             lease,
             batch,
             retry,
+            DocumentExtraction.Kind,
+            BlockedUntil = batch && outcome == "rate-limited" ? retryAt?.ToUniversalTime() : null,
             EnrichmentQueue.MaxAttempts,
             // A timed provider refusal counts toward the queue's ordinary retry limit.
             refundAttempt = retry && retryAt is null,

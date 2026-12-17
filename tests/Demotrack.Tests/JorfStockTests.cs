@@ -428,8 +428,9 @@ public sealed class JorfStockTests
             Assert.Equal(0, transport.Calls);
             Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.jorf_decision"));
 
+            var limited = false;
             var published = false;
-            for (var pass = 0; pass < 12 && (!published || transport.Deleted.Count < 5); pass++)
+            for (var pass = 0; pass < 16 && (!published || transport.Deleted.Count < 5); pass++)
             {
                 await db.ExecuteAsync("UPDATE knowledge.document_analysis_remote_batch SET next_check_at = statement_timestamp()");
                 if (await JorfReading.FollowBatchesAsync(dataSource, configuration, extraction, default) is { } resumed)
@@ -437,8 +438,20 @@ public sealed class JorfStockTests
                     await Project(resumed);
                     published = true;
                 }
+                if (!limited && transport.Calls == 1)
+                {
+                    Assert.True(await db.ExecuteScalarAsync<bool>("""
+                        SELECT blocked_until > statement_timestamp() + interval '59 minutes'
+                        FROM knowledge.enrichment_provider_cooldown WHERE provider = 'document-facts'
+                        """));
+                    await db.ExecuteAsync("UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp() WHERE outcome = 'rate-limited'");
+                    Assert.Null(await new EnrichmentQueue(dataSource).ClaimAsync("document-facts", default));
+                    await db.ExecuteAsync("UPDATE knowledge.enrichment_provider_cooldown SET blocked_until = statement_timestamp() WHERE provider = 'document-facts'");
+                    limited = true;
+                }
             }
 
+            Assert.True(limited);
             Assert.Equal((holder, effective, role, signature),
                 await db.QuerySingleAsync<(string, string, string, string)>(reading, new { SecondArticle }));
             Assert.Equal(2, transport.Submissions);
@@ -1625,6 +1638,8 @@ public sealed class JorfStockTests
             var path = request.RequestUri!.AbsolutePath;
             if (request.Method == HttpMethod.Post && path == "/v1/files")
             {
+                if (Calls == 1)
+                    return new(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromHours(1)) } };
                 Assert.InRange(++uploads, 1, 2);
                 var form = Assert.IsType<MultipartFormDataContent>(request.Content);
                 var file = Assert.Single(form, part => part.Headers.ContentDisposition?.FileName is not null);
