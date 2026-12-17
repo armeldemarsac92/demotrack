@@ -72,7 +72,8 @@ internal sealed partial class JorfConnector
 
             var memberClause = member.Groups["operation"].Value;
             if (!OtherCabinetSubject().IsMatch(memberClause) && !ConditionalMeasure().IsMatch(memberClause) &&
-                !AdditionalSentence().IsMatch(memberClause))
+                !AdditionalSentence().IsMatch(memberClause) && !SeparateAssertion().IsMatch(memberClause) &&
+                !Reservation().IsMatch(memberClause))
             {
                 facts.Add(CreateFact(id, path, index, kind, member.Groups["name"].Value, excerpt,
                     ReadMeasureEffectiveDate(memberClause, heading.EffectiveAt), heading.Locator, heading.Excerpt));
@@ -122,8 +123,8 @@ internal sealed partial class JorfConnector
         {
             if (prefix is not ("Délégation est donnée à " or "Délégation de signature est donnée à "))
             {
-                header = DelegationEntries(lines).Where(e => e.Index == index).Select(e => e.Header).FirstOrDefault(-1);
-                if (header < 0 || after < statement.Length && statement[after] is not (',' or '.' or ';'))
+                header = DelegationEntries(lines, requireConfirmation: true).Where(e => e.Index == index).Select(e => e.Header).FirstOrDefault(-1);
+                if (header < 0)
                     return null;
                 context = CabinetLine(lines[header]);
             }
@@ -165,12 +166,46 @@ internal sealed partial class JorfConnector
 
     // Recheck the same link on a later edition, even without a new model answer.
     internal static IEnumerable<(int Index, int Header)> CollectiveEntries(string? title, string[] lines) =>
-        ReadAdditionalMeasureKind(title) == SignatureDelegation ? DelegationEntries(lines) : CabinetEntries(lines);
+        ReadAdditionalMeasureKind(title) == SignatureDelegation ? DelegationEntries(lines, requireConfirmation: false) : CabinetEntries(lines);
 
     private static bool ConditionalDelegation(string line) =>
         ConditionalMeasure().IsMatch(line) || CabinetCondition().IsMatch(line) || line.Contains(" lorsque ", StringComparison.OrdinalIgnoreCase);
 
-    private static IEnumerable<(int Index, int Header)> DelegationEntries(string[] lines)
+    private enum Grant { Confirmed, Contradicted, Unverified }
+
+    // The heading grants the power to each listed name. An apposition may
+    // describe any office. A separate assertion needs its own corroboration.
+    private static Grant ListedRecipients(string line, MatchCollection people)
+    {
+        if (ConditionalDelegation(line) || CompoundDecision().IsMatch(line) || ExcludedScope().IsMatch(line))
+            return Grant.Contradicted;
+        var grant = Grant.Confirmed;
+        for (var i = 0; i < people.Count; i++)
+        {
+            var member = people[i];
+            var end = i + 1 == people.Count ? line.Length : people[i + 1].Index;
+            var detail = line[(member.Index + member.Length)..end].TrimEnd(' ', '.', ';');
+            if (Reservation().IsMatch(detail))
+                return Grant.Contradicted;
+            if (i + 1 < people.Count && detail.EndsWith(" et", StringComparison.Ordinal))
+                detail = detail[..^3].TrimEnd(',');
+            if (detail.Length > 0 && (!detail.StartsWith(", ", StringComparison.Ordinal) ||
+                AdditionalSentence().IsMatch(detail) || SeparateAssertion().IsMatch(detail)))
+                grant = Grant.Unverified;
+        }
+        return grant;
+    }
+
+    [GeneratedRegex(@"(?:\A|, )(?:(?:à |pour )?qui|dont)\b|[:;!?]", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex SeparateAssertion();
+
+    [GeneratedRegex(@"\b(?:ne|privée? de|(?:exclu|refusé|révoqué|retiré)e?|désignation|confirmation)\b|\bn['’](?-i:\p{Ll})" +
+        @"|(?:\A|, )non\b" +
+        @"|\b(?:sans|aucune?|ni|sauf|hormis|exception|exclusion)\b[^,;]*\b(?:délégation|pouvoirs?|habilitation|signature)\b",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex Reservation();
+
+    private static IEnumerable<(int Index, int Header)> DelegationEntries(string[] lines, bool requireConfirmation)
     {
         var header = -1;
         for (var i = 0; i < lines.Length; i++)
@@ -183,13 +218,16 @@ internal sealed partial class JorfConnector
             }
             else if (header >= 0)
             {
-                var member = MeasureSubjects().Match(line);
-                if (!member.Success || !ListPrefix().IsMatch(line[..member.Index]) || ConditionalDelegation(line))
+                var people = MeasureSubjects().Matches(line);
+                if (people.Count == 0 || !ListPrefix().IsMatch(line[..people[0].Index]))
                 {
                     header = -1;
                     continue;
                 }
-                yield return (i, header);
+                // An unchanged scope can retain a prior proof without authorizing a new claim.
+                var grant = ListedRecipients(line, people);
+                if (grant == Grant.Confirmed || !requireConfirmation && grant == Grant.Unverified)
+                    yield return (i, header);
                 if (line.EndsWith('.'))
                     header = -1;
             }

@@ -119,6 +119,50 @@ public sealed class JorfStockTests
     }
 
     [Fact]
+    public void LaDelegationCollectiveExigeUnBeneficiaireAttestePourChaqueEntree()
+    {
+        const string heading = "Délégation est donnée aux personnes suivantes, à l’effet de signer les actes de gestion :";
+        const string member = "1. Mme Alix Signatairefictive, directrice, sans limitation de montant ;";
+        const string excluded = "Mme Zoé Exemplefictif, qui ne reçoit aucune délégation de signature.";
+        var article = new JorfArticleScope(TextId, SecondArticle, new DateOnly(2026, 11, 2))
+        {
+            Title = "Arrêté du 28 octobre 2026 portant délégation de signature",
+            Path = "article.xml",
+            Segments = [heading, member, excluded]
+        };
+
+        Assert.NotNull(JorfConnector.CitedMeasure(article, 1, "Alix Signatairefictive", "delegation_signature", null,
+            [(0, heading), (1, member)]));
+        Assert.Null(JorfConnector.CitedMeasure(article, 2, "Zoé Exemplefictif", "delegation_signature", null,
+            [(0, heading), (2, excluded)]));
+        Assert.Equal([(1, 0)], JorfConnector.CollectiveEntries(article.Title, article.Segments));
+
+        const string inspector = "1. Mme Alix Signatairefictive, inspectrice ;";
+        const string aside = "Mme Zoé Exemplefictif, qui exerce aussi une autre fonction.";
+        var unchanged = article with { Segments = [heading, inspector, aside] };
+        Assert.NotNull(JorfConnector.CitedMeasure(unchanged, 1, "Alix Signatairefictive", "autre", null,
+            [(0, heading), (1, inspector)]));
+        Assert.Null(JorfConnector.CitedMeasure(unchanged, 2, "Zoé Exemplefictif", "autre", null,
+            [(0, heading), (2, aside)]));
+        Assert.Equal([(1, 0), (2, 0)], JorfConnector.CollectiveEntries(unchanged.Title, unchanged.Segments));
+
+        const string local = "Mme Alix Signatairefictive, directrice régionale du Grand Est ;";
+        const string next = "M. Alex Casdémonstratif, directeur adjoint.";
+        foreach (var detail in new[] { "privée de toute délégation de signature", "désignation en attente de confirmation",
+                     "directrice privée de toute délégation de signature", "directrice, sans délégation de signature",
+                     "directrice, à qui la délégation est refusée", "sous réserve de confirmation" })
+        {
+            var pending = $"Mme Zoé Exemplefictif, {detail} ;";
+            var amended = article with { Segments = [heading, local, pending, next] };
+            Assert.Null(JorfConnector.CitedMeasure(amended, 2, "Zoé Exemplefictif", "autre", null,
+                [(0, heading), (2, pending)]));
+            Assert.NotNull(JorfConnector.CitedMeasure(amended, 3, "Alex Casdémonstratif", "autre", null,
+                [(0, heading), (3, next)]));
+            Assert.Equal([(1, 0), (3, 0)], JorfConnector.CollectiveEntries(amended.Title, amended.Segments));
+        }
+    }
+
+    [Fact]
     public void LaDelegationNePrendPasLaDateDeNominationDuSignataire()
     {
         const string holder = "Alix Signatairefictive";
