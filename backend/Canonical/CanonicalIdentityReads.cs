@@ -96,7 +96,7 @@ internal static class CanonicalIdentityReads
             name = head.ActorName ?? head.RequestedName,
             source = head.ActorSource ?? head.RequestedSource,
             kind = "person"
-        }).DistinctBy(person => person.id);
+        }).DistinctBy(person => (person.source, person.id));
     }
 
     private static IEnumerable<object> Links(IReadOnlyList<Piece> rows) => rows.Where(p => p.AliasId.HasValue)
