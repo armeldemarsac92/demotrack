@@ -157,7 +157,9 @@ public sealed class JorfStockTests
         var limited = JorfConnector.Delegation(article, 1, first, null, [0, 1, 2], owners);
         Assert.Equal((grant + "\n" + limit, names), (limited.ContextExcerpt, limited.Excerpt));
         Assert.Contains("segment 3", limited.ContextLocator);
-        Assert.Equal([(1, 0), (2, 0)], JorfConnector.CollectiveEntries(article.Title, article.Segments));
+        // The reviewed decision cites the limit separately from the list of recipients.
+        Assert.Equal([(1, 0)], JorfConnector.CollectiveEntries(article.Title, article.Segments));
+        Assert.Equal([(1, 0)], JorfConnector.CollectiveEntries(article.Title, [grant, names, $"Mme {first}."]));
         Assert.Equal([(2, 1)], JorfConnector.CollectiveEntries(article.Title, [grant, "Autres actes :", names]));
     }
 
@@ -209,13 +211,8 @@ public sealed class JorfStockTests
                 }
             };
             using var http = new HttpClient(transport);
-            var luna = new LunaResponses(http, "test", "qualification", europe: false);
-            var config = Grant(luna, snapshot.Document.Sha256);
-            config["Canonical:DocumentAnalysis:Region"] = "Global";
-            config["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
             using var catalogue = new StockCatalogue();
-            var service = new JorfStock(dataSource, new JorfConnector(catalogue, TimeProvider.System),
-                new JorfCatalogueReader(catalogue), config, new DocumentExtraction(dataSource, luna));
+            var (service, config) = AuthorizedStock(dataSource, catalogue, http, snapshot.Document.Sha256);
             var projection = new IdentityProjection(dataSource);
             var result = await service.ImportSnapshotAsync(snapshot, default);
             Assert.Equal(6, transport.Calls);
@@ -244,6 +241,78 @@ public sealed class JorfStockTests
             var amended = article with { Segments = [heading, member, deputy, "Sont exclus les permis.", denied, member] };
             await AcceptAndProjectAsync(dataSource, projection, Daily('c', 10) with { ReplacedArticles = [amended] });
             Assert.Empty(await db.QueryAsync<string>(decisions));
+        });
+
+    [PostgreSqlFact]
+    public Task LaDelegationHistoriqueDisparaitQuandLaListeNeComprendPlusLeTitulaire() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string holder = "Alix Signatairefictive";
+            const string title = "Arrêté du 28 octobre 2026 portant délégation de signature";
+            const string heading = "Délégation est donnée aux personnes suivantes, à l’effet de signer les actes de gestion :";
+            const string member = $"Mme {holder}, directrice.";
+            const string correction = "La liste des délégataires prend fin ici. La personne mentionnée au paragraphe suivant ne reçoit pas cette délégation.";
+            var stock = Stock('a');
+            var article = new JorfArticleScope(TextId, SecondArticle, new DateOnly(2026, 11, 2))
+            {
+                Path = "article.xml",
+                Title = title,
+                Segments = [heading, member]
+            };
+            var witness = JorfConnector.Delegation(article with { ArticleId = FirstArticle, Path = "first.xml" },
+                1, holder, null, [0, 1], new Dictionary<string, string>());
+            stock = stock with { Acts = [stock.Acts.Single() with { Title = title, Facts = [witness], Readings = [article] }] };
+            var raw = new RawFact("Signature", [new(2, heading), new(3, member)]);
+            var normalized = new NormalizedFact(1, "delegation_signature", "affirme", holder);
+            using var transport = new StockReadingReplies(JsonSerializer.Serialize(raw),
+                JsonSerializer.Serialize(normalized, JsonSerializerOptions.Web), first: null)
+            {
+                Review = _ => new(holder, "confirmed", [new(2, heading), new(3, member)],
+                    3, Objet: "signer les actes de gestion")
+            };
+            using var http = new HttpClient(transport);
+            using var catalogue = new StockCatalogue();
+            var (service, config) = AuthorizedStock(dataSource, catalogue, http, stock.Document.Sha256);
+            var projection = new IdentityProjection(dataSource);
+            await AcceptAndProjectAsync(dataSource, projection, stock);
+            var imported = await service.ImportSnapshotAsync(stock, default);
+            Assert.Equal("accepted", imported.Outcome);
+
+            // Before migration 498, published readings carried only their analysis binding.
+            var documentId = await db.QuerySingleAsync<long>("""
+                UPDATE ingestion.nominal_decision_observation n SET review_binding_id = NULL
+                FROM knowledge.document_analysis_binding b
+                WHERE n.batch_id = @BatchId AND n.article_id = @SecondArticle AND n.review_binding_id IS NOT NULL
+                  AND b.binding_id = n.analysis_binding_id AND starts_with(b.request_key, 'reading:')
+                RETURNING b.input_document_id
+                """, new { imported.BatchId, SecondArticle });
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(imported.BatchId!.Value, "jorf", imported.Revision), default);
+
+            Task<IEnumerable<string>> Support() => db.QueryAsync<string>("""
+                SELECT article_id FROM read_model.jorf_decision WHERE decision_kind = 'delegation_signature'
+                    AND subject_name = @holder AND excerpt = @member AND context_excerpt = @heading ORDER BY article_id
+                """, new { holder, member, heading });
+            Assert.Equal([FirstArticle, SecondArticle], await Support());
+            config["Canonical:DocumentAnalysis:Region"] = config["Canonical:DocumentAnalysis:ProjectId"] = null;
+            await AcceptAndProjectAsync(dataSource, projection, Daily('b', 9) with { ReplacedArticles = [article] });
+            Assert.Equal([FirstArticle, SecondArticle], await Support());
+            var extended = article with { Segments = [heading, "1° M. Alex Autrefictif, adjoint ;", member] };
+            await AcceptAndProjectAsync(dataSource, projection, Daily('d', 10) with { ReplacedArticles = [extended] });
+            Assert.Equal([FirstArticle, SecondArticle], await Support());
+
+            var amended = article with { Segments = [heading, correction, member] };
+            await AcceptAndProjectAsync(dataSource, projection, Daily('c', 11) with { ReplacedArticles = [amended] });
+            Assert.Equal(FirstArticle, Assert.Single(await Support()));
+            Assert.Equal("unchanged", (await service.ImportSnapshotAsync(stock, default)).Outcome);
+            Assert.Equal(FirstArticle, Assert.Single(await Support()));
+            Assert.True(await projection.RebuildAsync("jorf", default));
+            Assert.Equal(FirstArticle, Assert.Single(await Support()));
+            Assert.Equal((title, heading, member), await db.QuerySingleAsync<(string, string, string)>("""
+                SELECT d.title, d.analysis_input->'Passages'->>1, d.analysis_input->'Passages'->>2
+                FROM ingestion.document d JOIN ingestion.available_document_reading available USING (id)
+                WHERE d.id = @documentId
+                """, new { documentId }));
+            Assert.Equal(3, transport.Calls);
         });
 
     [PostgreSqlFact]
@@ -278,13 +347,8 @@ public sealed class JorfStockTests
                 Review = _ => new(holder, "contradicted", [new(2, clause), new(3, denial)], 2, Negation: denial)
             };
             using var http = new HttpClient(transport);
-            var luna = new LunaResponses(http, "test", "qualification", europe: false);
-            var config = Grant(luna, stock.Document.Sha256);
-            config["Canonical:DocumentAnalysis:Region"] = "Global";
-            config["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
             using var catalogue = new StockCatalogue();
-            var service = new JorfStock(dataSource, new JorfConnector(catalogue, TimeProvider.System),
-                new JorfCatalogueReader(catalogue), config, new DocumentExtraction(dataSource, luna));
+            var (service, _) = AuthorizedStock(dataSource, catalogue, http, stock.Document.Sha256);
             var selected = await service.ImportSnapshotAsync(stock, default, (batch, [SecondArticle]));
             Assert.Equal(batch, selected.BatchId);
             Assert.Equal(3, transport.Calls);
@@ -335,6 +399,17 @@ public sealed class JorfStockTests
         const string after = $"Mme {holder} et Mme Aude Fictivedeux sont maintenues en détachement auprès du service où elles avaient été affectées à compter du 3 novembre 2026.";
         Assert.Null(Assert.IsType<JorfFact>(Read("2026-11-03", prior)).EffectiveAt);
         Assert.Null(Assert.IsType<JorfFact>(Read("2026-11-03", after)).EffectiveAt);
+    }
+
+    private static (JorfStock, IConfiguration) AuthorizedStock(NpgsqlDataSource dataSource, StockCatalogue catalogue,
+        HttpClient http, string digest)
+    {
+        var luna = new LunaResponses(http, "test", "qualification", europe: false);
+        var config = Grant(luna, digest);
+        config["Canonical:DocumentAnalysis:Region"] = "Global";
+        config["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
+        return (new JorfStock(dataSource, new JorfConnector(catalogue, TimeProvider.System),
+            new JorfCatalogueReader(catalogue), config, new DocumentExtraction(dataSource, luna)), config);
     }
 
     private static IConfiguration Grant(LunaResponses luna, string digest)

@@ -2669,3 +2669,37 @@ Le diff de production et de tests compte 807 ajouts et 30 retraits. Le lecteur d
 | Interface utilisateur hors tests, lignes | 5 051 | 5 051 |
 
 Ces variations chiffrent le coût de restitution. La comparaison du parcours entier à fonctions équivalentes exige encore les deux comportements suivants. Aucun service supplémentaire, aucune suppression fonctionnelle. En repli suspendre cet import manuel, maintenir les retraits et reconstruire depuis les preuves licites. Aucun déploiement.
+
+## 18.08-33-p01-c01 · Retirer une délégation dont la liste a pris fin
+
+Le [P2 après fusion de #225](https://github.com/armeldemarsac92/demotrack/pull/225#issuecomment-7813872283) est reproduit sur `3277a150e0bd00b6a34f1f50d986d01b8d9edcdf`, après [18.08-33-01](https://github.com/armeldemarsac92/demotrack/pull/226#issuecomment-7814981542). Deux passages conservés mot pour mot par une rectification ne prouvent plus le rattachement si la liste s’arrête avant le bénéficiaire.
+
+Le contrôle s’applique aux pièces collectives anciennes. Dans `JorfConnector.Measures.cs`, une entrée doit commencer par une personne après un éventuel préfixe de liste. Le premier paragraphe extérieur à la liste ou le point final d’une entrée ferme la rubrique. La mention suivante ne produit plus d’empreinte avec l’ancien chapeau. Deux contrôles structurels existants suffisent. Aucun verbe d’octroi, de refus ou d’exception n’est interprété. `JorfChanges.SaveAsync` conserve les empreintes des couples valides. La fonction active `ingestion.apply_jorf_changes` de la migration 498 distingue toujours les lectures `reading:` sans revue des décisions dont Luna a vérifié les passages numérotés. La limite d’un pouvoir reste une clause citée distincte du dernier bénéficiaire.
+
+### Passage de version sur PostgreSQL
+
+Le binaire `5f437c0e1a2ac860d808015cc2b658ba1b35b30d` admet deux appuis sur des articles fictifs différents pour le même titulaire. Le second provient d’une extraction et d’une normalisation simulées. Les deux événements sont projetés. Sur trois copies de cette base, comparer le lecteur initial, le lecteur intégré après migration et la correction. Aucune autorisation ni transmission pour les rectifications.
+
+| Appuis publiés | Avant #225 | Sur #226 | Corrigé |
+|---|---:|---:|---:|
+| Article original puis réédition identique | 2 | 2 | 2 |
+| Insertion de la fin de liste entre le chapeau et le nom | 1 | 2 | 1 |
+| Réimport tardif de l’ancien stock, rejeu de son événement puis reconstruction | 1 | 2 | 1 |
+
+La preuve contestée sort des observations publiques. Sa clé, la clé de la personne, sa référence de lecture, son localisateur, ses deux extraits et l’empreinte du document restent inchangés dans l’historique. L’autre article reste publié. Le test conservé dans le dépôt reproduit le champ de revue nul à partir d’une lecture admise et contrôle aussi l’insertion d’un bénéficiaire dans une liste encore ouverte. La pièce reste consultable.
+
+Sur les deux historiques de qualification, aucune délégation collective `reading:` sans référence de revue. Un quotidien déjà reçu par le lecteur 36 conserve ses empreintes lors d’une livraison identique. Sur une copie volontairement affectée, la prochaine édition intégrale de l’article avec la rupture corrige ce cas. Le retour à l’ancien stock et la reconstruction ne le réintroduisent pas. Aucun changement de numéro du lecteur ni réimport massif.
+
+### Parité et garanties communes
+
+Sur l’archive V2, les 237 appuis collectifs de délégation du jeu de référence conservent le rattachement au bon chapeau. Parmi les 1 960 décisions des 523 articles, les 466 clés et pièces attendues concordent toujours, dont 328 délégations et 138 maintiens. Les 14 595 contrôles positifs du lecteur sans transfert gardent l’empreinte `ec0af70568f9e34e82dcac9c340dc903b06a845ca5507756dfe5f5d46b60c40d`. Les seize documents fictifs de [la qualification de #225](https://github.com/armeldemarsac92/demotrack/pull/225#issuecomment-7812971605) redonnent dix décisions exactes avec trois dates et six contextes. Quatre refus conservés. Aucun nouvel appel de modèle, aucun changement de coût.
+
+Le contrôle modifié reste dans le décodage de la pièce. Aucun changement de type, d’admission, de résolution d’identité, de droit de lecture, de fournisseur, d’hôte ou de SQL. La preuve des deux ordres d’arrivée de la 61ᵉ source de 18.08-33-01 s’applique toujours. Le registre de la 17ᵉ source fournit le rapprochement, le cas négatif reste vide, deux candidats entraînent l’abstention. L’ajout d’un conflit puis son retrait rétablit la preuve et les deux derniers retraits laissent un puis zéro candidat. Les tests de reprise du journal et de progression des autres sources en cas de panne complètent les contrôles de [18.08-31-c02](https://github.com/armeldemarsac92/demotrack/pull/216#issuecomment-7782095657) et du [transport documentaire](https://github.com/armeldemarsac92/demotrack/pull/223#issuecomment-7808743576).
+
+### Coût et contrôles
+
+118 tests ciblés réussis en 4 min 25 s. Compilation Release sans avertissement et format vérifié sur les deux fichiers C#. Le test du passage de version commence par projeter les deux lots. La projection de la seule lecture masquait l’appui du stock dans le premier essai. L’ancienne assertion comptait la limite de la délégation parmi les bénéficiaires. Le test vérifie maintenant la portée et son localisateur, la fin de la liste et le passage à une autre rubrique. Le témoin de #226 préserve les deux nominations indépendantes, refuse les deux conflits d’empreinte et retire le passage corrigé même après reconstruction. Aucune expiration SQL relevée. Revue indépendante sans constat bloquant.
+
+À fonction égale, le diff hors documentation ajoute 96 lignes et en supprime 14, dont 8 ajouts et une suppression en production. La préparation des trois lectures simulées est commune. Sur le périmètre de 18.08-33-01, le C# utile passe de 20 069 à 20 076 lignes et les sauts conditionnels de 32 593 à 32 597, pour 139 octets d’IL supplémentaires. Les 283 types, les 91 expressions régulières générées, le SQL et les 5 051 lignes d’interface restent inchangés. Aucun chemin d’interprétation remplacé n’est rétabli. Aucun retrait fonctionnel.
+
+En repli suspendre les mises à jour concernées, préserver les observations et les retraits, puis reconstruire à partir des preuves valides. Aucun déploiement. Suite 18.08-33-02 pour le rapprochement des nominations et les trois pièces de la fiche.

@@ -167,7 +167,14 @@ internal sealed partial class JorfConnector
             if (line.EndsWith(':'))
                 header = i;
             else if (header >= 0)
-                yield return (i, header);
+            {
+                var member = MeasureSubjects().Match(line);
+                var listed = member.Success && ListPrefix().IsMatch(line.AsSpan(0, member.Index));
+                if (listed)
+                    yield return (i, header);
+                if (!listed || line.EndsWith('.'))
+                    header = -1;
+            }
         }
     }
 
