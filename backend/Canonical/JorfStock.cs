@@ -326,6 +326,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
 
         var id = selection?.BaseId ?? native!.BatchId!.Value;
         List<JorfReading.Input> prepared = [];
+        HashSet<string>? pending = selection is null ? null : new(StringComparer.Ordinal);
         foreach (var act in snapshot.Acts)
         {
             foreach (var article in act.Readings ?? [])
@@ -333,12 +334,12 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                 if (selection is { } pick && !pick.Articles.Contains(article.ArticleId))
                     continue;
                 if (await JorfReading.PrepareAsync(dataSource, configuration, extraction, snapshot, id, act, article,
-                    selection is not null, token) is { } input)
+                    pending, token) is { } input)
                     prepared.Add(input);
             }
         }
         if (selection is not null)
-            return await AcceptAsync(dataSource, snapshot, token, selection, prepared.Count == 0 ? null : prepared);
+            return await AcceptAsync(dataSource, snapshot, token, selection, prepared.Count == 0 ? null : prepared, pending);
         if (prepared.Count == 0)
             return native!;
 
@@ -365,7 +366,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
 
     internal static async Task<SnapshotResult> AcceptAsync(NpgsqlDataSource dataSource, JorfSnapshot snapshot,
         CancellationToken token, (Guid BaseId, string[] Articles)? selection = null,
-        List<JorfReading.Input>? prepared = null)
+        List<JorfReading.Input>? prepared = null, HashSet<string>? queued = null)
     {
         var document = snapshot.Document;
         var window = snapshot.Stock;
@@ -390,6 +391,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         var readings = prepared is null || selection is not null
             ? await JorfReading.ReadAsync(db, tx, snapshot, edition, selection?.Articles, token)
             : [];
+        Dictionary<string, Guid>? coveredReadings = window is null ? null : new(StringComparer.Ordinal);
         if (prepared is not null)
         {
             if (selection is null)
@@ -408,7 +410,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                     }
                 }
             }
-            foreach (var (key, reading) in await JorfReading.VerifiedAsync(db, tx, prepared, token))
+            foreach (var (key, reading) in await JorfReading.VerifiedAsync(db, tx, prepared, coveredReadings, token))
                 readings.TryAdd(key, reading);
             if (selection is null && readings.Count == 0)
             {
@@ -422,7 +424,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         var (observations, proofs) = Decisions(snapshot, selected, readings, token);
         var decisions = observations.OfType<NominalDecisionObservation>();
         var received = decisions.Count();
-        if (window is not null && received == 0)
+        if (window is not null && received == 0 && coveredReadings!.Count == 0 && queued is not { Count: > 0 })
             throw new InvalidDataException("Aucune mesure nominative vérifiable dans le stock.");
 
         JorfChanges? changes = null;
@@ -444,18 +446,19 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         }
         else if (selection is { } pick)
         {
+            var incoming = decisions.Select(o => o.ArticleId).ToHashSet(StringComparer.Ordinal);
             if (window.Start != new DateOnly(1990, 1, 1) || window.End != publication ||
-                !selected!.SetEquals(decisions.Select(o => o.ArticleId)))
+                !selected!.SetEquals(incoming.Concat(coveredReadings!.Keys).Concat(queued ?? [])))
                 throw new InvalidDataException("La sélection ne correspond pas au stock intégral.");
 
-            var keys = string.Join('\n', selected!.Order(StringComparer.Ordinal));
+            var keys = string.Join('\n', incoming.Order(StringComparer.Ordinal));
             var digest = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(keys)));
             // Keep a pre-upgrade receipt only if it was accepted on this same stock.
-            version = await db.QuerySingleOrDefaultAsync<string>(Command($"""
+            var pinned = await db.QuerySingleOrDefaultAsync<(string Version, long Revision)>(Command($"""
                 SELECT CASE WHEN EXISTS (
                     SELECT FROM ingestion.source_scope s WHERE s.source = 'jorf'
                       AND s.scope = 'stock:' || d.sha256 || ':' || @legacy AND s.revision > latest.revision
-                ) THEN @legacy ELSE @pinned END
+                ) THEN @legacy ELSE @pinned END, latest.revision
                 {PublishedStock}
                   AND (latest.id, d.external_id, d.sha256, d.url, latest.edition_order)
                     = (@BaseId, @ExternalId, @Sha256, @Url, @edition)
@@ -468,7 +471,36 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                 edition,
                 legacy = $"{version}:articles:{digest}",
                 pinned = $"{version}:articles:{pick.BaseId:D}:{digest}"
-            })) ?? throw new InvalidDataException("Le stock intégral publié a changé depuis la sélection des articles.");
+            }));
+            version = pinned.Version ?? throw new InvalidDataException("Le stock intégral publié a changé depuis la sélection des articles.");
+            selected = incoming;
+
+            var receipt = (Id: pick.BaseId, pinned.Revision);
+            if (coveredReadings.Count > 0)
+            {
+                var known = await db.QueryAsync<(string Article, Guid Id, long Revision)>(Command("""
+                    SELECT n.article_id, b.id, b.revision
+                    FROM ingestion.nominal_decision_observation n
+                    JOIN ingestion.public_observation o ON o.id = n.observation_id
+                    JOIN ingestion.batch b ON b.id = n.batch_id
+                    WHERE n.analysis_binding_id = ANY(@bindings)
+                    ORDER BY b.revision DESC
+                    """, new { bindings = coveredReadings.Values.ToArray() }));
+                if (!coveredReadings.Keys.ToHashSet().IsSubsetOf(known.Select(k => k.Article)))
+                    return new(null, revision, "withdrawn", 0);
+                var previous = known.First();
+                receipt = (previous.Id, previous.Revision);
+            }
+            // A pending or previously published reading adds nothing to the native stock.
+            if (readings.Count == 0 && (coveredReadings.Count > 0 || queued is { Count: > 0 }))
+            {
+                if (received > 0 && await db.ExecuteScalarAsync<int>(Command("""
+                    SELECT count(*) FROM ingestion.public_observation
+                    WHERE batch_id = @BaseId AND external_id = ANY(@keys)
+                    """, new { pick.BaseId, keys = decisions.Select(o => o.Evidence.ExternalId).ToArray() })) != received)
+                    return new(null, revision, "withdrawn", 0);
+                return new(receipt.Id, receipt.Revision, "unchanged", 0);
+            }
         }
         else
         {
@@ -562,6 +594,8 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                 bindings = readings.Values.Select(r => r.Binding).ToArray()
             }));
         }
+        if (window is not null && selected is null && prepared is null)
+            changes = StockCitations(snapshot);
         if (changes is not null && prepared is null)
             await changes.SaveAsync(db, tx, result.BatchId!.Value, token);
         await db.ExecuteAsync(Command("SELECT ingestion.apply_jorf_changes(@BatchId)", new { result.BatchId }));
@@ -595,6 +629,26 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
 
         await tx.CommitAsync(token);
         return result;
+    }
+
+    // A later stock can contradict a pending answer. Keep the same fingerprints
+    // as a daily issue, only for articles actually read in this edition.
+    private static JorfChanges? StockCitations(JorfSnapshot snapshot)
+    {
+        List<JorfArticleScope> articles = [];
+        List<JorfTextScope> texts = [];
+        foreach (var act in snapshot.Acts)
+        {
+            if (act.Readings is not { Count: > 0 } readings)
+                continue;
+            foreach (var article in readings)
+                articles.Add(article with { Segments = article.Segments?.Select(JorfConnector.CabinetLine).ToArray() });
+            var issuer = readings.Select(r => r.Issuer).FirstOrDefault(i => i is not null);
+            texts.Add(new(act.JorfText, readings[0].PublishedOn, act.Title,
+                act.SignedAt is null ? null : DateOnly.ParseExact(act.SignedAt, "yyyy-MM-dd", CultureInfo.InvariantCulture),
+                act.Nor, issuer is null ? null : JorfConnector.CabinetLine(issuer.AuthorityExcerpt + " " + issuer.SignatureExcerpt)));
+        }
+        return articles.Count == 0 ? null : new(articles, texts, []);
     }
 
     private static (List<Observation>, List<AssignmentProof>) Decisions(JorfSnapshot snapshot, HashSet<string>? selected,

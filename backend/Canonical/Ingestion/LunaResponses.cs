@@ -8,7 +8,7 @@ namespace Demotrack.Canonical.Ingestion;
 
 internal sealed record DocumentNotice(string Source, string Reproduction);
 
-internal sealed class LunaResponses(HttpClient client, string key, string project, bool europe)
+internal sealed partial class LunaResponses(HttpClient client, string key, string project, bool europe)
 {
     internal static LunaResponses? Create(HttpClient client, IConfiguration configuration)
     {
@@ -20,6 +20,9 @@ internal sealed class LunaResponses(HttpClient client, string key, string projec
             ? new LunaResponses(client, key, project, region == "Europe") : null;
     }
 
+    private HttpClient Client => client;
+    internal string BatchPricingVersion => europe ? "luna-batch-eu-2026-12-16" : "luna-batch-2026-12-16";
+    private const decimal BatchRate = 0.5m;
     internal const string Model = "gpt-6-luna";
     internal string Destination => DocumentExtraction.Digest((europe ? "Europe:" : "Global:") + project);
     private const int MaximumOutputTokens = 128_000;
@@ -36,7 +39,7 @@ internal sealed class LunaResponses(HttpClient client, string key, string projec
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
-    internal OpenAiRequest Prepare(string instructions, string input, DocumentNotice? notice = null)
+    internal OpenAiRequest Prepare(string instructions, string input, DocumentNotice? notice = null, bool batch = false)
     {
         var json = JsonSerializer.Serialize(new
         {
@@ -44,7 +47,7 @@ internal sealed class LunaResponses(HttpClient client, string key, string projec
             instructions,
             input,
             store = false,
-            service_tier = "default",
+            service_tier = batch ? null : "default",
             truncation = "disabled",
             prompt_cache_options = new { mode = "explicit" },
             metadata = notice
@@ -52,7 +55,21 @@ internal sealed class LunaResponses(HttpClient client, string key, string projec
 
         // Reserve the provider's full context and output allowance at the highest applicable rates.
         var maximum = Price(MaximumInputTokens, MaximumOutputTokens, cached: 0, written: MaximumInputTokens);
+        if (batch)
+            return new OpenAiRequest(json, maximum * BatchRate, BatchPricingVersion, Destination);
         return new OpenAiRequest(json, maximum, europe ? "luna-standard-eu-2026-12-14" : "luna-standard-2026-12-14");
+    }
+
+    internal static (string Outcome, DateTimeOffset? RetryAt)? Refusal(HttpStatusCode? code, DateTimeOffset? retryAt = null)
+    {
+        var accessRetry = DateTimeOffset.UtcNow.AddMinutes(5);
+        return code switch
+        {
+            HttpStatusCode.TooManyRequests => ("rate-limited", retryAt ?? DateTimeOffset.UtcNow.AddMinutes(1)),
+            HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => ("openai-rejected", retryAt > accessRetry ? retryAt : accessRetry),
+            HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity or HttpStatusCode.NotFound => ("openai-rejected", null),
+            _ => null
+        };
     }
 
     internal async Task<string?> SubmitAsync(EnrichmentClaim claim, DocumentAnalysisAttempt attempt,
@@ -61,28 +78,18 @@ internal sealed class LunaResponses(HttpClient client, string key, string projec
         if (attempt.Status != "submission_started" || attempt.RequestJson is not { } json)
             throw new InvalidOperationException("The OpenAI Responses attempt must be reserved before submission.");
 
-        var host = europe ? "eu.api.openai.com" : "api.openai.com";
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"https://{host}/v1/responses");
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-        request.Headers.Add("OpenAI-Project", project);
-        request.Headers.Add("X-Client-Request-Id", attempt.Id.ToString("N"));
+        using var request = Request(HttpMethod.Post, "/v1/responses", attempt.Id);
         request.Content = new StringContent(json, Encoding.UTF8, "application/json");
 
         string body;
         try
         {
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
-            if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
-                or HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity or HttpStatusCode.NotFound)
+            using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+            var retry = response.Headers.RetryAfter;
+            if (Refusal(response.StatusCode, retry?.Date ?? DateTimeOffset.UtcNow + retry?.Delta) is { } refusal)
             {
-                var limited = response.StatusCode == HttpStatusCode.TooManyRequests;
-                var outcome = limited ? "rate-limited" : "openai-rejected";
-                var retry = response.Headers.RetryAfter;
-                DateTimeOffset? next = limited ? retry?.Date ?? DateTimeOffset.UtcNow + (retry?.Delta ?? TimeSpan.FromMinutes(1)) : null;
-                if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                    next = DateTimeOffset.UtcNow.AddMinutes(5);
-                await store.RejectAsync(claim, attempt.Id, outcome, next, token);
-                return outcome;
+                await store.RejectAsync(claim, attempt.Id, refusal.Outcome, refusal.RetryAt, token);
+                return refusal.Outcome;
             }
             response.EnsureSuccessStatusCode();
             body = await response.Content.ReadAsStringAsync(token);
@@ -93,6 +100,22 @@ internal sealed class LunaResponses(HttpClient client, string key, string projec
                 (error as HttpRequestException)?.StatusCode);
         }
 
+        await RecordAsync(store, attempt.Id, body, false, token);
+        return null;
+    }
+
+    private HttpRequestMessage Request(HttpMethod method, string path, Guid requestId)
+    {
+        var host = europe ? "eu.api.openai.com" : "api.openai.com";
+        var request = new HttpRequestMessage(method, $"https://{host}{path}");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        request.Headers.Add("OpenAI-Project", project);
+        request.Headers.Add("X-Client-Request-Id", requestId.ToString("N"));
+        return request;
+    }
+
+    internal Task RecordAsync(DocumentAnalysisStore store, Guid attemptId, string body, bool batch, CancellationToken token)
+    {
         string? remoteId = null;
         string? usageJson = null;
         decimal? cost = null;
@@ -105,7 +128,7 @@ internal sealed class LunaResponses(HttpClient client, string key, string projec
                 if (root.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
                 {
                     usageJson = usage.GetRawText();
-                    cost = Cost(usage);
+                    cost = Cost(usage) * (batch ? BatchRate : 1m);
                 }
                 if (root.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String)
                     remoteId = id.GetString();
@@ -116,8 +139,7 @@ internal sealed class LunaResponses(HttpClient client, string key, string projec
             // Preserve a malformed envelope even when its accounting metadata is unavailable.
         }
 
-        await store.RecordResponseAsync(attempt.Id, body, remoteId, usageJson, cost, token);
-        return null;
+        return store.RecordResponseAsync(attemptId, body, remoteId, usageJson, cost, token);
     }
 
     internal decimal? Cost(JsonElement usage)

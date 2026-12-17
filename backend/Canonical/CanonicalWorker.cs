@@ -72,15 +72,14 @@ internal static class CanonicalWorker
             CanonicalHost.RegisterLegalUnits(worker.Services);
             worker.Services.AddHostedService(provider => provider.GetRequiredService<LegalUnitEnrichment>());
         }
-        if (syncEnabled)
+        var enabled = syncEnabled ? EnabledSchedules(worker.Configuration) : [];
+        worker.Services.AddTransient(provider => JorfReading.BatchSource(provider.GetRequiredService<NpgsqlDataSource>(),
+            provider.GetRequiredService<IConfiguration>()));
+        if (enabled.Length > 0 || FollowBatches(worker.Configuration))
         {
-            var enabled = EnabledSchedules(worker.Configuration);
-            if (enabled.Length > 0)
-            {
-                CanonicalHost.RegisterImports(worker.Services, enabled.Select(schedule => schedule.Source));
-                worker.Services.AddSingleton(enabled);
-                worker.Services.AddHostedService<SnapshotCollection>();
-            }
+            CanonicalHost.RegisterImports(worker.Services, enabled.Select(schedule => schedule.Source));
+            worker.Services.AddSingleton(enabled);
+            worker.Services.AddHostedService<SnapshotCollection>();
         }
 
         using var host = worker.Build();
@@ -91,6 +90,10 @@ internal static class CanonicalWorker
         await host.RunAsync();
         return recovery.ExecuteTask is { IsFaulted: true } ? 1 : 0;
     }
+
+    private static bool FollowBatches(IConfiguration config) =>
+        config.GetValue("Canonical:Enrichment:Enabled", true) &&
+        !string.IsNullOrWhiteSpace(config["Canonical:DocumentAnalysis:ProjectId"]);
 
     internal sealed record CollectionSchedule(string Source, string MappingVersion, TimeSpan Interval,
         bool? Enabled = null,
@@ -141,26 +144,39 @@ internal static class CanonicalWorker
         private long checkedSenate;
         private DateTimeOffset nextReview;
 
-        protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
-            Task.WhenAll(schedules.Select(schedule => RunAsync(schedule, stoppingToken)));
+        protected override Task ExecuteAsync(CancellationToken stoppingToken)
+        {
+            var tasks = schedules.Select(s => RunAsync(s.Source, s.Interval, t => RunOnceAsync(s, t), stoppingToken)).ToList();
+            var config = services.GetRequiredService<IConfiguration>();
+            if (FollowBatches(config))
+                tasks.Add(RunAsync("document-batches", TimeSpan.FromSeconds(15), async token =>
+                {
+                    var extraction = services.GetRequiredService<DocumentExtraction>();
+                    foreach (var result in await extraction.FollowAsync(services.GetServices<DocumentBatchSource>(), token, logger))
+                        logger.LogInformation("Lecture différée {BatchId} {Revision} {Outcome}", result.BatchId, result.Revision, result.Outcome);
+                    return TimeSpan.FromSeconds(15);
+                }, stoppingToken));
+            return Task.WhenAll(tasks);
+        }
 
-        private async Task RunAsync(CollectionSchedule schedule, CancellationToken stoppingToken)
+        private async Task RunAsync(string source, TimeSpan interval, Func<CancellationToken, Task<TimeSpan>> run,
+            CancellationToken stoppingToken)
         {
             while (!stoppingToken.IsCancellationRequested)
             {
-                var delay = RetryInterval;
+                var delay = interval < RetryInterval ? interval : RetryInterval;
                 try
                 {
-                    delay = await RunOnceAsync(schedule, stoppingToken);
+                    delay = await run(stoppingToken);
                 }
                 catch (HatvpRateLimitedException error) when (!stoppingToken.IsCancellationRequested)
                 {
-                    delay = error.RetryAfter < schedule.Interval ? error.RetryAfter : schedule.Interval;
-                    logger.LogWarning("Collecte {Source} différée de {RetryAfter}", schedule.Source, error.RetryAfter);
+                    delay = error.RetryAfter < interval ? error.RetryAfter : interval;
+                    logger.LogWarning("Collecte {Source} différée de {RetryAfter}", source, error.RetryAfter);
                 }
                 catch (Exception error) when (!stoppingToken.IsCancellationRequested)
                 {
-                    logger.LogWarning("Collecte {Source} interrompue ({ExceptionType})", schedule.Source, error.GetType().Name);
+                    logger.LogWarning("Collecte {Source} interrompue ({ExceptionType})", source, error.GetType().Name);
                 }
                 // A configured cadence can exceed a single .NET timer.
                 while (delay > MaxTimerDelay)
