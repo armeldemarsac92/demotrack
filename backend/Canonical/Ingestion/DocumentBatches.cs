@@ -7,10 +7,24 @@ using Npgsql;
 
 namespace Demotrack.Canonical.Ingestion;
 
+internal sealed record DocumentBatchSource(string Source, Func<bool> CanSubmit,
+    Func<NpgsqlConnection, long[], CancellationToken, Task<HashSet<long>>> Allowed,
+    Func<DocumentExtraction, CancellationToken, Task<SnapshotResult?>> Resume)
+{
+    internal bool DataError(Exception error, ILogger? logger, CancellationToken token)
+    {
+        if (logger is null || token.IsCancellationRequested || error is not (JsonException or InvalidDataException or FormatException
+            or PostgresException { SqlState: "P0001" } or PostgresException { SqlState: ['2', '2', ..] }))
+            return false;
+        logger.LogWarning("Lecture documentaire {Source} interrompue ({ExceptionType})", Source, error.GetType().Name);
+        return true;
+    }
+}
+
 // Delivery changes the envelope and the tariff only. The original bindings,
 // reservations and response converter remain authoritative for each line.
 internal sealed class DocumentBatches(NpgsqlDataSource dataSource, LunaResponses client,
-    Func<NpgsqlConnection, Guid[], CancellationToken, Task<HashSet<Guid>>> allowedAttempts)
+    IReadOnlyDictionary<string, DocumentBatchSource> sources, ILogger? logger)
 {
     private sealed record Batch(Guid Id, string Phase, string? Input, string? Remote, string? Output, string? Errors,
         DateTime CreatedAt, bool UploadMissing, string Digest);
@@ -19,23 +33,22 @@ internal sealed class DocumentBatches(NpgsqlDataSource dataSource, LunaResponses
         bool Unexecuted = false);
     private static readonly JsonDocumentOptions Strict = new() { AllowDuplicateProperties = false };
 
-    internal async Task ProcessAsync(bool submit, CancellationToken token)
+    internal async Task ProcessAsync(CancellationToken token)
     {
         await using var db = await dataSource.OpenConnectionAsync(token);
-        var scope = new { client.Destination, client.BatchPricingVersion, DocumentExtraction.Kind, submit };
+        var scope = new { client.Destination, client.BatchPricingVersion };
         const string key = "hashtextextended('document-batches:' || @Destination, 0)";
         if (!await db.ExecuteScalarAsync<bool>(new CommandDefinition($"SELECT pg_try_advisory_lock({key})",
                 scope, cancellationToken: token)))
             return;
         try
         {
-            var batch = await db.QuerySingleOrDefaultAsync<Batch>(new CommandDefinition($"""
+            var batch = await db.QuerySingleOrDefaultAsync<Batch>(new CommandDefinition("""
                 UPDATE knowledge.document_analysis_remote_batch SET next_check_at = clock_timestamp() + interval '15 seconds'
                 WHERE id = (
                     SELECT id FROM knowledge.document_analysis_remote_batch
                     WHERE (project_id, pricing_version) = (@Destination, @BatchPricingVersion)
                       AND phase <> 'done' AND next_check_at <= statement_timestamp()
-                      AND (phase <> 'uploaded' OR NOT @submit OR {EnrichmentQueue.ProviderReady})
                     ORDER BY next_check_at, id LIMIT 1)
                 RETURNING id, phase, input_file_id AS "Input", remote_id AS "Remote", output_file_id AS "Output",
                     error_file_id AS "Errors", created_at AS "CreatedAt",
@@ -45,7 +58,7 @@ internal sealed class DocumentBatches(NpgsqlDataSource dataSource, LunaResponses
             {
                 try
                 {
-                    await AdvanceAsync(db, batch, submit, token);
+                    await AdvanceAsync(db, batch, token);
                 }
                 catch (Exception error) when (RemoteFailure(error, token))
                 {
@@ -54,7 +67,7 @@ internal sealed class DocumentBatches(NpgsqlDataSource dataSource, LunaResponses
             }
             // A partial file must not monopolize polling while its completed
             // lines already have enough evidence to move to normalization.
-            await PrepareAsync(db, submit, token);
+            await PrepareAsync(db, token);
         }
         finally
         {
@@ -84,30 +97,80 @@ internal sealed class DocumentBatches(NpgsqlDataSource dataSource, LunaResponses
                 ? (DateTimeOffset?)rateLimit.RetryAt : null
         }, cancellationToken: token));
 
-    private async Task PrepareAsync(NpgsqlConnection db, bool submit, CancellationToken token)
+    // A compatible answer can serve multiple editions. Only a live binding for this
+    // exact request and destination can authorize a transfer, even after a restart.
+    private async Task<Dictionary<Guid, string>> AllowedAsync(NpgsqlConnection db, Guid[] attempts, bool sending,
+        CancellationToken token)
     {
-        var lines = (await db.QueryAsync<Line>(new CommandDefinition($"""
+        var bindings = await db.QueryAsync<(Guid Attempt, string Source, long Document)>(new CommandDefinition("""
+            SELECT b.attempt_id, d.source, d.id
+            FROM knowledge.document_analysis_binding b
+            JOIN knowledge.document_analysis_attempt a ON a.id = b.attempt_id
+            JOIN ingestion.available_document_reading d ON d.id = b.input_document_id
+            JOIN knowledge.enrichment_request q ON q.input_revision = d.id AND q.kind = @Kind
+                AND b.request_key = 'reading:' || q.request_key AND q.continuation = b.attempt_id::text
+            WHERE b.attempt_id = ANY(@attempts) AND b.withdrawn_at IS NULL AND a.payload_redacted_at IS NULL
+              AND a.batch_project_id = d.analysis_input ->> 'Destination'
+              AND (a.raw_attempt_id IS NULL OR EXISTS (SELECT FROM knowledge.document_raw_facts r
+                  WHERE (r.input_document_id, r.id, r.facts_sha256) = (d.id, a.raw_attempt_id, a.raw_facts_sha256)))
+            """, new { attempts, DocumentExtraction.Kind }, cancellationToken: token));
+        Dictionary<Guid, string> allowed = [];
+        foreach (var group in bindings.GroupBy(b => b.Source))
+        {
+            if (!sources.TryGetValue(group.Key, out var source))
+                continue;
+            try
+            {
+                if (sending && !source.CanSubmit())
+                    continue;
+                var documents = await source.Allowed(db, group.Select(b => b.Document).Distinct().ToArray(), token);
+                foreach (var binding in group)
+                    if (documents.Contains(binding.Document))
+                        allowed[binding.Attempt] = group.Key;
+            }
+            catch (Exception error) when (source.DataError(error, logger, token))
+            {
+                // A failed eligibility check never authorizes a transfer.
+            }
+        }
+        return allowed;
+    }
+
+    // A provider delay stops new submissions, not revocations, refunds or file cleanup.
+    private static Task<bool> ProviderReadyAsync(NpgsqlConnection db, CancellationToken token) =>
+        db.ExecuteScalarAsync<bool>(new CommandDefinition($"SELECT {EnrichmentQueue.ProviderReady}",
+            new { DocumentExtraction.Kind }, cancellationToken: token));
+
+    private async Task PrepareAsync(NpgsqlConnection db, CancellationToken token)
+    {
+        var lines = (await db.QueryAsync<Line>(new CommandDefinition("""
             SELECT id, request_json AS "Body", request_sha256 AS "Digest",
                    budget_day = (statement_timestamp() AT TIME ZONE 'Europe/Paris')::date AS "Today"
             FROM knowledge.document_analysis_attempt
             WHERE (batch_project_id, pricing_version) = (@Destination, @BatchPricingVersion)
               AND remote_batch_id IS NULL AND status = 'submission_started'
-              AND (NOT @submit OR {EnrichmentQueue.ProviderReady})
             ORDER BY budget_day, submitted_at, id LIMIT 50000
-            """, new { client.Destination, client.BatchPricingVersion, DocumentExtraction.Kind, submit }, cancellationToken: token))).ToArray();
+            """, new { client.Destination, client.BatchPricingVersion }, cancellationToken: token))).ToArray();
         if (lines.Length == 0)
             return;
 
-        var allowed = submit ? await allowedAttempts(db, lines.Select(l => l.Id).ToArray(), token) : [];
+        var allowed = await AllowedAsync(db, lines.Select(l => l.Id).ToArray(), true, token);
+        string? owner = null;
         using var buffer = new MemoryStream();
         List<Guid> members = [], skipped = [];
         foreach (var line in lines)
         {
-            if (!line.Today || !allowed.Contains(line.Id) || line.Body is null || DocumentExtraction.Digest(line.Body) != line.Digest)
+            if (!line.Today || !allowed.TryGetValue(line.Id, out var source) || line.Body is null || DocumentExtraction.Digest(line.Body) != line.Digest)
             {
                 skipped.Add(line.Id);
                 continue;
             }
+
+            // Cancellation is per remote batch. Leave other sources in their
+            // original order for the next file, with their reservations intact.
+            owner ??= source;
+            if (owner != source)
+                continue;
 
             var bytes = Encoding.UTF8.GetBytes($$"""{"custom_id":"{{line.Id:N}}","method":"POST","url":"/v1/responses","body":{{line.Body}}}""" + "\n");
             if (buffer.Length + bytes.Length > 200_000_000)
@@ -117,7 +180,7 @@ internal sealed class DocumentBatches(NpgsqlDataSource dataSource, LunaResponses
         }
         if (skipped.Count > 0)
             await DocumentAnalysisStore.ReleaseAsync(db, [.. skipped], "openai-batch-unsubmitted", true, token);
-        if (members.Count == 0)
+        if (members.Count == 0 || !await ProviderReadyAsync(db, token))
             return;
 
         var id = Guid.NewGuid();
@@ -134,7 +197,7 @@ internal sealed class DocumentBatches(NpgsqlDataSource dataSource, LunaResponses
             UPDATE knowledge.document_analysis_attempt SET remote_batch_id = created.id
             FROM created WHERE document_analysis_attempt.id = ANY(@ids)
             """, new { id, digest, first = members[0], ids = members.ToArray() }, cancellationToken: token));
-        if ((await allowedAttempts(db, [.. members], token)).Count != members.Count)
+        if ((await AllowedAsync(db, [.. members], true, token)).Count != members.Count)
         {
             await ReleaseAsync(db, id, "unsubmitted", token);
             return;
@@ -155,7 +218,7 @@ internal sealed class DocumentBatches(NpgsqlDataSource dataSource, LunaResponses
         }
     }
 
-    private async Task AdvanceAsync(NpgsqlConnection db, Batch batch, bool submit, CancellationToken token)
+    private async Task AdvanceAsync(NpgsqlConnection db, Batch batch, CancellationToken token)
     {
         switch (batch.Phase)
         {
@@ -181,7 +244,10 @@ internal sealed class DocumentBatches(NpgsqlDataSource dataSource, LunaResponses
                         """, batch, cancellationToken: token));
                 break;
             case "uploaded":
-                if (!submit || !await PermittedAsync() || await db.ExecuteAsync(new CommandDefinition("""
+                var permitted = await PermittedAsync(true);
+                if (permitted && !await ProviderReadyAsync(db, token))
+                    return;
+                if (!permitted || await db.ExecuteAsync(new CommandDefinition("""
                     UPDATE knowledge.document_analysis_remote_batch SET phase = 'creating'
                     WHERE id = @Id AND budget_day = (clock_timestamp() AT TIME ZONE 'Europe/Paris')::date
                     """, batch, cancellationToken: token)) == 0)
@@ -219,7 +285,7 @@ internal sealed class DocumentBatches(NpgsqlDataSource dataSource, LunaResponses
                 }
                 else if (state.Status is "completed" or "expired" or "cancelled" or "failed")
                     await ReceiveAsync(db, batch, state, token);
-                else if (state.Status != "cancelling" && !await PermittedAsync())
+                else if (state.Status != "cancelling" && !await PermittedAsync(false))
                     await SubmittedAsync(db, batch.Id, await client.CancelAsync(state.Id, token), token);
                 break;
             case "deleting":
@@ -231,10 +297,10 @@ internal sealed class DocumentBatches(NpgsqlDataSource dataSource, LunaResponses
                 break;
         }
 
-        async Task<bool> PermittedAsync()
+        async Task<bool> PermittedAsync(bool sending)
         {
             var ids = await PendingAsync(db, batch.Id, token);
-            return ids.Length > 0 && (await allowedAttempts(db, ids, token)).Count == ids.Length;
+            return ids.Length > 0 && (await AllowedAsync(db, ids, sending, token)).Count == ids.Length;
         }
     }
 

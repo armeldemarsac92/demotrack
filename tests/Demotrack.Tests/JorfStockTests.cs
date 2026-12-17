@@ -393,8 +393,12 @@ public sealed class JorfStockTests
             var raw = new RawFact("Nomination au cabinet", [new(2, heading), new(3, appointment)]);
             var normalized = new NormalizedFact(1, "nomination", "affirme", holder, role,
                 Date: new("3 novembre 2026", effective));
-            using var transport = new StockBatchReplies(JsonSerializer.Serialize(raw),
-                JsonSerializer.Serialize(normalized, JsonSerializerOptions.Web));
+            const string minutesSource = "minutes";
+            const string minutesHeading = "Compte rendu du conseil fictif";
+            const string minutesAppointment = $"Le conseil nomme Mme {holder} {role} à compter du 3 novembre 2026.";
+            var minutesRaw = new RawFact("Nomination par le conseil", [new(1, minutesHeading), new(2, minutesAppointment)]);
+            using var transport = new StockBatchReplies(JsonSerializer.Serialize(raw), JsonSerializer.Serialize(minutesRaw),
+                JsonSerializer.Serialize(normalized, JsonSerializerOptions.Web), title, heading, minutesHeading);
             using var client = new HttpClient(transport);
             var luna = new LunaResponses(client, "test", "qualification", europe: false);
             var extraction = new DocumentExtraction(dataSource, luna);
@@ -418,8 +422,9 @@ public sealed class JorfStockTests
                 FROM read_model.jorf_decision WHERE article_id = @SecondArticle
                 """;
 
+            var jorf = JorfReading.BatchSource(dataSource, configuration);
             var baseline = await stock.ImportSnapshotAsync(snapshot, default);
-            Assert.Null(await JorfReading.FollowBatchesAsync(dataSource, configuration, extraction, default));
+            Assert.Empty(await extraction.FollowAsync([jorf], default));
             Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
             await Project(baseline);
             await db.ExecuteAsync("UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp() WHERE outcome = 'projection-pending'");
@@ -428,44 +433,165 @@ public sealed class JorfStockTests
             Assert.Equal(0, transport.Calls);
             Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.jorf_decision"));
 
-            var limited = false;
+            DocumentBatchSource[] sources = [jorf];
             var published = false;
-            for (var pass = 0; pass < 16 && (!published || transport.Deleted.Count < 5); pass++)
+            async Task Follow()
             {
-                await db.ExecuteAsync("UPDATE knowledge.document_analysis_remote_batch SET next_check_at = statement_timestamp()");
-                if (await JorfReading.FollowBatchesAsync(dataSource, configuration, extraction, default) is { } resumed)
+                foreach (var resumed in await extraction.FollowAsync(sources, default))
                 {
+                    Assert.False(published);
                     await Project(resumed);
                     published = true;
                 }
-                if (!limited && transport.Calls == 1)
-                {
-                    Assert.True(await db.ExecuteScalarAsync<bool>("""
-                        SELECT blocked_until > statement_timestamp() + interval '59 minutes'
-                        FROM knowledge.enrichment_provider_cooldown WHERE provider = 'document-facts'
-                        """));
-                    await db.ExecuteAsync("UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp() WHERE outcome = 'rate-limited'");
-                    Assert.Null(await new EnrichmentQueue(dataSource).ClaimAsync("document-facts", default));
-                    await db.ExecuteAsync("UPDATE knowledge.enrichment_provider_cooldown SET blocked_until = statement_timestamp() WHERE provider = 'document-facts'");
-                    limited = true;
-                }
             }
 
-            Assert.True(limited);
+            async Task FollowUntil(Func<bool> ready)
+            {
+                for (var pass = 0; pass < 24 && !ready(); pass++)
+                {
+                    await db.ExecuteAsync("""
+                        UPDATE knowledge.document_analysis_remote_batch
+                        SET next_check_at = least(next_check_at, statement_timestamp())
+                        WHERE phase <> 'done'
+                        """);
+                    await Follow();
+                }
+                Assert.True(ready());
+            }
+
+            await FollowUntil(() => transport.Calls == 1);
+            Assert.True(await db.ExecuteScalarAsync<bool>("""
+                SELECT blocked_until > statement_timestamp() + interval '59 minutes'
+                FROM knowledge.enrichment_provider_cooldown WHERE provider = 'document-facts'
+                """));
+            await db.ExecuteAsync("UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp() WHERE outcome = 'rate-limited'");
+            Assert.Null(await new EnrichmentQueue(dataSource).ClaimAsync("document-facts", default));
+            await db.ExecuteAsync("UPDATE knowledge.enrichment_provider_cooldown SET blocked_until = statement_timestamp() WHERE provider = 'document-facts'");
+            await Follow();
+
+            async Task<DocumentApproval> Capture(string source, string[] passages)
+            {
+                var input = JsonSerializer.Serialize(new
+                {
+                    Contract = "document-v1",
+                    Authorization = "qualification",
+                    luna.Destination,
+                    Passages = passages,
+                    Groups = Array.Empty<string>(),
+                    Aliases = new[] { "document:" + source }
+                });
+                await db.ExecuteAsync("""
+                    INSERT INTO ingestion.source (key) VALUES (@source);
+                    INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at,
+                        sha256, analysis_input)
+                    VALUES (@source, @source, '1', 'conseil fictif', 'Compte rendu fictif', 'https://example.test/' || @source,
+                        'test', statement_timestamp(), @digest, @input::jsonb)
+                    """, new { source, input, digest = DocumentExtraction.Digest(input) });
+                return await db.QuerySingleAsync<DocumentApproval>("""
+                    SELECT id AS "DocumentId", sha256 AS "Sha256", input_sha256 AS "InputSha256"
+                    FROM ingestion.available_document_reading WHERE source = @source
+                    """, new { source });
+            }
+
+            var minutes = await Capture(minutesSource, [minutesHeading, minutesAppointment]);
+            var unknown = await Capture("unknown-document-source", ["Document sans droit de transfert."]);
+            static bool Permitted() => true;
+            foreach (var capture in new[] { minutes, unknown })
+                Assert.Equal("BatchPending", (await extraction.ReadAsync(capture, Permitted, default,
+                    requireCurrentEdition: false, batch: true)).Outcome);
+
+            var minutesResumed = false;
+            sources = [jorf, new DocumentBatchSource(minutesSource, Permitted,
+                (_, documents, _) =>
+                {
+                    Assert.Equal([minutes.DocumentId], documents);
+                    return Task.FromResult(new HashSet<long>(documents));
+                },
+                async (reader, token) =>
+                {
+                    if (!minutesResumed && await reader.ReadAsync(minutes, Permitted, token,
+                            requireCurrentEdition: false, batch: true) is ("normalized", { } request))
+                    {
+                        Assert.Equal("normalized", await DocumentExtraction.ReconcileAsync(db, minutes, request, token));
+                        minutesResumed = true;
+                    }
+                    return null;
+                })];
+
+            await FollowUntil(() => transport.Uploads.Count >= 2);
+            Assert.Equal([false, true], transport.Uploads.Select(file => file.FromMinutes).Order());
+            Assert.All(transport.Uploads, file => Assert.False(file.Normalization));
+            Assert.True(await db.ExecuteScalarAsync<bool>("""
+                SELECT a.remote_batch_id IS NULL AND a.settled_cost_usd = 0 AND a.status = 'retryable_failure'
+                FROM knowledge.document_analysis_attempt a
+                JOIN knowledge.document_analysis_binding b ON b.attempt_id = a.id
+                WHERE b.input_document_id = @DocumentId
+                """, unknown));
+
+            await FollowUntil(() => transport.Uploads.Any(file => !file.FromMinutes && file.Normalization));
+            var stopped = Assert.Single(transport.Uploads, file => !file.FromMinutes && file.Normalization);
+            configuration[JorfReading.BatchStock] = "false";
+            transport.CompleteMinutes = true;
+            await FollowUntil(() => minutesResumed && transport.Deleted.Contains($"/v1/files/input-{stopped.Number}"));
+            Assert.DoesNotContain(stopped, transport.Submissions);
+            Assert.False(published);
+            Assert.Single(transport.Submissions, file => !file.FromMinutes);
+
+            configuration[JorfReading.BatchStock] = "true";
+            await FollowUntil(() => transport.Submissions.Any(file => !file.FromMinutes && file.Normalization));
+            configuration[JorfReading.BatchStock] = "false";
+            await FollowUntil(() => published && transport.Deleted.Count >= 10);
             Assert.Equal((holder, effective, role, signature),
                 await db.QuerySingleAsync<(string, string, string, string)>(reading, new { SecondArticle }));
-            Assert.Equal(2, transport.Submissions);
-            Assert.Equal(["/v1/files/error-1", "/v1/files/input-1", "/v1/files/input-2", "/v1/files/output-1", "/v1/files/output-2"],
-                transport.Deleted.Order(StringComparer.Ordinal));
+            Assert.Equal(1, transport.UnavailableReads);
+            Assert.Equal(4, transport.Submissions.Count);
+            var expectedFiles = transport.Uploads.Select(file => $"/v1/files/input-{file.Number}")
+                .Concat(transport.Submissions.Select(file => $"/v1/files/output-{file.Number}"))
+                .Append($"/v1/files/error-{transport.Submissions.Single(file => !file.FromMinutes && !file.Normalization).Number}");
+            Assert.Equal(expectedFiles.Order(StringComparer.Ordinal), transport.Deleted.Order(StringComparer.Ordinal));
+
+            const string facts = """
+                SELECT d.source, n.facts -> 0 ->> 'nature', n.facts -> 0 ->> 'titulaire'
+                FROM knowledge.document_normalized_facts n
+                JOIN ingestion.document d ON d.id = n.document_id
+                ORDER BY d.source
+                """;
+            Assert.Equal([("jorf", "nomination", holder), (minutesSource, "nomination", holder)],
+                await db.QueryAsync<(string, string, string)>(facts));
+            var paid = await db.QueryAsync<(string Source, string Contract, string Project, string Tariff, decimal Cost)>("""
+                SELECT d.source, a.contract_version, a.batch_project_id, a.pricing_version, a.settled_cost_usd
+                FROM knowledge.document_analysis_attempt a
+                JOIN knowledge.document_analysis_binding b ON b.attempt_id = a.id
+                JOIN ingestion.document d ON d.id = b.input_document_id
+                WHERE a.settled_cost_usd > 0
+                ORDER BY d.source, a.contract_version
+                """);
+            Assert.Equal(
+            [
+                ("jorf", "normalized-facts-v1", luna.Destination, luna.BatchPricingVersion, 0.000009m),
+                ("jorf", "raw-facts-v1", luna.Destination, luna.BatchPricingVersion, 0.000009m),
+                (minutesSource, "normalized-facts-v1", luna.Destination, luna.BatchPricingVersion, 0.000009m),
+                (minutesSource, "raw-facts-v1", luna.Destination, luna.BatchPricingVersion, 0.000009m)
+            ], paid);
 
             var calls = transport.Calls;
-            configuration[JorfReading.BatchStock] = "false";
             var mixed = await stock.ImportSnapshotAsync(snapshot, default, (baseline.BatchId.Value, [FirstArticle, SecondArticle]));
             Assert.Equal(("unchanged", 2L), (mixed.Outcome, mixed.Revision));
             Assert.Equal("unchanged", (await stock.ImportSnapshotAsync(snapshot, default)).Outcome);
-            Assert.Equal(calls, transport.Calls);
             Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.jorf_decision"));
-            Assert.Equal((0m, 0.000018m), await db.QuerySingleAsync<(decimal, decimal)>("""
+
+            var readingKey = await db.QuerySingleAsync<string>("""
+                SELECT external_id FROM ingestion.document WHERE analysis_input ->> 'ArticleId' = @SecondArticle
+                ORDER BY id LIMIT 1
+                """, new { SecondArticle });
+            await new SnapshotStore(dataSource).WithdrawAsync("jorf", "document", readingKey, default);
+            Assert.True(await projection.RebuildAsync("jorf", default));
+            configuration[JorfReading.BatchStock] = "true";
+            await Follow();
+            Assert.Equal(FirstArticle, await db.QuerySingleAsync<string>("SELECT article_id FROM read_model.jorf_decision"));
+            Assert.Equal((minutesSource, "nomination", holder), await db.QuerySingleAsync<(string, string, string)>(facts));
+            Assert.Equal(calls, transport.Calls);
+            Assert.Equal((0m, 0.000036m), await db.QuerySingleAsync<(decimal, decimal)>("""
                 SELECT sum(reserved_usd), sum(settled_usd) FROM knowledge.document_analysis_daily_budget
                 """));
         });
@@ -1623,13 +1749,19 @@ public sealed class JorfStockTests
         usage = new { input_tokens = 20, input_tokens_details = new { cached_tokens = 0 }, output_tokens = 32 }
     };
 
-    private sealed class StockBatchReplies(string raw, string normalized) : HttpMessageHandler
+    private sealed class StockBatchReplies(string raw, string minutesRaw, string normalized,
+        string title, string heading, string minutesHeading) : HttpMessageHandler
     {
-        private int uploads;
-        private string? customId;
-        private string? localId;
+        public sealed record File(int Number, string LocalId, string CustomId, bool FromMinutes, bool Normalization)
+        {
+            public bool HasErrorFile => !FromMinutes && !Normalization;
+        }
+
         public int Calls { get; private set; }
-        public int Submissions { get; private set; }
+        public int UnavailableReads { get; private set; }
+        public bool CompleteMinutes { get; set; }
+        public List<File> Uploads { get; } = [];
+        public List<File> Submissions { get; } = [];
         public List<string> Deleted { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
@@ -1638,44 +1770,64 @@ public sealed class JorfStockTests
             var path = request.RequestUri!.AbsolutePath;
             if (request.Method == HttpMethod.Post && path == "/v1/files")
             {
-                if (Calls == 1)
-                    return new(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromHours(1)) } };
-                Assert.InRange(++uploads, 1, 2);
                 var form = Assert.IsType<MultipartFormDataContent>(request.Content);
                 var file = Assert.Single(form, part => part.Headers.ContentDisposition?.FileName is not null);
-                localId = Path.GetFileNameWithoutExtension(file.Headers.ContentDisposition!.FileName!.Trim('"'));
+                var localId = Path.GetFileNameWithoutExtension(file.Headers.ContentDisposition!.FileName!.Trim('"'));
                 using var line = JsonDocument.Parse(await file.ReadAsStringAsync(token));
                 var item = line.RootElement;
-                customId = item.GetProperty("custom_id").GetString();
-                Assert.False(string.IsNullOrWhiteSpace(customId));
+                var customId = item.GetProperty("custom_id").GetString()!;
+                Assert.True(Guid.TryParseExact(customId, "N", out _));
                 Assert.Equal("/v1/responses", item.GetProperty("url").GetString());
                 var body = item.GetProperty("body");
                 Assert.False(body.TryGetProperty("service_tier", out _));
-                Assert.Equal(uploads == 1 ? DocumentExtraction.Instructions : DocumentNormalization.Instructions,
-                    body.GetProperty("instructions").GetString());
-                return Json(new { id = $"input-{uploads}" });
+                var instructions = body.GetProperty("instructions").GetString();
+                var normalization = instructions == DocumentNormalization.Instructions;
+                Assert.Equal(normalization ? DocumentNormalization.Instructions : DocumentExtraction.Instructions, instructions);
+                using var input = JsonDocument.Parse(body.GetProperty("input").GetString()!);
+                var passages = normalization
+                    ? input.RootElement[0].GetProperty("citations").EnumerateArray().Select(citation => citation.GetString())
+                    : input.RootElement.EnumerateArray().Select(passage => passage.GetProperty("texte").GetString());
+                var fromMinutes = passages.Contains(minutesHeading);
+                if (!fromMinutes)
+                    Assert.Contains(normalization ? heading : title, passages);
+                if (Calls == 1)
+                {
+                    Assert.False(fromMinutes || normalization);
+                    return new(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromHours(1)) } };
+                }
+                var upload = new File(Uploads.Count + 1, localId, customId, fromMinutes, normalization);
+                Uploads.Add(upload);
+                return Json(new { id = $"input-{upload.Number}" });
             }
 
             if (request.Method == HttpMethod.Post && path == "/v1/batches")
             {
-                Assert.Equal(uploads, ++Submissions);
                 using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
                 var batch = payload.RootElement;
-                Assert.Equal($"input-{Submissions}", batch.GetProperty("input_file_id").GetString());
-                Assert.Equal(localId, batch.GetProperty("metadata").GetProperty("demotrack_batch_id").GetString());
-                return Batch("in_progress");
+                var input = batch.GetProperty("input_file_id").GetString();
+                var upload = Assert.Single(Uploads, file => input == $"input-{file.Number}");
+                Assert.Equal(upload.LocalId, batch.GetProperty("metadata").GetProperty("demotrack_batch_id").GetString());
+                Assert.DoesNotContain(upload, Submissions);
+                Submissions.Add(upload);
+                return Batch(upload, completed: false);
             }
 
-            if (request.Method == HttpMethod.Get && path == $"/v1/batches/batch-{Submissions}")
-                return Batch("completed");
-
-            if (request.Method == HttpMethod.Get && path == "/v1/files/error-1/content")
-                return new(HttpStatusCode.ServiceUnavailable);
-
-            if (request.Method == HttpMethod.Get && path == $"/v1/files/output-{Submissions}/content")
+            if (request.Method == HttpMethod.Get)
             {
-                var body = Answer((Submissions == 1 ? raw : normalized) + "\n{", "incomplete");
-                return Json(new { custom_id = customId, response = new { status_code = 200, body } });
+                var batch = Submissions.SingleOrDefault(file => path == $"/v1/batches/batch-{file.Number}");
+                if (batch is not null)
+                    return Batch(batch, completed: !batch.FromMinutes || CompleteMinutes);
+
+                if (Submissions.Any(file => file.HasErrorFile && path == $"/v1/files/error-{file.Number}/content"))
+                {
+                    UnavailableReads++;
+                    return new(HttpStatusCode.ServiceUnavailable);
+                }
+
+                var output = Assert.Single(Submissions, file => path == $"/v1/files/output-{file.Number}/content");
+                var answer = output.Normalization ? normalized : output.FromMinutes ? minutesRaw : raw;
+                var body = Answer(answer + "\n{", "incomplete");
+                return Json(new { custom_id = output.CustomId, response = new { status_code = 200, body } });
             }
 
             if (request.Method == HttpMethod.Delete && path.StartsWith("/v1/files/", StringComparison.Ordinal))
@@ -1687,14 +1839,14 @@ public sealed class JorfStockTests
             throw new InvalidOperationException($"Unexpected provider request {request.Method} {path}");
         }
 
-        private HttpResponseMessage Batch(string status) => Json(new
+        private static HttpResponseMessage Batch(File file, bool completed) => Json(new
         {
-            id = $"batch-{Submissions}",
-            status,
-            input_file_id = $"input-{Submissions}",
-            output_file_id = status == "completed" ? $"output-{Submissions}" : null,
-            error_file_id = status == "completed" && Submissions == 1 ? "error-1" : null,
-            metadata = new { demotrack_batch_id = localId }
+            id = $"batch-{file.Number}",
+            status = completed ? "completed" : "in_progress",
+            input_file_id = $"input-{file.Number}",
+            output_file_id = completed ? $"output-{file.Number}" : null,
+            error_file_id = completed && file.HasErrorFile ? $"error-{file.Number}" : null,
+            metadata = new { demotrack_batch_id = file.LocalId }
         });
 
         private static HttpResponseMessage Json(object payload) => new(HttpStatusCode.OK) { Content = JsonContent.Create(payload) };

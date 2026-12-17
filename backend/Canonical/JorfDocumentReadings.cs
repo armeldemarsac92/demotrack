@@ -28,68 +28,57 @@ internal sealed partial record JorfReading
         ORDER BY b.edition_order DESC, b.revision DESC LIMIT 1
         """;
 
-    internal static async Task<SnapshotResult?> FollowBatchesAsync(NpgsqlDataSource dataSource, IConfiguration configuration,
-        DocumentExtraction extraction, CancellationToken token)
+    internal static DocumentBatchSource BatchSource(NpgsqlDataSource dataSource, IConfiguration configuration)
     {
-        async Task<HashSet<Guid>> Allowed(NpgsqlConnection db, Guid[] attempts, CancellationToken cancel)
+        return new(JorfConnector.Source, () => BatchEnabled(configuration), Allowed,
+            (reader, token) => ResumeAsync(dataSource, configuration, reader, null, token));
+
+        async Task<HashSet<long>> Allowed(NpgsqlConnection db, long[] documents, CancellationToken token)
         {
-            var active = await db.QueryAsync<(Guid Id, string Article, string Sha256, string Reference, string Destination)>(new CommandDefinition($"""
-                SELECT b.attempt_id, d.analysis_input ->> 'ArticleId', source.sha256, d.analysis_input ->> 'Authorization',
-                       d.analysis_input ->> 'Destination'
-                FROM knowledge.document_analysis_binding b
-                JOIN knowledge.document_analysis_attempt a ON a.id = b.attempt_id
-                JOIN ingestion.available_document_reading d ON d.id = b.input_document_id
-                JOIN ingestion.document article ON article.id = d.id
-                JOIN ingestion.batch origin ON origin.id = (d.analysis_input ->> 'BatchId')::uuid
+            var active = await db.QueryAsync<(long Id, string Article, string Sha256, string Reference, string Destination)>(new CommandDefinition($"""
+                SELECT article.id, article.analysis_input ->> 'ArticleId', source.sha256, article.analysis_input ->> 'Authorization',
+                       article.analysis_input ->> 'Destination'
+                FROM ingestion.document article
+                JOIN ingestion.batch origin ON origin.id = (article.analysis_input ->> 'BatchId')::uuid
                 JOIN ingestion.document source ON source.id = origin.document_id
-                JOIN knowledge.enrichment_request q ON q.input_revision = d.id AND q.kind = 'document-facts'
-                    AND b.request_key = 'reading:' || q.request_key AND q.continuation = b.attempt_id::text
-                WHERE b.attempt_id = ANY(@attempts) AND b.withdrawn_at IS NULL AND a.payload_redacted_at IS NULL
-                  AND d.source = 'jorf' AND origin.source = d.source AND origin.coverage_start IS NOT NULL
-                  AND d.analysis_input -> 'Archive' ->> 'Stock' IS NOT NULL
-                  AND source.sha256 = d.analysis_input ->> 'ArchiveSha256'
+                WHERE article.id = ANY(@documents) AND article.source = 'jorf'
+                  AND origin.source = article.source AND origin.coverage_start IS NOT NULL
+                  AND article.analysis_input -> 'Archive' ->> 'Stock' IS NOT NULL
+                  AND source.sha256 = article.analysis_input ->> 'ArchiveSha256'
                   AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document w WHERE w.id = source.id)
                   AND NOT EXISTS ({NewerStock})
                   AND (origin.coverage_start <> DATE '1990-01-01' OR origin.coverage_end <> source.published_on
                        OR origin.id = (SELECT latest.id {JorfStock.PublishedStock}))
-                  AND a.batch_project_id = d.analysis_input ->> 'Destination'
-                  AND (a.raw_attempt_id IS NULL OR EXISTS (SELECT FROM knowledge.document_raw_facts r
-                      WHERE (r.input_document_id, r.id, r.facts_sha256) = (d.id, a.raw_attempt_id, a.raw_facts_sha256)))
-                """, new { attempts }, cancellationToken: cancel));
+                """, new { documents }, cancellationToken: token));
             return active.Where(item =>
             {
                 var right = DocumentTransfer.Find(configuration, JorfStock.Authorizations, item.Article, item.Sha256, publication: true);
                 return right is { Online: true } && right.Reference == item.Reference && right.Destination == item.Destination;
             }).Select(item => item.Id).ToHashSet();
         }
+    }
 
-        // Stopping new submissions must not strand paid lines or remote files.
-        var submit = configuration.GetValue<bool>(BatchStock);
-        await extraction.FollowAsync(Allowed, submit, token);
-        var ids = configuration.GetSection(JorfStock.Authorizations).GetChildren()
-            .Select(item => item["Id"]).OfType<string>().ToHashSet(StringComparer.Ordinal);
-        if (ids.Count == 0)
-            return null;
-
-        if (submit && configuration.GetValue("Sync:Enabled", true) && configuration.GetValue("Sync:Sources:jorf", true))
-        {
-            await using var db = dataSource.CreateConnection();
-            if (await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
-                SELECT EXISTS (SELECT FROM ingestion.pending_jorf_daily_issues(@MappingRevision) WHERE first_check)
-                """, new { JorfStock.MappingRevision }, cancellationToken: token)))
-                return null;
-        }
-        return await ResumeAsync(dataSource, configuration, extraction, ids, token, follow: true);
+    private static bool BatchEnabled(IConfiguration configuration)
+    {
+        if (configuration[BatchStock] is not { } value)
+            return false;
+        return bool.TryParse(value, out var enabled) ? enabled : throw new InvalidDataException(BatchStock);
     }
 
     internal static async Task<SnapshotResult?> ResumeAsync(NpgsqlDataSource dataSource, IConfiguration configuration,
-        DocumentExtraction extraction, HashSet<string> articles, CancellationToken token, bool follow = false)
+        DocumentExtraction extraction, HashSet<string>? articles, CancellationToken token)
     {
         await using var db = dataSource.CreateConnection();
-        var enabled = configuration.GetValue<bool>(BatchStock);
+        var follow = articles is null;
+        var enabled = BatchEnabled(configuration);
         var daily = enabled && configuration.GetValue("Sync:Enabled", true) && configuration.GetValue("Sync:Sources:jorf", true);
         var grants = configuration.GetSection(JorfStock.Authorizations).GetChildren()
-            .Where(item => item["Id"] is { } id && articles.Contains(id)).ToArray();
+            .Where(item => item["Id"] is { } id && (articles is null || articles.Contains(id))).ToArray();
+        if (follow && (grants.Length == 0 || daily && await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT EXISTS (SELECT FROM ingestion.pending_jorf_daily_issues(@MappingRevision) WHERE first_check)
+            """, new { JorfStock.MappingRevision }, cancellationToken: token))))
+            return null;
+
         var due = await DocumentAdmission.DueAsync(db, JorfConnector.Source, "ArticleId", "ArchiveSha256", grants, token);
         // A daily issue can become due after a rate limit as well as a budget wait.
         var captures = due.Select(x => (x.Id, Stored: x.Json is null ? null : JsonSerializer.Deserialize<Capture>(x.Json),
@@ -271,7 +260,7 @@ internal sealed partial record JorfReading
         {
             // A live client can outlast its configuration. Offline approvals
             // can bind archived answers but can never prepare a submission.
-            var enabled = configuration.GetValue<bool>(BatchStock);
+            var enabled = BatchEnabled(configuration);
             var batch = !historical && snapshot.Stock is not null && (enabled || follow);
             var reader = authorization.Online && !historical && (follow ? enabled : !batch)
                 ? extraction : new DocumentExtraction(dataSource, null);

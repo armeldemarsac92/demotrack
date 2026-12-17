@@ -73,6 +73,8 @@ internal static class CanonicalWorker
             worker.Services.AddHostedService(provider => provider.GetRequiredService<LegalUnitEnrichment>());
         }
         var enabled = syncEnabled ? EnabledSchedules(worker.Configuration) : [];
+        worker.Services.AddTransient(provider => JorfReading.BatchSource(provider.GetRequiredService<NpgsqlDataSource>(),
+            provider.GetRequiredService<IConfiguration>()));
         if (enabled.Length > 0 || FollowBatches(worker.Configuration))
         {
             CanonicalHost.RegisterImports(worker.Services, enabled.Select(schedule => schedule.Source));
@@ -147,12 +149,11 @@ internal static class CanonicalWorker
             var tasks = schedules.Select(s => RunAsync(s.Source, s.Interval, t => RunOnceAsync(s, t), stoppingToken)).ToList();
             var config = services.GetRequiredService<IConfiguration>();
             if (FollowBatches(config))
-                tasks.Add(RunAsync("jorf-batch", TimeSpan.FromSeconds(15), async token =>
+                tasks.Add(RunAsync("document-batches", TimeSpan.FromSeconds(15), async token =>
                 {
-                    var result = await JorfReading.FollowBatchesAsync(dataSource, config,
-                        services.GetRequiredService<DocumentExtraction>(), token);
-                    if (result is not null)
-                        logger.LogInformation("Lecture différée JORF {Revision} {Outcome}", result.Revision, result.Outcome);
+                    var extraction = services.GetRequiredService<DocumentExtraction>();
+                    foreach (var result in await extraction.FollowAsync(services.GetServices<DocumentBatchSource>(), token, logger))
+                        logger.LogInformation("Lecture différée {BatchId} {Revision} {Outcome}", result.BatchId, result.Revision, result.Outcome);
                     return TimeSpan.FromSeconds(15);
                 }, stoppingToken));
             return Task.WhenAll(tasks);
