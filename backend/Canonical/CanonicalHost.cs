@@ -60,6 +60,7 @@ internal static class CanonicalHost
         var importSource = verifyAgas || importProofs || importContracts || jorf || directoryArchive || args is ["import", DilaConnector.Source or LobbyingConnector.Source or AssembleeConnector.Source or AssembleeConnector.ArchiveSource
             or HatvpConnector.Source or HatvpMunicipalChecks.Source or SenatConnector.Source or SenatAgasConnector.Source or AssembleeVotes.Source or SenatVotes.Source
             or AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource]
+            or ["import", JorfAttributions.Source] or ["import", JorfAttributions.Source, "stock"]
             or ["import", AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource, _]
             ? args[1] : null;
         int? amendmentYear = null;
@@ -78,7 +79,7 @@ internal static class CanonicalHost
             or ["retry-registry-followup", "directory" or "careers"] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import dila [AAAA-MM-JJ]|import <hatvp|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import jorf [auto|stock|stock:AAAA[-AAAA]|stock:articles:JORFARTI…|JORF_aaaaMMdd-HHmmss.tar.gz]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|verify senat-agas|enrich <hatvp|bodacc|entreprises>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import dila [AAAA-MM-JJ]|import <hatvp|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import jorf [auto|stock|stock:AAAA[-AAAA]|stock:articles:JORFARTI…|JORF_aaaaMMdd-HHmmss.tar.gz]|import jorf-attributions [stock]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|verify senat-agas|enrich <hatvp|bodacc|entreprises>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
             return 2;
         }
 
@@ -292,6 +293,9 @@ internal static class CanonicalHost
         await services.GetRequiredService<JournalRecovery>().RecoverAsync(source, token, importing: true);
         return source switch
         {
+            JorfAttributions.Source when archive is null or "stock" => await JorfAttributions.AcceptAsync(
+                services.GetRequiredService<NpgsqlDataSource>(),
+                await services.GetRequiredService<JorfConnector>().ReadAttributionsAsync(token), token),
             JorfConnector.Source => await services.GetRequiredService<JorfStock>().ImportAsync(archive, token),
             HatvpConnector.Source => await HatvpDeclarationFields.ImportAsync(services, token),
             LobbyingConnector.Source => await services.GetRequiredService<SnapshotStore>().AcceptAsync(
@@ -327,6 +331,7 @@ internal static class CanonicalHost
         {
             var client = source switch
             {
+                JorfAttributions.Source => JorfConnector.Source,
                 AssembleeVotes.Source => AssembleeConnector.Source,
                 HatvpParliamentChecks.Source => HatvpParliamentReferences.ClientName,
                 SenatVotes.Source or SenatAgasConnector.Source => SenatConnector.Source,
@@ -337,6 +342,7 @@ internal static class CanonicalHost
 
             switch (source)
             {
+                case JorfAttributions.Source:
                 case JorfConnector.Source:
                     services.TryAddSingleton<JorfConnector>();
                     services.TryAddSingleton<JorfCatalogueReader>();
@@ -536,6 +542,7 @@ internal static class CanonicalHost
         builder.Services.AddSingleton<PostgreSqlMigrator>();
         builder.Services.AddSingleton<JournalRecovery>();
         builder.Services.AddSingleton(JorfStock.Journal);
+        builder.Services.AddSingleton(JorfAttributions.Journal);
         builder.Services.AddSingleton(PublicContracts.Journal);
         builder.Services.AddHttpClient(nameof(LunaResponses), http => http.Timeout = Timeout.InfiniteTimeSpan)
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })

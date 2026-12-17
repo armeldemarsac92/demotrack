@@ -91,9 +91,11 @@ internal sealed record JorfChanges(IReadOnlyList<JorfArticleScope> Articles, IRe
         // Keep only the fingerprints needed to recheck a cited passage, including on late arrival.
         static string Digest(string line) => @"\x" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(line)));
         return db.ExecuteAsync(new CommandDefinition("""
-            INSERT INTO ingestion.nominal_article_scope(batch_id, text_id, article_id, published_on, citations, citations_ordered, collective_citations)
-            SELECT @batch, text_id, article_id, published_on, citations, true, collective
-            FROM json_to_recordset(@articles::json) item(text_id text, article_id text, published_on date, citations bytea[], collective bytea[]);
+            INSERT INTO ingestion.nominal_article_scope(batch_id, text_id, article_id, published_on, citations, citations_ordered,
+                                                        collective_citations, opening_hash)
+            SELECT @batch, text_id, article_id, published_on, citations, true, collective, opening_hash
+            FROM json_to_recordset(@articles::json) item(text_id text, article_id text, published_on date,
+                                                        citations bytea[], collective bytea[], opening_hash bytea);
 
             INSERT INTO ingestion.nominal_text_scope(batch_id, text_id, published_on, title_hash, signed_on, nor, issuer_hash)
             SELECT @batch, text_id, published_on, title_hash, signed_on, nor, issuer_hash
@@ -109,6 +111,7 @@ internal sealed record JorfChanges(IReadOnlyList<JorfArticleScope> Articles, IRe
                 text_id = a.TextId,
                 article_id = a.ArticleId,
                 published_on = a.PublishedOn,
+                opening_hash = a.Segments is [var first, ..] ? Digest(JorfConnector.CabinetLine(first)) : null,
                 citations = a.Segments?.Select(s => Digest(a.Title + "\n" + s)),
                 collective = a.Segments is not { Length: > 0 } lines ? null : JorfConnector.CollectiveEntries(a.Title, lines)
                     .Select(entry => Digest(JorfConnector.CabinetLine(lines[entry.Header]) + "\n" +

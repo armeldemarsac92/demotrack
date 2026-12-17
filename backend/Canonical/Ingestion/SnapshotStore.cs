@@ -171,7 +171,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         // The adapter records the cited objects in this transaction.
         if (snapshot.ChangedDocuments is { } changes)
         {
-            if (!overlapping || snapshot.SupplementOf is not null || changes.Count == 0 ||
+            if (!overlapping || snapshot.SupplementOf is not null || changes.Count == 0 && snapshot.Observations.Count != 0 ||
                 changes.Any(string.IsNullOrWhiteSpace) || changes.Count != snapshot.Received || snapshot.Rejected != 0)
                 throw new InvalidDataException("Le relevé des modifications ne correspond pas aux documents reçus.");
             counts.Add("changed_document", changes.Count);
@@ -474,6 +474,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         LobbyingClientObservation => "lobbying_client",
         RegistryObservation registry => registry.Kind,
         NominalDecisionObservation => "nominal_decision",
+        OfficialHolderAttestationObservation => "official_holder_attestation",
         _ => throw new InvalidDataException("Type d’observation non pris en charge.")
     };
 
@@ -492,9 +493,11 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             var lobbyingActivity = observation as LobbyingActivityObservation;
             var client = observation as LobbyingClientObservation;
             var decision = observation as NominalDecisionObservation;
+            var holderProof = (observation as OfficialHolderAttestationObservation)?.Proof;
             var label = observation switch
             {
                 PersonObservation holder => $"{holder.GivenName} {holder.FamilyName}",
+                OfficialHolderAttestationObservation attestation => attestation.Proof.PersonName,
                 OrganizationObservation entity => entity.DisplayName,
                 PositionObservation office => office.Title,
                 InstitutionalAttachmentObservation dated => dated.OfficeName,
@@ -566,6 +569,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 extracted_role_title = decision?.ExtractedRoleTitle,
                 government_role = decision?.GovernmentRole,
                 cabinet_issuer = decision?.CabinetIssuer,
+                holder_proof = holderProof is null ? (JsonElement?)null :
+                    JsonSerializer.SerializeToElement(holderProof, JsonSerializerOptions.Web),
                 issuer_name = interest?.IssuerName,
                 capital_percentage = interest?.CapitalPercentage,
                 share_count = interest?.ShareCount,
@@ -667,7 +672,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 visibility text, observed_on date, document_references text[], source_entity_id text,
                 document_aliases text[], carry_withdrawal text,
                 decision_kind text, text_id text, article_id text, nor text, excerpt text, signed_on date,
-                context_locator text, context_excerpt text, extracted_role_title text, government_role text, cabinet_issuer jsonb,
+                context_locator text, context_excerpt text, extracted_role_title text, government_role text, cabinet_issuer jsonb, holder_proof jsonb,
                 issuer_name text, capital_percentage numeric, share_count numeric, valuation_euro numeric,
                 provider_id text, provider_version text, declaration_kind text, filed_value text, filed_precision text,
                 effective_from_raw text, effective_to_raw text, declared_retained boolean,
@@ -766,6 +771,16 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                    extracted_role_title, government_role, cabinet_issuer
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'nominal_decision'
+        ), attestations AS (
+            INSERT INTO ingestion.official_holder_attestation (
+                observation_id, batch_id, text_id, article_id, normalized_name, authority_role, signed_on,
+                article_excerpt, signature_excerpt, signature_locator, structure_locator, citations, title)
+            SELECT observed.id, @BatchId, holder_proof->>'textId', holder_proof->>'articleId', normalized_label,
+                   holder_proof->>'authorityRole', (holder_proof->>'signedAt')::date, holder_proof->>'articleExcerpt',
+                   holder_proof->>'signatureExcerpt', holder_proof->>'signatureLocator', holder_proof->>'structureLocator',
+                   holder_proof->'sourceCitations', holder_proof->>'title'
+            FROM observed JOIN retained USING (external_id)
+            WHERE kind = 'official_holder_attestation'
         ), interests AS (
             INSERT INTO ingestion.interest_observation (
                 observation_id, batch_id, person_key, declaration_observation_id, interest_kind,
