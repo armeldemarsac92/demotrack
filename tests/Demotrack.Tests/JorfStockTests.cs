@@ -138,19 +138,28 @@ public sealed class JorfStockTests
         Assert.Equal([(1, 0)], JorfConnector.CollectiveEntries(article.Title, article.Segments));
 
         const string inspector = "1. Mme Alix Signatairefictive, inspectrice ;";
-        const string aside = "Mme Zoé Exemplefictif, qui exerce aussi une autre fonction.";
-        var unchanged = article with { Segments = [heading, inspector, aside] };
-        Assert.NotNull(JorfConnector.CitedMeasure(unchanged, 1, "Alix Signatairefictive", "autre", null,
-            [(0, heading), (1, inspector)]));
-        Assert.Null(JorfConnector.CitedMeasure(unchanged, 2, "Zoé Exemplefictif", "autre", null,
-            [(0, heading), (2, aside)]));
-        Assert.Equal([(1, 0), (2, 0)], JorfConnector.CollectiveEntries(unchanged.Title, unchanged.Segments));
+        Assert.NotNull(JorfConnector.CitedMeasure(article with { Segments = [heading, inspector] }, 1,
+            "Alix Signatairefictive", "autre", null, [(0, heading), (1, inspector)]));
 
         const string local = "Mme Alix Signatairefictive, directrice régionale du Grand Est ;";
         const string next = "M. Alex Casdémonstratif, directeur adjoint.";
-        foreach (var detail in new[] { "privée de toute délégation de signature", "désignation en attente de confirmation",
+        foreach (var detail in new[] { "qui exerce aussi une autre fonction",
+                     "directrice du bureau des recours contre un agrément refusé", "cheffe du service de désignation des experts",
+                     "qui ne traite aucune demande de délégation de signature", "désignation en attente de confirmation",
+                     "chargée des recours des agents à qui la délégation est refusée" })
+        {
+            var aside = $"Mme Zoé Exemplefictif, {detail}.";
+            var unchanged = article with { Segments = [heading, local, aside] };
+            Assert.Null(JorfConnector.CitedMeasure(unchanged, 2, "Zoé Exemplefictif", "autre", null,
+                [(0, heading), (2, aside)]));
+            Assert.Equal([(1, 0), (2, 0)], JorfConnector.CollectiveEntries(unchanged.Title, unchanged.Segments));
+        }
+
+        foreach (var detail in new[] { "privée de toute délégation de signature",
                      "directrice privée de toute délégation de signature", "directrice, sans délégation de signature",
-                     "directrice, à qui la délégation est refusée", "sous réserve de confirmation" })
+                     "directrice, à qui la délégation est refusée", "directrice à qui la délégation est refusée",
+                     "directrice régionale à qui la délégation est retirée", "directrice sans pouvoir de signature",
+                     "sous réserve de confirmation" })
         {
             var pending = $"Mme Zoé Exemplefictif, {detail} ;";
             var amended = article with { Segments = [heading, local, pending, next] };

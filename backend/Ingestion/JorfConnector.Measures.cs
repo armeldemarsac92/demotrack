@@ -185,12 +185,13 @@ internal sealed partial class JorfConnector
             var member = people[i];
             var end = i + 1 == people.Count ? line.Length : people[i + 1].Index;
             var detail = line[(member.Index + member.Length)..end].TrimEnd(' ', '.', ';');
-            if (Reservation().IsMatch(detail))
-                return Grant.Contradicted;
             if (i + 1 < people.Count && detail.EndsWith(" et", StringComparison.Ordinal))
                 detail = detail[..^3].TrimEnd(',');
+            if (DeniedDelegation().IsMatch(detail))
+                return Grant.Contradicted;
             if (detail.Length > 0 && (!detail.StartsWith(", ", StringComparison.Ordinal) ||
-                AdditionalSentence().IsMatch(detail) || SeparateAssertion().IsMatch(detail)))
+                AdditionalSentence().IsMatch(detail) || SeparateAssertion().IsMatch(detail) ||
+                Reservation().IsMatch(detail)))
                 grant = Grant.Unverified;
         }
         return grant;
@@ -198,6 +199,15 @@ internal sealed partial class JorfConnector
 
     [GeneratedRegex(@"(?:\A|, )(?:(?:à |pour )?qui|dont)\b|[:;!?]", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex SeparateAssertion();
+
+    // A title can precede the denial. After a possessive complement it may
+    // concern someone else, so the unchanged citation remains inconclusive.
+    [GeneratedRegex(@"(?:\A *|, )(?:(?!(?:de|du|des|pour|non)\b)[\p{L}-]+ )*" +
+        @"(?:(?:privée? de (?:toute? |sa |son )?|sans (?:aucune? )?|qui (?:ne reçoit|n['’]a(?: reçu)?) " +
+        @"(?:aucune? |(?:pas|plus) de ))(?:délégation(?: de signature)?|pouvoir de signature)|" +
+        @"à qui la délégation(?: de signature)? est (?:refusée|retirée|révoquée))(?=\z|, )",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex DeniedDelegation();
 
     [GeneratedRegex(@"\b(?:ne|privée? de|(?:exclu|refusé|révoqué|retiré)e?|désignation|confirmation)\b|\bn['’](?-i:\p{Ll})" +
         @"|(?:\A|, )non\b" +
