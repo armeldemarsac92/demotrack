@@ -2429,3 +2429,35 @@ Deux API et l’interface de lecture, 42 puis 28 puis 18 requêtes dont douze re
 Le lecteur conserve le contrat de décision typée et sa provenance. La vérification précède l’admission et la réédition. Le rapprochement commun et le SQL actif de preuve et de publication restent inchangés. [Les essais de la PR 217](https://github.com/armeldemarsac92/demotrack/pull/217#issuecomment-7784851005) couvrent toujours le rapprochement de la 61ᵉ source dans les deux ordres, l’abstention et l’ambiguïté. [La panne locale de la PR 216](https://github.com/armeldemarsac92/demotrack/pull/216#issuecomment-7782095657) reste représentative de l’isolation au démarrage. Aucun branchement entre producteurs. 121 tests Release passent, sans avertissement de compilation. Format et six empreintes JORF de la copie V vérifiés.
 
 Sur les 63 fichiers du parcours mesuré en PR 220, 12 934 → 12 965 lignes actives, 164 types, zéro interface, 93 → 95 expressions régulières et 47 références de source. Même mesure sur P et V, 8 906 et 12 590 lignes. Production +46 et −8, tests +44. Le contrôle supplémentaire coûte 31 lignes actives. Aucune réduction revendiquée avant parité, aucune suppression fonctionnelle. Après validation du SHA intégré, reprendre les lots différés en 18.08-32-r04. En cas de retour au binaire antérieur, suspendre ces admissions et maintenir les retraits.
+
+## 18.08-32-c05 · Conserver une délégation quand le refus concerne un autre objet
+
+La [revue horaire de la PR 221](https://github.com/armeldemarsac92/demotrack/pull/221#issuecomment-7793495708) a signalé un retrait injustifié sur le SHA `b802d2a`. Le lecteur interprétait un agrément refusé ou la désignation d’experts dans la description d’un service comme une contradiction du droit de signer.
+
+### Admission et réédition
+
+Une réserve empêche toujours de confirmer une nouvelle proposition incertaine. Pour le contrôle d’une citation antérieure, `ListedRecipients` distingue une privation explicite du pouvoir du titulaire d’un refus qui peut porter sur un tiers ou un autre objet. Un doute conserve l’empreinte à comparer. Cette conservation exige toujours le passage, son introduction et leur lien. Une condition ou l’exclusion du périmètre reste bloquante. Les restrictions d’accès, les retraits et les contrôles d’identité s’appliquent comme avant.
+
+Le premier correctif manquait des refus après un intitulé de fonction de plusieurs mots et des privations de pouvoir sans virgule. La revue indépendante les a fait reproduire. Le test métier vérifie également la négation portant sur une demande et le refus concernant des tiers. Pas de liste de métiers ni d’exception par personne ou service. La règle se limite aux formes explicitement corroborées. L’abstention ne décide pas du sens d’un texte libre.
+
+### Même base, deux versions du lecteur
+
+Le binaire `f63cc8f` de la PR 220 admet quatre délégations sur deux articles fictifs, avec quatre réponses simulées et deux reçus. En relisant les mêmes passages sur la version `b802d2a`, deux appuis disparaissent. Les quatre faits bruts et les quatre normalisations restent pourtant en base.
+
+Sur la correction, la réédition garde quatre délégations et quatre empreintes. Trois événements, trois reçus. Après reconstruction, les 48 réponses des deux API ont la même empreinte qu’avec l’ancien binaire, clés des décisions et des pièces comprises, `4730a2a34fdfb148261e7becbae28d6f11548a1d3726fb1e024cf6213acc596c`.
+
+Une nouvelle édition refuse explicitement le pouvoir d’une personne et place une autre sous un intitulé d’exclusion. Elle laisse deux délégations sur quatre, avec quatre reçus. 28 lectures sur les deux API dont quatre 404 attendues, douze ouvertures de pièces sur Chrome à 1 280 et 390 px. Le retrait du premier article, la reconstruction et le rejeu laissent une seule délégation et la nomination native indépendante. Les deux étapes documentaires passent de quatre à deux éléments conservés. 18 lectures dont six 404 attendues. Aucune nouvelle demande au modèle pendant ces changements.
+
+### Contrôles sur la référence V
+
+Sur les 1 960 décisions relues de 523 articles, la vérification complémentaire retrouve exactement les 466 clés précédentes. 328 délégations sur 503 et 138 maintiens sur 170, mêmes identifiants, mêmes personnes, mêmes passages et 144 dates justifiées. Aucun ajout ni perte sur ce témoin. Les 14 595 lectures natives ont la même empreinte `ec0af70568f9e34e82dcac9c340dc903b06a845ca5507756dfe5f5d46b60c40d`. Ces contrôles portent sur le corpus conservé. Ils ne mesurent pas la couverture de toutes les formulations possibles.
+
+79 tests Release passent sans avertissement de compilation. Format C# vérifié. Six empreintes du stock de référence identiques.
+
+### Périmètre et retour arrière
+
+La correction reste dans le contrôle de l’attribution d’une mesure à un titulaire. Aucun changement de modèle, d’autorisation, de SQL, de file ou de réconciliation par type. Les [61 sources et ordres inversés de la PR 217](https://github.com/armeldemarsac92/demotrack/pull/217#issuecomment-7784851005) couvrent toujours les rapprochements, conflits et abstentions. [L’isolation vérifiée en PR 216](https://github.com/armeldemarsac92/demotrack/pull/216#issuecomment-7782095657) reste applicable. La qualification des rééditions ci-dessus vérifie les empreintes produites pour le SQL actif, l’indépendance des deux articles et la suppression du dernier appui.
+
+Sur les 63 fichiers mesurés en PR 221, le parcours passe de 12 965 à 12 972 lignes actives, avec 164 types, zéro interface, 95 → 96 expressions régulières générées et 47 références de source. Les références P et V restent à 8 906 et 12 590 lignes. Production +13 et −3, tests +18 et −9. Le coût local de la distinction est de sept lignes actives. La réduction globale à périmètre équivalent reste à démontrer en 19.
+
+En cas de retour en arrière, suspendre les nouvelles admissions incertaines et les rééditions concernées. Préserver les preuves, les restrictions et les retraits. Après le contrôle sur `main`, reprendre 18.08-32-r05. Aucun déploiement.
