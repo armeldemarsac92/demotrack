@@ -8,7 +8,7 @@ namespace Demotrack.Canonical;
 internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
 {
     private const int LeaseSeconds = 120;
-    private const int MaxAttempts = 6;
+    internal const int MaxAttempts = 6;
 
     private const string LockClaimLease = """
         SELECT lease_expires_at, continuation

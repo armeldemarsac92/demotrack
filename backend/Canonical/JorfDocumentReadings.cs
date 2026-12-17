@@ -17,23 +17,95 @@ internal sealed partial record JorfReading
     private sealed record Capture(Guid BatchId, JorfSnapshot Archive, string[] Passages, string ArticleId,
         string TextId, DateOnly PublishedOn, string Path, JorfConnector.StockCabinetEvidence? Issuer);
 
+    internal const string BatchStock = "Canonical:JorfResponses:BatchStock";
+
+    private const string NewerStock = """
+        SELECT b.source, b.revision
+        FROM ingestion.batch b
+        WHERE b.source = origin.source AND article.published_on BETWEEN b.coverage_start AND b.coverage_end
+          AND (b.edition_order, b.revision) > (origin.edition_order, origin.revision)
+          AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document w WHERE w.id = b.document_id)
+        ORDER BY b.edition_order DESC, b.revision DESC LIMIT 1
+        """;
+
+    internal static async Task<SnapshotResult?> FollowBatchesAsync(NpgsqlDataSource dataSource, IConfiguration configuration,
+        DocumentExtraction extraction, CancellationToken token)
+    {
+        async Task<HashSet<Guid>> Allowed(NpgsqlConnection db, Guid[] attempts, CancellationToken cancel)
+        {
+            var active = await db.QueryAsync<(Guid Id, string Article, string Sha256, string Reference, string Destination)>(new CommandDefinition($"""
+                SELECT b.attempt_id, d.analysis_input ->> 'ArticleId', source.sha256, d.analysis_input ->> 'Authorization',
+                       d.analysis_input ->> 'Destination'
+                FROM knowledge.document_analysis_binding b
+                JOIN knowledge.document_analysis_attempt a ON a.id = b.attempt_id
+                JOIN ingestion.available_document_reading d ON d.id = b.input_document_id
+                JOIN ingestion.document article ON article.id = d.id
+                JOIN ingestion.batch origin ON origin.id = (d.analysis_input ->> 'BatchId')::uuid
+                JOIN ingestion.document source ON source.id = origin.document_id
+                JOIN knowledge.enrichment_request q ON q.input_revision = d.id AND q.kind = 'document-facts'
+                    AND b.request_key = 'reading:' || q.request_key AND q.continuation = b.attempt_id::text
+                WHERE b.attempt_id = ANY(@attempts) AND b.withdrawn_at IS NULL AND a.payload_redacted_at IS NULL
+                  AND d.source = 'jorf' AND origin.source = d.source AND origin.coverage_start IS NOT NULL
+                  AND d.analysis_input -> 'Archive' ->> 'Stock' IS NOT NULL
+                  AND source.sha256 = d.analysis_input ->> 'ArchiveSha256'
+                  AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document w WHERE w.id = source.id)
+                  AND NOT EXISTS ({NewerStock})
+                  AND (origin.coverage_start <> DATE '1990-01-01' OR origin.coverage_end <> source.published_on
+                       OR origin.id = (SELECT latest.id {JorfStock.PublishedStock}))
+                  AND a.batch_project_id = d.analysis_input ->> 'Destination'
+                  AND (a.raw_attempt_id IS NULL OR EXISTS (SELECT FROM knowledge.document_raw_facts r
+                      WHERE (r.input_document_id, r.id, r.facts_sha256) = (d.id, a.raw_attempt_id, a.raw_facts_sha256)))
+                """, new { attempts }, cancellationToken: cancel));
+            return active.Where(item =>
+            {
+                var right = DocumentTransfer.Find(configuration, JorfStock.Authorizations, item.Article, item.Sha256, publication: true);
+                return right is { Online: true } && right.Reference == item.Reference && right.Destination == item.Destination;
+            }).Select(item => item.Id).ToHashSet();
+        }
+
+        // Stopping new submissions must not strand paid lines or remote files.
+        var submit = configuration.GetValue<bool>(BatchStock);
+        await extraction.FollowAsync(Allowed, submit, token);
+        var ids = configuration.GetSection(JorfStock.Authorizations).GetChildren()
+            .Select(item => item["Id"]).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        if (ids.Count == 0)
+            return null;
+
+        if (submit && configuration.GetValue("Sync:Enabled", true) && configuration.GetValue("Sync:Sources:jorf", true))
+        {
+            await using var db = dataSource.CreateConnection();
+            if (await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+                SELECT EXISTS (SELECT FROM ingestion.pending_jorf_daily_issues(@MappingRevision) WHERE first_check)
+                """, new { JorfStock.MappingRevision }, cancellationToken: token)))
+                return null;
+        }
+        return await ResumeAsync(dataSource, configuration, extraction, ids, token, follow: true);
+    }
+
     internal static async Task<SnapshotResult?> ResumeAsync(NpgsqlDataSource dataSource, IConfiguration configuration,
-        DocumentExtraction extraction, HashSet<string> articles, CancellationToken token)
+        DocumentExtraction extraction, HashSet<string> articles, CancellationToken token, bool follow = false)
     {
         await using var db = dataSource.CreateConnection();
+        var enabled = configuration.GetValue<bool>(BatchStock);
+        var daily = enabled && configuration.GetValue("Sync:Enabled", true) && configuration.GetValue("Sync:Sources:jorf", true);
         var grants = configuration.GetSection(JorfStock.Authorizations).GetChildren()
             .Where(item => item["Id"] is { } id && articles.Contains(id)).ToArray();
         var due = await DocumentAdmission.DueAsync(db, JorfConnector.Source, "ArticleId", "ArchiveSha256", grants, token);
+        // A daily issue can become due after a rate limit as well as a budget wait.
+        var captures = due.Select(x => (x.Id, Stored: x.Json is null ? null : JsonSerializer.Deserialize<Capture>(x.Json),
+            x.Deferred)).OrderBy(x => x.Stored?.Archive.Stock is not null);
+        List<string> preferred = [];
         SnapshotResult? latest = null;
-        foreach (var (id, json) in due)
+        foreach (var (id, stored, deferred) in captures)
         {
-            if (json is null)
+            if (stored is null)
             {
                 await DocumentAdmission.FinishAsync(db, null, [id], "withdrawn", token);
                 continue;
             }
-            var stored = JsonSerializer.Deserialize<Capture>(json)!;
             var archive = stored.Archive;
+            if (follow && (archive.Stock is null ? !daily : !enabled && !deferred))
+                continue;
             var act = archive.Acts.Single();
             var article = new JorfArticleScope(stored.TextId, stored.ArticleId, stored.PublishedOn)
             {
@@ -43,7 +115,7 @@ internal sealed partial record JorfReading
                 Issuer = stored.Issuer
             };
             if (await PrepareAsync(dataSource, configuration, extraction, archive, stored.BatchId, act, article,
-                    false, token, id) is not { } input)
+                    null, token, id, follow, preferred) is not { } input)
                 continue;
 
             var replay = archive with { Acts = [], ReplacedArticles = archive.Stock is null ? [article] : null };
@@ -60,26 +132,22 @@ internal sealed partial record JorfReading
     // Annual, recent and full stocks cover only their actual publication days.
     internal static Task<IEnumerable<(long Id, bool Pending)>> CoveringStocksAsync(
         NpgsqlConnection db, NpgsqlTransaction tx, Guid batch, long[] documents, CancellationToken token) =>
-        db.QueryAsync<(long, bool)>(new CommandDefinition("""
-            SELECT d.id, live.revision IS NULL
-            FROM ingestion.document d
+        db.QueryAsync<(long, bool)>(new CommandDefinition($"""
+            SELECT article.id, live.revision IS NULL
+            FROM ingestion.document article
             JOIN ingestion.batch origin ON origin.id = @batch
             CROSS JOIN LATERAL (
-                SELECT b.source, b.revision
-                FROM ingestion.batch b
-                WHERE b.source = origin.source AND d.published_on BETWEEN b.coverage_start AND b.coverage_end
-                  AND (b.edition_order, b.revision) > (origin.edition_order, origin.revision)
-                  AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document w WHERE w.id = b.document_id)
-                ORDER BY b.edition_order DESC, b.revision DESC LIMIT 1
+                {NewerStock}
             ) newer
             LEFT JOIN read_model.directory_current_revision live
               ON (live.source, live.revision) = (newer.source, newer.revision)
-            WHERE d.id = ANY(@documents)
+            WHERE article.id = ANY(@documents)
             """, new { batch, documents }, tx, cancellationToken: token));
 
     internal static async Task<Input?> PrepareAsync(NpgsqlDataSource dataSource, IConfiguration configuration,
         DocumentExtraction extraction, JorfSnapshot snapshot, Guid batchId, JorfAct act, JorfArticleScope article,
-        bool selection, CancellationToken token, long? capturedId = null)
+        HashSet<string>? pendingSelection, CancellationToken token, long? capturedId = null, bool follow = false,
+        List<string>? preferred = null)
     {
         var document = snapshot.Document;
         DocumentTransfer? Find() => DocumentTransfer.Find(configuration, JorfStock.Authorizations,
@@ -105,22 +173,24 @@ internal sealed partial record JorfReading
                 return null;
             }
 
-            var (edition, archiveVersion, keys, collected, removed) = await db.QuerySingleOrDefaultAsync<(DateTime, string, string[], DateTime, bool)>(
+            var (edition, archiveVersion, keys, collected, removed, pending) = await db.QuerySingleOrDefaultAsync<(DateTime, string, string[], DateTime, bool, bool)>(
                 new CommandDefinition($"""
                     SELECT b.edition_order, split_part(split_part(d.version, ':articles:', 1), ':readings:', 1),
                            array_remove(ingestion.edition_keys(d.source, d.external_id, d.version, d.sha256, d.url)
                                || d.withdrawal_aliases, NULL), d.collected_at,
                            EXISTS (SELECT FROM ingestion.jorf_removed_nominal_object r JOIN ingestion.batch newer ON newer.id = r.batch_id
-                               WHERE r.object_id IN (@ArticleId, @TextId) AND newer.edition_order >= b.edition_order)
+                               WHERE r.object_id IN (@ArticleId, @TextId) AND newer.edition_order >= b.edition_order),
+                           @follow AND b.coverage_start = DATE '1990-01-01' AND b.coverage_end = d.published_on
+                               AND b.id IS DISTINCT FROM (SELECT latest.id {JorfStock.PublishedStock})
                     FROM ingestion.batch b JOIN ingestion.document d ON d.id = b.document_id
                     WHERE b.id = @batchId AND b.source = 'jorf'
-                      {(selection ? "AND b.id = (SELECT latest.id " + JorfStock.PublishedStock + ")" : "")}
+                      {(pendingSelection is not null ? "AND b.id = (SELECT latest.id " + JorfStock.PublishedStock + ")" : "")}
                       AND (b.coverage_start IS NOT NULL OR EXISTS (
                           SELECT FROM ingestion.nominal_article_scope s
                           WHERE (s.batch_id, s.text_id, s.article_id) = (b.id, @TextId, @ArticleId)))
                       AND (d.external_id, d.url, d.sha256) = (@ExternalId, @Url, @Sha256)
                       AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document w WHERE w.id = d.id)
-                    """, new { batchId, document.ExternalId, document.Url, document.Sha256, article.ArticleId, article.TextId },
+                    """, new { batchId, document.ExternalId, document.Url, document.Sha256, article.ArticleId, article.TextId, follow },
                     tx, cancellationToken: token));
             if (!Permitted())
                 return null;
@@ -186,10 +256,10 @@ internal sealed partial record JorfReading
             if (capturedId is not null && approval.DocumentId != capturedId)
                 return null;
             await DocumentAdmission.ScheduleAsync(db, tx, approval, token);
-            if (!selection)
+            if (pendingSelection is null)
             {
                 var newer = (await CoveringStocksAsync(db, tx, batchId, [approval.DocumentId], token)).AsList();
-                if (newer is [{ Pending: true }])
+                if (newer is [{ Pending: true }] || pending && newer.Count == 0)
                     return await StopAsync(approval.DocumentId, "projection-pending");
                 historical = newer.Count != 0;
             }
@@ -201,8 +271,19 @@ internal sealed partial record JorfReading
         {
             // A live client can outlast its configuration. Offline approvals
             // can bind archived answers but can never prepare a submission.
-            var reader = authorization.Online && !historical ? extraction : new DocumentExtraction(dataSource, null);
-            var reading = await reader.ReadAsync(approval, Permitted, token, requireCurrentEdition: false);
+            var enabled = configuration.GetValue<bool>(BatchStock);
+            var batch = !historical && snapshot.Stock is not null && (enabled || follow);
+            var reader = authorization.Online && !historical && (follow ? enabled : !batch)
+                ? extraction : new DocumentExtraction(dataSource, null);
+            var reading = await reader.ReadAsync(approval, Permitted, token, requireCurrentEdition: false, batch: batch,
+                preferredRequests: batch && preferred is { Count: > 0 } ? [.. preferred] : null);
+            if (authorization.Online && Permitted())
+            {
+                if (batch && reading.Outcome is "batch-pending" or "BatchPending" or "pending" or OpenAiBudget.DeferredOutcome)
+                    pendingSelection?.Add(article.ArticleId);
+                if (snapshot.Stock is null && reading is ("BudgetDeferred" or OpenAiBudget.DeferredOutcome, { } waiting))
+                    preferred?.Add(waiting);
+            }
             if (historical && reading.Outcome == "transfer-pending")
                 await DocumentAdmission.FinishAsync(db, null, [approval.DocumentId], "evidence-pending", token);
             if (reading.Outcome is "no-anchored-fact" or "openai-rejected" or "withdrawn" && Permitted())
@@ -224,16 +305,19 @@ internal sealed partial record JorfReading
     }
 
     internal static async Task<Dictionary<string, JorfReading>> VerifiedAsync(NpgsqlConnection db, NpgsqlTransaction tx,
-        List<Input> prepared, CancellationToken token)
+        List<Input> prepared, Dictionary<string, Guid>? covered, CancellationToken token)
     {
         Dictionary<string, JorfReading> readings = new(StringComparer.Ordinal);
         var byId = prepared.ToDictionary(i => i.Approval.DocumentId);
-        var rows = await db.QueryAsync<(long Id, Guid Binding, string Raw, string Facts)>(new CommandDefinition("""
+        var rows = await db.QueryAsync<(long Id, Guid Binding, string Raw, string Facts, string[] Existing)>(new CommandDefinition("""
             SET LOCAL jit = off;
             SELECT i.id, answer.*
             FROM unnest(@ids, @digests, @inputs, @requests) i(id, digest, input, request)
             CROSS JOIN LATERAL (
-                SELECT b.binding_id, raw.anchored_facts::text, n.facts::text
+                SELECT b.binding_id, raw.anchored_facts::text, n.facts::text,
+                       ARRAY(SELECT o.external_id FROM ingestion.nominal_decision_observation d
+                             JOIN ingestion.observation o ON o.id = d.observation_id
+                             WHERE @stock AND d.analysis_binding_id = b.binding_id)
                 FROM knowledge.document_normalized_facts n
                 JOIN knowledge.document_analysis_binding b ON (b.input_document_id, b.request_key, b.attempt_id) =
                     (n.document_id, n.request_key, n.attempt_id)
@@ -255,6 +339,7 @@ internal sealed partial record JorfReading
             ) answer
             """, new
         {
+            stock = covered is not null,
             ids = prepared.Select(i => i.Approval.DocumentId).ToArray(),
             digests = prepared.Select(i => i.Approval.Sha256).ToArray(),
             inputs = prepared.Select(i => i.Approval.InputSha256).ToArray(),
@@ -278,7 +363,13 @@ internal sealed partial record JorfReading
             var proposals = JsonSerializer.Deserialize<NormalizedFact[]>(row.Facts, JsonSerializerOptions.Web)!;
             foreach (var fact in DocumentNormalization.Check(proposals, raw))
             {
-                if (Verify(item.Act, item.Article, fact, raw, owners) is { } decision)
+                // A direct replay can combine several articles received at different times.
+                // Keep one observation per decision and binding, regardless of transport.
+                if (Verify(item.Act, item.Article, fact, raw, owners) is not { } decision)
+                    continue;
+                if (row.Existing.Contains("jorf:decision:" + decision.Id))
+                    covered!.TryAdd(decision.ArticleId, row.Binding);
+                else
                     readings.TryAdd(decision.Id, new(row.Binding, item.Act with { Facts = [decision] }, decision, null));
             }
         }

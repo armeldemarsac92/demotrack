@@ -5,7 +5,7 @@ namespace Demotrack.Canonical.Ingestion;
 
 internal enum DocumentAnalysisStartKind
 {
-    Submit, Reuse, Unknown, NoProviderAccess, BudgetDeferred, TooExpensive, Withdrawn, Superseded
+    Submit, Reuse, BatchPending, Unknown, NoProviderAccess, BudgetDeferred, TooExpensive, Withdrawn, Superseded
 }
 
 internal sealed record DocumentAnalysisInput(
@@ -23,7 +23,7 @@ internal sealed record DocumentAnalysisStart(DocumentAnalysisStartKind Kind, Doc
 internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
 {
     public async Task<DocumentAnalysisStart> BeginAsync(EnrichmentClaim claim, DocumentAnalysisInput input,
-        OpenAiRequest? request, CancellationToken token)
+        OpenAiRequest? request, CancellationToken token, string[]? preferredRequests = null)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(token);
@@ -99,7 +99,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(request.MaximumCostUsd);
 
             var (budgetDay, reservedAt, reserved) =
-                await OpenAiBudget.ReserveAsync(connection, transaction, request.MaximumCostUsd, token);
+                await OpenAiBudget.ReserveAsync(connection, transaction, request.MaximumCostUsd, token,
+                    request.BatchDestination is null ? null : claim, preferredRequests);
             if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token))
                 return new(DocumentAnalysisStartKind.Superseded);
             if (!reserved)
@@ -129,10 +130,11 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             await connection.ExecuteAsync(Command("""
                 INSERT INTO knowledge.document_analysis_attempt (id, reuse_key, model, contract_version, prompt_version,
                     schema_version, pricing_version, request_sha256, request_json, origin_kind, origin_request_key,
-                    origin_lease_token, budget_day, reserved_cost_usd, status, submitted_at, raw_attempt_id, raw_facts_sha256)
+                    origin_lease_token, budget_day, reserved_cost_usd, status, submitted_at, raw_attempt_id, raw_facts_sha256,
+                    batch_project_id)
                 VALUES (@attemptId, @ReuseKey, @Model, @ContractVersion, @PromptVersion, @SchemaVersion, @PricingVersion,
                     @requestSha256, @Json, @Kind, @RequestKey, @LeaseToken, @budgetDay::date,
-                    @MaximumCostUsd, 'submission_started', @reservedAt, @RawAttemptId, @RawFactsSha256)
+                    @MaximumCostUsd, 'submission_started', @reservedAt, @RawAttemptId, @RawFactsSha256, @BatchDestination)
                 """, new
             {
                 attemptId,
@@ -144,6 +146,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                 input.RawAttemptId,
                 input.RawFactsSha256,
                 request.PricingVersion,
+                request.BatchDestination,
                 requestSha256,
                 request.Json,
                 claim.Kind,
@@ -153,7 +156,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                 reservedAt,
                 request.MaximumCostUsd
             }));
-            kind = DocumentAnalysisStartKind.Submit;
+            kind = request.BatchDestination is null ? DocumentAnalysisStartKind.Submit : DocumentAnalysisStartKind.BatchPending;
             attempt = new(attemptId, "submission_started", request.Json, null, null, input.ContractVersion);
         }
 
@@ -167,9 +170,22 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
             SET continuation = @Id::text,
                 lease_token = CASE WHEN NOT @waiting THEN lease_token END,
                 lease_expires_at = CASE WHEN NOT @waiting THEN lease_expires_at END,
-                outcome = CASE WHEN @waiting THEN 'openai-outcome-unknown' END
+                outcome = @outcome
             WHERE (kind, request_key, lease_token) = (@Kind, @RequestKey, @LeaseToken)
-            """, new { attempt.Id, claim.Kind, claim.RequestKey, claim.LeaseToken, waiting = kind == DocumentAnalysisStartKind.Unknown }));
+            """, new
+        {
+            attempt.Id,
+            claim.Kind,
+            claim.RequestKey,
+            claim.LeaseToken,
+            waiting = kind is DocumentAnalysisStartKind.Unknown or DocumentAnalysisStartKind.BatchPending,
+            outcome = kind switch
+            {
+                DocumentAnalysisStartKind.BatchPending => "openai-batch",
+                DocumentAnalysisStartKind.Unknown => "openai-outcome-unknown",
+                _ => (string?)null
+            }
+        }));
         await transaction.CommitAsync(token);
         return new(kind, attempt);
     }
@@ -179,21 +195,76 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
     {
         await using var db = await dataSource.OpenConnectionAsync(token);
         await using var transaction = await db.BeginTransactionAsync(token);
+        await ReleaseAsync(db, [id], outcome, retryAt.HasValue, token, transaction, claim.LeaseToken);
+        await EnrichmentQueue.FinishAsync(db, transaction, claim, outcome, retryAt, retryAt.HasValue, token);
+        await transaction.CommitAsync(token);
+    }
+
+    internal static async Task ReleaseAsync(NpgsqlConnection db, Guid[] ids, string outcome, bool retry, CancellationToken token,
+        NpgsqlTransaction? transaction = null, Guid? lease = null, DateTimeOffset? retryAt = null)
+    {
+        var batch = lease is null;
+        await using var batchTransaction = batch && transaction is null
+            ? await db.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, token) : null;
+        var currentTransaction = transaction ?? batchTransaction;
+        if (batch)
+        {
+            // BeginAsync holds the attempt lock until its continuation is visible. Take the lock before looking for linked requests.
+            await db.ExecuteAsync(new CommandDefinition("""
+                SELECT id FROM knowledge.document_analysis_attempt
+                WHERE id = ANY(@ids) AND status IN ('submission_started', 'outcome_unknown') AND batch_project_id IS NOT NULL
+                ORDER BY id FOR NO KEY UPDATE
+                """, new { ids }, currentTransaction, cancellationToken: token));
+        }
+
         await db.ExecuteAsync(new CommandDefinition("""
             WITH failed AS (
                 UPDATE knowledge.document_analysis_attempt
                 SET status = @status, settled_cost_usd = 0, validation_outcome = @outcome,
                     validated_at = clock_timestamp(), updated_at = clock_timestamp()
-                WHERE id = @id AND status = 'submission_started' AND origin_lease_token = @LeaseToken
-                RETURNING budget_day, reserved_cost_usd
+                WHERE id = ANY(@ids) AND (status = 'submission_started' AND origin_lease_token = @lease::uuid
+                    OR @batch AND batch_project_id IS NOT NULL AND status IN ('submission_started', 'outcome_unknown'))
+                RETURNING id, budget_day, reserved_cost_usd, payload_redacted_at
+            ), released_requests AS (
+                UPDATE knowledge.enrichment_request AS request
+                SET continuation = NULL, outcome = @outcome,
+                    attempts = CASE WHEN @refundAttempt THEN GREATEST(0, request.attempts - 1)
+                        WHEN @retry AND request.attempts >= @MaxAttempts THEN 0 ELSE request.attempts END,
+                    next_attempt_at = CASE WHEN @retry THEN GREATEST(request.next_attempt_at,
+                        COALESCE(@retryAt::timestamptz, statement_timestamp()),
+                        CASE WHEN NOT @refundAttempt AND request.attempts >= @MaxAttempts
+                             THEN (failed.budget_day + 1)::timestamp AT TIME ZONE 'Europe/Paris' END) END
+                FROM failed
+                WHERE @batch
+                  AND failed.payload_redacted_at IS NULL AND request.kind = 'document-facts'
+                  AND request.lease_token IS NULL AND request.continuation = failed.id::text
+                  AND EXISTS (
+                      SELECT FROM knowledge.document_analysis_binding AS binding
+                      JOIN ingestion.available_document_reading AS reading ON reading.id = binding.input_document_id
+                      WHERE binding.attempt_id = failed.id AND binding.input_document_id = request.input_revision
+                        AND binding.request_key = 'reading:' || request.request_key AND binding.withdrawn_at IS NULL
+                  )
+            ), totals AS (
+                SELECT budget_day, sum(reserved_cost_usd) AS cost FROM failed GROUP BY budget_day
             )
             UPDATE knowledge.document_analysis_daily_budget AS budget
-            SET reserved_usd = budget.reserved_usd - failed.reserved_cost_usd
-            FROM failed WHERE failed.budget_day = budget.budget_day
-            """, new { id, outcome, claim.LeaseToken, status = retryAt.HasValue ? "retryable_failure" : "permanent_failure" },
-            transaction, cancellationToken: token));
-        await EnrichmentQueue.FinishAsync(db, transaction, claim, outcome, retryAt, retryAt.HasValue, token);
-        await transaction.CommitAsync(token);
+            SET reserved_usd = budget.reserved_usd - totals.cost
+            FROM totals WHERE budget.budget_day = totals.budget_day
+            """, new
+        {
+            ids,
+            outcome,
+            lease,
+            batch,
+            retry,
+            EnrichmentQueue.MaxAttempts,
+            // A timed provider refusal counts toward the queue's ordinary retry limit.
+            refundAttempt = retry && retryAt is null,
+            retryAt = retryAt?.ToUniversalTime(),
+            status = retry ? "retryable_failure" : "permanent_failure"
+        }, currentTransaction, cancellationToken: token));
+        if (batchTransaction is not null)
+            await batchTransaction.CommitAsync(token);
     }
 
     public async Task RecordResponseAsync(Guid attemptId, string responseJson, string? remoteId, string? usageJson,
