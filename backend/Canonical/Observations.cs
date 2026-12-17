@@ -102,10 +102,13 @@ internal sealed record InstitutionalAttachmentObservation(
     ObservationEvidence Evidence, string OfficeKey, string? AlternateKey, string OfficeName,
     string? ParentKey, string? Institution, DateOnly? UpdatedOn = null) : Observation(Evidence);
 
+// AppointmentRoles carries the two complete offices attested together by this
+// article and signature. A display title alone does not establish that mapping.
 internal sealed record OfficialHolderAttestationObservation(
     ObservationEvidence Evidence, string IdentifierAuthority, string TextId, string ArticleId, string PersonName,
     string AuthorityRole, DateOnly SignedOn, string Title, string Excerpt, string SignatureExcerpt,
-    string SignatureLocator, string StructureLocator, OfficialDecisionCitation[] Citations) : Observation(Evidence)
+    string SignatureLocator, string StructureLocator, OfficialDecisionCitation[] Citations,
+    string[]? AppointmentRoles = null) : Observation(Evidence)
 {
     // Independent editions preserve earlier signatures when a later collection omits them.
     internal void Validate(ObservationSnapshot edition)
@@ -116,6 +119,9 @@ internal sealed record OfficialHolderAttestationObservation(
             Evidence.References.Any(string.IsNullOrWhiteSpace) || Citations is not { Length: > 0 } ||
             Citations.Any(c => c.SignedAt == default || string.IsNullOrWhiteSpace(c.TextId) || string.IsNullOrWhiteSpace(c.Locator)))
             throw new InvalidDataException("Une attestation exige une édition indépendante datée et des preuves référencées.");
+        if (AppointmentRoles is { } roles && (roles.Length != 2 || roles.Any(string.IsNullOrWhiteSpace) ||
+            string.Equals(roles[0], roles[1], StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("Une attribution composée exige deux fonctions distinctes et attestées.");
     }
 }
 

@@ -573,6 +573,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 government_role = decision?.GovernmentRole,
                 cabinet_issuer = decision?.CabinetIssuer,
                 authority_role = attestation?.AuthorityRole,
+                appointment_roles = attestation?.AppointmentRoles,
                 signature_excerpt = attestation?.SignatureExcerpt,
                 signature_locator = attestation?.SignatureLocator,
                 structure_locator = attestation?.StructureLocator,
@@ -680,7 +681,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 document_aliases text[], carry_withdrawal text,
                 decision_kind text, text_id text, article_id text, nor text, excerpt text, signed_on date,
                 context_locator text, context_excerpt text, extracted_role_title text, government_role text, cabinet_issuer jsonb,
-                authority_role text, signature_excerpt text, signature_locator text, structure_locator text, citations jsonb,
+                authority_role text, appointment_roles text[], signature_excerpt text,
+                signature_locator text, structure_locator text, citations jsonb,
                 issuer_name text, capital_percentage numeric, share_count numeric, valuation_euro numeric,
                 provider_id text, provider_version text, declaration_kind text, filed_value text, filed_precision text,
                 effective_from_raw text, effective_to_raw text, declared_retained boolean,
@@ -782,9 +784,9 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         ), attestations AS (
             INSERT INTO ingestion.official_holder_attestation (
                 observation_id, batch_id, identifier_authority, text_id, article_id, normalized_name, authority_role, signed_on,
-                article_excerpt, signature_excerpt, signature_locator, structure_locator, citations, title)
+                article_excerpt, signature_excerpt, signature_locator, structure_locator, citations, title, appointment_roles)
             SELECT observed.id, @BatchId, identifier_authority, text_id, article_id, normalized_label, authority_role,
-                   signed_on, excerpt, signature_excerpt, signature_locator, structure_locator, citations, title
+                   signed_on, excerpt, signature_excerpt, signature_locator, structure_locator, citations, title, appointment_roles
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'official_holder_attestation'
         ), interests AS (

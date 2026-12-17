@@ -9,7 +9,7 @@ internal sealed record JorfAttributionSourceCitation(string TextId, DateOnly Sig
 internal sealed record JorfAttributionProof(
     string TextId, string ArticleId, DateOnly SignedAt, DateOnly PublishedAt, string PersonName, string AuthorityRole,
     string ArticleExcerpt, string ArticleLocator, string SignatureExcerpt, string SignatureLocator,
-    string StructureLocator, JorfAttributionSourceCitation[] SourceCitations, string Title);
+    string StructureLocator, JorfAttributionSourceCitation[] SourceCitations, string Title, string[] AppointmentRoles);
 
 internal sealed partial class JorfConnector
 {
@@ -41,7 +41,7 @@ internal sealed partial class JorfConnector
                 !title.Contains(AttributionTitleMarker, StringComparison.OrdinalIgnoreCase) ||
                 !HasCommonIdentity(xml, common, "DECRET") ||
                 ReadIdentity(specification, id, window) is not { } identity ||
-                ReadOffice(title, identity.SignedAt, out var feminine) is not { } role ||
+                ReadOffice(title, identity.SignedAt, out var feminine, out var appointmentRoles) is not { } role ||
                 ReadAttributionSignature(xml, path, id, role, feminine) is not { } signature)
                 return;
 
@@ -49,9 +49,10 @@ internal sealed partial class JorfConnector
             if (citations.Length == 0)
                 return;
 
-            retention.Add(384 + 2L * (title.Length + role.Length + identity.Nor.Length +
-                signature.Name.Length + signature.Excerpt.Length + signature.Locator.Length));
-            versions.Add(NumericId(id), new AttributionVersion(identity, title, role, feminine, signature, citations));
+            retention.Add(480 + 2L * (title.Length + role.Length + identity.Nor.Length +
+                signature.Name.Length + signature.Excerpt.Length + signature.Locator.Length +
+                appointmentRoles.Sum(appointmentRole => appointmentRole.Length)));
+            versions.Add(NumericId(id), new AttributionVersion(identity, title, role, feminine, signature, citations, appointmentRoles));
         }
 
         public void ObserveStructure(XElement xml, XElement common, string id, string path)
@@ -111,11 +112,11 @@ internal sealed partial class JorfConnector
                     continue;
 
                 var (name, signature, signatureLocator) = version.Signature;
-                retention.Add(384 + 2L * (structure.Path.Length + article.Path.Length));
+                retention.Add(392 + 2L * (structure.Path.Length + article.Path.Length));
                 var structureLocator = $"{structure.Path} :: /TEXTELR/STRUCT/LIEN_ART[{structure.Position}] ({id})";
                 proofs.Add(new JorfAttributionProof(id, structure.ArticleId, signedAt, publishedAt, name, version.Role,
                     article.Excerpt, ArticleLocator(article.Path, structure.ArticleId, 0), signature, signatureLocator,
-                    structureLocator, version.Citations, version.Title));
+                    structureLocator, version.Citations, version.Title, version.AppointmentRoles));
             }
 
             return proofs.ToArray();
@@ -185,9 +186,10 @@ internal sealed partial class JorfConnector
     private static bool IsConsolidatedId(string? id, string prefix) => id is { Length: 20 } &&
         id.StartsWith(prefix, StringComparison.Ordinal) && id.AsSpan(prefix.Length).IndexOfAnyExceptInRange('0', '9') < 0;
 
-    private static string? ReadOffice(string title, DateOnly signedAt, out bool feminine)
+    private static string? ReadOffice(string title, DateOnly signedAt, out bool feminine, out string[] appointmentRoles)
     {
         feminine = false;
+        appointmentRoles = [];
         var match = AttributionTitle().Match(AttributionText(title));
         if (!match.Success || ParseFrenchDate(match.Groups["date"].Value.ToLowerInvariant()) != signedAt)
             return null;
@@ -203,8 +205,14 @@ internal sealed partial class JorfConnector
             return null;
 
         var secondOffice = first[..(gradeEnd + attachment.Length)] + second;
-        return !first.Equals(secondOffice, StringComparison.OrdinalIgnoreCase) &&
-            HasResponsibility(first, feminine, gradeEnd) && HasResponsibility(secondOffice, feminine, gradeEnd) ? role : null;
+        if (!first.Equals(secondOffice, StringComparison.OrdinalIgnoreCase) &&
+            HasResponsibility(first, feminine, gradeEnd) && HasResponsibility(secondOffice, feminine, gradeEnd))
+        {
+            appointmentRoles = [first, secondOffice];
+            return role;
+        }
+
+        return null;
     }
 
     private static bool HasResponsibility(string office, bool feminine, int gradeEnd) =>
@@ -276,7 +284,7 @@ internal sealed partial class JorfConnector
 
     private readonly record struct AttributionIdentity(string TextId, string Nor, DateOnly SignedAt, DateOnly PublishedAt);
     private sealed record AttributionVersion(AttributionIdentity Identity, string Title, string Role, bool Feminine,
-        AttributionSignature Signature, JorfAttributionSourceCitation[] Citations);
+        AttributionSignature Signature, JorfAttributionSourceCitation[] Citations, string[] AppointmentRoles);
     private readonly record struct AttributionStructure(AttributionIdentity Identity, string ArticleId, string Path, int Position);
     private sealed record AttributionArticle(AttributionIdentity Identity, string Title, string Excerpt, string Path);
     private sealed record AttributionSignature(string Name, string Excerpt, string Locator);
