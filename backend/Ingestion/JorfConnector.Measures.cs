@@ -72,7 +72,7 @@ internal sealed partial class JorfConnector
 
             var memberClause = member.Groups["operation"].Value;
             if (!OtherCabinetSubject().IsMatch(memberClause) && !ConditionalMeasure().IsMatch(memberClause) &&
-                !AdditionalSentence().IsMatch(memberClause))
+                !AdditionalSentence().IsMatch(memberClause) && !Reservation().IsMatch(memberClause))
             {
                 facts.Add(CreateFact(id, path, index, kind, member.Groups["name"].Value, excerpt,
                     ReadMeasureEffectiveDate(memberClause, heading.EffectiveAt), heading.Locator, heading.Excerpt));
@@ -123,7 +123,7 @@ internal sealed partial class JorfConnector
             if (prefix is not ("Délégation est donnée à " or "Délégation de signature est donnée à "))
             {
                 header = DelegationEntries(lines).Where(e => e.Index == index).Select(e => e.Header).FirstOrDefault(-1);
-                if (header < 0 || after < statement.Length && statement[after] is not (',' or '.' or ';'))
+                if (header < 0)
                     return null;
                 context = CabinetLine(lines[header]);
             }
@@ -170,6 +170,41 @@ internal sealed partial class JorfConnector
     private static bool ConditionalDelegation(string line) =>
         ConditionalMeasure().IsMatch(line) || CabinetCondition().IsMatch(line) || line.Contains(" lorsque ", StringComparison.OrdinalIgnoreCase);
 
+    // The heading can supply the action for a bare name, an office holder or
+    // a recipient with an explicit remit. A separate assertion needs its own proof.
+    private static bool ListedRecipients(string line, MatchCollection people)
+    {
+        if (ConditionalDelegation(line) || CompoundDecision().IsMatch(line) || ExcludedScope().IsMatch(line))
+            return false;
+        for (var i = 0; i < people.Count; i++)
+        {
+            var member = people[i];
+            var end = i + 1 == people.Count ? line.Length : people[i + 1].Index;
+            var detail = line[(member.Index + member.Length)..end].TrimEnd(' ', '.', ';');
+            if (i + 1 < people.Count)
+            {
+                if (!detail.EndsWith(" et", StringComparison.Ordinal))
+                    return false;
+                detail = detail[..^3].TrimEnd(',');
+            }
+            if (detail.Length > 0 && (!RecipientQualification().IsMatch(detail) ||
+                AdditionalSentence().IsMatch(detail) || Reservation().IsMatch(detail)))
+                return false;
+        }
+        return true;
+    }
+
+    [GeneratedRegex(@"\A, (?:(?:en qualité (?:de |d['’]))?(?:(?:sous-|vice-)?" + CabinetJob +
+        @"|(?:(?:agent|adjoint|ingénieur|commandant)e?|(?:administrat|conservat)(?:eur|rice)|capitaine)\b)" +
+        @"|dans la limite (?:de|du|des)\b|à compter du " + CalendarDatePattern + @"\b)",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex RecipientQualification();
+
+    [GeneratedRegex(@"\b(?:ne|aucune?|sauf|hormis|exception|exclusion|sans|ni|privée? de|exclue?|désignation|confirmation)\b" +
+        @"|\bn['’](?-i:\p{Ll})|(?:\A|, )(?:qui|dont|non)\b",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex Reservation();
+
     private static IEnumerable<(int Index, int Header)> DelegationEntries(string[] lines)
     {
         var header = -1;
@@ -183,13 +218,14 @@ internal sealed partial class JorfConnector
             }
             else if (header >= 0)
             {
-                var member = MeasureSubjects().Match(line);
-                if (!member.Success || !ListPrefix().IsMatch(line[..member.Index]) || ConditionalDelegation(line))
+                var people = MeasureSubjects().Matches(line);
+                if (people.Count == 0 || !ListPrefix().IsMatch(line[..people[0].Index]))
                 {
                     header = -1;
                     continue;
                 }
-                yield return (i, header);
+                if (ListedRecipients(line, people))
+                    yield return (i, header);
                 if (line.EndsWith('.'))
                     header = -1;
             }
