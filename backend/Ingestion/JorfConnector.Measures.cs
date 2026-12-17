@@ -112,7 +112,7 @@ internal sealed partial class JorfConnector
 
         var header = index;
         string? context = null;
-        string operation;
+        string? day;
         if (kind == SignatureDelegation)
         {
             if (prefix is not ("Délégation est donnée à " or "Délégation de signature est donnée à "))
@@ -126,7 +126,11 @@ internal sealed partial class JorfConnector
                 return null;
             if (evidence.Any(c => c.Index >= 0 && c.Index != index && c.Index != header))
                 return null; // Never shorten a cited scope that spans multiple clauses.
-            operation = context ?? statement;
+            // A date inside the recipient's job description can concern a different appointment.
+            var grant = statement[after..].TrimStart(' ', ',');
+            if (!grant.StartsWith("à compter du ", StringComparison.OrdinalIgnoreCase))
+                grant = grant.Split([" signer ", " signer,"], 2, StringSplitOptions.None).ElementAtOrDefault(1) ?? "";
+            day = context is null ? ReadMeasureEffectiveDate(grant.TrimEnd('.', ';')) : ReadCabinetEffectiveDate(context);
         }
         else
         {
@@ -138,10 +142,9 @@ internal sealed partial class JorfConnector
             var description = statement[after..action.Index].Trim();
             if (description.Length > 0 && !(description.StartsWith(',') && description.EndsWith(',')))
                 return null;
-            operation = statement[(action.Index + action.Length)..];
+            day = ReadCabinetEffectiveDate(statement[(action.Index + action.Length)..]);
         }
 
-        var day = ReadCabinetEffectiveDate(operation);
         var fact = CreateFact(article.ArticleId, article.Path!, index, kind, holder, statement, effective == day ? day : null,
             context is null ? null : ArticleLocator(article.Path!, article.ArticleId, header), context);
 

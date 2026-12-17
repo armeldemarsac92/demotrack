@@ -111,6 +111,27 @@ public sealed class JorfStockTests
     }
 
     [Fact]
+    public void LaDelegationNePrendPasLaDateDeNominationDuSignataire()
+    {
+        const string holder = "Alix Signatairefictive";
+        var article = new JorfArticleScope(TextId, SecondArticle, new DateOnly(2026, 11, 2))
+        {
+            Title = "Arrêté du 28 octobre 2026 portant délégation de signature",
+            Path = "article.xml"
+        };
+        JorfFact Read(string clause)
+        {
+            var line = $"Délégation de signature est donnée à Mme {holder}, {clause}.";
+            return Assert.IsType<JorfFact>(JorfConnector.CitedMeasure(article with { Segments = [line] }, 0, holder,
+                "delegation_signature", "2026-11-03", [(0, line)]));
+        }
+
+        Assert.Null(Read("nommée directrice à compter du 3 novembre 2026, pour signer les actes de gestion").EffectiveAt);
+        Assert.Equal("2026-11-03", Read("à compter du 3 novembre 2026, pour signer les actes de gestion").EffectiveAt);
+        Assert.Equal("2026-11-03", Read("pour signer, au nom du ministre, les actes, à compter du 3 novembre 2026").EffectiveAt);
+    }
+
+    [Fact]
     public void LaPersonneConcerneeParUnActeNeRecoitPasLePouvoirDeSigner()
     {
         const string power = "Délégation de signature est donnée à Mme Alix Signatairefictive pour les actes suivants :";
