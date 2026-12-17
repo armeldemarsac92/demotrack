@@ -83,15 +83,22 @@ internal static class DocumentNormalization
         foreach (var citation in citations)
         {
             var quote = Regex.Replace(citation.Quote, @"\s+", " ");
-            for (var start = quote.IndexOf(value, StringComparison.Ordinal); start >= 0;
-                 start = quote.IndexOf(value, start + 1, StringComparison.Ordinal))
-            {
-                var end = start + value.Length;
-                if ((start == 0 || !Connected(quote[start - 1])) && (end == quote.Length || !Connected(quote[end])))
-                    return text;
-            }
+            if (ContainsLiteral(quote, value))
+                return text;
         }
         return null;
+    }
+
+    internal static bool ContainsLiteral(string quote, string value)
+    {
+        for (var start = quote.IndexOf(value, StringComparison.Ordinal); start >= 0;
+             start = quote.IndexOf(value, start + 1, StringComparison.Ordinal))
+        {
+            var end = start + value.Length;
+            if ((start == 0 || !Connected(quote[start - 1])) && (end == quote.Length || !Connected(quote[end])))
+                return true;
+        }
+        return false;
 
         static bool Connected(char c) => char.IsLetterOrDigit(c) || c is '-' or '‐' or '‑';
     }

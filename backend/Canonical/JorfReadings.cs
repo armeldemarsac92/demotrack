@@ -10,7 +10,7 @@ namespace Demotrack.Canonical;
 
 // Historical decisions can come from the answer itself. They identify the
 // original record. Only the cited lines can attest an additional role.
-internal sealed partial record JorfReading(Guid Binding, JorfAct Act, JorfFact Fact, JsonElement? Issuer)
+internal sealed partial record JorfReading(Guid Binding, JorfAct Act, JorfFact Fact, JsonElement? Issuer, Guid? Review = null)
 {
     private sealed record Answer(Guid Attempt, Guid Binding, string Digest, string Capture, string Model,
         string Request, string Response, string Proofs);

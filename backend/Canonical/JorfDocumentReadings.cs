@@ -10,7 +10,9 @@ namespace Demotrack.Canonical;
 internal sealed partial record JorfReading
 {
     internal sealed record Input(Guid BatchId, JorfAct Act, JorfArticleScope Article, DocumentApproval Approval,
-        string Request, Func<bool> Permitted);
+        string Request, Func<bool> Permitted, bool Partial = false);
+
+    internal sealed record Denial(Guid Batch, string Text, string Article, DateOnly Day, string Proof, Guid Review);
 
     // Continue only jobs left due by the common analysis queue. A missed retry
     // must not require downloading a stock again or republishing an entire daily.
@@ -284,28 +286,81 @@ internal sealed partial record JorfReading
             var batch = !historical && snapshot.Stock is not null && (enabled || follow);
             var reader = authorization.Online && !historical && (follow ? enabled : !batch)
                 ? extraction : new DocumentExtraction(dataSource, null);
-            var reading = await reader.ReadAsync(approval, Permitted, token, requireCurrentEdition: false, batch: batch,
-                preferredRequests: batch && preferred is { Count: > 0 } ? [.. preferred] : null);
-            if (authorization.Online && Permitted())
+            var priority = batch ? preferred?.ToArray() : null;
+            bool Waiting((string Outcome, string? Request) stage)
             {
-                if (batch && reading.Outcome is "batch-pending" or "BatchPending" or "pending" or OpenAiBudget.DeferredOutcome)
-                    pendingSelection?.Add(article.ArticleId);
-                if (snapshot.Stock is null && reading is ("BudgetDeferred" or OpenAiBudget.DeferredOutcome, { } waiting))
-                    preferred?.Add(waiting);
+                if (stage.Outcome is "documented" or "normalized" or "verified" or "no-anchored-fact" or "withdrawn")
+                    return false;
+                if (authorization.Online && Permitted())
+                {
+                    if (batch)
+                        pendingSelection?.Add(article.ArticleId);
+                    if (snapshot.Stock is null && stage is ("BudgetDeferred" or OpenAiBudget.DeferredOutcome, { } waiting))
+                        preferred?.Add(waiting);
+                }
+                return true;
             }
-            if (historical && reading.Outcome == "transfer-pending")
+
+            var reading = await reader.ReadAsync(approval, Permitted, token, requireCurrentEdition: false, batch: batch,
+                preferredRequests: priority);
+            if (Waiting(reading) && historical && reading.Outcome == "transfer-pending")
                 await DocumentAdmission.FinishAsync(db, null, [approval.DocumentId], "evidence-pending", token);
             if (reading.Outcome is "no-anchored-fact" or "openai-rejected" or "withdrawn" && Permitted())
                 await DocumentAdmission.FinishAsync(db, null, [approval.DocumentId], reading.Outcome, token);
             if (reading is not ("normalized", { } request) || !Permitted() ||
                 await DocumentExtraction.ReconcileAsync(db, approval, request, token) != "normalized")
                 return null;
+
+            var partial = false;
+            if (JorfConnector.IsDelegation(article.Title))
+            {
+                var response = await db.QuerySingleOrDefaultAsync<(string Facts, string Raw)>(new CommandDefinition("""
+                    SELECT n.facts::text, raw.anchored_facts::text
+                    FROM knowledge.document_normalized_facts n
+                    JOIN knowledge.document_analysis_attempt raw ON raw.id = n.raw_attempt_id
+                    WHERE (n.document_id, n.request_key) = (@DocumentId, @request)
+                    """, new { approval.DocumentId, request }, cancellationToken: token));
+                if (response.Raw is null)
+                    return null;
+                await db.CloseAsync();
+                foreach (var (holder, passage) in Mentions(response.Facts, JsonSerializer.Deserialize<RawFact[]>(response.Raw)!, segments))
+                {
+                    (string Outcome, string? Request) answer;
+                    try
+                    {
+                        answer = await reader.ReviewAsync(approval, JorfConnector.SignatureDelegation, holder, passage,
+                            Permitted, token, batch, priority);
+                    }
+                    catch (HttpRequestException) when (!token.IsCancellationRequested)
+                    {
+                        // The attempt keeps its reservation. Archived answers for other holders can still be used.
+                        partial = true;
+                        reader = new DocumentExtraction(dataSource, null);
+                        continue;
+                    }
+                    if (answer.Outcome == "openai-rejected")
+                    {
+                        var requestKey = DocumentExtraction.ReviewRequest(approval, JorfConnector.SignatureDelegation, holder, passage);
+                        if (await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+                            SELECT EXISTS (SELECT FROM knowledge.enrichment_request
+                                WHERE kind = 'document-facts'
+                                  AND (request_key, input_revision) = (substring(@requestKey FROM 9), @DocumentId)
+                                  AND outcome = 'openai-rejected' AND next_attempt_at IS NULL)
+                            """, new { requestKey, approval.DocumentId }, cancellationToken: token)))
+                            continue;
+                    }
+                    partial |= Waiting(answer);
+                }
+                if (partial && historical)
+                    await DocumentAdmission.FinishAsync(db, null, [approval.DocumentId], "evidence-pending", token);
+            }
             if (!authorization.MayPublish)
             {
-                await DocumentAdmission.FinishAsync(db, null, [approval.DocumentId], "publication-pending", token);
+                if (!partial)
+                    await DocumentAdmission.FinishAsync(db, null, [approval.DocumentId], "publication-pending", token);
                 return null;
             }
-            return new(batchId, act, article, approval, request, Permitted);
+            return Permitted() ? new(batchId, act, article, approval, request, Permitted, partial) : null;
         }
         catch (HttpRequestException) when (!token.IsCancellationRequested)
         {
@@ -313,8 +368,19 @@ internal sealed partial record JorfReading
         }
     }
 
+    // Every person mentioned in an act of delegation is a separate question.
+    // The first reading supplies no interpretation, limits or dates to the verifier.
+    private static IEnumerable<(string Holder, int Passage)> Mentions(string facts, RawFact[] raw, string[] segments) =>
+        DocumentNormalization.Check(JsonSerializer.Deserialize<NormalizedFact[]>(facts, JsonSerializerOptions.Web)!, raw)
+            .Where(f => f.Titulaire is not null)
+            .SelectMany(f => raw[f.N - 1].Citations
+                .Where(c => c.Passage > 1 && c.Passage <= segments.Length + 1 &&
+                    JorfConnector.NamesPerson(segments[c.Passage - 2], f.Titulaire!) &&
+                    DocumentNormalization.Literal([c], f.Titulaire) is not null)
+                .Select(c => (f.Titulaire!, c.Passage))).Distinct();
+
     internal static async Task<Dictionary<string, JorfReading>> VerifiedAsync(NpgsqlConnection db, NpgsqlTransaction tx,
-        List<Input> prepared, Dictionary<string, Guid>? covered, CancellationToken token)
+        List<Input> prepared, Dictionary<string, Guid>? covered, List<Denial> denials, CancellationToken token)
     {
         Dictionary<string, JorfReading> readings = new(StringComparer.Ordinal);
         var byId = prepared.ToDictionary(i => i.Approval.DocumentId);
@@ -324,7 +390,7 @@ internal sealed partial record JorfReading
             FROM unnest(@ids, @digests, @inputs, @requests) i(id, digest, input, request)
             CROSS JOIN LATERAL (
                 SELECT b.binding_id, raw.anchored_facts::text, n.facts::text,
-                       ARRAY(SELECT o.external_id FROM ingestion.nominal_decision_observation d
+                       ARRAY(SELECT o.external_id || coalesce(d.review_binding_id::text, '') FROM ingestion.nominal_decision_observation d
                              JOIN ingestion.observation o ON o.id = d.observation_id
                              WHERE @stock AND d.analysis_binding_id = b.binding_id)
                 FROM knowledge.document_normalized_facts n
@@ -355,6 +421,24 @@ internal sealed partial record JorfReading
             requests = prepared.Select(i => i.Request).ToArray(),
             DocumentNormalization.Generation
         }, tx, cancellationToken: token));
+        var reviews = (await db.QueryAsync<(string Request, Guid Binding, string Answer)>(new CommandDefinition("""
+            SELECT b.request_key, b.binding_id, a.anchored_facts::text
+            FROM knowledge.document_analysis_binding b
+            JOIN knowledge.document_analysis_attempt a ON a.id = b.attempt_id
+            JOIN knowledge.enrichment_request q ON q.kind = 'document-facts'
+              AND (q.input_revision, q.request_key) = (b.input_document_id, substring(b.request_key FROM 9))
+            WHERE b.input_document_id = ANY(@ids) AND b.kind = 'jorf' AND b.withdrawn_at IS NULL
+              AND a.contract_version = @Contract AND a.status = 'response_received' AND a.payload_redacted_at IS NULL
+              AND a.model = @Model AND a.request_sha256 = encode(sha256(convert_to(a.request_json, 'UTF8')), 'hex')
+              AND a.conversion_generation = @Generation AND q.documentary_generation = @Generation AND q.outcome = 'verified'
+            FOR SHARE OF b, a, q
+            """, new
+        {
+            ids = prepared.Where(i => JorfConnector.IsDelegation(i.Article.Title)).Select(i => i.Approval.DocumentId).ToArray(),
+            DecisionReview.Contract,
+            DecisionReview.Generation,
+            LunaResponses.Model
+        }, tx, cancellationToken: token))).ToDictionary(r => r.Request);
         var owners = (await db.QueryAsync<(string Key, string Name)>(new CommandDefinition("""
             SELECT DISTINCT ON (n.person_key) n.person_key, btrim(concat_ws(' ', p.given_name, p.family_name))
             FROM ingestion.nominal_decision_observation n
@@ -369,18 +453,57 @@ internal sealed partial record JorfReading
             if (!item.Permitted())
                 continue;
             var raw = JsonSerializer.Deserialize<RawFact[]>(row.Raw)!;
-            var proposals = JsonSerializer.Deserialize<NormalizedFact[]>(row.Facts, JsonSerializerOptions.Web)!;
-            foreach (var fact in DocumentNormalization.Check(proposals, raw))
+            void Add(JorfFact decision, Guid? review = null)
             {
-                // A direct replay can combine several articles received at different times.
-                // Keep one observation per decision and binding, regardless of transport.
-                if (Verify(item.Act, item.Article, fact, raw, owners) is not { } decision)
-                    continue;
-                if (row.Existing.Contains("jorf:decision:" + decision.Id))
+                if (row.Existing.Contains("jorf:decision:" + decision.Id + review?.ToString("D")))
                     covered!.TryAdd(decision.ArticleId, row.Binding);
                 else
-                    readings.TryAdd(decision.Id, new(row.Binding, item.Act with { Facts = [decision] }, decision, null));
+                    readings.TryAdd(decision.Id, new(row.Binding, item.Act with { Facts = [decision] }, decision, null, review));
             }
+
+            var article = item.Article;
+            if (JorfConnector.IsDelegation(article.Title))
+            {
+                string[] passages = [item.Act.Title, .. article.Segments!];
+                if (item.Act.JorfText != article.TextId || item.Act.Title != article.Title ||
+                    DocumentExtraction.Digest(JsonSerializer.Serialize(passages)) != item.Approval.Sha256)
+                    continue;
+                foreach (var (holder, passage) in Mentions(row.Facts, raw, article.Segments!))
+                {
+                    var key = DocumentExtraction.ReviewRequest(item.Approval, JorfConnector.SignatureDelegation, holder, passage);
+                    if (!reviews.TryGetValue(key, out var answer) ||
+                        JsonSerializer.Deserialize<DecisionReview[]>(answer.Answer, JsonSerializerOptions.Web) is not [var review] ||
+                        !review.Anchored(passages, holder, passage) || review.Verdict == "unknown")
+                        continue;
+
+                    var index = passage - 2;
+                    var locator = JorfConnector.ArticleLocator(article.Path!, article.ArticleId, index);
+                    if (review.Verdict == "contradicted")
+                    {
+                        var clause = JorfConnector.CabinetLine(passages[passage - 1]);
+                        // An identical name and line can occur under two different powers.
+                        var at = article.Segments!.Count(s => JorfConnector.CabinetLine(s) == clause) == 1
+                            ? "" : locator.Split(" :: ")[^1];
+                        denials.Add(new(item.BatchId, article.TextId, article.ArticleId, article.PublishedOn,
+                            DocumentExtraction.Digest(holder + "\n" + clause + at), answer.Binding));
+                        continue;
+                    }
+                    var cited = review.Preuves.Where(c => c.Passage > 1).Select(c => c.Passage - 2).ToArray();
+                    var decision = JorfConnector.Delegation(article, index, holder,
+                        review.Date?.Valeur is { Length: 10 } day ? day : null, cited, owners);
+                    var original = item.Act.Facts.FirstOrDefault(f => f.Kind == decision.Kind && f.Locator == locator &&
+                        JorfAppointmentEvidence.SameName(f.PersonName, holder));
+                    if (original is not null)
+                        decision = decision with { Id = original.Id };
+                    Add(decision, answer.Binding);
+                }
+                continue;
+            }
+
+            var proposals = JsonSerializer.Deserialize<NormalizedFact[]>(row.Facts, JsonSerializerOptions.Web)!;
+            foreach (var fact in DocumentNormalization.Check(proposals, raw))
+                if (Verify(item.Act, item.Article, fact, raw, owners) is { } decision)
+                    Add(decision);
         }
         return readings;
     }
@@ -408,7 +531,7 @@ internal sealed partial record JorfReading
 
         if (!appointment)
         {
-            var measure = JorfConnector.CitedMeasure(article, index, holder, nature, proposal.Date?.Valeur,
+            var measure = JorfConnector.CitedSecondment(article, index, holder, nature, proposal.Date?.Valeur,
                 citations.Select(c => (c.Passage - 2, c.Quote)).ToArray(), owners);
             return measure is null || act.Facts.Any(f => f.Kind == measure.Kind && f.Locator == measure.Locator &&
                 JorfAppointmentEvidence.SameName(f.PersonName, holder)) ? null : measure;

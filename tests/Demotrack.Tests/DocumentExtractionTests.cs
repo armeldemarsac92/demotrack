@@ -33,6 +33,75 @@ public sealed class DocumentExtractionTests
         Assert.Equal(["élection", "projet"], facts.Select(fact => fact.Statement));
     }
 
+    [Fact]
+    public void DecisionReviewKeepsOpposingCitedVerdictsAndDiscardsAnUnsupportedEffectiveDate()
+    {
+        const string holder = "Camille Témoin";
+        string[] passages =
+        [
+            "Délégation de signature pour les ordres de paiement.",
+            "Camille Témoin à compter du 15 mars 2024.",
+            "En cas d’absence du chef, à l’exclusion des dépenses exceptionnelles, conformément à l’article 2.",
+            "Un rectificatif retire expressément cette délégation à Camille Témoin."
+        ];
+        var confirmed = new DecisionReview(holder, "confirmed", [new(1, passages[0]), new(2, passages[1]), new(3, passages[2])], 2,
+            Objet: "Délégation de signature", Portee: "En cas d’absence du chef",
+            Exceptions: ["à l’exclusion des dépenses exceptionnelles"], Date: new("15 mars 2024", "2024-03-16"),
+            References: ["l’article 2"]);
+        var contradicted = new DecisionReview(holder, "contradicted", [new(2, passages[1]), new(4, passages[3])], 2,
+            Negation: "retire expressément cette délégation à Camille Témoin");
+        var response = Response(string.Join('\n', new[] { confirmed, contradicted }
+            .Select(r => JsonSerializer.Serialize(r, JsonSerializerOptions.Web))), "incomplete");
+
+        var reviews = DocumentExtraction.ReadDecisions(response, passages, holder, 2);
+
+        Assert.Equal(["confirmed", "contradicted"], reviews.Select(r => r.Verdict));
+        Assert.Equal(confirmed.Preuves, reviews[0].Preuves);
+        Assert.Equal(confirmed.Portee, reviews[0].Portee);
+        Assert.Equal(confirmed.Exceptions, reviews[0].Exceptions);
+        Assert.Equal(confirmed.References, reviews[0].References);
+        Assert.Null(reviews[0].Date);
+        Assert.Equal(new CitedDate("15 mars 2024", "2024-03-15"),
+            (confirmed with { Date = new("15 mars 2024", "2024-03-15") }).CheckedDate());
+        Assert.Equal("2024-03-15", (confirmed with { Date = new(passages[1], "2024-03-15") }).CheckedDate()?.Valeur);
+    }
+
+    [Fact]
+    public void DecisionReviewRejectsTheWrongOccurrenceAndKeepsAnAbstention()
+    {
+        const string holder = "Camille Témoin";
+        string[] passages =
+        [
+            "Camille Témoin reçoit délégation.",
+            "Camille Témoin est mentionnée. Alix Exemple reçoit délégation."
+        ];
+        var confirmed = new DecisionReview(holder, "confirmed", [new(1, passages[0])], 1, Objet: "reçoit délégation");
+        var uncertain = new DecisionReview(holder, "unknown", [], 2);
+
+        Assert.True(confirmed.Anchored(passages, holder, 1));
+        Assert.False(confirmed.Anchored(passages, holder, 2));
+        Assert.False((confirmed with { Passage = 2 }).Anchored(passages, holder, 2));
+        Assert.False((confirmed with { Preuves = [new(2, passages[0])] }).Anchored(passages, holder, 1));
+        Assert.False((confirmed with { Portee = "sans conditions" }).Anchored(passages, holder, 1));
+        Assert.False(confirmed.Anchored(passages, "Alix Exemple", 1));
+        Assert.True(uncertain.Anchored(passages, holder, 2));
+    }
+
+    [Fact]
+    public void DecisionReviewRequestIdentifiesTheExactProposalAndCapture()
+    {
+        var capture = new DocumentApproval(1, "document", "original");
+        const string holder = "Camille Témoin";
+        const string nature = "delegation_signature";
+        var request = DocumentExtraction.ReviewRequest(capture, nature, holder, 2);
+
+        Assert.Equal(request, DocumentExtraction.ReviewRequest(capture, nature, holder, 2));
+        Assert.NotEqual(request, DocumentExtraction.ReviewRequest(capture, "nomination", holder, 2));
+        Assert.NotEqual(request, DocumentExtraction.ReviewRequest(capture, nature, "Alix Exemple", 2));
+        Assert.NotEqual(request, DocumentExtraction.ReviewRequest(capture, nature, holder, 1));
+        Assert.NotEqual(request, DocumentExtraction.ReviewRequest(capture with { InputSha256 = "corrected" }, nature, holder, 2));
+    }
+
     [PostgreSqlFact]
     public Task CorporateAppointmentBindsTheExactNoticeAndRetainsOnlyItsCitedDate() =>
         WithDatabase(async (source, db) =>

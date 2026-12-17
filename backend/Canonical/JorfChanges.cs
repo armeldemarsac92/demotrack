@@ -63,6 +63,29 @@ internal sealed record JorfChanges(IReadOnlyList<JorfArticleScope> Articles, IRe
         return new(articles, texts, removed);
     }
 
+    // A verified contradiction concerns this holder in this clause of this
+    // article. The hash and the review binding also protect against late imports.
+    internal static async Task RecordDenialsAsync(NpgsqlConnection db, NpgsqlTransaction tx,
+        List<JorfReading.Denial> denials, CancellationToken token)
+    {
+        if (denials.Count == 0)
+            return;
+        var batches = await db.QueryAsync<Guid>(new CommandDefinition("""
+            INSERT INTO ingestion.nominal_article_scope AS article
+                (batch_id, text_id, article_id, published_on, denied_delegations)
+            SELECT batch, text, article, day, jsonb_object_agg(proof, review)
+            FROM json_to_recordset(@denials::json) d(batch uuid, text text, article text, day date, proof text, review uuid)
+            GROUP BY batch, text, article, day
+            ON CONFLICT (batch_id, text_id, article_id) DO UPDATE
+                SET denied_delegations = coalesce(article.denied_delegations, '{}') || EXCLUDED.denied_delegations
+                WHERE NOT coalesce(article.denied_delegations, '{}') @> EXCLUDED.denied_delegations
+            RETURNING batch_id
+            """, new { denials = JsonSerializer.Serialize(denials, JsonSerializerOptions.Web) }, tx, cancellationToken: token));
+        foreach (var batch in batches.Distinct())
+            await db.ExecuteAsync(new CommandDefinition("SELECT ingestion.apply_jorf_changes(@batch)",
+                new { batch }, tx, cancellationToken: token));
+    }
+
     internal Task SaveAsync(NpgsqlConnection db, NpgsqlTransaction tx, Guid batch, CancellationToken token)
     {
         // Keep only the fingerprints needed to recheck a cited passage, including on late arrival.

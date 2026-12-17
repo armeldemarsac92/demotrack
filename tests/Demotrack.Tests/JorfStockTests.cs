@@ -81,145 +81,161 @@ public sealed class JorfStockTests
         });
 
     [Fact]
-    public void LaDelegationConserveLesDeuxTitulairesEtLeurPorteeSansInclureLesRemplacants()
+    public void LaDelegationConserveLesClesDeLaListeEtLesClausesCitees()
     {
         const string first = "Alix Signatairefictive";
         const string second = "Alex Casdémonstratif";
         const string grant = "Délégation est donnée aux personnes suivantes, à l’effet de signer les actes de gestion :";
-        const string holders = $"Mme {first}, directrice, et M. {second}, directeur adjoint.";
-        const string excluded = "En cas d’absence, délégation est donnée à Mme Zoé Exemplefictif à l’effet de signer les actes.";
+        const string names = $"Mme {first}, directrice, et M. {second}, directeur adjoint.";
+        const string limit = "Sont exclus les engagements de dépenses.";
         var article = new JorfArticleScope(TextId, SecondArticle, new DateOnly(2026, 11, 2))
         {
             Title = "Arrêté du 28 octobre 2026 portant délégation de signature",
             Path = "article.xml",
-            Segments = [grant, holders, excluded]
+            Segments = [grant, names, limit]
         };
-
-        JorfFact? Read(string name) => JorfConnector.CitedMeasure(article, 1, name, "delegation_signature", null,
-            [(0, grant), (1, holders)]);
-        var deputy = Assert.IsType<JorfFact>(Read(second));
-        var director = Assert.IsType<JorfFact>(Read(first));
+        var owners = new Dictionary<string, string>();
+        JorfFact Read(string holder) => JorfConnector.Delegation(article, 1, holder, null, [0, 1], owners);
+        var deputy = Read(second);
+        var director = Read(first);
         Assert.NotEqual(director.Id, deputy.Id);
-        var owners = new Dictionary<string, string> { ["jorf:person:" + director.Id] = second };
-        Assert.Equal(director.Id, JorfConnector.CitedMeasure(article, 1, second, "autre", null,
-            [(0, grant), (1, holders)], owners)?.Id);
-        Assert.NotEqual(director.Id, JorfConnector.CitedMeasure(article, 1, first, "autre", null,
-            [(0, grant), (1, holders)], owners)?.Id);
-        Assert.Equal((grant, holders, second), (deputy.ContextExcerpt, deputy.Excerpt, deputy.PersonName));
-        Assert.Null(deputy.EffectiveAt);
+        Assert.Equal((grant, names, second), (deputy.ContextExcerpt, deputy.Excerpt, deputy.PersonName));
+        owners["jorf:person:" + director.Id] = second;
+        Assert.Equal(director.Id, Read(second).Id);
+        Assert.NotEqual(director.Id, Read(first).Id);
 
-        const string dated = "Délégation est donnée aux personnes suivantes, à l’effet de signer les actes à compter du 3 novembre 2026 :";
-        const string exception = $"Mme {first}, à compter du 4 novembre 2026.";
-        JorfFact Dated(string day) => Assert.IsType<JorfFact>(JorfConnector.CitedMeasure(
-            article with { Segments = [dated, exception] }, 1, first, "delegation_signature", day, [(0, dated), (1, exception)]));
-        Assert.Null(Dated("2026-11-03").EffectiveAt);
-        Assert.Equal("2026-11-04", Dated("2026-11-04").EffectiveAt);
-
-        Assert.Null(JorfConnector.CitedMeasure(article, 1, second, "delegation_signature", null, [(1, holders)]));
-        Assert.Null(JorfConnector.CitedMeasure(article, 2, "Zoé Exemplefictif", "delegation_signature", null, [(2, excluded)]));
+        var limited = JorfConnector.Delegation(article, 1, first, null, [0, 1, 2], owners);
+        Assert.Equal((grant + "\n" + limit, names), (limited.ContextExcerpt, limited.Excerpt));
+        Assert.Contains("segment 3", limited.ContextLocator);
+        Assert.Equal([(1, 0), (2, 0)], JorfConnector.CollectiveEntries(article.Title, article.Segments));
+        Assert.Equal([(2, 1)], JorfConnector.CollectiveEntries(article.Title, [grant, "Autres actes :", names]));
     }
 
-    [Fact]
-    public void LaDelegationCollectiveExigeUnBeneficiaireAttestePourChaqueEntree()
-    {
-        const string heading = "Délégation est donnée aux personnes suivantes, à l’effet de signer les actes de gestion :";
-        const string member = "1. Mme Alix Signatairefictive, directrice, sans limitation de montant ;";
-        const string excluded = "Mme Zoé Exemplefictif, qui ne reçoit aucune délégation de signature.";
-        var article = new JorfArticleScope(TextId, SecondArticle, new DateOnly(2026, 11, 2))
+    [PostgreSqlFact]
+    public Task LaDelegationConserveLesDeuxBeneficiairesEtLimiteUnRefusALaRubriqueVisee() =>
+        WithDatabase(async (dataSource, db) =>
         {
-            Title = "Arrêté du 28 octobre 2026 portant délégation de signature",
-            Path = "article.xml",
-            Segments = [heading, member, excluded]
-        };
+            const string first = "Alix Signatairefictive";
+            const string second = "Alex Casdémonstratif";
+            const string title = "Arrêté du 28 octobre 2026 portant délégation de signature";
+            const string heading = "Les personnes ci-après peuvent signer les actes de gestion :";
+            const string member = $"Mme {first}, directrice, chargée des recours des agents à qui la délégation est refusée.";
+            const string deputy = $"M. {second}, nommé le 3 novembre 2026.";
+            const string limit = "Sont exclus les contrats.";
+            const string denied = "La signature des dépenses est refusée à la personne suivante :";
+            const string kind = "delegation_signature";
+            var snapshot = Stock('a');
+            var act = snapshot.Acts.Single();
+            string[] lines = [heading, member, deputy, limit, denied, member];
+            var article = new JorfArticleScope(TextId, SecondArticle, new DateOnly(2026, 11, 2))
+            {
+                Path = "article.xml",
+                Title = title,
+                Segments = lines
+            };
+            snapshot = snapshot with { Acts = [act with { Title = title, Facts = [act.Facts[0]], Readings = [article] }] };
+            var raw = new RawFact("Signatures", lines.Select((line, i) => new RawCitation(i + 2, line)).ToArray());
+            var proposals = new[] { first, second, "directrice" }.Select(name => JsonSerializer.Serialize(
+                new NormalizedFact(1, kind, "affirme", name, Date: new("3 novembre 2026", "2026-11-03")), JsonSerializerOptions.Web));
+            using var transport = new StockReadingReplies(JsonSerializer.Serialize(raw), string.Join('\n', proposals), first: null)
+            {
+                Review = input =>
+                {
+                    Assert.Equal([title, .. lines], input.GetProperty("passages").Deserialize<string[]>()!);
+                    var question = input.GetProperty("proposition");
+                    Assert.Equal(3, question.EnumerateObject().Count());
+                    Assert.Equal(kind, question.GetProperty("nature").GetString());
+                    var name = question.GetProperty("titulaire").GetString()!;
+                    var passage = question.GetProperty("passage").GetInt32();
+                    return passage == 7
+                        ? new(name, "contradicted", [new(6, denied), new(7, member)], 7, Negation: "est refusée")
+                        : new(name, "confirmed", [new(2, heading), new(passage, lines[passage - 2]), new(5, limit)],
+                            passage, Objet: "signer les actes de gestion", Exceptions: [limit]);
+                }
+            };
+            using var http = new HttpClient(transport);
+            var luna = new LunaResponses(http, "test", "qualification", europe: false);
+            var config = Grant(luna, snapshot.Document.Sha256);
+            config["Canonical:DocumentAnalysis:Region"] = "Global";
+            config["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
+            using var catalogue = new StockCatalogue();
+            var service = new JorfStock(dataSource, new JorfConnector(catalogue, TimeProvider.System),
+                new JorfCatalogueReader(catalogue), config, new DocumentExtraction(dataSource, luna));
+            var projection = new IdentityProjection(dataSource);
+            var result = await service.ImportSnapshotAsync(snapshot, default);
+            Assert.Equal(5, transport.Calls);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, "jorf", result.Revision), default);
+            const string decisions = """
+                SELECT subject_name, context_excerpt, excerpt, effective_on::text FROM read_model.jorf_decision
+                WHERE decision_kind = 'delegation_signature' ORDER BY subject_name
+                """;
+            var context = heading + "\n" + limit;
+            Assert.Equal([(second, context, deputy, (string?)null), (first, context, member, null)],
+                await db.QueryAsync<(string, string, string, string?)>(decisions));
 
-        Assert.NotNull(JorfConnector.CitedMeasure(article, 1, "Alix Signatairefictive", "delegation_signature", null,
-            [(0, heading), (1, member)]));
-        Assert.Null(JorfConnector.CitedMeasure(article, 2, "Zoé Exemplefictif", "delegation_signature", null,
-            [(0, heading), (2, excluded)]));
-        Assert.Equal([(1, 0)], JorfConnector.CollectiveEntries(article.Title, article.Segments));
+            config["Canonical:DocumentAnalysis:Region"] = config["Canonical:DocumentAnalysis:ProjectId"] = null;
+            Assert.Equal("unchanged", (await service.ImportSnapshotAsync(snapshot, default)).Outcome);
+            Assert.Equal(5, transport.Calls);
+            await AcceptAndProjectAsync(dataSource, projection, Daily('b', 9) with { ReplacedArticles = [article] });
+            Assert.Equal(2, (await db.QueryAsync<string>(decisions)).Count());
+            Assert.Equal(1, await db.ExecuteAsync("""
+                UPDATE knowledge.document_analysis_binding b SET withdrawn_at = statement_timestamp()
+                FROM knowledge.document_analysis_attempt a WHERE b.attempt_id = a.id AND a.contract_version = 'verified-decisions-v1'
+                  AND a.anchored_facts -> 0 ->> 'titulaire' = @first AND a.anchored_facts -> 0 ->> 'verdict' = 'confirmed'
+                """, new { first }));
+            Assert.Equal(second, await db.QuerySingleAsync<string>(decisions));
 
-        const string inspector = "1. Mme Alix Signatairefictive, inspectrice ;";
-        Assert.NotNull(JorfConnector.CitedMeasure(article with { Segments = [heading, inspector] }, 1,
-            "Alix Signatairefictive", "autre", null, [(0, heading), (1, inspector)]));
+            var amended = article with { Segments = [heading, member, deputy, "Sont exclus les permis.", denied, member] };
+            await AcceptAndProjectAsync(dataSource, projection, Daily('c', 10) with { ReplacedArticles = [amended] });
+            Assert.Empty(await db.QueryAsync<string>(decisions));
+        });
 
-        const string local = "Mme Alix Signatairefictive, directrice régionale du Grand Est ;";
-        const string next = "M. Alex Casdémonstratif, directeur adjoint.";
-        foreach (var detail in new[] { "qui exerce aussi une autre fonction",
-                     "directrice du bureau des recours contre un agrément refusé", "cheffe du service de désignation des experts",
-                     "qui ne traite aucune demande de délégation de signature", "désignation en attente de confirmation",
-                     "chargée des recours des agents à qui la délégation est refusée" })
+    [PostgreSqlFact]
+    public Task LaDelegationRetireeParUneLectureCibleeResteRetireeSansNouvelleRevision() =>
+        WithDatabase(async (dataSource, db) =>
         {
-            var aside = $"Mme Zoé Exemplefictif, {detail}.";
-            var unchanged = article with { Segments = [heading, local, aside] };
-            Assert.Null(JorfConnector.CitedMeasure(unchanged, 2, "Zoé Exemplefictif", "autre", null,
-                [(0, heading), (2, aside)]));
-            Assert.Equal([(1, 0), (2, 0)], JorfConnector.CollectiveEntries(unchanged.Title, unchanged.Segments));
-        }
+            const string holder = "Alix Signatairefictive";
+            const string clause = $"Délégation est donnée à Mme {holder}, à l'effet de signer les actes de gestion.";
+            const string denial = "Cette délégation est retirée.";
+            const string title = "Arrêté du 28 octobre 2026 portant délégation de signature";
+            var stock = Stock('a');
+            var article = new JorfArticleScope(TextId, SecondArticle, new DateOnly(2026, 11, 2))
+            {
+                Path = "article.xml",
+                Title = title,
+                Segments = [clause, denial]
+            };
+            var native = JorfConnector.Delegation(article, 0, holder, null, [0], new Dictionary<string, string>());
+            var act = stock.Acts.Single() with { Title = title, Facts = [native], Readings = [article] };
+            stock = stock with { Acts = [act] };
+            var projection = new IdentityProjection(dataSource);
+            var baseline = await JorfStock.AcceptAsync(dataSource, stock, default);
+            var batch = baseline.BatchId!.Value;
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(batch, "jorf", baseline.Revision), default);
+            const string count = "SELECT count(*) FROM read_model.jorf_decision";
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>(count));
 
-        foreach (var detail in new[] { "privée de toute délégation de signature",
-                     "directrice privée de toute délégation de signature", "directrice, sans délégation de signature",
-                     "directrice, à qui la délégation est refusée", "directrice à qui la délégation est refusée",
-                     "directrice régionale à qui la délégation est retirée", "directrice sans pouvoir de signature",
-                     "sous réserve de confirmation" })
-        {
-            var pending = $"Mme Zoé Exemplefictif, {detail} ;";
-            var amended = article with { Segments = [heading, local, pending, next] };
-            Assert.Null(JorfConnector.CitedMeasure(amended, 2, "Zoé Exemplefictif", "autre", null,
-                [(0, heading), (2, pending)]));
-            Assert.NotNull(JorfConnector.CitedMeasure(amended, 3, "Alex Casdémonstratif", "autre", null,
-                [(0, heading), (3, next)]));
-            Assert.Equal([(1, 0), (3, 0)], JorfConnector.CollectiveEntries(amended.Title, amended.Segments));
-        }
-    }
-
-    [Fact]
-    public void LaDelegationNePrendPasLaDateDeNominationDuSignataire()
-    {
-        const string holder = "Alix Signatairefictive";
-        var article = new JorfArticleScope(TextId, SecondArticle, new DateOnly(2026, 11, 2))
-        {
-            Title = "Arrêté du 28 octobre 2026 portant délégation de signature",
-            Path = "article.xml"
-        };
-        JorfFact Read(string clause)
-        {
-            var line = $"Délégation de signature est donnée à Mme {holder}, {clause}.";
-            return Assert.IsType<JorfFact>(JorfConnector.CitedMeasure(article with { Segments = [line] }, 0, holder,
-                "delegation_signature", "2026-11-03", [(0, line)]));
-        }
-
-        Assert.Null(Read("nommée directrice à compter du 3 novembre 2026, pour signer les actes de gestion").EffectiveAt);
-        Assert.Equal("2026-11-03", Read("à compter du 3 novembre 2026, pour signer les actes de gestion").EffectiveAt);
-        Assert.Equal("2026-11-03", Read("pour signer, au nom du ministre, les actes, à compter du 3 novembre 2026").EffectiveAt);
-    }
-
-    [Fact]
-    public void LaPersonneConcerneeParUnActeNeRecoitPasLePouvoirDeSigner()
-    {
-        const string power = "Délégation de signature est donnée à Mme Alix Signatairefictive pour les actes suivants :";
-        const string subject = "les décisions concernant Mme Zoé Exemplefictif.";
-        var article = new JorfArticleScope(TextId, SecondArticle, new DateOnly(2026, 11, 2))
-        {
-            Title = "Arrêté du 28 octobre 2026 portant délégation de signature",
-            Path = "article.xml",
-            Segments = [power, subject]
-        };
-        Assert.Null(JorfConnector.CitedMeasure(article, 1, "Zoé Exemplefictif", "autre", null,
-            [(0, power), (1, subject)]));
-
-        const string direct = "Délégation de signature est donnée à Mme Alix Signatairefictive pour signer les décisions concernant les agents et Mme Zoé Exemplefictif.";
-        JorfFact? Read(string holder) => JorfConnector.CitedMeasure(article with { Segments = [direct] }, 0, holder,
-            "delegation_signature", null, [(0, direct)]);
-        Assert.Null(Read("Zoé Exemplefictif"));
-        Assert.NotNull(Read("Alix Signatairefictive"));
-
-        foreach (var task in new[] { "désigner des agents", "signer uniquement lorsque la directrice est empêchée", "signer les actes pendant l’absence du directeur" })
-        {
-            var clause = $"Délégation est donnée à Mme Zoé Exemplefictif pour {task}.";
-            Assert.Null(JorfConnector.CitedMeasure(article with { Segments = [clause] }, 0, "Zoé Exemplefictif",
-                "delegation_signature", null, [(0, clause)]));
-        }
-    }
+            using var transport = new StockReadingReplies(
+                JsonSerializer.Serialize(new RawFact("Signature", [new(2, clause), new(3, denial)])),
+                JsonSerializer.Serialize(new NormalizedFact(1, native.Kind, "affirme", holder), JsonSerializerOptions.Web), first: null)
+            {
+                Review = _ => new(holder, "contradicted", [new(2, clause), new(3, denial)], 2, Negation: denial)
+            };
+            using var http = new HttpClient(transport);
+            var luna = new LunaResponses(http, "test", "qualification", europe: false);
+            var config = Grant(luna, stock.Document.Sha256);
+            config["Canonical:DocumentAnalysis:Region"] = "Global";
+            config["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
+            using var catalogue = new StockCatalogue();
+            var service = new JorfStock(dataSource, new JorfConnector(catalogue, TimeProvider.System),
+                new JorfCatalogueReader(catalogue), config, new DocumentExtraction(dataSource, luna));
+            var selected = await service.ImportSnapshotAsync(stock, default, (batch, [SecondArticle]));
+            Assert.Equal(batch, selected.BatchId);
+            Assert.Equal(3, transport.Calls);
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>(count));
+            Assert.True(await projection.RebuildAsync("jorf", default));
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>(count));
+        });
 
     [Fact]
     public void LeMaintienSansFonctionNeReprendQueLaDateDEffetAttestee()
@@ -233,7 +249,7 @@ public sealed class JorfStockTests
             Segments = [measure]
         };
 
-        JorfFact? Read(string day, string line = measure) => JorfConnector.CitedMeasure(
+        JorfFact? Read(string day, string line = measure) => JorfConnector.CitedSecondment(
             article with { Segments = [line] }, 0, holder, "maintien_detachement", day, [(0, line)]);
         var fact = Assert.IsType<JorfFact>(Read("2026-11-03"));
         Assert.Equal("2026-11-03", fact.EffectiveAt);
@@ -1756,26 +1772,38 @@ public sealed class JorfStockTests
     }
 
     private sealed class StockReadingReplies(string raw, string normalized,
-        HttpStatusCode first = HttpStatusCode.TooManyRequests) : HttpMessageHandler
+        HttpStatusCode? first = HttpStatusCode.TooManyRequests) : HttpMessageHandler
     {
+        public Func<JsonElement, DecisionReview>? Review { get; init; }
         public int Calls { get; private set; }
         public Action? OnRaw { get; set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             Assert.Equal(HttpMethod.Post, request.Method);
-            if (Calls++ == 0)
-                return new HttpResponseMessage(first)
+            if (Calls++ == 0 && first is { } refusal)
+                return new HttpResponseMessage(refusal)
                 {
                     Headers = { RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.Zero) }
                 };
-            Assert.InRange(Calls, 2, 3);
+            var stage = first is null ? Calls : Calls - 1;
             using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
-            var instructions = Calls == 2 ? DocumentExtraction.Instructions : DocumentNormalization.Instructions;
+            var instructions = stage switch
+            {
+                1 => DocumentExtraction.Instructions,
+                2 => DocumentNormalization.Instructions,
+                _ => DecisionReview.Instructions
+            };
             Assert.Equal(instructions, payload.RootElement.GetProperty("instructions").GetString());
-            if (Calls == 2)
+            if (stage == 1)
                 OnRaw?.Invoke();
-            var answer = Calls == 2 ? raw : normalized;
+            var answer = stage switch
+            {
+                1 => raw,
+                2 => normalized,
+                _ => JsonSerializer.Serialize(Review!(JsonElement.Parse(payload.RootElement.GetProperty("input").GetString()!)),
+                    JsonSerializerOptions.Web)
+            };
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(Answer(answer, "completed")) };
         }
     }
