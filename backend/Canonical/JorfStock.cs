@@ -537,7 +537,8 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
             if (await db.ExecuteScalarAsync<bool>(Command("""
                 SELECT EXISTS (
                     SELECT FROM ingestion.batch b JOIN ingestion.document d ON d.id = b.document_id
-                    WHERE b.source = 'jorf' AND b.edition_order = @edition AND split_part(d.version, ':', 3) = 'stock'
+                    WHERE b.source IN ('jorf', 'jorf-attributions') AND b.edition_order = @edition
+                      AND split_part(d.version, ':', 3) = 'stock'
                       AND d.sha256 <> @Sha256
                 )
                 """, new { edition, document.Sha256 })))
@@ -597,18 +598,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         if (changes is null && result.Observations == 0)
             return new(null, revision, "withdrawn", 0);
 
-        await db.ExecuteAsync(Command("""
-            UPDATE ingestion.batch SET edition_order = @edition,
-                coverage_start = @start, coverage_end = @end
-            WHERE id = @BatchId;
-            SELECT ingestion.link_jorf_withdrawals(@BatchId, NULL)
-            """, new
-        {
-            result.BatchId,
-            edition,
-            start = selected is null && prepared is null ? window?.Start.ToDateTime(TimeOnly.MinValue) : null,
-            end = selected is null && prepared is null ? window?.End.ToDateTime(TimeOnly.MinValue) : null
-        }));
+        await RecordEditionAsync(db, tx, result.BatchId, edition, selected is null && prepared is null ? window : null, token);
 
         if (readings.Count > 0)
         {
@@ -742,4 +732,18 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         }
         return (items, proofs);
     }
+
+    internal static Task RecordEditionAsync(NpgsqlConnection db, NpgsqlTransaction tx, Guid? batchId, DateTime edition,
+        JorfStockWindow? window, CancellationToken token) =>
+        db.ExecuteAsync(new CommandDefinition("""
+            UPDATE ingestion.batch SET edition_order = @edition, coverage_start = @start, coverage_end = @end
+            WHERE id = @batchId;
+            SELECT ingestion.link_jorf_withdrawals(@batchId, NULL)
+            """, new
+        {
+            batchId,
+            edition,
+            start = window?.Start.ToDateTime(TimeOnly.MinValue),
+            end = window?.End.ToDateTime(TimeOnly.MinValue)
+        }, tx, cancellationToken: token));
 }

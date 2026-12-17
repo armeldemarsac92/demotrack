@@ -27,6 +27,56 @@ public sealed class JorfStockTests
     private const string SecondArticle = "JORFARTI990000000003";
 
     [PostgreSqlFact]
+    public Task LeStockCompletConserveLaSignatureOmiseJusquAuRetraitDeLArticle() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string source = JorfAttributions.Source;
+            var projection = new IdentityProjection(dataSource);
+            var first = await JorfRemovalManifestTests.ReadAttributions(JorfRemovalManifestTests.AttributionArchive());
+            var witness = Assert.Single(first.AttributionProofs!);
+            var accepted = await JorfAttributions.AcceptAsync(dataSource, first, default);
+            Assert.Equal(("accepted", 1), (accepted.Outcome, accepted.Observations));
+            Assert.Equal("unchanged", (await JorfAttributions.AcceptAsync(dataSource, first, default)).Outcome);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(accepted.BatchId!.Value, source, accepted.Revision), default);
+
+            const string visible = """
+                SELECT p.article_excerpt, p.signature_excerpt, p.citations->0->>'locator'
+                FROM ingestion.holder_evidence p
+                JOIN ingestion.public_observation o ON o.id = p.observation_id
+                JOIN ingestion.batch b ON b.id = p.batch_id
+                JOIN knowledge.published_revision pub
+                  ON (pub.source, pub.scope, pub.revision) = (b.source, b.publication_scope, b.revision)
+                WHERE pub.visible
+                """;
+            Assert.Equal((witness.ArticleExcerpt, witness.SignatureExcerpt, witness.SourceCitations.Single().Locator),
+                await db.QuerySingleAsync<(string, string, string)>(visible));
+
+            var next = await JorfRemovalManifestTests.ReadAttributions(
+                JorfRemovalManifestTests.AttributionArchive(citationDirection: "cible"),
+                "Freemium_jorf_global_20261211-114907.tar.gz");
+            var empty = await JorfAttributions.AcceptAsync(dataSource, next, default);
+            Assert.Equal(("accepted", 0), (empty.Outcome, empty.Observations));
+            Assert.Equal(0, await db.QuerySingleAsync<int>("SELECT received FROM ingestion.batch WHERE id = @BatchId", new { empty.BatchId }));
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(empty.BatchId!.Value, source, empty.Revision), default);
+            Assert.Equal("superseded", (await JorfAttributions.AcceptAsync(dataSource, first, default)).Outcome);
+            Assert.True(await projection.RebuildAsync(source, default));
+            Assert.Single(await db.QueryAsync(visible));
+
+            var corrected = await JorfRemovalManifestTests.ReadAttributions(
+                JorfRemovalManifestTests.AttributionArchive(citedDate: "2026-12-07"),
+                "Freemium_jorf_global_20261212-114907.tar.gz");
+            var update = await JorfAttributions.AcceptAsync(dataSource, corrected, default);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(update.BatchId!.Value, source, update.Revision), default);
+            Assert.Equal("2026-12-07", await db.QuerySingleAsync<string>(
+                "SELECT citations->0->>'signedAt' FROM ingestion.holder_evidence"));
+
+            await new SnapshotStore(dataSource).WithdrawAsync(JorfConnector.Source, "document", witness.ArticleId, default);
+            Assert.Empty(await db.QueryAsync(visible));
+            Assert.True(await projection.RebuildAsync(source, default));
+            Assert.Empty(await db.QueryAsync(visible));
+        });
+
+    [PostgreSqlFact]
     public Task LeStockPublieLesDecisionsEtLeRetraitCibleResisteAUneReconstruction() =>
         WithDatabase(async (dataSource, db) =>
         {

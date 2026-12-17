@@ -25,7 +25,43 @@ public sealed class JorfRemovalManifestTests
     private const string ContainerRemoval = "jorf/global/conteneur/JORF/CONT/00/00/00/00/00/JORFCONT000000000003";
     private const string Publication = "2026-12-10";
     private const string Signature = "2026-12-09";
+    private const string AttributionStock = "Freemium_jorf_global_20261210-114907.tar.gz";
+    private const string AttributionHolder = "Ariane FICTIVE";
+    private const string AttributionRole =
+        "ministre déléguée auprès du ministre des cartes imaginaires, chargée des indices fictifs, " +
+        "et auprès du ministre des ateliers imaginaires, chargée des plans factices";
+    private const string CitedDecree = "JORFTEXT000000000005";
+    private const string InitialDate = "2999-01-01";
     private static readonly DateOnly PublishedOn = new(2026, 12, 10);
+
+    [Fact]
+    public async Task CompleteStockAttestsTheSignedHolderAndBothResponsibilities()
+    {
+        var snapshot = await ReadAttributions(AttributionArchive());
+
+        Assert.Equal(AttributionStock, snapshot.Document.ExternalId);
+        var proof = Assert.Single(snapshot.AttributionProofs!);
+        Assert.Equal((TextId, ArticleId, new DateOnly(2026, 12, 9), PublishedOn),
+            (proof.TextId, proof.ArticleId, proof.SignedAt, proof.PublishedAt));
+        Assert.Equal((AttributionHolder, AttributionRole), (proof.PersonName, proof.AuthorityRole));
+        Assert.Equal($"Mme {AttributionHolder}, {AttributionRole}, traite des dossiers de démonstration.", proof.ArticleExcerpt);
+        Assert.Equal($"La {AttributionRole},\n{AttributionHolder}", proof.SignatureExcerpt);
+        Assert.Equal($"jorf/global/{ArticlePath}.xml :: /ARTICLE/BLOC_TEXTUEL/CONTENU, segment 1 ({ArticleId})", proof.ArticleLocator);
+        Assert.Equal($"jorf/global/{VersionPath}.xml :: /TEXTE_VERSION/SIGNATAIRES/CONTENU/div[1] ({TextId})", proof.SignatureLocator);
+        Assert.Equal($"jorf/global/{StructurePath}.xml :: /TEXTELR/STRUCT/LIEN_ART[1] ({TextId})", proof.StructureLocator);
+        Assert.Equal(new JorfAttributionSourceCitation(CitedDecree, new DateOnly(2026, 12, 8),
+            $"jorf/global/{VersionPath}.xml :: /TEXTE_VERSION/META/META_SPEC/META_TEXTE_VERSION/LIENS/LIEN[1] ({TextId})"),
+            Assert.Single(proof.SourceCitations));
+    }
+
+    [Fact]
+    public async Task CompleteStockRejectsAnUnattestedHolderWithoutFailingTheRead()
+    {
+        Assert.Empty((await ReadAttributions(AttributionArchive(signer: "Autre FICTIVE"))).AttributionProofs!);
+        Assert.Empty((await ReadAttributions(AttributionArchive(citationDirection: "cible"))).AttributionProofs!);
+        Assert.Empty((await ReadAttributions(AttributionArchive(structureStart: Publication))).AttributionProofs!);
+        Assert.Empty((await ReadAttributions(AttributionArchive(role: "ministre des cartes imaginaires"))).AttributionProofs!);
+    }
 
     [Fact]
     public async Task RemovalOnlyEditionPreservesEachObjectKindAndDeduplicatesRepeatedPaths()
@@ -151,6 +187,54 @@ public sealed class JorfRemovalManifestTests
         return Archive((edition + path[Edition.Length..], bytes));
     }
 
+    internal static byte[] AttributionArchive(string signer = AttributionHolder, string citationDirection = "source",
+        string structureStart = InitialDate, string role = AttributionRole, string citedDate = "2026-12-08")
+    {
+        const string nor = "FICT2612099D";
+        var title = $"Décret du 9 décembre 2026 relatif aux attributions de la {role}";
+        var chronicle = $"""
+            <META_TEXTE_CHRONICLE><CID>{TextId}</CID><NOR>{nor}</NOR>
+              <DATE_PUBLI>{Publication}</DATE_PUBLI><DATE_TEXTE>{Signature}</DATE_TEXTE>
+            </META_TEXTE_CHRONICLE>
+            """;
+
+        string ArticleLink(string start) =>
+            $"""<LIEN_ART id="{ArticleId}" num="1" origine="JORF" etat="" debut="{start}" fin="{InitialDate}"/>""";
+
+        return Archive(
+            Entry($"jorf/global/{StructurePath}.xml", $"""
+                <TEXTELR>{Meta(TextId, StructurePath, details: $"<META_SPEC>{chronicle}</META_SPEC>")}
+                  <STRUCT>{ArticleLink(structureStart)}</STRUCT>
+                </TEXTELR>
+                """),
+            Entry($"jorf/global/{VersionPath}.xml", $"""
+                <TEXTE_VERSION>{Meta(TextId, VersionPath, details: $"""
+                    <META_SPEC>{chronicle}<META_TEXTE_VERSION><TITREFULL>{title}</TITREFULL>
+                      <LIENS><LIEN typelien="CITATION" sens="{citationDirection}" naturetexte="DECRET"
+                        cidtexte="{CitedDecree}" id="{CitedDecree}" datesignatexte="{citedDate}"/></LIENS>
+                    </META_TEXTE_VERSION></META_SPEC>
+                    """)}
+                  <SIGNATAIRES><CONTENU><div><p>La {role},</p><p>{signer}</p></div></CONTENU></SIGNATAIRES>
+                </TEXTE_VERSION>
+                """),
+            Entry($"jorf/global/{ArticlePath}.xml", $"""
+                <ARTICLE>{Meta(ArticleId, ArticlePath, "Article", $"""
+                    <META_SPEC><META_ARTICLE><NUM>1</NUM><TYPE>AUTONOME</TYPE>
+                      <DATE_DEBUT>{InitialDate}</DATE_DEBUT><DATE_FIN>{InitialDate}</DATE_FIN>
+                    </META_ARTICLE></META_SPEC>
+                    """)}
+                  <CONTEXTE><TEXTE cid="{TextId}" nature="DECRET" nor="{nor}" date_publi="{Publication}" date_signature="{Signature}">
+                    <TITRE_TXT id_txt="{TextId}">{title}</TITRE_TXT>
+                  </TEXTE></CONTEXTE>
+                  <VERSIONS><VERSION etat="">{ArticleLink(InitialDate)}</VERSION></VERSIONS>
+                  <BLOC_TEXTUEL><CONTENU><p>Mme {AttributionHolder}, {role}, traite des dossiers de démonstration.</p></CONTENU></BLOC_TEXTUEL>
+                </ARTICLE>
+                """));
+    }
+
+    internal static Task<JorfSnapshot> ReadAttributions(byte[] archive, string stockName = AttributionStock) =>
+        new JorfConnector(new ArchiveClientFactory(archive, stockName), TimeProvider.System).ReadAttributionsAsync(CancellationToken.None);
+
     private static byte[] Cabinet() => Archive(
         Structure(), CabinetVersion("Nestor IMAGINAIRE"),
         Article("ARRETE", CabinetTitle, """
@@ -269,14 +353,31 @@ public sealed class JorfRemovalManifestTests
         return buffer.ToArray();
     }
 
-    private sealed class ArchiveClientFactory(byte[] archive) : IHttpClientFactory
+    private sealed class ArchiveClientFactory(byte[] archive, string? stockName = null) : IHttpClientFactory
     {
-        public HttpClient CreateClient(string name) => new(new ArchiveHandler(archive));
+        public HttpClient CreateClient(string name) => new(new ArchiveHandler(archive, stockName));
     }
 
-    private sealed class ArchiveHandler(byte[] archive) : HttpMessageHandler
+    private sealed class ArchiveHandler(byte[] archive, string? stockName) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(new HttpResponseMessage { RequestMessage = request, Content = new ByteArrayContent(archive) });
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var url = request.RequestUri?.AbsoluteUri;
+            var response = new HttpResponseMessage { RequestMessage = request };
+            if (stockName is not null && url != JorfConnector.ExportBaseUrl && url != JorfConnector.ExportBaseUrl + stockName)
+            {
+                response.StatusCode = System.Net.HttpStatusCode.NotFound;
+                return Task.FromResult(response);
+            }
+
+            response.Content = stockName is not null && url == JorfConnector.ExportBaseUrl
+                ? new StringContent($"""
+                    <a href="Freemium_jorf_global_20261110-114907.tar.gz">Stock précédent</a>
+                    <a href="{stockName}">Stock courant</a>
+                    <a href="JORF_20261211-114907.tar.gz">Édition quotidienne</a>
+                    """)
+                : new ByteArrayContent(archive);
+            return Task.FromResult(response);
+        }
     }
 }
