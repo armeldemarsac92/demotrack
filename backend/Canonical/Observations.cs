@@ -45,6 +45,11 @@ internal sealed record ObservationSnapshot(
             };
             var aliases = new HashSet<string>(proof.WithdrawalAliases ?? []);
             var documents = new HashSet<string>(proof.DocumentAliases ?? []);
+            if (item is OfficialHolderAttestationObservation attestation)
+            {
+                documents.Add(attestation.TextId);
+                documents.Add(attestation.ArticleId);
+            }
             foreach (var party in parties.OfType<ObservationEvidence>())
             {
                 aliases.Add(party.ExternalId);
@@ -93,7 +98,24 @@ internal sealed record InstitutionalAttachmentObservation(
     string? ParentKey, string? Institution, DateOnly? UpdatedOn = null) : Observation(Evidence);
 
 internal sealed record OfficialHolderAttestationObservation(
-    ObservationEvidence Evidence, JorfAttributionProof Proof) : Observation(Evidence);
+    ObservationEvidence Evidence, string IdentifierAuthority, string TextId, string ArticleId, string PersonName,
+    string AuthorityRole, DateOnly SignedOn, string Title, string Excerpt, string SignatureExcerpt,
+    string SignatureLocator, string StructureLocator, OfficialDecisionCitation[] Citations) : Observation(Evidence)
+{
+    // Independent editions preserve earlier signatures when a later collection omits them.
+    internal void Validate(ObservationSnapshot edition)
+    {
+        if (!edition.Overlapping || edition.Document.PublishedOn is null || Evidence.ObservedOn is null ||
+            SignedOn == default || string.IsNullOrWhiteSpace(IdentifierAuthority) ||
+            string.IsNullOrWhiteSpace(Evidence.Locator) || Evidence.References.Count == 0 ||
+            Evidence.References.Any(string.IsNullOrWhiteSpace) || Citations is not { Length: > 0 } ||
+            Citations.Any(c => c.SignedAt == default || string.IsNullOrWhiteSpace(c.TextId) || string.IsNullOrWhiteSpace(c.Locator)))
+            throw new InvalidDataException("Une attestation exige une édition indépendante datée et des preuves référencées.");
+    }
+}
+
+// A document and the acts it cites share the same identifier authority.
+internal sealed record OfficialDecisionCitation(string TextId, DateOnly SignedAt, string Locator);
 
 internal sealed record NominalDecisionObservation(
     ObservationEvidence Evidence, string PersonKey, string DecisionKind, string TextId, string ArticleId,

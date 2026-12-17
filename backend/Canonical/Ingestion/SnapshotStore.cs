@@ -181,6 +181,9 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         {
             if (!keys.Add(observation.Evidence.ExternalId))
                 throw new InvalidDataException("La même clé d’observation apparaît plusieurs fois dans l’édition.");
+            if (observation is OfficialHolderAttestationObservation attestation)
+                attestation.Validate(snapshot);
+
             var kind = Kind(observation);
             counts[kind] = counts.GetValueOrDefault(kind) + 1;
             var category = observation switch
@@ -493,11 +496,11 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             var lobbyingActivity = observation as LobbyingActivityObservation;
             var client = observation as LobbyingClientObservation;
             var decision = observation as NominalDecisionObservation;
-            var holderProof = (observation as OfficialHolderAttestationObservation)?.Proof;
+            var attestation = observation as OfficialHolderAttestationObservation;
             var label = observation switch
             {
                 PersonObservation holder => $"{holder.GivenName} {holder.FamilyName}",
-                OfficialHolderAttestationObservation attestation => attestation.Proof.PersonName,
+                OfficialHolderAttestationObservation witness => witness.PersonName,
                 OrganizationObservation entity => entity.DisplayName,
                 PositionObservation office => office.Title,
                 InstitutionalAttachmentObservation dated => dated.OfficeName,
@@ -527,14 +530,14 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 member_key = evidence.WithdrawalMember,
                 member_aliases = evidence.MemberAliases,
                 source_entity_id = person?.SourceEntityId ?? organization?.SourceEntityId,
-                identifier_authority = person?.IdentifierAuthority,
+                identifier_authority = person?.IdentifierAuthority ?? attestation?.IdentifierAuthority,
                 profile_url = person?.ProfileUrl,
                 given_name = person?.GivenName,
                 family_name = person?.FamilyName,
                 normalized_name_parts = person is null || string.IsNullOrWhiteSpace(person.GivenName) ? null
                     : new[] { ObservationNames.Normalize(person.GivenName), ObservationNames.Normalize(person.FamilyName) },
                 display_name = organization?.DisplayName,
-                title = position?.Title ?? decision?.Title,
+                title = position?.Title ?? decision?.Title ?? attestation?.Title,
                 normalized_label = attachment is null ? ObservationNames.Normalize(label) : ObservationNames.Institution(label),
                 institution_key = organization is null ? null : ObservationNames.InstitutionalVariant(label),
                 organization_kind = organization?.OrganizationKind,
@@ -559,18 +562,22 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 relationship_type = link?.RelationshipType,
                 person_key = position?.PersonKey ?? declaration?.PersonKey ?? interest?.PersonKey ?? decision?.PersonKey,
                 decision_kind = decision?.DecisionKind,
-                text_id = decision?.TextId,
-                article_id = decision?.ArticleId,
+                text_id = decision?.TextId ?? attestation?.TextId,
+                article_id = decision?.ArticleId ?? attestation?.ArticleId,
                 nor = decision?.Nor,
-                excerpt = decision?.Excerpt,
-                signed_on = decision?.SignedOn,
+                excerpt = decision?.Excerpt ?? attestation?.Excerpt,
+                signed_on = decision?.SignedOn ?? attestation?.SignedOn,
                 context_locator = decision?.ContextLocator,
                 context_excerpt = decision?.ContextExcerpt,
                 extracted_role_title = decision?.ExtractedRoleTitle,
                 government_role = decision?.GovernmentRole,
                 cabinet_issuer = decision?.CabinetIssuer,
-                holder_proof = holderProof is null ? (JsonElement?)null :
-                    JsonSerializer.SerializeToElement(holderProof, JsonSerializerOptions.Web),
+                authority_role = attestation?.AuthorityRole,
+                signature_excerpt = attestation?.SignatureExcerpt,
+                signature_locator = attestation?.SignatureLocator,
+                structure_locator = attestation?.StructureLocator,
+                citations = attestation is null ? (JsonElement?)null :
+                    JsonSerializer.SerializeToElement(attestation.Citations, JsonSerializerOptions.Web),
                 issuer_name = interest?.IssuerName,
                 capital_percentage = interest?.CapitalPercentage,
                 share_count = interest?.ShareCount,
@@ -672,7 +679,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 visibility text, observed_on date, document_references text[], source_entity_id text,
                 document_aliases text[], carry_withdrawal text,
                 decision_kind text, text_id text, article_id text, nor text, excerpt text, signed_on date,
-                context_locator text, context_excerpt text, extracted_role_title text, government_role text, cabinet_issuer jsonb, holder_proof jsonb,
+                context_locator text, context_excerpt text, extracted_role_title text, government_role text, cabinet_issuer jsonb,
+                authority_role text, signature_excerpt text, signature_locator text, structure_locator text, citations jsonb,
                 issuer_name text, capital_percentage numeric, share_count numeric, valuation_euro numeric,
                 provider_id text, provider_version text, declaration_kind text, filed_value text, filed_precision text,
                 effective_from_raw text, effective_to_raw text, declared_retained boolean,
@@ -773,12 +781,10 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             WHERE kind = 'nominal_decision'
         ), attestations AS (
             INSERT INTO ingestion.official_holder_attestation (
-                observation_id, batch_id, text_id, article_id, normalized_name, authority_role, signed_on,
+                observation_id, batch_id, identifier_authority, text_id, article_id, normalized_name, authority_role, signed_on,
                 article_excerpt, signature_excerpt, signature_locator, structure_locator, citations, title)
-            SELECT observed.id, @BatchId, holder_proof->>'textId', holder_proof->>'articleId', normalized_label,
-                   holder_proof->>'authorityRole', (holder_proof->>'signedAt')::date, holder_proof->>'articleExcerpt',
-                   holder_proof->>'signatureExcerpt', holder_proof->>'signatureLocator', holder_proof->>'structureLocator',
-                   holder_proof->'sourceCitations', holder_proof->>'title'
+            SELECT observed.id, @BatchId, identifier_authority, text_id, article_id, normalized_label, authority_role,
+                   signed_on, excerpt, signature_excerpt, signature_locator, structure_locator, citations, title
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'official_holder_attestation'
         ), interests AS (

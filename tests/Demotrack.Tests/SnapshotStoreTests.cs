@@ -339,6 +339,84 @@ public sealed class SnapshotStoreTests
         });
 
     [PostgreSqlFact]
+    public async Task OfficialHolderProofsKeepIndependentReferencesThroughCorrectionAndWithdrawal()
+    {
+        await Check(false);
+        await Check(true);
+
+        static Task Check(bool reverse) => WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            var published = new DateOnly(2026, 1, 6);
+            var signed = new OfficialDecisionCitation("acte-12", published.AddDays(-5), "§ 1");
+            var retained = new OfficialDecisionCitation("acte-18", published.AddDays(-4), "§ 2");
+            var evidence = new ObservationEvidence("attestation-7", "§ 7", "official_record", published,
+                ["https://example.test/marees"], DocumentAliases: ["acte-42", "section-7"]);
+            var first = new OfficialHolderAttestationObservation(evidence, "registre-marees", "acte-42", "section-7",
+                "Alix Exemple", "Direction des marées", published.AddDays(-1), "Attestation de signature",
+                "La direction confirme les décisions citées.", "Signé Alix Exemple", "signature", "annexe", [signed, retained]);
+            var other = first with
+            {
+                Evidence = evidence with { References = ["https://example.test/caps"] },
+                IdentifierAuthority = "registre-caps",
+                PersonName = "Morgan Exemple",
+                AuthorityRole = "Direction des caps",
+                SignatureExcerpt = "Signé Morgan Exemple",
+                Citations = [signed with { SignedAt = published.AddDays(-3) }]
+            };
+
+            async Task<int> Publish(string source, int day, char digest, params OfficialHolderAttestationObservation[] proofs)
+            {
+                var document = Edition(day, digest).Document with { ExternalId = $"bulletin-{day}", Producer = source };
+                var input = new ObservationSnapshot(source, document, proofs, proofs.Length, 0, new Dictionary<string, int>())
+                {
+                    Overlapping = true,
+                    ChangedDocuments = proofs.Select(p => p.TextId).ToHashSet()
+                };
+                var result = await store.AcceptAsync(input, default, scope: document.Version);
+                Assert.Equal("accepted", result.Outcome);
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, source, result.Revision), default);
+                return result.Observations;
+            }
+
+            Task<IEnumerable<(string, string, string)>> References() => db.QueryAsync<(string, string, string)>("""
+                SELECT p.identifier_authority, cited->>'textId', cited->>'signedAt'
+                FROM ingestion.holder_evidence p JOIN ingestion.public_observation o ON o.id = p.observation_id
+                JOIN ingestion.batch b ON b.id = p.batch_id
+                JOIN knowledge.published_revision s ON (s.source, s.scope, s.revision) = (b.source, b.publication_scope, b.revision)
+                CROSS JOIN LATERAL jsonb_array_elements(p.citations) AS cited
+                WHERE s.visible ORDER BY 1, 2, 3
+                """);
+
+            if (reverse)
+                await Publish("caps", 11, 'b', other);
+            await Publish("marees", 10, 'a', first);
+            if (!reverse)
+                await Publish("caps", 11, 'b', other);
+
+            var independent = (other.IdentifierAuthority, signed.TextId, "2026-01-03");
+            var unchanged = (first.IdentifierAuthority, retained.TextId, "2026-01-02");
+            var initial = new[] { independent, (first.IdentifierAuthority, signed.TextId, "2026-01-01"), unchanged };
+            Assert.Equal(initial, await References());
+            await Publish("marees", 12, 'c');
+            Assert.Equal(initial, await References());
+
+            var correction = signed with { SignedAt = published.AddDays(-2) };
+            await Publish("marees", 13, 'd', first with { Citations = [correction] });
+            Assert.Equal([independent, (first.IdentifierAuthority, signed.TextId, "2026-01-04"), unchanged], await References());
+            await store.WithdrawAsync("marees", "document", "bulletin-13", default);
+            Assert.Equal([independent, unchanged], await References());
+            await store.WithdrawAsync("marees", "document", first.ArticleId, default);
+            Assert.Equal(independent, Assert.Single(await References()));
+            var reissued = first with { Evidence = evidence with { DocumentAliases = null } };
+            Assert.Equal(0, await Publish("marees", 14, 'e', reissued));
+            Assert.True(await projection.RebuildAsync("marees", default));
+            Assert.Equal(independent, Assert.Single(await References()));
+        });
+    }
+
+    [PostgreSqlFact]
     public Task AReceiptWithAnotherWithdrawalUrlCannotStandInForTheSupplement() =>
         WithDatabase(async (dataSource, _) =>
         {
