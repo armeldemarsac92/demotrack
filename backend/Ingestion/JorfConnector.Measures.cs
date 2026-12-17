@@ -72,7 +72,8 @@ internal sealed partial class JorfConnector
 
             var memberClause = member.Groups["operation"].Value;
             if (!OtherCabinetSubject().IsMatch(memberClause) && !ConditionalMeasure().IsMatch(memberClause) &&
-                !AdditionalSentence().IsMatch(memberClause) && !Reservation().IsMatch(memberClause))
+                !AdditionalSentence().IsMatch(memberClause) && !SeparateAssertion().IsMatch(memberClause) &&
+                !Reservation().IsMatch(memberClause))
             {
                 facts.Add(CreateFact(id, path, index, kind, member.Groups["name"].Value, excerpt,
                     ReadMeasureEffectiveDate(memberClause, heading.EffectiveAt), heading.Locator, heading.Excerpt));
@@ -122,7 +123,7 @@ internal sealed partial class JorfConnector
         {
             if (prefix is not ("Délégation est donnée à " or "Délégation de signature est donnée à "))
             {
-                header = DelegationEntries(lines).Where(e => e.Index == index).Select(e => e.Header).FirstOrDefault(-1);
+                header = DelegationEntries(lines, requireConfirmation: true).Where(e => e.Index == index).Select(e => e.Header).FirstOrDefault(-1);
                 if (header < 0)
                     return null;
                 context = CabinetLine(lines[header]);
@@ -165,48 +166,46 @@ internal sealed partial class JorfConnector
 
     // Recheck the same link on a later edition, even without a new model answer.
     internal static IEnumerable<(int Index, int Header)> CollectiveEntries(string? title, string[] lines) =>
-        ReadAdditionalMeasureKind(title) == SignatureDelegation ? DelegationEntries(lines) : CabinetEntries(lines);
+        ReadAdditionalMeasureKind(title) == SignatureDelegation ? DelegationEntries(lines, requireConfirmation: false) : CabinetEntries(lines);
 
     private static bool ConditionalDelegation(string line) =>
         ConditionalMeasure().IsMatch(line) || CabinetCondition().IsMatch(line) || line.Contains(" lorsque ", StringComparison.OrdinalIgnoreCase);
 
-    // The heading can supply the action for a bare name, an office holder or
-    // a recipient with an explicit remit. A separate assertion needs its own proof.
-    private static bool ListedRecipients(string line, MatchCollection people)
+    private enum Grant { Confirmed, Contradicted, Unverified }
+
+    // The heading grants the power to each listed name. An apposition may
+    // describe any office. A separate assertion needs its own corroboration.
+    private static Grant ListedRecipients(string line, MatchCollection people)
     {
         if (ConditionalDelegation(line) || CompoundDecision().IsMatch(line) || ExcludedScope().IsMatch(line))
-            return false;
+            return Grant.Contradicted;
+        var grant = Grant.Confirmed;
         for (var i = 0; i < people.Count; i++)
         {
             var member = people[i];
             var end = i + 1 == people.Count ? line.Length : people[i + 1].Index;
             var detail = line[(member.Index + member.Length)..end].TrimEnd(' ', '.', ';');
-            if (i + 1 < people.Count)
-            {
-                if (!detail.EndsWith(" et", StringComparison.Ordinal))
-                    return false;
+            if (Reservation().IsMatch(detail))
+                return Grant.Contradicted;
+            if (i + 1 < people.Count && detail.EndsWith(" et", StringComparison.Ordinal))
                 detail = detail[..^3].TrimEnd(',');
-            }
-            if (detail.Length > 0 && (!RecipientQualification().IsMatch(detail) ||
-                AdditionalSentence().IsMatch(detail) || Reservation().IsMatch(detail)))
-                return false;
+            if (detail.Length > 0 && (!detail.StartsWith(", ", StringComparison.Ordinal) ||
+                AdditionalSentence().IsMatch(detail) || SeparateAssertion().IsMatch(detail)))
+                grant = Grant.Unverified;
         }
-        return true;
+        return grant;
     }
 
-    [GeneratedRegex(@"\A, (?:(?:en qualité (?:de |d['’]))?(?:(?:sous-|vice-)?" + CabinetJob +
-        @"|(?:(?:agent|adjoint|ingénieur|commandant)e?|(?:administrat|conservat)(?:eur|rice)|capitaine)\b)" +
-        @"|(?:dans la limite (?:de|du|des)|sans limitation)\b|à compter du " + CalendarDatePattern + @"\b)",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
-    private static partial Regex RecipientQualification();
+    [GeneratedRegex(@"(?:\A|, )(?:(?:à |pour )?qui|dont)\b|[:;!?]", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex SeparateAssertion();
 
-    [GeneratedRegex(@"\b(?:ne|privée? de|exclue?|désignation|confirmation)\b|\bn['’](?-i:\p{Ll})" +
-        @"|(?:\A|, )(?:qui|dont|non)\b" +
+    [GeneratedRegex(@"\b(?:ne|privée? de|(?:exclu|refusé|révoqué|retiré)e?|désignation|confirmation)\b|\bn['’](?-i:\p{Ll})" +
+        @"|(?:\A|, )non\b" +
         @"|\b(?:sans|aucune?|ni|sauf|hormis|exception|exclusion)\b[^,;]*\b(?:délégation|pouvoirs?|habilitation|signature)\b",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex Reservation();
 
-    private static IEnumerable<(int Index, int Header)> DelegationEntries(string[] lines)
+    private static IEnumerable<(int Index, int Header)> DelegationEntries(string[] lines, bool requireConfirmation)
     {
         var header = -1;
         for (var i = 0; i < lines.Length; i++)
@@ -225,7 +224,9 @@ internal sealed partial class JorfConnector
                     header = -1;
                     continue;
                 }
-                if (ListedRecipients(line, people))
+                // An unchanged scope can retain a prior proof without authorizing a new claim.
+                var grant = ListedRecipients(line, people);
+                if (grant == Grant.Confirmed || !requireConfirmation && grant == Grant.Unverified)
                     yield return (i, header);
                 if (line.EndsWith('.'))
                     header = -1;
