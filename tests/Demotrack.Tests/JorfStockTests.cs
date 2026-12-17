@@ -122,7 +122,7 @@ public sealed class JorfStockTests
     public void LaDelegationCollectiveExigeUnBeneficiaireAttestePourChaqueEntree()
     {
         const string heading = "Délégation est donnée aux personnes suivantes, à l’effet de signer les actes de gestion :";
-        const string member = "Mme Alix Signatairefictive, directrice ;";
+        const string member = "1. Mme Alix Signatairefictive, directrice, sans limitation de montant ;";
         const string excluded = "Mme Zoé Exemplefictif, qui ne reçoit aucune délégation de signature.";
         var article = new JorfArticleScope(TextId, SecondArticle, new DateOnly(2026, 11, 2))
         {
@@ -140,7 +140,8 @@ public sealed class JorfStockTests
         const string local = "Mme Alix Signatairefictive, directrice régionale du Grand Est ;";
         const string next = "M. Alex Casdémonstratif, directeur adjoint.";
         foreach (var detail in new[] { "privée de toute délégation de signature", "désignation en attente de confirmation",
-                     "directrice privée de toute délégation de signature", "sous réserve de confirmation" })
+                     "directrice privée de toute délégation de signature", "directrice, sans délégation de signature",
+                     "sous réserve de confirmation" })
         {
             var pending = $"Mme Zoé Exemplefictif, {detail} ;";
             var amended = article with { Segments = [heading, local, pending, next] };

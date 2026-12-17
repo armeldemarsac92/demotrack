@@ -196,12 +196,13 @@ internal sealed partial class JorfConnector
 
     [GeneratedRegex(@"\A, (?:(?:en qualité (?:de |d['’]))?(?:(?:sous-|vice-)?" + CabinetJob +
         @"|(?:(?:agent|adjoint|ingénieur|commandant)e?|(?:administrat|conservat)(?:eur|rice)|capitaine)\b)" +
-        @"|dans la limite (?:de|du|des)\b|à compter du " + CalendarDatePattern + @"\b)",
+        @"|(?:dans la limite (?:de|du|des)|sans limitation)\b|à compter du " + CalendarDatePattern + @"\b)",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex RecipientQualification();
 
-    [GeneratedRegex(@"\b(?:ne|aucune?|sauf|hormis|exception|exclusion|sans|ni|privée? de|exclue?|désignation|confirmation)\b" +
-        @"|\bn['’](?-i:\p{Ll})|(?:\A|, )(?:qui|dont|non)\b",
+    [GeneratedRegex(@"\b(?:ne|privée? de|exclue?|désignation|confirmation)\b|\bn['’](?-i:\p{Ll})" +
+        @"|(?:\A|, )(?:qui|dont|non)\b" +
+        @"|\b(?:sans|aucune?|ni|sauf|hormis|exception|exclusion)\b[^,;]*\b(?:délégation|pouvoirs?|habilitation|signature)\b",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex Reservation();
 
