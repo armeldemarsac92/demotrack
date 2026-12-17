@@ -129,9 +129,29 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             (outcome, answer.Id, JsonSerializer.Deserialize<PositionReview[]>(answer.Facts, Fields)!);
     }
 
+    internal async Task<(string Outcome, string? Request)> ReviewAsync(DocumentApproval approval, string nature,
+        string holder, int passage, Func<bool> permitted, CancellationToken token, bool batch = false,
+        string[]? preferredRequests = null)
+    {
+        if (!permitted())
+            return ("transfer-pending", null);
+        if (string.IsNullOrWhiteSpace(nature) || string.IsNullOrWhiteSpace(holder) || passage <= 0)
+            return ("no-anchored-fact", null);
+
+        var result = await RunStageAsync(approval, token, null, permitted, requireCurrentEdition: false,
+            batch: batch, preferredRequests: preferredRequests, decision: new(nature, holder, passage));
+        return permitted() ? result : ("transfer-pending", null);
+    }
+
+    internal static string ReviewRequest(DocumentApproval approval, string nature, string holder, int passage,
+        DocumentNotice? notice = null) => "reading:" + StageKey(approval,
+        Operation(DecisionReview.Contract, DecisionReview.Instructions, notice),
+        new DecisionProposal(nature, holder, passage).Version);
+
     private async Task<(string Outcome, string? Request)> RunStageAsync(DocumentApproval approval, CancellationToken token,
         Guid? rawAttemptId, Func<bool>? permitted = null, string? verification = null, bool repeated = false,
-        bool requireCurrentEdition = true, bool batch = false, string[]? preferredRequests = null)
+        bool requireCurrentEdition = true, bool batch = false, string[]? preferredRequests = null,
+        DecisionProposal? decision = null)
     {
         await using var db = dataSource.CreateConnection();
         var capture = await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition("""
@@ -170,9 +190,15 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             version = $":{id}:{rawFactsSha256}";
         }
 
-        // A reviewed edition may already have literal, independently checked citations from
-        // the first prompt. Reuse its exact question offline. Never submit that older prompt.
-        if (verification is not null)
+        if (decision is not null)
+        {
+            if (!DecisionReview.HasHolder(scope.Passages, decision.Titulaire, decision.Passage))
+                return ("no-anchored-fact", null);
+            contract = DecisionReview.Contract;
+            instructions = DecisionReview.Instructions;
+            version = decision.Version;
+        }
+        else if (verification is not null)
         {
             contract = "verified-positions-v1";
             instructions = PositionReview.Instructions + (repeated ? PositionReview.Occurrences : "");
@@ -180,6 +206,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         }
         else if (raw is null && permitted is not null && scope.Notice is null)
         {
+            // Reuse an exact, previously paid extraction offline. Never submit the older prompt.
             instructions = await db.ExecuteScalarAsync<string>(new CommandDefinition("""
                 SELECT a.request_json::jsonb->>'instructions'
                 FROM ingestion.document current
@@ -195,28 +222,48 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
                 """, new { approval.DocumentId, LunaResponses.Model, scope.ContentKey }, cancellationToken: token)) ?? Instructions;
         }
         var compatible = raw is null ? instructions : DocumentNormalization.CompatibleQuestion;
-        var operation = $"{contract}:{LunaResponses.Model}:{compatible}";
-        if (scope.Notice is not null)
-            operation += ":" + Digest(JsonSerializer.Serialize(scope.Notice));
-        var key = Digest($"{operation}:{approval.DocumentId}:{approval.Sha256}:{approval.InputSha256}{version}");
-        var generation = raw is null && verification is null ? 0 : DocumentNormalization.Generation;
+        var operation = Operation(contract, compatible, scope.Notice);
+        var key = StageKey(approval, operation, version);
+        var isVerification = verification is not null || decision is not null;
+        var generation = decision is not null ? DecisionReview.Generation :
+            raw is null && !isVerification ? 0 : DocumentNormalization.Generation;
         var reuseKey = Digest($"{operation}:{scope.ContentKey}{version}");
-        var parameters = new { Kind, key, approval.DocumentId, generation, priority = batch ? 0 : 1 };
+        var parameters = new { Kind, key, approval.DocumentId, generation, priority = batch ? 0 : 1, review = decision is not null };
+        // A new decision review can follow an admission already closed for the same capture.
+        // Make its continuation durable in the same statement as the new question.
         await db.ExecuteAsync(new CommandDefinition("""
-            INSERT INTO knowledge.enrichment_request AS job (kind, request_key, input_revision, priority, documentary_generation)
-            VALUES (@Kind, @key, @DocumentId, @priority, @generation)
-            ON CONFLICT (kind, request_key) DO UPDATE SET documentary_generation = EXCLUDED.documentary_generation,
-                attempts = 0, next_attempt_at = statement_timestamp(), outcome = NULL
-            WHERE job.documentary_generation < EXCLUDED.documentary_generation AND job.lease_token IS NULL
-              AND job.outcome IN ('normalized', 'verified', 'no-anchored-fact')
+            WITH scheduled AS (
+                INSERT INTO knowledge.enrichment_request AS job (kind, request_key, input_revision, priority, documentary_generation)
+                VALUES (@Kind, @key, @DocumentId, @priority, @generation)
+                ON CONFLICT (kind, request_key) DO UPDATE SET documentary_generation = EXCLUDED.documentary_generation,
+                    attempts = 0, next_attempt_at = statement_timestamp(), outcome = NULL
+                WHERE job.documentary_generation < EXCLUDED.documentary_generation AND job.lease_token IS NULL
+                  AND job.outcome IN ('normalized', 'verified', 'no-anchored-fact')
+                RETURNING input_revision
+            )
+            UPDATE knowledge.enrichment_request admission
+            SET next_attempt_at = statement_timestamp()
+            FROM scheduled
+            WHERE @review AND admission.kind = 'document-admission'
+              AND admission.request_key = scheduled.input_revision::text
+              AND admission.input_revision = scheduled.input_revision
+              AND admission.outcome IN ('admitted', 'unverified') AND admission.next_attempt_at IS NULL
             """, parameters, cancellationToken: token));
         // Stock intake first offers compatible results. The worker reserves new batch lines
         // after the day's direct jobs, without consuming an attempt just to put them on hold.
-        if (batch && luna is null && !await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
-            SELECT EXISTS (SELECT FROM knowledge.document_analysis_attempt
-                WHERE reuse_key = @reuseKey AND status = 'response_received' AND payload_redacted_at IS NULL)
-            """, new { reuseKey }, cancellationToken: token)))
-            return ("batch-pending", null);
+        if (batch && luna is null)
+        {
+            var deferred = await db.ExecuteScalarAsync<string>(new CommandDefinition("""
+                SELECT CASE WHEN @review AND outcome = 'openai-rejected' AND next_attempt_at IS NULL
+                            THEN outcome ELSE 'batch-pending' END
+                FROM knowledge.enrichment_request
+                WHERE (kind, request_key, input_revision) = (@Kind, @key, @DocumentId)
+                  AND NOT EXISTS (SELECT FROM knowledge.document_analysis_attempt
+                      WHERE reuse_key = @reuseKey AND status = 'response_received' AND payload_redacted_at IS NULL)
+                """, new { Kind, key, approval.DocumentId, reuseKey, parameters.review }, cancellationToken: token));
+            if (deferred is not null)
+                return (deferred, deferred == "batch-pending" ? null : "reading:" + key);
+        }
         var queue = new EnrichmentQueue(dataSource);
         var claim = await queue.ClaimAsync(Kind, token, key, archivedOnly: false);
         if (claim is null)
@@ -228,10 +275,13 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             return (previous == "normalized" && permitted is null ? await ReconcileAsync(db, approval, "reading:" + key, token) : previous, "reading:" + key);
         }
 
-        var input = new DocumentAnalysisInput(reuseKey, LunaResponses.Model, contract, verification is not null ? (repeated ? "2" : "1") : raw is null ? "2" : "4", "1", approval, rawAttemptId, rawFactsSha256);
-        var request = luna?.Destination == scope.Destination && (raw is not null || verification is not null || instructions == Instructions)
+        var promptVersion = isVerification ? (repeated ? "2" : "1") : raw is null ? "2" : "4";
+        var input = new DocumentAnalysisInput(reuseKey, LunaResponses.Model, contract, promptVersion, "1", approval, rawAttemptId, rawFactsSha256);
+        var request = luna?.Destination == scope.Destination && (raw is not null || isVerification || instructions == Instructions)
             && permitted?.Invoke() is not false
-            ? luna.Prepare(instructions, verification is not null
+            ? luna.Prepare(instructions, decision is not null
+                ? JsonSerializer.Serialize(new { passages = scope.Passages, proposition = decision }, Fields)
+                : verification is not null
                 ? JsonSerializer.Serialize(new { passages = scope.Passages, fonctions = JsonElement.Parse(verification) })
                 : raw is null
                 ? JsonSerializer.Serialize(scope.Passages.Select((texte, i) => new { passage = i + 1, texte }))
@@ -284,12 +334,14 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             """, new { attempt.Id, approval.DocumentId }, cancellationToken: token));
         if (body is null)
             return ("withdrawn", null);
-        var facts = verification is not null
+        var facts = decision is not null
+            ? JsonSerializer.Serialize(ReadDecisions(body, scope.Passages, decision.Titulaire, decision.Passage), Fields)
+            : verification is not null
             ? JsonSerializer.Serialize(ReadLines<PositionReview>(body, Fields).Where(v => v.Anchored(scope.Passages))
                 .Select(v => v with { Debut = DocumentNormalization.CheckDate(v.Preuves, v.Debut), Fin = DocumentNormalization.CheckDate(v.Preuves, v.Fin) }), Fields)
             : raw is null ? JsonSerializer.Serialize(Read(body, scope.Passages))
             : JsonSerializer.Serialize(DocumentNormalization.Check(ReadLines<NormalizedFact>(body, Fields), raw), Fields);
-        var outcome = facts == "[]" ? "no-anchored-fact" : verification is not null ? "verified" : raw is null ? "documented" : "normalized";
+        var outcome = facts == "[]" ? "no-anchored-fact" : isVerification ? "verified" : raw is null ? "documented" : "normalized";
         await db.OpenAsync(token);
         await using var transaction = await db.BeginTransactionAsync(token);
         if (!await EnrichmentQueue.FinishAsync(db, transaction, claim, outcome, null, false, token))
@@ -381,11 +433,22 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
     internal static string Digest(string value) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
+    private static string Operation(string contract, string instructions, DocumentNotice? notice) =>
+        $"{contract}:{LunaResponses.Model}:{instructions}" + (notice is null ? "" : ":" + Digest(JsonSerializer.Serialize(notice)));
+
+    private static string StageKey(DocumentApproval approval, string operation, string version) =>
+        Digest($"{operation}:{approval.DocumentId}:{approval.Sha256}:{approval.InputSha256}{version}");
+
     internal static IReadOnlyList<RawFact> Read(string body, string[] passages) =>
         ReadLines<RawFact>(body, Strict).Where(fact =>
             !string.IsNullOrWhiteSpace(fact.Statement) && fact.Citations.Length > 0 &&
             fact.Citations.All(c => c is not null && c.Passage > 0 && c.Passage <= passages.Length &&
                 !string.IsNullOrWhiteSpace(c.Quote) && passages[c.Passage - 1].Contains(c.Quote, StringComparison.Ordinal))).ToArray();
+
+    internal static DecisionReview[] ReadDecisions(string body, string[] passages, string holder, int passage) =>
+        ReadLines<DecisionReview>(body, Fields).Where(v => (v with { Date = null }).Anchored(passages, holder, passage))
+            .Select(v => v with { Date = v.Verdict == "unknown" ? null : v.CheckedDate() })
+            .DistinctBy(v => JsonSerializer.Serialize(v, Fields)).ToArray();
 
     private static List<T> ReadLines<T>(string body, JsonSerializerOptions options)
     {
@@ -436,4 +499,9 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
 
     private sealed record Capture(string Authorization, string Destination, string[] Passages, string ContentKey,
         DocumentNotice? Notice = null, bool RequiresPermission = false);
+
+    private sealed record DecisionProposal(string Nature, string Titulaire, int Passage)
+    {
+        internal string Version => ":" + Digest(JsonSerializer.Serialize(this, Fields));
+    }
 }

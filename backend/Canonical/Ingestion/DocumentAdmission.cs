@@ -40,7 +40,10 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
                 SELECT bool_or(q.priority = 0) IS TRUE AS deferred,
                        bool_or(q.lease_expires_at > statement_timestamp()
                             OR q.next_attempt_at > statement_timestamp() AND q.analysis_budget_wait_usd IS NULL
-                            OR a.status IN ('submission_started', 'outcome_unknown')) AS busy
+                            OR a.status IN ('submission_started', 'outcome_unknown')) IS TRUE
+                         AND NOT bool_or((a.status = 'response_received'
+                             OR q.continuation IS NULL AND q.next_attempt_at <= statement_timestamp())
+                             AND coalesce(q.lease_expires_at, '-infinity') <= statement_timestamp()) IS TRUE AS busy
                 FROM knowledge.enrichment_request q
                 LEFT JOIN knowledge.document_analysis_attempt a
                   ON a.id = CASE WHEN pg_input_is_valid(q.continuation, 'uuid') THEN q.continuation::uuid END
@@ -65,17 +68,21 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
         }, cancellationToken: token));
 
     internal static Task FinishAsync(NpgsqlConnection db, NpgsqlTransaction? tx, long[] ids, string outcome,
-        CancellationToken token, Guid? eventId = null) =>
+        CancellationToken token, Guid? eventId = null, long[]? pending = null) =>
         db.ExecuteAsync(new CommandDefinition("""
             UPDATE knowledge.enrichment_request work
-            SET outcome = @outcome, admission_event_id = @eventId, next_attempt_at = CASE @outcome
-                WHEN 'projection-pending' THEN statement_timestamp() + interval '15 seconds'
-                WHEN 'evidence-pending' THEN statement_timestamp() + interval '1 hour' END
-            WHERE kind = 'document-admission' AND request_key = ANY(@keys) AND admission_event_id IS NULL
+            SET outcome = CASE WHEN work.admission_event_id IS NULL OR @outcome = 'publication-pending'
+                               THEN @outcome ELSE 'admitted' END,
+                admission_event_id = coalesce(work.admission_event_id, @eventId), next_attempt_at = CASE
+                WHEN work.input_revision = ANY(@pending) THEN coalesce(work.next_attempt_at, statement_timestamp())
+                WHEN @outcome = 'projection-pending' THEN statement_timestamp() + interval '15 seconds'
+                WHEN @outcome = 'evidence-pending' THEN statement_timestamp() + interval '1 hour' END
+            WHERE kind = 'document-admission' AND request_key = ANY(@keys)
+              AND (work.admission_event_id IS NULL OR work.next_attempt_at IS NOT NULL OR work.outcome = 'publication-pending')
               AND (@outcome <> 'openai-rejected' OR NOT EXISTS (
                   SELECT FROM knowledge.enrichment_request q WHERE q.kind = 'document-facts'
                     AND q.input_revision = work.input_revision AND q.next_attempt_at IS NOT NULL))
-            """, new { keys = ids.Select(id => id.ToString(CultureInfo.InvariantCulture)).ToArray(), outcome, eventId },
+            """, new { keys = ids.Select(id => id.ToString(CultureInfo.InvariantCulture)).ToArray(), outcome, eventId, pending = pending ?? [] },
             tx, cancellationToken: token));
 
     internal async Task<SnapshotResult?> AcceptAsync(DocumentApproval document, DocumentPublication publication,

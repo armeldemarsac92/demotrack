@@ -392,6 +392,40 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
             ? await JorfReading.ReadAsync(db, tx, snapshot, edition, selection?.Articles, token)
             : [];
         Dictionary<string, Guid>? coveredReadings = window is null ? null : new(StringComparer.Ordinal);
+        List<JorfReading.Denial> denials = [];
+        // A refusal is independent of the creation of a new positive receipt.
+        // Validate the selection before retiring any of its native observations.
+        async Task<SnapshotResult> CompleteAsync(SnapshotResult outcome)
+        {
+            if (prepared is not null)
+            {
+                if (prepared.Any(i => !i.Permitted()))
+                    return new(null, revision, "superseded", 0);
+                await JorfChanges.RecordDenialsAsync(db, tx, denials, token);
+                if (outcome.Outcome == "accepted")
+                {
+                    var admitted = (await db.QueryAsync<long>(Command("""
+                        SELECT DISTINCT b.input_document_id
+                        FROM ingestion.nominal_decision_observation n
+                        JOIN ingestion.public_observation proof ON proof.id = n.observation_id
+                        JOIN knowledge.document_analysis_binding b ON b.binding_id = n.analysis_binding_id
+                        WHERE n.batch_id = @BatchId AND b.input_document_id IS NOT NULL
+                        """, new { outcome.BatchId }))).ToArray();
+                    if (selection is null && admitted.Length == 0 && denials.Count == 0)
+                        return new(null, revision, "superseded", 0);
+
+                    var receipt = ObservationBatchAccepted.Create(outcome.BatchId!.Value, JorfConnector.Source, outcome.Revision);
+                    await DocumentAdmission.FinishAsync(db, tx, admitted, "admitted", token, receipt.EventId,
+                        prepared.Where(i => i.Partial).Select(i => i.Approval.DocumentId).ToArray());
+                }
+                // A receipt for an earlier successful sibling survives the last abstention.
+                var closed = prepared.Where(i => !i.Partial).Select(i => i.Approval.DocumentId).ToArray();
+                await DocumentAdmission.FinishAsync(db, tx, closed, "unverified", token);
+            }
+            await tx.CommitAsync(token);
+            return outcome;
+        }
+
         if (prepared is not null)
         {
             if (selection is null)
@@ -410,15 +444,11 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                     }
                 }
             }
-            foreach (var (key, reading) in await JorfReading.VerifiedAsync(db, tx, prepared, coveredReadings, token))
+            foreach (var (key, reading) in await JorfReading.VerifiedAsync(db, tx, prepared, coveredReadings, denials, token))
                 readings.TryAdd(key, reading);
+            queued?.UnionWith(denials.Select(d => d.Article));
             if (selection is null && readings.Count == 0)
-            {
-                await DocumentAdmission.FinishAsync(db, tx, prepared.Where(i => i.Permitted())
-                    .Select(i => i.Approval.DocumentId).ToArray(), "unverified", token);
-                await tx.CommitAsync(token);
-                return new(null, revision, "unverified", 0);
-            }
+                return await CompleteAsync(new(null, revision, "unverified", 0));
         }
         var selected = selection?.Articles.ToHashSet(StringComparer.Ordinal);
         var (observations, proofs) = Decisions(snapshot, selected, readings, token);
@@ -499,7 +529,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                     WHERE batch_id = @BaseId AND external_id = ANY(@keys)
                     """, new { pick.BaseId, keys = decisions.Select(o => o.Evidence.ExternalId).ToArray() })) != received)
                     return new(null, revision, "withdrawn", 0);
-                return new(receipt.Id, receipt.Revision, "unchanged", 0);
+                return await CompleteAsync(new(receipt.Id, receipt.Revision, "unchanged", 0));
             }
         }
         else
@@ -531,7 +561,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         if (readings.Count > 0)
         {
             var supports = string.Join('\n', readings.OrderBy(r => r.Key, StringComparer.Ordinal)
-                .Select(r => $"{r.Key}:{r.Value.Binding:D}"));
+                .Select(r => $"{r.Key}:{r.Value.Binding:D}" + (r.Value.Review is { } review ? $":{review:D}" : "")));
             version += ":readings:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(supports)));
         }
 
@@ -563,7 +593,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         if (result.Outcome == "unchanged" && await SelectionWithdrawnAsync())
             return new(null, revision, "withdrawn", 0);
         if (result.Outcome != "accepted")
-            return result;
+            return result.Outcome == "unchanged" && prepared is not null ? await CompleteAsync(result) : result;
         if (changes is null && result.Observations == 0)
             return new(null, revision, "withdrawn", 0);
 
@@ -583,15 +613,16 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         if (readings.Count > 0)
         {
             await db.ExecuteAsync(Command("""
-                UPDATE ingestion.nominal_decision_observation n SET analysis_binding_id = r.binding
-                FROM unnest(@keys, @bindings) r(key, binding)
+                UPDATE ingestion.nominal_decision_observation n SET analysis_binding_id = r.binding, review_binding_id = r.review
+                FROM unnest(@keys, @bindings, @reviews) r(key, binding, review)
                 JOIN ingestion.observation o ON o.external_id = r.key AND o.batch_id = @BatchId
                 WHERE n.observation_id = o.id
                 """, new
             {
                 result.BatchId,
                 keys = readings.Keys.Select(id => "jorf:decision:" + id).ToArray(),
-                bindings = readings.Values.Select(r => r.Binding).ToArray()
+                bindings = readings.Values.Select(r => r.Binding).ToArray(),
+                reviews = readings.Values.Select(r => r.Review).ToArray()
             }));
         }
         if (window is not null && selected is null && prepared is null)
@@ -603,32 +634,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         if (await SelectionWithdrawnAsync())
             return new(null, revision, "withdrawn", 0);
 
-        if (prepared is not null)
-        {
-            if (prepared.Any(i => !i.Permitted()))
-                return new(null, revision, "superseded", 0);
-
-            // Corrections apply in both arrival orders. A late reading earns a
-            // receipt only for a claim that still has its public proof.
-            var admitted = (await db.QueryAsync<long>(Command("""
-                SELECT DISTINCT b.input_document_id
-                FROM ingestion.nominal_decision_observation n
-                JOIN ingestion.public_observation proof ON proof.id = n.observation_id
-                JOIN knowledge.document_analysis_binding b ON b.binding_id = n.analysis_binding_id
-                WHERE n.batch_id = @BatchId AND b.input_document_id IS NOT NULL
-                """, new { result.BatchId }))).ToArray();
-            if (selection is null && admitted.Length == 0)
-                return new(null, revision, "superseded", 0);
-
-            var receipt = ObservationBatchAccepted.Create(result.BatchId!.Value, JorfConnector.Source, result.Revision);
-            await DocumentAdmission.FinishAsync(db, tx, admitted, "admitted", token, receipt.EventId);
-            var other = prepared.Select(i => i.Approval.DocumentId).Except(admitted).ToArray();
-            if (other.Length > 0)
-                await DocumentAdmission.FinishAsync(db, tx, other, "unverified", token);
-        }
-
-        await tx.CommitAsync(token);
-        return result;
+        return await CompleteAsync(result);
     }
 
     // A later stock can contradict a pending answer. Keep the same fingerprints
@@ -674,7 +680,11 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                 var fact = original;
                 if (readings.TryGetValue(original.Id, out var reading) && local.Contains(original.Id))
                 {
-                    if (original.ExtractedRoleTitle is null && reading.Fact.ExtractedRoleTitle is { } recoveredRole &&
+                    if (reading.Review is not null && original.Kind == reading.Fact.Kind &&
+                        original.ArticleId == reading.Fact.ArticleId && original.Locator == reading.Fact.Locator &&
+                        JorfAppointmentEvidence.SameName(original.PersonName, reading.Fact.PersonName))
+                        fact = reading.Fact;
+                    else if (original.ExtractedRoleTitle is null && reading.Fact.ExtractedRoleTitle is { } recoveredRole &&
                         original.PersonName == reading.Fact.PersonName && original.ArticleId == reading.Fact.ArticleId &&
                         original.Excerpt == reading.Fact.Excerpt && original.ContextExcerpt == reading.Fact.ContextExcerpt &&
                         original.Locator == reading.Fact.Locator && original.ContextLocator == reading.Fact.ContextLocator &&
