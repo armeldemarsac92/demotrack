@@ -403,7 +403,7 @@ public sealed class SnapshotStoreTests
             Assert.Equal(initial, await References());
 
             var correction = signed with { SignedAt = published.AddDays(-2) };
-            await Publish("marees", 13, 'd', first with { Citations = [correction] });
+            await Publish("marees", 13, 'd', first with { AuthorityRole = "DIRECTION   DES MARÉES", Citations = [correction] });
             Assert.Equal([independent, (first.IdentifierAuthority, signed.TextId, "2026-01-04"), unchanged], await References());
             await store.WithdrawAsync("marees", "document", "bulletin-13", default);
             Assert.Equal([independent, unchanged], await References());
@@ -431,8 +431,9 @@ public sealed class SnapshotStoreTests
             var signed = new DateOnly(2026, 1, 5);
             var east = Appointment("est", 'a', "Ministre auprès de la direction de l’Est");
             var west = Appointment("ouest", 'b', "Ministre auprès de la direction de l’Ouest");
-            var first = Attestation("est", 10, 'c');
-            var second = Attestation("ouest", 11, 'd');
+            const string variant = "Ministre auprès de la direction de l’Est, et auprès de la direction de l’Ouest";
+            var first = Attestation("est", 10, 'c', role: attestationFirst ? variant : combined);
+            var equivalent = Attestation("est", 11, 'f', role: attestationFirst ? combined : variant) with { Source = "tiers" };
             if (attestationFirst)
             {
                 await Publish(first);
@@ -453,6 +454,9 @@ public sealed class SnapshotStoreTests
             var (canonical, alias) = Assert.Single(await Links());
             Assert.Equal(alias, await db.QuerySingleAsync<Guid>("SELECT alias_id FROM read_model.directory_alias_candidate"));
             Assert.Equal(canonical, await db.QuerySingleAsync<Guid>("SELECT canonical_id FROM read_model.search_alias"));
+            await Publish(equivalent);
+            Assert.Equal((canonical, alias), Assert.Single(await Links()));
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.holder_statement"));
             var contradiction = Attestation("est", 12, 'e', "Eli Exemple") with { Source = "autre" };
             await Publish(contradiction);
             Assert.Empty(await Links());
@@ -462,7 +466,14 @@ public sealed class SnapshotStoreTests
             using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
             var firstProof = await Proof(canonical);
             Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(firstProof)).StatusCode);
-            await Publish(second);
+            var second = equivalent;
+            if (!attestationFirst)
+            {
+                await store.WithdrawAsync(equivalent.Source, "document", equivalent.Document.ExternalId, default);
+                Assert.Equal((canonical, alias), Assert.Single(await Links()));
+                second = Attestation("ouest", 11, 'd');
+                await Publish(second);
+            }
             await store.WithdrawAsync(first.Source, "document", first.Document.ExternalId, default);
             Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(firstProof)).StatusCode);
             var survivor = await Proof(alias);
@@ -487,14 +498,14 @@ public sealed class SnapshotStoreTests
                 { Overlapping = true };
             }
 
-            ObservationSnapshot Attestation(string producer, int day, char digest, string name = holder)
+            ObservationSnapshot Attestation(string producer, int day, char digest, string name = holder, string role = combined)
             {
                 var key = $"confirmation-{producer}";
                 var document = Edition(day, digest).Document with { ExternalId = key };
                 var evidence = new ObservationEvidence(key, "article 2", "official_record", document.PublishedOn, [document.Url]);
                 return new(producer, document, [
-                    new OfficialHolderAttestationObservation(evidence, authority, key, key + "-2", name, combined, signed.AddDays(2),
-                        "Attributions", $"{name}, {combined}.", $"{combined}, {name}", "signature", "annexe",
+                    new OfficialHolderAttestationObservation(evidence, authority, key, key + "-2", name, role, signed.AddDays(2),
+                        "Attributions", $"{name}, {role}.", $"{role}, {name}", "signature", "annexe",
                         [new(act, signed, "visa")])
                 ], 1, 0, new Dictionary<string, int>())
                 { Overlapping = true };
