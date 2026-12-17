@@ -123,10 +123,11 @@ public sealed class JorfStockTests
             const string deputy = $"M. {second}, nommé le 3 novembre 2026.";
             const string limit = "Sont exclus les contrats.";
             const string denied = "La signature des dépenses est refusée à la personne suivante :";
+            const string personnel = "Peut aussi signer les décisions de personnel :";
             const string kind = "delegation_signature";
             var snapshot = Stock('a');
             var act = snapshot.Acts.Single();
-            string[] lines = [heading, member, deputy, limit, denied, member];
+            string[] lines = [heading, member, deputy, limit, denied, member, personnel, member];
             var article = new JorfArticleScope(TextId, SecondArticle, new DateOnly(2026, 11, 2))
             {
                 Path = "article.xml",
@@ -147,10 +148,14 @@ public sealed class JorfStockTests
                     Assert.Equal(kind, question.GetProperty("nature").GetString());
                     var name = question.GetProperty("titulaire").GetString()!;
                     var passage = question.GetProperty("passage").GetInt32();
-                    return passage == 7
-                        ? new(name, "contradicted", [new(6, denied), new(7, member)], 7, Negation: "est refusée")
-                        : new(name, "confirmed", [new(2, heading), new(passage, lines[passage - 2]), new(5, limit)],
-                            passage, Objet: "signer les actes de gestion", Exceptions: [limit]);
+                    return passage switch
+                    {
+                        7 => new(name, "contradicted", [new(6, denied), new(7, member)], 7, Negation: "est refusée"),
+                        9 => new(name, "confirmed", [new(2, heading), new(8, personnel), new(9, member)],
+                            9, Objet: "signer les décisions de personnel"),
+                        _ => new(name, "confirmed", [new(2, heading), new(passage, lines[passage - 2]), new(5, limit)],
+                            passage, Objet: "signer les actes de gestion", Exceptions: [limit])
+                    };
                 }
             };
             using var http = new HttpClient(transport);
@@ -163,27 +168,28 @@ public sealed class JorfStockTests
                 new JorfCatalogueReader(catalogue), config, new DocumentExtraction(dataSource, luna));
             var projection = new IdentityProjection(dataSource);
             var result = await service.ImportSnapshotAsync(snapshot, default);
-            Assert.Equal(5, transport.Calls);
+            Assert.Equal(6, transport.Calls);
             await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, "jorf", result.Revision), default);
             const string decisions = """
                 SELECT subject_name, context_excerpt, excerpt, effective_on::text FROM read_model.jorf_decision
-                WHERE decision_kind = 'delegation_signature' ORDER BY subject_name
+                WHERE decision_kind = 'delegation_signature' ORDER BY subject_name, locator
                 """;
             var context = heading + "\n" + limit;
-            Assert.Equal([(second, context, deputy, (string?)null), (first, context, member, null)],
+            Assert.Equal([(second, context, deputy, (string?)null), (first, context, member, null),
+                (first, heading + "\n" + personnel, member, null)],
                 await db.QueryAsync<(string, string, string, string?)>(decisions));
 
             config["Canonical:DocumentAnalysis:Region"] = config["Canonical:DocumentAnalysis:ProjectId"] = null;
             Assert.Equal("unchanged", (await service.ImportSnapshotAsync(snapshot, default)).Outcome);
-            Assert.Equal(5, transport.Calls);
+            Assert.Equal(6, transport.Calls);
             await AcceptAndProjectAsync(dataSource, projection, Daily('b', 9) with { ReplacedArticles = [article] });
-            Assert.Equal(2, (await db.QueryAsync<string>(decisions)).Count());
+            Assert.Equal(3, (await db.QueryAsync<string>(decisions)).Count());
             Assert.Equal(1, await db.ExecuteAsync("""
                 UPDATE knowledge.document_analysis_binding b SET withdrawn_at = statement_timestamp()
                 FROM knowledge.document_analysis_attempt a WHERE b.attempt_id = a.id AND a.contract_version = 'verified-decisions-v1'
-                  AND a.anchored_facts -> 0 ->> 'titulaire' = @first AND a.anchored_facts -> 0 ->> 'verdict' = 'confirmed'
+                  AND a.anchored_facts -> 0 ->> 'titulaire' = @first AND a.anchored_facts -> 0 ->> 'passage' = '3'
                 """, new { first }));
-            Assert.Equal(second, await db.QuerySingleAsync<string>(decisions));
+            Assert.Equal([second, first], await db.QueryAsync<string>(decisions));
 
             var amended = article with { Segments = [heading, member, deputy, "Sont exclus les permis.", denied, member] };
             await AcceptAndProjectAsync(dataSource, projection, Daily('c', 10) with { ReplacedArticles = [amended] });
@@ -235,6 +241,23 @@ public sealed class JorfStockTests
             Assert.Equal(0, await db.ExecuteScalarAsync<int>(count));
             Assert.True(await projection.RebuildAsync("jorf", default));
             Assert.Equal(0, await db.ExecuteScalarAsync<int>(count));
+
+            JorfSnapshot Late(char hash, int day) => Stock(hash, day) with
+            {
+                Acts = [act],
+                Stock = new("stock:2026", new DateOnly(2026, 1, 1), new DateOnly(2026, 11, day))
+            };
+            await AcceptAndProjectAsync(dataSource, projection, Late('b', 6));
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>(count));
+            Assert.Equal(1, await db.ExecuteAsync("""
+                UPDATE knowledge.document_analysis_binding b SET withdrawn_at = statement_timestamp()
+                FROM knowledge.document_analysis_attempt a WHERE b.attempt_id = a.id
+                  AND a.anchored_facts -> 0 ->> 'verdict' = 'contradicted'
+                """));
+            await AcceptAndProjectAsync(dataSource, projection, Late('c', 7));
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>(count));
+            Assert.True(await projection.RebuildAsync("jorf", default));
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>(count));
         });
 
     [Fact]

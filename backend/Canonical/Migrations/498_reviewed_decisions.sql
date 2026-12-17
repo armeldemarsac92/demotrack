@@ -114,8 +114,10 @@ BEGIN
           AND change.edition_order >= coalesce(proof.edition_order, p.published_on::timestamp)
           AND EXISTS (
               SELECT FROM unnest(ARRAY['', split_part(support.locator, ' :: ', -1)]) suffix
-              WHERE article.denied_delegations ? encode(sha256(convert_to(
-                  btrim(concat_ws(' ', name.given_name, name.family_name)) || E'\n' || p.excerpt || suffix, 'UTF8')), 'hex'))
+              JOIN knowledge.document_analysis_binding review
+                ON review.binding_id = (article.denied_delegations ->> encode(sha256(convert_to(
+                    btrim(concat_ws(' ', name.given_name, name.family_name)) || E'\n' || p.excerpt || suffix, 'UTF8')), 'hex'))::uuid
+              WHERE review.withdrawn_at IS NULL)
         UNION
         -- A complete, matched article can change text or contradict a passage.
         -- A missed extraction of a still cited passage is not a correction.

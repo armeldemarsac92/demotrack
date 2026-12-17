@@ -104,15 +104,12 @@ internal sealed partial class JorfConnector
         string Line(int at) => CabinetLine(lines[at]);
         string Locator(int at) => ArticleLocator(article.Path!, article.ArticleId, at);
         var context = cited.Where(i => i != index).Distinct().Order().ToArray();
-        var header = context.Length > 0 && context[0] < index ? context[0] : index;
+        // Compute the key from the same complete scope that will be served.
         var fact = CreateFact(article.ArticleId, article.Path!, index, SignatureDelegation, holder, Line(index), effective,
-            header == index ? null : Locator(header), header == index ? null : Line(header));
-        fact = MeasureKey(fact, index, header, owners, MeasureSubjects().Match(Line(index)).Groups["name"].Value == holder);
-        return context.Length == 0 ? fact : fact with
-        {
-            ContextExcerpt = string.Join('\n', context.Select(Line)),
-            ContextLocator = string.Join(" · ", context.Select(Locator))
-        };
+            context.Length == 0 ? null : string.Join(" · ", context.Select(Locator)),
+            context.Length == 0 ? null : string.Join('\n', context.Select(Line)));
+        var header = context.Length > 0 && context[0] < index ? context[0] : index;
+        return MeasureKey(fact, index, header, owners, MeasureSubjects().Match(fact.Excerpt).Groups["name"].Value == holder);
     }
 
     internal static JorfFact? CitedSecondment(JorfArticleScope article, int index, string holder, string nature,
