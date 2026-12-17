@@ -17,6 +17,11 @@ internal sealed partial class JorfConnector
     private const string InitialJorfDate = "2999-01-01";
     private enum AttributionEntry { Article, Structure, Version }
 
+    internal static bool HasValidAttributionIdentifiers(JorfAttributionProof proof) =>
+        proof.TextId is { } textId && TextId().IsMatch(textId) &&
+        proof.ArticleId is { } articleId && ArticleId().IsMatch(articleId) &&
+        proof.SourceCitations.All(citation => citation.TextId is { } citedTextId && TextId().IsMatch(citedTextId));
+
     private sealed class AttributionArchive(PublicationWindow window, StockRetention retention)
     {
         private readonly Dictionary<long, AttributionVersion> versions = [];

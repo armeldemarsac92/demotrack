@@ -78,12 +78,18 @@ internal static class JorfAttributions
 
         var observations = proofs.Select(proof =>
         {
+            if (!JorfConnector.HasValidAttributionIdentifiers(proof))
+                throw new InvalidDataException("Identifiant JORF invalide dans une attestation de titulaire.");
+
             var evidence = new ObservationEvidence($"jorf:holder-attestation:{proof.TextId}:{proof.ArticleId}",
                 proof.ArticleLocator, "official_record", proof.PublishedAt,
                 [$"https://www.legifrance.gouv.fr/jorf/article_jo/{proof.ArticleId}",
-                    $"https://www.legifrance.gouv.fr/jorf/id/{proof.TextId}", document.Url],
-                DocumentAliases: [proof.TextId, proof.ArticleId]);
-            return new OfficialHolderAttestationObservation(evidence, proof);
+                    $"https://www.legifrance.gouv.fr/jorf/id/{proof.TextId}", document.Url]);
+            return new OfficialHolderAttestationObservation(evidence, JorfConnector.Source, proof.TextId, proof.ArticleId,
+                proof.PersonName, proof.AuthorityRole, proof.SignedAt, proof.Title, proof.ArticleExcerpt,
+                proof.SignatureExcerpt, proof.SignatureLocator, proof.StructureLocator,
+                proof.SourceCitations.Select(citation =>
+                    new OfficialDecisionCitation(citation.TextId, citation.SignedAt, citation.Locator)).ToArray());
         }).ToArray();
 
         // Even a stock without a witness has a receipt. It cannot revoke an earlier signature.
