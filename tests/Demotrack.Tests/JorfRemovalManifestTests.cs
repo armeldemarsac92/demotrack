@@ -44,6 +44,11 @@ public sealed class JorfRemovalManifestTests
         Assert.Equal((TextId, ArticleId, new DateOnly(2026, 12, 9), PublishedOn),
             (proof.TextId, proof.ArticleId, proof.SignedAt, proof.PublishedAt));
         Assert.Equal((AttributionHolder, AttributionRole), (proof.PersonName, proof.AuthorityRole));
+        Assert.Equal(new[]
+        {
+            "ministre déléguée auprès du ministre des cartes imaginaires, chargée des indices fictifs",
+            "ministre déléguée auprès du ministre des ateliers imaginaires, chargée des plans factices"
+        }, proof.AppointmentRoles);
         Assert.Equal($"Mme {AttributionHolder}, {AttributionRole}, traite des dossiers de démonstration.", proof.ArticleExcerpt);
         Assert.Equal($"La {AttributionRole},\n{AttributionHolder}", proof.SignatureExcerpt);
         Assert.Equal($"jorf/global/{ArticlePath}.xml :: /ARTICLE/BLOC_TEXTUEL/CONTENU, segment 1 ({ArticleId})", proof.ArticleLocator);

@@ -89,7 +89,8 @@ internal static class JorfAttributions
                 proof.PersonName, proof.AuthorityRole, proof.SignedAt, proof.Title, proof.ArticleExcerpt,
                 proof.SignatureExcerpt, proof.SignatureLocator, proof.StructureLocator,
                 proof.SourceCitations.Select(citation =>
-                    new OfficialDecisionCitation(citation.TextId, citation.SignedAt, citation.Locator)).ToArray());
+                    new OfficialDecisionCitation(citation.TextId, citation.SignedAt, citation.Locator)).ToArray(),
+                AppointmentRoles: proof.AppointmentRoles);
         }).ToArray();
 
         // Even a stock without a witness has a receipt. It cannot revoke an earlier signature.
