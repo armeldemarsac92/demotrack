@@ -34,6 +34,28 @@ public sealed class DocumentExtractionTests
     }
 
     [Fact]
+    public void AppointmentKeepsItsOwnEvidenceWhenOnlyTheDatePointsToTheWrongPassage()
+    {
+        const string holder = "Lison Nomfictive";
+        const string role = "ministre des plans";
+        string[] passages = ["Composition", $"Mme {holder} est nommée {role}.", "Article 2", "Effet le 5 novembre 2026."];
+        RawCitation clause = new(2, passages[1]);
+        var review = new DecisionReview(holder, "confirmed", [clause, new(3, passages[3])], 2,
+            Objet: role, Fonction: role, Date: new("5 novembre 2026", "2026-11-05"));
+        DecisionReview[] Read(DecisionReview answer) => DocumentExtraction.ReadDecisions(
+            Response(JsonSerializer.Serialize(answer, JsonSerializerOptions.Web)), passages, holder, 2, appointment: true);
+
+        var kept = Assert.Single(Read(review));
+        Assert.Null(kept.Date);
+        Assert.Equal([clause], kept.Preuves);
+        var shortQuote = review with { Preuves = [clause, new(2, "5 novembre 2026")] };
+        Assert.Equal([clause], Assert.Single(Read(shortQuote)).Preuves);
+        var condition = review with { Exceptions = ["Effet le 5 novembre 2026."] };
+        Assert.Empty(Read(condition));
+        Assert.Empty(Read(review with { Preuves = [new(3, passages[1]), new(4, passages[3])] }));
+    }
+
+    [Fact]
     public void DecisionReviewKeepsOpposingCitedVerdictsAndDiscardsAnUnsupportedEffectiveDate()
     {
         const string holder = "Camille Témoin";

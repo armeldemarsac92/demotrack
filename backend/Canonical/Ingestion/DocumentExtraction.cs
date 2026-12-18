@@ -145,7 +145,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
 
     internal static string ReviewRequest(DocumentApproval approval, string nature, string holder, int passage,
         DocumentNotice? notice = null) => "reading:" + StageKey(approval,
-        Operation(DecisionReview.Contract, DecisionReview.Instructions, notice),
+        Operation(DecisionReview.Contract, DecisionReview.Question(nature).Text, notice),
         new DecisionProposal(nature, holder, passage).Version);
 
     private async Task<(string Outcome, string? Request)> RunStageAsync(DocumentApproval approval, CancellationToken token,
@@ -190,12 +190,13 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             version = $":{id}:{rawFactsSha256}";
         }
 
+        var generation = raw is null && verification is null ? 0 : DocumentNormalization.Generation;
         if (decision is not null)
         {
             if (!DecisionReview.HasHolder(scope.Passages, decision.Titulaire, decision.Passage))
                 return ("no-anchored-fact", null);
             contract = DecisionReview.Contract;
-            instructions = DecisionReview.Instructions;
+            (instructions, generation) = DecisionReview.Question(decision.Nature);
             version = decision.Version;
         }
         else if (verification is not null)
@@ -225,8 +226,6 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         var operation = Operation(contract, compatible, scope.Notice);
         var key = StageKey(approval, operation, version);
         var isVerification = verification is not null || decision is not null;
-        var generation = decision is not null ? DecisionReview.Generation :
-            raw is null && !isVerification ? 0 : DocumentNormalization.Generation;
         var reuseKey = Digest($"{operation}:{scope.ContentKey}{version}");
         var parameters = new { Kind, key, approval.DocumentId, generation, priority = batch ? 0 : 1, review = decision is not null };
         // A new decision review can follow an admission already closed for the same capture.
@@ -335,12 +334,13 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         if (body is null)
             return ("withdrawn", null);
         var facts = decision is not null
-            ? JsonSerializer.Serialize(ReadDecisions(body, scope.Passages, decision.Titulaire, decision.Passage), Fields)
+            ? JsonSerializer.Serialize(ReadDecisions(body, scope.Passages, decision.Titulaire, decision.Passage,
+                decision.Nature == "nomination"), Fields)
             : verification is not null
             ? JsonSerializer.Serialize(ReadLines<PositionReview>(body, Fields).Where(v => v.Anchored(scope.Passages))
                 .Select(v => v with { Debut = DocumentNormalization.CheckDate(v.Preuves, v.Debut), Fin = DocumentNormalization.CheckDate(v.Preuves, v.Fin) }), Fields)
             : raw is null ? JsonSerializer.Serialize(Read(body, scope.Passages))
-            : JsonSerializer.Serialize(DocumentNormalization.Check(ReadLines<NormalizedFact>(body, Fields), raw), Fields);
+            : JsonSerializer.Serialize(DocumentNormalization.Check(Proposals(body), raw), Fields);
         var outcome = facts == "[]" ? "no-anchored-fact" : isVerification ? "verified" : raw is null ? "documented" : "normalized";
         await db.OpenAsync(token);
         await using var transaction = await db.BeginTransactionAsync(token);
@@ -445,9 +445,11 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             fact.Citations.All(c => c is not null && c.Passage > 0 && c.Passage <= passages.Length &&
                 !string.IsNullOrWhiteSpace(c.Quote) && passages[c.Passage - 1].Contains(c.Quote, StringComparison.Ordinal))).ToArray();
 
-    internal static DecisionReview[] ReadDecisions(string body, string[] passages, string holder, int passage) =>
-        ReadLines<DecisionReview>(body, Fields).Where(v => (v with { Date = null }).Anchored(passages, holder, passage))
-            .Select(v => v with { Date = v.Verdict == "unknown" ? null : v.CheckedDate() })
+    internal static List<NormalizedFact> Proposals(string body) => ReadLines<NormalizedFact>(body, Fields);
+
+    internal static DecisionReview[] ReadDecisions(string body, string[] passages, string holder, int passage, bool appointment = false) =>
+        ReadLines<DecisionReview>(body, Fields).Select(v => v.Check(passages, holder, passage, appointment))
+            .OfType<DecisionReview>()
             .DistinctBy(v => JsonSerializer.Serialize(v, Fields)).ToArray();
 
     private static List<T> ReadLines<T>(string body, JsonSerializerOptions options)
