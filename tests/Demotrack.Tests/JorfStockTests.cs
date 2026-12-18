@@ -782,6 +782,7 @@ public sealed class JorfStockTests
             const string heading = $"Sont nommés {quality} :";
             const string firstOffice = "auprès de la ministre des cartes";
             const string firstHeading = $"Sont nommés {quality} {firstOffice} :";
+            const string timing = "La nomination suivante prend effet le 9 novembre 2026.";
             const string secondOffice = "Auprès du ministre des ateliers";
             const string intervening = "Les attributions sont précisées par décret.";
             const string remit = "chargée des plans";
@@ -795,10 +796,10 @@ public sealed class JorfStockTests
             {
                 Path = "article.xml",
                 Title = title,
-                Segments = [firstHeading, member, heading, secondOffice + " :", intervening, member]
+                Segments = [timing, firstHeading, member, heading, secondOffice + " :", intervening, member]
             };
             JorfFact Native(int index, string role) =>
-                JorfConnector.ReviewedDecision(article, index, holder, null, index == 1 ? [0, 1] : [2, 3, 5],
+                JorfConnector.ReviewedDecision(article, index, holder, null, index == 2 ? [1, 2] : [3, 4, 6],
                     new Dictionary<string, string>(), role) with
                 { GovernmentRole = role, ExtractedRoleTitle = null };
 
@@ -813,25 +814,27 @@ public sealed class JorfStockTests
                 (string, string, string, string)>("""
                 SELECT DISTINCT subject_name, coalesce(extracted_role_title, government_role) AS role, excerpt, context_excerpt
                 FROM read_model.jorf_decision
-                WHERE article_id = @SecondArticle AND decision_kind = 'nomination' ORDER BY role
+                WHERE article_id = @SecondArticle AND decision_kind = 'nomination' ORDER BY role, context_excerpt
                 """, new { SecondArticle });
-            var firstDecision = (holder, firstRole, member, firstHeading);
+            var firstNative = (holder, firstRole, member, firstHeading);
+            var firstDecision = lectures ? (holder, firstRole, member, timing + "\n" + firstHeading) : firstNative;
             var secondDecision = (holder, secondRole, member, heading + "\n" + secondOffice + " :");
             if (lectures)
             {
-                RawCitation[] firstEvidence = [new(2, firstHeading), new(3, member)];
-                RawCitation[] secondEvidence = [new(4, heading), new(5, secondOffice + " :"), new(7, member)];
+                var date = new CitedDate("9 novembre 2026", "2026-11-09");
+                RawCitation[] firstEvidence = [new(2, timing), new(3, firstHeading), new(4, member)];
+                RawCitation[] secondEvidence = [new(5, heading), new(6, secondOffice + " :"), new(8, member)];
                 var raw = string.Join('\n', JsonSerializer.Serialize(new RawFact(member, firstEvidence)),
                     JsonSerializer.Serialize(new RawFact(member, secondEvidence)));
-                var normalized = string.Join('\n', JsonSerializer.Serialize(new NormalizedFact(1, "nomination", "affirme", holder, firstRole), JsonSerializerOptions.Web),
+                var normalized = string.Join('\n', JsonSerializer.Serialize(new NormalizedFact(1, "nomination", "affirme", holder, firstRole, Date: date), JsonSerializerOptions.Web),
                     JsonSerializer.Serialize(new NormalizedFact(2, "nomination", "affirme", holder, secondRole), JsonSerializerOptions.Web));
                 using var initialReplies = new StockReadingReplies(raw, normalized, first: null)
                 {
                     ReviewInstructions = DecisionReview.AppointmentInstructions,
                     Review = input => input.GetProperty("proposition").GetProperty("passage").GetInt32() switch
                     {
-                        3 => new(holder, "confirmed", firstEvidence, 3, Objet: remit, Portee: firstOffice, Fonction: firstRole, Qualite: quality),
-                        7 => new(holder, "confirmed", secondEvidence, 7, Objet: remit, Portee: secondOffice, Fonction: secondRole, Qualite: quality),
+                        4 => new(holder, "confirmed", firstEvidence, 4, Date: date, Objet: remit, Portee: firstOffice, Fonction: firstRole, Qualite: quality),
+                        8 => new(holder, "confirmed", secondEvidence, 8, Objet: remit, Portee: secondOffice, Fonction: secondRole, Qualite: quality),
                         _ => throw new InvalidOperationException("La vérification ne vise pas un alinéa personnel.")
                     }
                 };
@@ -848,12 +851,12 @@ public sealed class JorfStockTests
             Task ReceiveEarlierAsync() => AcceptAndProjectAsync(dataSource, projection, annual with
             {
                 Stock = annual.Stock! with { Selector = "stock:2026", Start = new DateOnly(2026, 1, 1) },
-                Acts = [act with { Facts = [Native(1, firstRole)] }]
+                Acts = [act with { Facts = [Native(2, firstRole)] }]
             });
             if (!retard)
                 await ReceiveEarlierAsync();
 
-            var second = act with { Facts = [Native(5, secondRole)] };
+            var second = act with { Facts = [Native(6, secondRole)] };
             var complete = article with { Segments = [.. article.Segments, ambiguous, firstDenial, secondDenial] };
             var next = Stock('c', 10) with { Acts = [second with { Readings = [complete] }] };
             var baseline = await JorfStock.AcceptAsync(dataSource, next, default);
@@ -878,13 +881,14 @@ public sealed class JorfStockTests
                 await ReceiveEarlierAsync();
             Assert.Equal((2, before.Reviewed), await Supports());
             Assert.True(await projection.RebuildAsync("jorf", default));
-            Assert.Equal([firstDecision, secondDecision], await Published());
+            var remaining = lectures ? new[] { firstDecision, firstNative } : [firstNative];
+            Assert.Equal([.. remaining, secondDecision], await Published());
 
             await Deny([heading, secondOffice + " :", intervening, member, secondDenial], "ministre des ateliers", quality);
             Assert.Equal((1, lectures ? 1 : 0), await Supports());
-            Assert.Equal(firstDecision, Assert.Single(await Published()));
+            Assert.Equal(remaining, await Published());
             Assert.True(await projection.RebuildAsync("jorf", default));
-            Assert.Equal(firstDecision, Assert.Single(await Published()));
+            Assert.Equal(remaining, await Published());
 
             // The same quoted heading attests both the authority and the quality.
             await Deny([firstHeading, member, firstDenial], firstOffice);

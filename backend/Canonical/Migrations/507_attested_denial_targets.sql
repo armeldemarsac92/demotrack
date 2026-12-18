@@ -49,13 +49,12 @@ BEGIN
         CROSS JOIN LATERAL (
             SELECT array_agg(DISTINCT cited.n) FILTER (WHERE cited.line <> p.excerpt) AS headings,
                    bool_and(stated IS NULL OR cited.line IS NOT NULL) AS compatible,
-                   -- One line can carry both headings. Reviewed evidence
-                   -- may also include unrelated context such as a date.
+                   -- A cited date may add context to a reviewed appointment.
                    p.context_excerpt IS NULL
                    OR string_to_array(p.context_excerpt, E'\n') <@ array_agg(cited.line)
                    OR (positive.anchored_facts->0 IS NOT NULL
                        AND bool_and(recorded IS NULL OR cited.line IS NOT NULL)) AS supported
-            FROM unnest(ARRAY['portee','qualite']) component
+            FROM (VALUES ('portee','qualite'), ('qualite','portee')) fields(component, other)
             CROSS JOIN LATERAL (SELECT negative.anchored_facts->0->>component AS stated,
                                        positive.anchored_facts->0->>component AS recorded) heading
             LEFT JOIN LATERAL (
@@ -65,7 +64,9 @@ BEGIN
                 FROM jsonb_array_elements(negative.anchored_facts->0->'preuves') citation
                 CROSS JOIN LATERAL (SELECT doc.analysis_input->'Passages'->>((citation->>'passage')::int-1) AS literal) evidence
                 WHERE (citation->>'passage')::int BETWEEN 2 AND source.clause
-                  AND strpos(citation->>'citation', stated) > 0
+                  -- If one component is omitted, the other may cite the
+                  -- same line. Its literal must still contain the recorded one.
+                  AND strpos(citation->>'citation', coalesce(stated, negative.anchored_facts->0->>other)) > 0
                   AND (recorded IS NULL OR strpos(literal, recorded) > 0)
             ) cited ON cited.line = ANY(array_prepend(p.excerpt, string_to_array(p.context_excerpt, E'\n')))
             WHERE p.decision_kind = 'nomination'
