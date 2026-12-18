@@ -831,26 +831,26 @@ public sealed class JorfStockTests
             await projection.ProjectAsync(ObservationBatchAccepted.Create(baseline.BatchId!.Value, "jorf", baseline.Revision), default);
             Assert.Equal([firstDecision, secondDecision], await Published());
 
-            await Deny(secondOffice, secondDenial);
+            await Deny(secondOffice, "ministre des ateliers", secondDenial);
             Assert.Equal(firstDecision, Assert.Single(await Published()));
             Assert.True(await projection.RebuildAsync("jorf", default));
             Assert.Equal(firstDecision, Assert.Single(await Published()));
 
-            await Deny(firstOffice, firstDenial);
+            await Deny(firstOffice, firstOffice, firstDenial);
             Assert.Empty(await Published());
             Assert.True(await projection.RebuildAsync("jorf", default));
             Assert.Empty(await Published());
 
-            async Task Deny(string office, string denial)
+            async Task Deny(string office, string citedOffice, string denial)
             {
                 var partialArticle = article with { Segments = [heading, office + " :", member, denial] };
                 var selected = next with { Acts = [act with { Readings = [partialArticle] }] };
                 RawCitation[] proof = [new(2, heading), new(3, office + " :"), new(4, member), new(5, denial)];
                 using var replies = new StockReadingReplies(JsonSerializer.Serialize(new RawFact(denial, proof)),
-                    JsonSerializer.Serialize(new NormalizedFact(1, "nomination", "nie", holder, Organisme: office), JsonSerializerOptions.Web), first: null)
+                    JsonSerializer.Serialize(new NormalizedFact(1, "nomination", "nie", holder, Organisme: citedOffice), JsonSerializerOptions.Web), first: null)
                 {
                     ReviewInstructions = DecisionReview.AppointmentInstructions,
-                    Review = _ => new(holder, "contradicted", proof, 4, Objet: remit, Portee: office, Negation: denial, Qualite: quality)
+                    Review = _ => new(holder, "contradicted", proof, 4, Objet: remit, Portee: citedOffice, Negation: denial, Qualite: quality)
                 };
                 using var client = new HttpClient(replies);
                 var (reader, _) = AuthorizedStock(dataSource, catalogue, client, next.Document.Sha256);

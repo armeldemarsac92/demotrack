@@ -55,22 +55,22 @@ BEGIN
                       btrim(concat_ws(' ', name.given_name, name.family_name)) || E'\n' || p.excerpt || suffix, 'UTF8')), 'hex'))
               AND (p.decision_kind <> 'nomination' OR NOT EXISTS (
                   SELECT FROM unnest(ARRAY['portee','qualite']) component
-                  CROSS JOIN LATERAL (SELECT negative.anchored_facts->0->>component AS stated) heading
-                  WHERE CASE WHEN p.review_binding_id IS NULL THEN
-                      -- Native facts cite the whole heading. A substring common to
-                      -- two offices cannot replace an exact match of the source line.
-                      stated IS NOT NULL AND NOT EXISTS (
-                          SELECT FROM ingestion.document doc,
-                              jsonb_array_elements(negative.anchored_facts->0->'preuves') citation
-                          WHERE doc.id = review.input_document_id
-                            AND (citation->>'passage')::int BETWEEN 2 AND (negative.anchored_facts->0->>'passage')::int
-                            AND strpos(citation->>'citation', stated) > 0
-                            AND btrim(regexp_replace(doc.analysis_input->'Passages'->>((citation->>'passage')::int-1),
-                                '[[:space:]  ]+', ' ', 'g')) = ANY(array_prepend(p.excerpt, string_to_array(p.context_excerpt, E'\n'))))
-                  ELSE
-                      (component = 'portee' OR negative.anchored_facts->0->>'portee' IS NULL OR stated IS NOT NULL)
-                      AND knowledge.official_holder_role_key(rtrim(stated, ' :,;.'))
-                          IS DISTINCT FROM knowledge.official_holder_role_key(rtrim(positive.anchored_facts->0->>component, ' :,;.'))
+                  CROSS JOIN LATERAL (SELECT negative.anchored_facts->0->>component AS stated,
+                                             positive.anchored_facts->0->>component AS recorded) heading
+                  -- Compare the whole cited line for both native and reviewed
+                  -- facts. Readers may quote different parts of that same line.
+                  WHERE CASE WHEN stated IS NULL THEN
+                      recorded IS NOT NULL AND (component = 'portee' OR negative.anchored_facts->0->>'portee' IS NULL)
+                  ELSE NOT EXISTS (
+                      SELECT FROM ingestion.document doc
+                      CROSS JOIN jsonb_array_elements(negative.anchored_facts->0->'preuves') citation
+                      CROSS JOIN LATERAL (SELECT doc.analysis_input->'Passages'->>((citation->>'passage')::int-1) AS line) evidence
+                      WHERE doc.id = review.input_document_id
+                        AND (citation->>'passage')::int BETWEEN 2 AND (negative.anchored_facts->0->>'passage')::int
+                        AND strpos(citation->>'citation', stated) > 0
+                        AND (recorded IS NULL OR strpos(line, recorded) > 0)
+                        AND btrim(regexp_replace(line, '[[:space:]  ]+', ' ', 'g'))
+                            = ANY(array_prepend(p.excerpt, string_to_array(p.context_excerpt, E'\n'))))
                   END))
             -- The same binding can have both its old and its current key after replay.
             GROUP BY review.binding_id, p.observation_id, p.batch_id, p.person_key, p.decision_kind
