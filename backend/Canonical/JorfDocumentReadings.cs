@@ -314,22 +314,25 @@ internal sealed partial record JorfReading
             var partial = false;
             if (JorfConnector.ReviewKind(act) is { } kind)
             {
-                var response = await db.QuerySingleOrDefaultAsync<(string Facts, string Raw)>(new CommandDefinition("""
-                    SELECT n.facts::text, raw.anchored_facts::text
+                var response = await db.QuerySingleOrDefaultAsync<(string Facts, string Raw, string? Proposal)>(new CommandDefinition("""
+                    SELECT n.facts::text, raw.anchored_facts::text, CASE WHEN @appointment THEN a.response_json END
                     FROM knowledge.document_normalized_facts n
+                    JOIN knowledge.document_analysis_attempt a ON a.id = n.attempt_id
                     JOIN knowledge.document_analysis_attempt raw ON raw.id = n.raw_attempt_id
                     WHERE (n.document_id, n.request_key) = (@DocumentId, @request)
-                    """, new { approval.DocumentId, request }, cancellationToken: token));
+                    """, new { approval.DocumentId, request, appointment = kind == "nomination" }, cancellationToken: token));
                 if (response.Raw is null)
                     return null;
                 await db.CloseAsync();
-                foreach (var (holder, passage) in Mentions(response.Facts, JsonSerializer.Deserialize<RawFact[]>(response.Raw)!, segments))
+                var raw = JsonSerializer.Deserialize<RawFact[]>(response.Raw)!;
+                var proposals = response.Proposal is null ? [] : DocumentExtraction.Proposals(response.Proposal, raw);
+                foreach (var (holder, passage, personal) in Mentions(response.Facts, raw, segments, proposals))
                 {
                     (string Outcome, string? Request) answer;
                     try
                     {
                         answer = await reader.ReviewAsync(approval, kind, holder, passage,
-                            Permitted, token, batch, priority);
+                            Permitted, token, batch, priority, personal);
                     }
                     catch (HttpRequestException) when (!token.IsCancellationRequested)
                     {
@@ -340,7 +343,7 @@ internal sealed partial record JorfReading
                     }
                     if (answer.Outcome == "openai-rejected")
                     {
-                        var requestKey = DocumentExtraction.ReviewRequest(approval, kind, holder, passage);
+                        var requestKey = DocumentExtraction.ReviewRequest(approval, kind, holder, passage, personal: personal);
                         if (await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
                             SELECT EXISTS (SELECT FROM knowledge.enrichment_request
                                 WHERE kind = 'document-facts'
@@ -370,14 +373,16 @@ internal sealed partial record JorfReading
 
     // Each named occurrence is a separate question.
     // The first reading supplies no interpretation, limits or dates to the verifier.
-    private static IEnumerable<(string Holder, int Passage)> Mentions(string facts, RawFact[] raw, string[] segments) =>
+    private static IEnumerable<(string Holder, int Passage, bool Personal)> Mentions(string facts,
+        RawFact[] raw, string[] segments, List<NormalizedFact> proposals) =>
         DocumentNormalization.Check(JsonSerializer.Deserialize<NormalizedFact[]>(facts, JsonSerializerOptions.Web)!, raw)
             .Where(f => f.Titulaire is not null)
             .SelectMany(f => raw[f.N - 1].Citations
                 .Where(c => c.Passage > 1 && c.Passage <= segments.Length + 1 &&
                     JorfConnector.NamesPerson(segments[c.Passage - 2], f.Titulaire!) &&
                     DocumentNormalization.Literal([c], f.Titulaire) is not null)
-                .Select(c => (f.Titulaire!, c.Passage))).Distinct();
+                .Select(c => (Holder: f.Titulaire!, c.Passage))).Distinct()
+            .Select(m => (m.Holder, m.Passage, CitedAppointment.NeedsForm(proposals, raw, m.Holder, m.Passage)));
 
     // A heading that identifies a refusal needs the same backing as a
     // confirmation. A refusal on another line must belong to this negative fact.
@@ -385,6 +390,12 @@ internal sealed partial record JorfReading
     {
         var line = passages[review.Passage - 1];
         if (review.Negation is not { } denial || !JorfConnector.OwnAppointment(line, review.Titulaire, review.Objet))
+            return false;
+        if (proposals.Any(f => f is { Nature: "nomination", Modalite: "nie" } && f.Titulaire == review.Titulaire &&
+                !CitedAppointment.Agrees(f, review) && f.N > 0 && f.N <= raw.Length &&
+                raw[f.N - 1].Citations.Any(c => c.Passage == review.Passage &&
+                    DocumentNormalization.ContainsLiteral(c.Quote, review.Titulaire) &&
+                    DocumentNormalization.ContainsLiteral(c.Quote, denial))))
             return false;
         return review.Preuves.Any(p => p.Quote.Contains(denial, StringComparison.Ordinal) &&
             (p.Passage == review.Passage
@@ -394,7 +405,8 @@ internal sealed partial record JorfReading
 
         bool Corroborated(RawCitation refusal) => proposals.Any(f =>
         {
-            if (f is not { Nature: "nomination", Modalite: "nie" } || f.Titulaire != review.Titulaire)
+            if (f is not { Nature: "nomination", Modalite: "nie" } || f.Titulaire != review.Titulaire ||
+                !CitedAppointment.Agrees(f, review))
                 return false;
             var cited = f.Citations(raw);
             if (f.Organisme is { Length: > 0 } office)
@@ -505,11 +517,11 @@ internal sealed partial record JorfReading
                     DocumentExtraction.Digest(JsonSerializer.Serialize(passages)) != item.Approval.Sha256)
                     continue;
                 var appointment = kind == "nomination";
-                var labels = row.Proposal is null ? [] : DocumentExtraction.Proposals(row.Proposal);
-                foreach (var (holder, passage) in Mentions(row.Facts, raw, article.Segments!))
+                var labels = row.Proposal is null ? [] : DocumentExtraction.Proposals(row.Proposal, raw);
+                foreach (var (holder, passage, personal) in Mentions(row.Facts, raw, article.Segments!, labels))
                 {
-                    var key = DocumentExtraction.ReviewRequest(item.Approval, kind, holder, passage);
-                    if (!reviews.TryGetValue(key, out var answer) || answer.Generation != DecisionReview.Question(kind).Generation ||
+                    var key = DocumentExtraction.ReviewRequest(item.Approval, kind, holder, passage, personal: personal);
+                    if (!reviews.TryGetValue(key, out var answer) || answer.Generation != DecisionReview.Question(kind, personal).Generation ||
                         JsonSerializer.Deserialize<DecisionReview[]>(answer.Answer, JsonSerializerOptions.Web) is not [var review] ||
                         !review.Anchored(passages, holder, passage, appointment) || review.Verdict == "unknown")
                         continue;
@@ -533,7 +545,8 @@ internal sealed partial record JorfReading
                     if (appointment)
                     {
                         if (!JorfConnector.OwnAppointment(passages[passage - 1], holder, review.Objet) ||
-                            CitedAppointment.Confirm(review, labels, raw) is not { } supported)
+                            CitedAppointment.Confirm(review, labels.Where(f => f.Objet is null || f.Objet == review.Objet ||
+                                JorfConnector.OwnAppointment(passages[passage - 1], holder, f.Objet)), raw) is not { } supported)
                             continue;
                         // A cited cross-reference can span headings omitted by normalization.
                         // Preserve that chain without importing a neighbour's clause.

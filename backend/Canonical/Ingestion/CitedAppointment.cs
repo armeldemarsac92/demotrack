@@ -1,28 +1,43 @@
 namespace Demotrack.Canonical.Ingestion;
 
-// A nomination can be supported by several lines. Compare each reading with
-// the same cited components. Keep the verified title, never generate one.
-internal readonly record struct CitedAppointment(string? Quality, string? Authority, string? Remit)
+internal static class CitedAppointment
 {
+    // Only a label with wording absent from its cited facts needs the
+    // extra question. The verifier still receives no proposed wording.
+    internal static bool NeedsForm(List<NormalizedFact> proposals, RawFact[] raw, string holder, int passage) =>
+        proposals.Any(f =>
+        {
+            if (f is not { Nature: "nomination", Modalite: "affirme" } || f.Titulaire != holder ||
+                Key(f.Fonction) is not { } label || f.Citations(raw) is not { Length: > 0 } cited ||
+                !raw[f.N - 1].Citations.Any(c => c.Passage == passage))
+                return false;
+            if (Key(f.Qualite) is { } quality)
+                return !label.Contains(quality, StringComparison.Ordinal);
+
+            // Older normalizations have no typed quality. A word already used
+            // by another component cannot also attest its personal rendering.
+            var words = cited.Distinct().SelectMany(c => Terms(Key(c.Quote))).ToList();
+            return Terms(label).Any(term => !words.Remove(term));
+
+            static string[] Terms(string? text) => text?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
+        });
+
     internal static DecisionReview? Confirm(DecisionReview review, IEnumerable<NormalizedFact> proposals, RawFact[] raw)
     {
-        if (review.Verdict != "confirmed" || review.Fonction is not { } role || !review.Preuves.Any(Personal))
-            return null;
-
-        var title = new CitedAppointment(Key(review.Qualite), Key(review.Portee), Key(review.Objet));
-        if (review.Objet is not null && title.Remit is null || title.Supported(role) is not { } confirmed)
+        if (review.Verdict != "confirmed" || Key(review.Fonction) is not { } role || !review.Preuves.Any(Personal))
             return null;
 
         List<(RawCitation[] Proof, string? Date)> support = [];
         foreach (var fact in proposals)
         {
-            if (fact is not { Nature: "nomination", Modalite: "affirme", Fonction: { } label } ||
-                fact.Titulaire != review.Titulaire)
+            if (fact is not { Nature: "nomination", Modalite: "affirme" } || fact.Titulaire != review.Titulaire ||
+                Key(fact.Fonction) is not { } label)
                 continue;
             var cited = fact.Citations(raw);
             if (cited.Length == 0 || !raw[fact.N - 1].Citations.Any(Personal) ||
+                !Agrees(fact, review, raw[fact.N - 1]) ||
                 !Shared(review, review.Qualite, cited) || !Shared(review, review.Portee, cited) ||
-                title.Supported(label, Shared(review, review.Portee, raw[fact.N - 1].Citations) ? fact.Organisme : null) != confirmed)
+                !Evidence(review, fact, raw[fact.N - 1], role, label))
                 continue;
 
             support.Add((cited, DocumentNormalization.CheckDate(cited, fact.Date)?.Valeur));
@@ -50,6 +65,73 @@ internal readonly record struct CitedAppointment(string? Quality, string? Author
             && (review.Objet is null || DocumentNormalization.ContainsLiteral(c.Quote, review.Objet));
     }
 
+    private static bool Evidence(DecisionReview review, NormalizedFact fact, RawFact direct, string role, string label)
+    {
+        var scope = Key(review.Portee);
+        var remit = Key(fact.Objet ?? review.Objet);
+        var office = scope;
+        if (scope is not null && !label.Contains(scope, StringComparison.Ordinal))
+        {
+            if (fact.Organisme is not { } org || !MatchesOffice(review.Portee, org) ||
+                !Shared(review, review.Portee, direct.Citations))
+                return false;
+            office = null;
+        }
+        if (role == remit)
+            return Uncovered(role, scope, label) == "";
+
+        if (Key(review.Qualite) is not { } heading ||
+            Uncovered(role, scope, remit) is not { Length: > 0 } form || form != Uncovered(label, office, remit))
+            return false;
+
+        // The literal quality is anchored independently in both readings.
+        // Only the verifier can attest its personal rendering. Every other
+        // part of both labels must still be covered by the cited components.
+        var cited = Key(review.Accord) ?? heading;
+        var block = " " + form + " ";
+        if (form != Uncovered(cited, scope is not null && cited.Contains(scope, StringComparison.Ordinal) ? scope : null, null))
+            return false;
+        return role.Contains(block, StringComparison.Ordinal) && label.Contains(block, StringComparison.Ordinal) ||
+            review.Accord is null && role.Contains(heading, StringComparison.Ordinal) && label.Contains(heading, StringComparison.Ordinal);
+    }
+
+    // Mark only whole, attested spans. Never infer their position or generate a title.
+    private static string? Uncovered(string label, string? scope, string? remit)
+    {
+        var rest = label.ToCharArray();
+        foreach (var span in new[] { scope, remit })
+        {
+            if (span is null)
+                continue;
+            var at = label.IndexOf(span, StringComparison.Ordinal);
+            if (at < 0)
+                return null;
+            rest.AsSpan(at, span.Length).Fill(' ');
+        }
+        return string.Join(' ', new string(rest).Split(' ', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    internal static bool Agrees(NormalizedFact fact, DecisionReview review, RawFact? direct = null)
+    {
+        if (fact.Qualite is not null && Key(fact.Qualite) != Key(review.Qualite) ||
+            fact.Portee is not null && Key(fact.Portee) != Key(review.Portee))
+            return false;
+        if (fact.Objet is null || Key(fact.Objet) == Key(review.Objet))
+            return true;
+
+        // A shorter excerpt can support the very same complete title when
+        // both readers actually quote the longer assignment with its holder.
+        return direct is not null && Key(fact.Fonction) == Key(review.Fonction) &&
+            Key(review.Objet) is { } part && Key(fact.Objet)?.Contains(part, StringComparison.Ordinal) == true &&
+            direct.Citations.Any(Full) && review.Preuves.Any(Full);
+
+        bool Full(RawCitation c) => c.Passage == review.Passage &&
+            DocumentNormalization.ContainsLiteral(c.Quote, review.Titulaire) &&
+            DocumentNormalization.ContainsLiteral(c.Quote, fact.Objet) &&
+            Key(c.Quote) is { } line && Key(review.Objet) is { } excerpt &&
+            line.IndexOf(excerpt, StringComparison.Ordinal) == line.LastIndexOf(excerpt, StringComparison.Ordinal);
+    }
+
     internal static bool Shared(DecisionReview review, string? text, RawCitation[] cited) =>
         text is null || review.Preuves.Any(p => Heading(review, p, text, cited));
 
@@ -60,54 +142,6 @@ internal readonly record struct CitedAppointment(string? Quality, string? Author
         text is not null && text.Any(char.IsLetter) && p.Passage > 1 && p.Passage <= review.Passage &&
         DocumentNormalization.ContainsLiteral(p.Quote, text) &&
         cited.Any(c => c.Passage == p.Passage && DocumentNormalization.ContainsLiteral(c.Quote, text));
-
-    // Only whole, quoted components may move. A separately normalized
-    // organization also needs the authority in the primary fact's citations.
-    private string? Supported(string label, string? organization = null)
-    {
-        if (Key(label) is not { } name)
-            return null;
-        var heading = Quality;
-        var remit = Remit;
-        if (Authority is not null)
-        {
-            var at = name.IndexOf(Authority, StringComparison.Ordinal);
-            if (at != name.LastIndexOf(Authority, StringComparison.Ordinal))
-                return null;
-            if (at >= 0)
-                name = name.Remove(at, Authority.Length - 1);
-            else if (organization is null || !MatchesOffice(Authority, organization))
-                return null;
-            heading = heading?.Replace(Authority, " ", StringComparison.Ordinal);
-            remit = remit?.Replace(Authority, " ", StringComparison.Ordinal);
-        }
-
-        // A complete personal title includes its own authority. It needs no
-        // collective heading, even when the proposal separates the organization.
-        if (name == remit && (Authority is null || Remit!.Contains(Authority, StringComparison.Ordinal)))
-            return name;
-        if (heading is null)
-            return null;
-
-        // Each component stays in one piece. An attribution embedded in the
-        // middle of a different position changes the meaning of both.
-        var position = name;
-        if (remit is not null)
-        {
-            var at = name.IndexOf(remit, StringComparison.Ordinal);
-            if (at < 0 || (at != 0 && at + remit.Length != name.Length))
-                return null;
-            position = name.Remove(at, remit.Length - 1);
-        }
-
-        // Both readers must give exactly the same personal form. The existing
-        // collective agreement applies only to its attested quality.
-        var words = position.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var quoted = heading.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        return words.Length > 0 && words.Length == quoted.Length && words.Zip(quoted).All(pair =>
-            pair.First == pair.Second || pair.Second.EndsWith('S') &&
-            (pair.First == pair.Second[..^1] || pair.First == pair.Second[..^1] + "E")) ? name : null;
-    }
 
     private static string? Key(string? text) => text?.Any(char.IsLetter) == true
         ? " " + string.Join(' ', text.TrimEnd(' ', ':', ';', ',', '.').Normalize().Replace('’', '\'')

@@ -8,7 +8,9 @@ internal sealed record DecisionReview(string Titulaire, string Verdict, RawCitat
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     string? Fonction = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? Qualite = null)
+    string? Qualite = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Accord = null)
 {
     internal const string Contract = "verified-decisions-v1";
     internal const string Instructions = """
@@ -26,9 +28,14 @@ internal sealed record DecisionReview(string Titulaire, string Verdict, RawCitat
         Dans preuves, recopie littéralement tous les passages nécessaires, dont la ligne personnelle, le chapeau et la rubrique applicables. Hormis fonction, chaque attribut textuel doit être un extrait exact de ces citations. exceptions et references sont des listes de citations, vides si absentes. Cite aussi dans preuves la ligne de prise d’effet. Date {"texte":"extrait exact de la date seule","valeur":"AAAA-MM-JJ"} à la précision écrite pour la seule prise d’effet. Laisse null ce qui manque.
         """;
 
+    internal const string PersonalInstructions = AppointmentInstructions +
+        " Pour une nomination confirmée, si la qualité citée est collective, donne aussi dans accord sa seule forme personnelle telle qu’elle apparaît dans fonction. " +
+        "Atteste uniquement une variation d’accord grammatical qui conserve exactement le même poste. Recopie la qualité d’origine dans qualite et son passage dans preuves. " +
+        "N’inclus ni tutelle ni attribution dans accord. Laisse accord null en cas de doute ou hors de ce cas.";
+
     // The local conversion can change without invalidating the paid question.
-    internal static (string Text, int Generation) Question(string nature) =>
-        nature == "nomination" ? (AppointmentInstructions, 8) : (Instructions, 5);
+    internal static (string Text, int Generation) Question(string nature, bool personal = false) =>
+        nature != "nomination" ? (Instructions, 5) : personal ? (PersonalInstructions, 10) : (AppointmentInstructions, 8);
 
     internal DecisionReview? Check(string[] passages, string holder, int passage, bool appointment)
     {
@@ -55,7 +62,8 @@ internal sealed record DecisionReview(string Titulaire, string Verdict, RawCitat
 
     internal bool Anchored(string[] passages, string holder, int passage, bool appointment = false)
     {
-        if (!appointment && (Fonction is not null || Qualite is not null) || Passage != passage || Titulaire != holder ||
+        if (Accord is not null && (Verdict != "confirmed" || Qualite is null || Fonction is null || !Accord.Any(char.IsLetter)) ||
+            !appointment && (Fonction is not null || Qualite is not null) || Passage != passage || Titulaire != holder ||
             !HasHolder(passages, holder, passage) || Preuves is null ||
             Preuves.Any(c => !Cited(c, passages)))
             return false;

@@ -34,6 +34,65 @@ public sealed class DocumentExtractionTests
     }
 
     [Fact]
+    public void AppointmentUsesOnlyTheUniqueExplicitSupportForAllItsComponents()
+    {
+        RawCitation[] complete = [new(2, "Sont nommés membres :"), new(3, "auprès du bureau :"),
+            new(4, "Alix Exemple, chargée des archives.")];
+        RawFact[] raw = [new("Composition", [complete[0]]), new("Nomination", complete),
+            new("Autre nomination", [complete[0], new(5, "auprès du conseil :"), complete[2]])];
+        var proposed = new NormalizedFact(1, "nomination", "affirme", "Alix Exemple", Appuis: [1, 2, 3],
+            Qualite: "membres", Portee: "auprès du bureau", Objet: "chargée des archives");
+
+        Assert.Equal(2, Read(proposed, raw).N);
+        Assert.Null(Read(proposed with { Appuis = [3] }, raw).Titulaire);
+        Assert.Null(Read(proposed, [raw[0], raw[1], raw[1]]).Titulaire);
+        Assert.Equal(3, Read(proposed with { N = 3 }, raw).N);
+
+        static NormalizedFact Read(NormalizedFact fact, RawFact[] input)
+        {
+            var body = Response(JsonSerializer.Serialize(fact, JsonSerializerOptions.Web));
+            return Assert.Single(DocumentNormalization.Check(DocumentExtraction.Proposals(body, input), input));
+        }
+    }
+
+    [Fact]
+    public void AppointmentNormalizationKeepsOnlyCitedTitleComponents()
+    {
+        RawFact[] raw =
+        [
+            new("Nominations", [new(1, "Sont nommés directeurs délégués :")]),
+            new("Tutelle", [new(2, "auprès de la commission,")]),
+            new("Nomination", [new(3, "Camille Exemple, chargée des archives.")]),
+            new("Autre nomination", [new(4, "Alix Exemple, chargée des collections.")])
+        ];
+        var proposed = new NormalizedFact(3, "nomination", "affirme", "Camille Exemple",
+            "directrice déléguée auprès de la commission, chargée des archives", Appuis: [1, 2],
+            Qualite: "directeurs délégués", Portee: "auprès de la commission", Objet: "chargée des archives");
+        var fact = Assert.Single(DocumentNormalization.Check([proposed], raw));
+        Assert.Equal(proposed with { Fonction = null, Appuis = fact.Appuis }, fact);
+        Assert.Equal([1, 2], fact.Appuis!);
+
+        var unrelated = proposed with
+        {
+            Appuis = [1, 2, 4],
+            Qualite = "directrices",
+            Portee = "sans tutelle",
+            Objet = "chargée des collections"
+        };
+        var unsupported = Assert.Single(DocumentNormalization.Check([unrelated], raw));
+        Assert.Null(unsupported.Qualite);
+        Assert.Null(unsupported.Portee);
+        Assert.Null(unsupported.Objet);
+        Assert.Equal("affirme", unsupported.Modalite);
+
+        var other = Assert.Single(DocumentNormalization.Check([proposed with { Nature = "exercice" }], raw));
+        var json = JsonSerializer.SerializeToElement(other, JsonSerializerOptions.Web);
+        Assert.False(json.TryGetProperty("qualite", out _));
+        Assert.False(json.TryGetProperty("portee", out _));
+        Assert.False(json.TryGetProperty("objet", out _));
+    }
+
+    [Fact]
     public void AppointmentKeepsItsOwnEvidenceWhenOnlyTheDatePointsToTheWrongPassage()
     {
         const string holder = "Lison Nomfictive";
@@ -227,6 +286,20 @@ public sealed class DocumentExtractionTests
 
             var other = await Capture(db, luna, "another");
             Assert.Equal("missing-extraction", await reader.RunAsync(other, token, id));
+            var offline = new DocumentExtraction(source, null);
+            Assert.Equal("transfer-pending", await offline.RunAsync(job, token, id));
+            // A pending normalization from V4 must remain due on its original schedule.
+            await db.ExecuteAsync("""
+                UPDATE knowledge.enrichment_request SET documentary_generation = 4,
+                    next_attempt_at = statement_timestamp() + interval '1 day'
+                WHERE outcome = 'transfer-pending'
+                """);
+            Assert.Equal("transfer-pending", await reader.RunAsync(job, token, id));
+            Assert.Equal(1, reply.Calls);
+            await db.ExecuteAsync("""
+                UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp()
+                WHERE outcome = 'transfer-pending'
+                """);
             reply.Text = """{"n":1,"nature":"nomination","fonction":"présidente","titulaire":"Inconnue","date":{"texte":"2024","valeur":null}}""";
             Assert.Equal("normalized", await reader.RunAsync(job, token, id));
             Assert.Equal("présidente", await db.ExecuteScalarAsync<string>("""
@@ -236,7 +309,7 @@ public sealed class DocumentExtractionTests
             await db.ExecuteAsync("""
                 UPDATE knowledge.enrichment_request SET documentary_generation = 0 WHERE outcome = 'normalized'
                 """);
-            Assert.Equal("normalized", await new DocumentExtraction(source, null).RunAsync(job, token, id));
+            Assert.Equal("normalized", await offline.RunAsync(job, token, id));
             Assert.Equal(1, await db.ExecuteScalarAsync<int>("""
                 SELECT count(*) FROM knowledge.document_analysis_binding AS b JOIN knowledge.document_normalized_facts AS n
                   ON b.attempt_id = n.attempt_id

@@ -3067,3 +3067,58 @@ Le retrait reste atomique avec les preuves concernées. Les conditions de droit,
 Le remplacement concerne le retrait d’une preuve d’une nomination sur contradiction explicite. Sans éléments suffisants pour situer une occurrence répétée, la base s’abstient de la retirer sur ce motif. Aucune réouverture automatique des restrictions. En repli, suspendre ces retraits, vérifier séparément leurs motifs et reconstruire depuis les seules preuves autorisées.
 
 Le traitement des [titres et tutelles signalé sur #235](https://github.com/armeldemarsac92/demotrack/pull/235#issuecomment-7828207986) reste à qualifier en **18.08-33-03-01-r04-r03**, avant la reprise des dates des actes.
+
+## 18.08-33-03-01-r04-r03 · Vérifier les titres de nomination sans grammaire locale
+
+Base `edd179b72957a07dc6061d441befe3a068d0c5d7` après la [preuve de #239](https://github.com/armeldemarsac92/demotrack/pull/239#issuecomment-7834740967).
+
+Sur la fiche d’une personne, les deux fonctions visées dans le décret du 8 février 2024 sont retrouvées à partir de l’article, avec leur tutelle, leur attribution et leurs preuves. La collecte native de 2024 en trouvait zéro sur deux. Le [premier essai de restitution](https://github.com/armeldemarsac92/demotrack/pull/229#issuecomment-7819122928) fournissait les titres à l’import. Ici, seules les lectures issues du document et les attestations publiées alimentent le parcours. La comparaison avec V intervient après la lecture.
+
+La [revue de #235](https://github.com/armeldemarsac92/demotrack/pull/235#issuecomment-7828207986) a signalé qu’une partie de l’interprétation du français était revenue dans le canonique. Suppression de `CitedAppointment.Supported`, des transformations de suffixes et de l’ordre imposé aux éléments du titre. Le code ne produit aucune forme grammaticale. Luna propose le titre et ses composants à la normalisation. Une autre question reçoit le document, la nature, le titulaire et le numéro de passage, sans le titre proposé. Quand les mots cités ne suffisent pas à reprendre la qualité, cette lecture doit attester séparément la forme personnelle, en conservant la qualité collective littérale.
+
+Le contrôle compare les deux résultats typés et les citations originales. Il vérifie la présence des segments entiers, les limites de mots, la portée, l’occurrence et le lien au titulaire. Un mot de la mission ne sert pas une deuxième fois comme qualité. Une virgule ne permet pas de déplacer une partie d’un titre. Une réponse concordante sans citation valable ne suffit pas. La lecture native des données structurées et la réconciliation par type restent inchangées.
+
+Pour une nomination affirmative dont le repère principal ne cite pas la personne, la conversion peut retrouver un seul appui explicitement référencé citant ensemble le nom et l’attribution. Elle refuse les ambiguïtés et les décalages supposés. La réponse payée est conservée. La conversion locale passe à la génération 5 et une reprise en attente n’avance qu’à sa conclusion dans la même transaction. Seule la question d’accord a une nouvelle clé de lecture, génération 10. Les lectures compatibles de nomination (8), de délégation (5), de position (4) et d’extraction brute restent réutilisables.
+
+### Article réel autorisé
+
+L’essai couvre uniquement `JORFARTI000049111527` dans le stock du 8 novembre 2026 de 1 754 209 938 octets, SHA-256 `6e09df4105f15b62ff363c74c39637e1c9007a801aa8cca2f4bbeddb27edeb1a`. Les 14 passages, titre inclus, concordent avec V. Les deux collectes de l’archive ont fourni l’article puis quatre attestations avec onze références. Aucun autre article réel n’a été envoyé pour ce lot.
+
+| Étape | Résultat mesuré sur les six nominations de V |
+| --- | --- |
+| Extraction brute | 8 faits dont 2 structurels, 20 citations littérales sur 20, 6 titulaires et attributions retrouvés sur 6 |
+| Normalisation | 6 titres identiques sur 6, mais 6 mauvais repères principaux. Zéro admission au premier essai. Les appuis cités permettent de rétablir les 6 rattachements sans modifier la réponse. |
+| Vérification et admission | 6 preuves conservées de la lecture 8. La nouvelle lecture atteste 5 nominations sur 6, dont les 2 recherchées. Les 5 titres concordent avec V à la casse près, dont 1 strictement identique. Pour le sixième, un caractère de la citation de tutelle diffère. Aucune admission sur cette nouvelle réponse. |
+| Historique | 6 décisions sur 6, 11 appuis, empreinte des 6 premières preuves inchangée, aucun faux positif constaté sur cet article. La date de signature reste distincte d’une prise d’effet. |
+
+Les deux ordres d’arrivée de l’article et des attestations relient les deux fonctions à la même identité. Il s’agit de deux flux réels de la DILA. La démonstration d’un croisement entre producteurs hétérogènes reste ouverte. Les preuves plus courtes écartent des clauses voisines, avec conservation du passage original et de sa provenance.
+
+Coût réel dans le projet Demotrack pour cet article avec Luna, 0,00685050 USD. Les 14 réponses se répartissent entre une extraction (0,000789), une normalisation (0,000848), six vérifications de génération 8 (0,00250830) et six de génération 10 (0,00270520). En rejeu, la publication consomme les réponses stockées et ne fait aucun appel.
+
+### Non-régression et retraits
+
+Sur les [26 articles fictifs de #233](https://github.com/armeldemarsac92/demotrack/pull/233#issuecomment-7825796796), le brut inchangé couvre 35 des 36 nominations attendues. La normalisation donne 28 titres complets parmi ces 35. Les 11 nouvelles questions d’accord ont coûté 0,00504940 USD. Les autres réponses sont réutilisées. Il s’agit d’un rejeu de références connues.
+
+- Sur bases sans admission antérieure, 33 nominations sur 36, contre 34 sur l’historique. Une lecture insère une tutelle au milieu d’un intitulé composé. Le contrôle exige la qualité citée d’un seul tenant et s’abstient pour cette nouvelle formulation. Aucune nomination supplémentaire erronée constatée. Les lectures permettent de publier 11 des 13 dates établies précédemment. Une date contredite par l’autre lecture et une date mal référencée restent inconnues.
+- Sur les trois historiques migrés, les 14, 13 et 7 nominations et les 2, 8 et 3 dates restent visibles avec respectivement 18, 17 et 10 appuis. Le titre composé et les deux dates reposent toujours sur leurs preuves licites. Comme dans la référence, 33 titres sont complets et un autre a une portée partielle, citée en entier dans la preuve. Les différences typographiques de casse et de ponctuation sont isolées de la comparaison des faits.
+- Après retrait du seul appui daté, la fonction reste visible sans date. Dans l’ordre inverse, la preuve datée subsiste et conserve la date. Le retrait du dernier appui enlève la fonction. Quatre reconstructions et 80 lectures sur deux instances, dont 40 absences attendues, sans résurrection. Douze lectures supplémentaires après reconstruction confirment la présence du titre composé et de son appui initial sur les deux contrats.
+- Deux missions sur une ligne ont révélé un défaut de portée du refus. La migration 509 compare les objets typés quand les deux preuves les renseignent. Un refus de l’autre mission conserve la nomination. Un refus visant la même mission retire la nomination, dans les deux ordres, après rejeu sans fournisseur et reconstruction. Les autres contrôles de période, de provenance et de restriction de [#239](https://github.com/armeldemarsac92/demotrack/pull/239#issuecomment-7834740967) sont conservés.
+
+### Qualification
+
+- Les trois nouveaux cas de précision échouaient avant correction. Les 73 tests Release du stock JORF, de l’extraction, de la normalisation et de la conservation des réponses passent. Compilation sans avertissement. Format des sept fichiers C# vérifié, avec un second contrôle des deux fichiers dont seuls les espaces et les retours à la ligne ont changé après les tests.
+- Sur deux instances, 416 lectures réussies des parcours fictifs, maximum 634,7 ms. Pour le décret réel, 50 lectures dont deux absences attendues, maximum 1 422,1 ms. Les deux contrats permettent de revenir de la fiche aux décisions et à leurs preuves. Dans Chrome à 390 et 1 280 px, 12 interactions et 20 contrôles de largeur sur les deux dates conservées, 20 interactions et 12 contrôles sur le décret. Aucune erreur ni débordement constaté.
+- Le registre indépendant en anglais distingue une attribution de celle d’un tiers. Le 61ᵉ producteur fictif passe les 43 contrôles en anglais et espagnol dans les deux ordres, dont les homonymes, le seuil de candidats, la révision du lien, les appuis indépendants et la reconstruction. Une collecte invalide n’ouvre aucun lot et les autres producteurs progressent. La [reprise après incident](https://github.com/armeldemarsac92/demotrack/pull/216#issuecomment-7782095657) reste inchangée.
+- Migrations appliquées deux fois sur bases neuves et sur historiques isolés. Sur V avec annulation de la transaction, les 16 empreintes des registres, 6 empreintes JORF, 4 attestations, 11 références et 913 reçus sont inchangés. La reconstruction conserve les 545 décisions dont 529 nominations.
+- Douze plans de sélection et de contrôle de l’édition, avant et après remplacement, sans bloc temporaire. Sur les deux missions de la même ligne, la sélection passe de deux couples de preuves à un seul dans les deux ordres. Durées d’exécution de 4,117 à 2,080 ms et de 4,724 à 2,647 ms. Sur la révision 17 de V, 1,451 puis 0,641 ms sans parcours séquentiel des décisions. Aucune expiration SQL relevée. Les paliers de 19 restent à qualifier.
+- Le registre partagé contient 1 214 tentatives pour 0,48070265 USD cumulés. Au contrôle du 18 décembre, 0,04248040 USD dépensé sur 10 USD pour la journée de Paris, aucune réservation en attente. Aucun appel de rejeu, aucun plafond de sortie ni restriction de raisonnement ajouté.
+
+### Complexité et suite
+
+À périmètre fonctionnel constant, le diff C# produit compte 186 lignes ajoutées et 88 supprimées. Les branches IL de l’assemblage passent de 32 892 à 32 987. Le solde ne constitue pas un gain de complexité. La suppression de la grammaire retire une seconde interprétation locale du titre. Le coût ajouté porte sur la vérification des relations citées, la version de question et la reprise de lectures antérieures. Aucun nouveau service ni stratégie par couple de sources.
+
+Les 210 lignes de la migration remplacent la définition active de `ingestion.apply_jorf_changes`. Le SQL actif hors commentaires passe de 13 295 à 13 298 lignes, toujours 421 fonctions, 247 vues, 390 index et 111 déclencheurs. Parmi les 21 fonctions examinées, les contrôles de forme portent sur les identifiants, les formats, les blancs, la ponctuation et la portée des extraits. Les variantes de titre restent du ressort de Luna. La publication gère les retraits selon les objets déjà typés et réutilise la même clé de comparaison. Aucune migration appliquée n’est réécrite.
+
+En repli, suspendre les nouvelles publications de cette lecture, conserver les réponses et leurs droits, puis reconstruire depuis les preuves encore admises. Une omission ne retire rien. Le titre composé et les deux dates manquants à froid, le titre partiel et les limites de rappel restent suivis pour la comparaison documentaire de 19.
+
+Conformément à la [priorité de parité de #239](https://github.com/armeldemarsac92/demotrack/pull/239#issuecomment-7835599375), reprise de **18.08-33-03-02-r01** sur les dates et les pièces de l’acte, puis de l’identité et des mandats. Restent à qualifier séparément les croisements de carrières et d’organisations, les parcours de lobbying, les votes, les amendements et les autres écarts de l’inventaire. Ce lot ne clôt aucune de ces capacités. Aucun déploiement.
