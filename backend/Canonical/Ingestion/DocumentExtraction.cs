@@ -131,7 +131,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
 
     internal async Task<(string Outcome, string? Request)> ReviewAsync(DocumentApproval approval, string nature,
         string holder, int passage, Func<bool> permitted, CancellationToken token, bool batch = false,
-        string[]? preferredRequests = null)
+        string[]? preferredRequests = null, bool personal = false)
     {
         if (!permitted())
             return ("transfer-pending", null);
@@ -139,13 +139,13 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             return ("no-anchored-fact", null);
 
         var result = await RunStageAsync(approval, token, null, permitted, requireCurrentEdition: false,
-            batch: batch, preferredRequests: preferredRequests, decision: new(nature, holder, passage));
+            batch: batch, preferredRequests: preferredRequests, decision: new(nature, holder, passage, personal));
         return permitted() ? result : ("transfer-pending", null);
     }
 
     internal static string ReviewRequest(DocumentApproval approval, string nature, string holder, int passage,
-        DocumentNotice? notice = null) => "reading:" + StageKey(approval,
-        Operation(DecisionReview.Contract, DecisionReview.Question(nature).Text, notice),
+        DocumentNotice? notice = null, bool personal = false) => "reading:" + StageKey(approval,
+        Operation(DecisionReview.Contract, DecisionReview.Question(nature, personal).Text, notice),
         new DecisionProposal(nature, holder, passage).Version);
 
     private async Task<(string Outcome, string? Request)> RunStageAsync(DocumentApproval approval, CancellationToken token,
@@ -190,17 +190,18 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             version = $":{id}:{rawFactsSha256}";
         }
 
-        var generation = raw is null && verification is null ? 0 : DocumentNormalization.Generation;
+        var generation = raw is null ? 0 : DocumentNormalization.Generation;
         if (decision is not null)
         {
             if (!DecisionReview.HasHolder(scope.Passages, decision.Titulaire, decision.Passage))
                 return ("no-anchored-fact", null);
             contract = DecisionReview.Contract;
-            (instructions, generation) = DecisionReview.Question(decision.Nature);
+            (instructions, generation) = DecisionReview.Question(decision.Nature, decision.Personal);
             version = decision.Version;
         }
         else if (verification is not null)
         {
+            generation = 4;
             contract = "verified-positions-v1";
             instructions = PositionReview.Instructions + (repeated ? PositionReview.Occurrences : "");
             version = ":" + Digest(verification);
@@ -340,7 +341,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             ? JsonSerializer.Serialize(ReadLines<PositionReview>(body, Fields).Where(v => v.Anchored(scope.Passages))
                 .Select(v => v with { Debut = DocumentNormalization.CheckDate(v.Preuves, v.Debut), Fin = DocumentNormalization.CheckDate(v.Preuves, v.Fin) }), Fields)
             : raw is null ? JsonSerializer.Serialize(Read(body, scope.Passages))
-            : JsonSerializer.Serialize(DocumentNormalization.Check(Proposals(body), raw), Fields);
+            : JsonSerializer.Serialize(DocumentNormalization.Check(Proposals(body, raw), raw), Fields);
         var outcome = facts == "[]" ? "no-anchored-fact" : isVerification ? "verified" : raw is null ? "documented" : "normalized";
         await db.OpenAsync(token);
         await using var transaction = await db.BeginTransactionAsync(token);
@@ -374,6 +375,15 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         }, transaction, cancellationToken: token));
         if (changed != 1)
             return ("superseded", null);
+        // A pending claim may predate the local conversion. Its continuation must stay
+        // intact until completion, when the finished request and conversion can agree.
+        if (claim.DocumentaryGeneration < generation)
+            await db.ExecuteAsync(new CommandDefinition("""
+                UPDATE knowledge.enrichment_request SET documentary_generation = @generation
+                WHERE (kind, request_key, input_revision, documentary_generation) =
+                      (@Kind, @RequestKey, @InputRevision, @DocumentaryGeneration)
+                """, new { claim.Kind, claim.RequestKey, claim.InputRevision, claim.DocumentaryGeneration, generation },
+                transaction, cancellationToken: token));
         await transaction.CommitAsync(token);
         return (outcome == "normalized" && permitted is null ? await ReconcileAsync(db, approval, "reading:" + key, token) : outcome, "reading:" + key);
     }
@@ -445,7 +455,8 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             fact.Citations.All(c => c is not null && c.Passage > 0 && c.Passage <= passages.Length &&
                 !string.IsNullOrWhiteSpace(c.Quote) && passages[c.Passage - 1].Contains(c.Quote, StringComparison.Ordinal))).ToArray();
 
-    internal static List<NormalizedFact> Proposals(string body) => ReadLines<NormalizedFact>(body, Fields);
+    internal static List<NormalizedFact> Proposals(string body, RawFact[] raw) =>
+        ReadLines<NormalizedFact>(body, Fields).ConvertAll(f => DocumentNormalization.Locate(f, raw));
 
     internal static DecisionReview[] ReadDecisions(string body, string[] passages, string holder, int passage, bool appointment = false) =>
         ReadLines<DecisionReview>(body, Fields).Select(v => v.Check(passages, holder, passage, appointment))
@@ -502,7 +513,8 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
     private sealed record Capture(string Authorization, string Destination, string[] Passages, string ContentKey,
         DocumentNotice? Notice = null, bool RequiresPermission = false);
 
-    private sealed record DecisionProposal(string Nature, string Titulaire, int Passage)
+    private sealed record DecisionProposal(string Nature, string Titulaire, int Passage,
+        [property: JsonIgnore] bool Personal = false)
     {
         internal string Version => ":" + Digest(JsonSerializer.Serialize(this, Fields));
     }
