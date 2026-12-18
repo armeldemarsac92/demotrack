@@ -21,8 +21,8 @@ internal readonly record struct CitedAppointment(string? Quality, string? Author
                 continue;
             var cited = fact.Citations(raw);
             if (cited.Length == 0 || !raw[fact.N - 1].Citations.Any(Personal) ||
-                !Shared(review.Qualite, cited) || !Shared(review.Portee, cited) ||
-                title.Supported(label, Shared(review.Portee, raw[fact.N - 1].Citations) ? fact.Organisme : null) != confirmed)
+                !Shared(review, review.Qualite, cited) || !Shared(review, review.Portee, cited) ||
+                title.Supported(label, Shared(review, review.Portee, raw[fact.N - 1].Citations) ? fact.Organisme : null) != confirmed)
                 continue;
 
             support.Add((cited, DocumentNormalization.CheckDate(cited, fact.Date)?.Valeur));
@@ -37,7 +37,7 @@ internal readonly record struct CitedAppointment(string? Quality, string? Author
         // A duplicate may cite a neighbour for contrast. Retain the common
         // passages and each independently supported heading, even when repeated.
         var evidence = review.Preuves.Where(p => support.All(s => s.Proof.Any(c => c.Passage == p.Passage)) ||
-            support.Any(s => Heading(p, review.Qualite, s.Proof) || Heading(p, review.Portee, s.Proof) ||
+            support.Any(s => Heading(review, p, review.Qualite, s.Proof) || Heading(review, p, review.Portee, s.Proof) ||
                 agreed?.Texte is { } date && s.Date == agreed.Valeur && p.Quote.Contains(date, StringComparison.Ordinal) &&
                     s.Proof.Any(c => c.Passage == p.Passage)) ||
             review.Exceptions?.Any(v => p.Quote.Contains(v, StringComparison.Ordinal)) == true ||
@@ -48,11 +48,18 @@ internal readonly record struct CitedAppointment(string? Quality, string? Author
 
         bool Personal(RawCitation c) => c.Passage == review.Passage && DocumentNormalization.ContainsLiteral(c.Quote, review.Titulaire)
             && (review.Objet is null || DocumentNormalization.ContainsLiteral(c.Quote, review.Objet));
-        bool Shared(string? text, RawCitation[] cited) => text is null || review.Preuves.Any(p => Heading(p, text, cited));
-        bool Heading(RawCitation p, string? text, RawCitation[] cited) => text is not null && text.Any(char.IsLetter) &&
-            p.Passage > 1 && p.Passage <= review.Passage && DocumentNormalization.ContainsLiteral(p.Quote, text) &&
-            cited.Any(c => c.Passage == p.Passage && DocumentNormalization.ContainsLiteral(c.Quote, text));
     }
+
+    internal static bool Shared(DecisionReview review, string? text, RawCitation[] cited) =>
+        text is null || review.Preuves.Any(p => Heading(review, p, text, cited));
+
+    internal static bool MatchesOffice(string? authority, string organization) =>
+        Key(organization) is { } office && Key(authority)?.EndsWith(office, StringComparison.Ordinal) == true;
+
+    private static bool Heading(DecisionReview review, RawCitation p, string? text, RawCitation[] cited) =>
+        text is not null && text.Any(char.IsLetter) && p.Passage > 1 && p.Passage <= review.Passage &&
+        DocumentNormalization.ContainsLiteral(p.Quote, text) &&
+        cited.Any(c => c.Passage == p.Passage && DocumentNormalization.ContainsLiteral(c.Quote, text));
 
     // Only whole, quoted components may move. A separately normalized
     // organization also needs the authority in the primary fact's citations.
@@ -69,7 +76,7 @@ internal readonly record struct CitedAppointment(string? Quality, string? Author
                 return null;
             if (at >= 0)
                 name = name.Remove(at, Authority.Length - 1);
-            else if (Key(organization) is not { } office || !Authority.EndsWith(office, StringComparison.Ordinal))
+            else if (organization is null || !MatchesOffice(Authority, organization))
                 return null;
             heading = heading?.Replace(Authority, " ", StringComparison.Ordinal);
             remit = remit?.Replace(Authority, " ", StringComparison.Ordinal);

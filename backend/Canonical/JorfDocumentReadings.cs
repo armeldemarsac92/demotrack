@@ -379,18 +379,32 @@ internal sealed partial record JorfReading
                     DocumentNormalization.Literal([c], f.Titulaire) is not null)
                 .Select(c => (f.Titulaire!, c.Passage))).Distinct();
 
-    // A denial on another line must belong to this same negative fact.
-    // The verifier alone cannot withdraw a neighbour's appointment.
-    internal static bool DeniesAppointment(DecisionReview review, string[] passages, List<NormalizedFact> proposals, RawFact[] raw) =>
-        review.Negation is { } denial &&
-        JorfConnector.OwnAppointment(passages[review.Passage - 1], review.Titulaire, review.Objet) &&
-        review.Preuves.Any(p => p.Quote.Contains(denial, StringComparison.Ordinal) && (p.Passage == review.Passage
-            ? JorfConnector.OwnAppointment(passages[p.Passage - 1], review.Titulaire, denial)
-            : !JorfConnector.NamesAnotherPerson(passages[p.Passage - 1], review.Titulaire) &&
-                proposals.Any(f => f is { Nature: "nomination", Modalite: "nie" } && f.Titulaire == review.Titulaire &&
-                    f.Citations(raw).Any(c => c.Passage == p.Passage && c.Quote.Contains(denial, StringComparison.Ordinal)) &&
-                    raw[f.N - 1].Citations.Any(c => c.Passage == review.Passage &&
-                        DocumentNormalization.ContainsLiteral(c.Quote, review.Titulaire)))));
+    // A heading that identifies a refusal needs the same backing as a
+    // confirmation. A refusal on another line must belong to this negative fact.
+    internal static bool DeniesAppointment(DecisionReview review, string[] passages, List<NormalizedFact> proposals, RawFact[] raw)
+    {
+        if (review.Negation is not { } denial ||
+            !JorfConnector.OwnAppointment(passages[review.Passage - 1], review.Titulaire, review.Objet))
+            return false;
+        return review.Preuves.Any(p => p.Quote.Contains(denial, StringComparison.Ordinal) &&
+            (p.Passage == review.Passage
+                ? JorfConnector.OwnAppointment(passages[p.Passage - 1], review.Titulaire, denial) &&
+                  (review.Portee is null && review.Qualite is null || Corroborated(p))
+                : !JorfConnector.NamesAnotherPerson(passages[p.Passage - 1], review.Titulaire) && Corroborated(p)));
+
+        bool Corroborated(RawCitation refusal) => proposals.Any(f =>
+        {
+            if (f is not { Nature: "nomination", Modalite: "nie" } || f.Titulaire != review.Titulaire ||
+                f.Organisme is { Length: > 0 } office &&
+                !CitedAppointment.MatchesOffice(review.Portee ?? passages[review.Passage - 1], office))
+                return false;
+            var cited = f.Citations(raw);
+            return cited.Any(c => c.Passage == refusal.Passage && c.Quote.Contains(denial, StringComparison.Ordinal)) &&
+                raw[f.N - 1].Citations.Any(c => c.Passage == review.Passage &&
+                    DocumentNormalization.ContainsLiteral(c.Quote, review.Titulaire)) &&
+                CitedAppointment.Shared(review, review.Qualite, cited) && CitedAppointment.Shared(review, review.Portee, cited);
+        });
+    }
 
     internal static async Task<Dictionary<string, JorfReading>> VerifiedAsync(NpgsqlConnection db, NpgsqlTransaction tx,
         List<Input> prepared, Dictionary<string, Guid>? covered, List<Denial> denials, CancellationToken token)
@@ -500,11 +514,13 @@ internal sealed partial record JorfReading
                         if (appointment && !DeniesAppointment(review, passages, labels, raw))
                             continue;
                         var clause = JorfConnector.CabinetLine(passages[passage - 1]);
-                        // An identical name and line can occur under two different headings.
-                        var at = article.Segments!.Count(s => JorfConnector.CabinetLine(s) == clause) == 1
-                            ? "" : locator.Split(" :: ")[^1];
+                        // Keep independent refusals of the same personal clause. Appointment
+                        // headings, unlike paragraph numbers, survive a partial rereading.
+                        var at = !appointment && article.Segments!.Count(s => JorfConnector.CabinetLine(s) == clause) > 1
+                            ? locator.Split(" :: ")[^1] : "";
+                        var proof = kind + ":" + DocumentExtraction.Digest(holder + "\n" + clause + at);
                         denials.Add(new(item.BatchId, article.TextId, article.ArticleId, article.PublishedOn,
-                            kind + ":" + DocumentExtraction.Digest(holder + "\n" + clause + at), answer.Binding));
+                            appointment ? proof + ":" + answer.Binding : proof, answer.Binding));
                         continue;
                     }
                     if (appointment)
