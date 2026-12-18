@@ -630,6 +630,22 @@ public sealed class JorfStockTests
     }
 
     [Fact]
+    public void LeRefusPeutViserUneTutelleDansLaLignePersonnelle()
+    {
+        const string holder = "Lison Nomfictive";
+        const string office = "ministre des cartes";
+        const string title = "ministre auprès du " + office + ", chargée des plans";
+        string[] lines = ["Composition", $"Mme {holder} est nommée {title}.", "Cette nomination est annulée."];
+        RawCitation[] proof = [new(2, lines[1]), new(3, lines[2])];
+        var refusal = new DecisionReview(holder, "contradicted", proof, 2, Objet: title, Negation: lines[2]);
+        bool Denied(string authority) => JorfReading.DeniesAppointment(refusal, lines,
+            [new(1, "nomination", "nie", holder, Organisme: authority)], [new(lines[2], proof)]);
+
+        Assert.True(Denied(office));
+        Assert.False(Denied("ministre des ateliers"));
+    }
+
+    [Fact]
     public void LeChapeauCollectifPeutPorterLaFonctionEntiere()
     {
         const string holder = "Lison Nomfictive";

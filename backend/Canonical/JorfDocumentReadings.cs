@@ -383,22 +383,29 @@ internal sealed partial record JorfReading
     // confirmation. A refusal on another line must belong to this negative fact.
     internal static bool DeniesAppointment(DecisionReview review, string[] passages, List<NormalizedFact> proposals, RawFact[] raw)
     {
-        if (review.Negation is not { } denial ||
-            !JorfConnector.OwnAppointment(passages[review.Passage - 1], review.Titulaire, review.Objet))
+        var line = passages[review.Passage - 1];
+        if (review.Negation is not { } denial || !JorfConnector.OwnAppointment(line, review.Titulaire, review.Objet))
             return false;
         return review.Preuves.Any(p => p.Quote.Contains(denial, StringComparison.Ordinal) &&
             (p.Passage == review.Passage
-                ? JorfConnector.OwnAppointment(passages[p.Passage - 1], review.Titulaire, denial) &&
+                ? JorfConnector.OwnAppointment(line, review.Titulaire, denial) &&
                   (review.Portee is null && review.Qualite is null || Corroborated(p))
                 : !JorfConnector.NamesAnotherPerson(passages[p.Passage - 1], review.Titulaire) && Corroborated(p)));
 
         bool Corroborated(RawCitation refusal) => proposals.Any(f =>
         {
-            if (f is not { Nature: "nomination", Modalite: "nie" } || f.Titulaire != review.Titulaire ||
-                f.Organisme is { Length: > 0 } office &&
-                !CitedAppointment.MatchesOffice(review.Portee ?? passages[review.Passage - 1], office))
+            if (f is not { Nature: "nomination", Modalite: "nie" } || f.Titulaire != review.Titulaire)
                 return false;
             var cited = f.Citations(raw);
+            if (f.Organisme is { Length: > 0 } office)
+            {
+                bool Personal(RawCitation c) => c.Passage == review.Passage && DocumentNormalization.ContainsLiteral(c.Quote, office);
+                if (review.Portee is { } authority
+                    ? !CitedAppointment.MatchesOffice(authority, office)
+                    : !JorfConnector.OwnAppointment(line, review.Titulaire, office) ||
+                      !review.Preuves.Any(Personal) || !cited.Any(Personal))
+                    return false;
+            }
             return cited.Any(c => c.Passage == refusal.Passage && c.Quote.Contains(denial, StringComparison.Ordinal)) &&
                 raw[f.N - 1].Citations.Any(c => c.Passage == review.Passage &&
                     DocumentNormalization.ContainsLiteral(c.Quote, review.Titulaire)) &&
