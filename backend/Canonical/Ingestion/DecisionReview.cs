@@ -130,23 +130,24 @@ internal sealed record DecisionReview(string Titulaire, string Verdict, RawCitat
         // appointment prevents agreement, regardless of proposal order.
         var agreed = Date?.Valeur is { } day && support.Any(s => s.Date == day) &&
             support.All(s => s.Date is null || day.StartsWith(s.Date, StringComparison.Ordinal)) ? Date : null;
-        // A duplicate may add a neighbour for contrast. Keep the shared
-        // passages and the separately verified qualifications of this post.
+        // A duplicate may cite a neighbour for contrast. Retain the common
+        // passages and each independently supported heading, even when repeated.
         var evidence = Preuves.Where(p => support.All(s => s.Proof.Any(c => c.Passage == p.Passage)) ||
-            agreed?.Texte is { } date && p.Quote.Contains(date, StringComparison.Ordinal) &&
-                support.Any(s => s.Date == agreed.Valeur && s.Proof.Any(c => c.Passage == p.Passage)) ||
+            support.Any(s => Heading(p, Qualite, s.Proof) || Heading(p, Portee, s.Proof) ||
+                agreed?.Texte is { } date && s.Date == agreed.Valeur && p.Quote.Contains(date, StringComparison.Ordinal) &&
+                    s.Proof.Any(c => c.Passage == p.Passage)) ||
             Exceptions?.Any(v => p.Quote.Contains(v, StringComparison.Ordinal)) == true ||
             References?.Any(v => p.Quote.Contains(v, StringComparison.Ordinal)) == true).ToArray();
         if (agreed?.Texte is { } text && !evidence.Any(c => c.Quote.Contains(text, StringComparison.Ordinal)))
             agreed = null;
-        return Shared(Qualite, evidence) && Shared(Portee, evidence)
-            ? this with { Date = agreed, Preuves = evidence } : null;
+        return this with { Date = agreed, Preuves = evidence };
 
         bool Personal(RawCitation c) => c.Passage == Passage && DocumentNormalization.ContainsLiteral(c.Quote, Titulaire)
             && (Objet is null || DocumentNormalization.ContainsLiteral(c.Quote, Objet));
-        bool Shared(string? text, RawCitation[] cited) => text is null || text.Any(char.IsLetter) &&
-            Preuves.Any(p => p.Passage > 1 && p.Passage <= Passage && DocumentNormalization.ContainsLiteral(p.Quote, text)
-                && cited.Any(c => c.Passage == p.Passage && DocumentNormalization.ContainsLiteral(c.Quote, text)));
+        bool Shared(string? text, RawCitation[] cited) => text is null || Preuves.Any(p => Heading(p, text, cited));
+        bool Heading(RawCitation p, string? text, RawCitation[] cited) => text is not null && text.Any(char.IsLetter) &&
+            p.Passage > 1 && p.Passage <= Passage && DocumentNormalization.ContainsLiteral(p.Quote, text) &&
+            cited.Any(c => c.Passage == p.Passage && DocumentNormalization.ContainsLiteral(c.Quote, text));
 
         // The same quoted authority can appear at either end of the remit or in
         // the separate organization field. All other words must still agree.

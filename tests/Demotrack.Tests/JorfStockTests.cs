@@ -510,6 +510,15 @@ public sealed class JorfStockTests
         const string invented = "secrétaire d’État auprès de la ministre des cartes, " + remit;
         var mismatch = review with { Fonction = invented };
         Assert.Null(mismatch.ConfirmedAppointment([proposal with { Fonction = invented }], raw));
+
+        RawCitation[] repeated = [proof[0], proof[1], proof[0] with { Passage = 4 },
+            proof[1] with { Passage = 5 }, proof[2] with { Passage = 6 }];
+        RawFact[] readings = [new("Premier appui", [repeated[0], repeated[1], repeated[4]]),
+            new("Second appui", repeated[2..])];
+        var supported = review with { Passage = 6, Preuves = repeated };
+        var duplicate = proposal with { N = 2 };
+        Assert.Equal(repeated, supported.ConfirmedAppointment([proposal, duplicate], readings)?.Preuves);
+        Assert.Equal(repeated, supported.ConfirmedAppointment([duplicate, proposal], readings)?.Preuves);
     }
 
     [Fact]
