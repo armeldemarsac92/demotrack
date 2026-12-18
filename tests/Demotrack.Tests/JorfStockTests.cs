@@ -776,6 +776,7 @@ public sealed class JorfStockTests
             const string member = $"Mme {holder}, {remit}.";
             const string firstRole = "ministre déléguée auprès de la ministre des cartes, " + remit;
             const string secondRole = "ministre déléguée auprès du ministre des ateliers, " + remit;
+            const string ambiguous = "La nomination est annulée.";
             const string firstDenial = "La nomination auprès de la ministre des cartes est annulée.";
             const string secondDenial = "La nomination auprès du ministre des ateliers est annulée.";
             var article = new JorfArticleScope(TextId, SecondArticle, new DateOnly(2026, 11, 2))
@@ -784,6 +785,11 @@ public sealed class JorfStockTests
                 Title = title,
                 Segments = [heading, firstOffice + " :", member, secondOffice + " :", member]
             };
+            JorfFact Native(int index, string role) =>
+                JorfConnector.ReviewedDecision(article, index, holder, null, [0, index - 1, index],
+                    new Dictionary<string, string>(), role) with
+                { GovernmentRole = role, ExtractedRoleTitle = null };
+
             var stock = Stock('a');
             var act = stock.Acts.Single();
             act = act with { Title = title, Facts = [act.Facts[0]], Readings = [article] };
@@ -816,41 +822,66 @@ public sealed class JorfStockTests
 
             Task<IEnumerable<(string Holder, string Role, string Excerpt, string Context)>> Published() => db.QueryAsync<
                 (string, string, string, string)>("""
-                SELECT subject_name, extracted_role_title, excerpt, context_excerpt FROM read_model.jorf_decision
-                WHERE article_id = @SecondArticle AND decision_kind = 'nomination' ORDER BY extracted_role_title
+                SELECT DISTINCT subject_name, coalesce(extracted_role_title, government_role) AS role, excerpt, context_excerpt
+                FROM read_model.jorf_decision
+                WHERE article_id = @SecondArticle AND decision_kind = 'nomination' ORDER BY role
                 """, new { SecondArticle });
             var firstDecision = (holder, firstRole, member, heading + "\n" + firstOffice + " :");
             var secondDecision = (holder, secondRole, member, heading + "\n" + secondOffice + " :");
             Assert.Equal([firstDecision, secondDecision], await Published());
 
-            // Both clauses survive the new edition. Only its partial readings attest the individual refusals.
-            var complete = article with { Segments = [.. article.Segments, firstDenial, secondDenial] };
-            var next = Stock('b', 9) with { Acts = [act with { Readings = [complete] }] };
+            // One native support arrives before the ambiguous refusal, the other after.
+            var second = act with { Facts = [Native(4, secondRole)] };
+            var complete = article with { Segments = [.. article.Segments, ambiguous, firstDenial, secondDenial] };
+            var next = Stock('c', 10) with { Acts = [second with { Readings = [complete] }] };
             var baseline = await JorfStock.AcceptAsync(dataSource, next, default);
             Assert.Equal("accepted", baseline.Outcome);
             await projection.ProjectAsync(ObservationBatchAccepted.Create(baseline.BatchId!.Value, "jorf", baseline.Revision), default);
             Assert.Equal([firstDecision, secondDecision], await Published());
 
+            Task<(int Native, int Reviewed)> Supports() => db.QuerySingleAsync<(int, int)>("""
+                SELECT count(n.government_role)::int, count(n.review_binding_id)::int
+                FROM ingestion.nominal_decision_observation n
+                JOIN ingestion.public_observation p ON p.id = n.observation_id
+                WHERE n.article_id = @SecondArticle
+                """, new { SecondArticle });
+            Assert.Equal((1, 2), await Supports());
+            await Deny(null, null, ambiguous);
+            Assert.Equal((1, 2), await Supports());
+            Assert.Equal([firstDecision, secondDecision], await Published());
+
+            var annual = Stock('b', 9);
+            await AcceptAndProjectAsync(dataSource, projection, annual with
+            {
+                Stock = annual.Stock! with { Selector = "stock:2026", Start = new DateOnly(2026, 1, 1) },
+                Acts = [act with { Facts = [Native(2, firstRole)] }]
+            });
+            Assert.Equal((2, 2), await Supports());
+
             await Deny(secondOffice, "ministre des ateliers", secondDenial);
+            Assert.Equal((1, 1), await Supports());
             Assert.Equal(firstDecision, Assert.Single(await Published()));
             Assert.True(await projection.RebuildAsync("jorf", default));
             Assert.Equal(firstDecision, Assert.Single(await Published()));
 
             await Deny(firstOffice, firstOffice, firstDenial);
+            Assert.Equal((0, 0), await Supports());
             Assert.Empty(await Published());
             Assert.True(await projection.RebuildAsync("jorf", default));
             Assert.Empty(await Published());
 
-            async Task Deny(string office, string citedOffice, string denial)
+            async Task Deny(string? office, string? citedOffice, string denial)
             {
-                var partialArticle = article with { Segments = [heading, office + " :", member, denial] };
-                var selected = next with { Acts = [act with { Readings = [partialArticle] }] };
-                RawCitation[] proof = [new(2, heading), new(3, office + " :"), new(4, member), new(5, denial)];
+                string[] segments = office is null ? [member, denial] : [heading, office + " :", member, denial];
+                var partialArticle = article with { Segments = segments };
+                var selected = next with { Acts = [act with { Facts = [], Readings = [partialArticle] }] };
+                var proof = segments.Select((segment, i) => new RawCitation(i + 2, segment)).ToArray();
                 using var replies = new StockReadingReplies(JsonSerializer.Serialize(new RawFact(denial, proof)),
                     JsonSerializer.Serialize(new NormalizedFact(1, "nomination", "nie", holder, Organisme: citedOffice), JsonSerializerOptions.Web), first: null)
                 {
                     ReviewInstructions = DecisionReview.AppointmentInstructions,
-                    Review = _ => new(holder, "contradicted", proof, 4, Objet: remit, Portee: citedOffice, Negation: denial, Qualite: quality)
+                    Review = _ => new(holder, "contradicted", proof, segments.Length, Objet: remit,
+                        Portee: citedOffice, Negation: denial, Qualite: office is null ? null : quality)
                 };
                 using var client = new HttpClient(replies);
                 var (reader, _) = AuthorizedStock(dataSource, catalogue, client, next.Document.Sha256);
