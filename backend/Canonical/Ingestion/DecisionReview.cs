@@ -110,6 +110,7 @@ internal sealed record DecisionReview(string Titulaire, string Verdict, RawCitat
                 return null;
         }
 
+        List<(RawCitation[] Proof, string? Date)> support = [];
         foreach (var fact in proposals)
         {
             if (fact is not { Nature: "nomination", Modalite: "affirme", Fonction: { } label } ||
@@ -120,20 +121,26 @@ internal sealed record DecisionReview(string Titulaire, string Verdict, RawCitat
                 !Shared(Qualite, cited) || !Shared(Portee, cited) || !SameRole(Presentation(label), fact))
                 continue;
 
-            // A date can be literal but refer to another member of the list.
-            var agreed = Date?.Valeur == DocumentNormalization.CheckDate(cited, fact.Date)?.Valeur ? Date : null;
-            return this with
-            {
-                Date = agreed,
-                // A reviewer can quote a sibling for contrast. Keep the
-                // shared evidence and any separately cited qualifications.
-                Preuves = Preuves.Where(p => cited.Any(c => c.Passage == p.Passage) ||
-                    agreed?.Texte is { } date && p.Quote.Contains(date, StringComparison.Ordinal) ||
-                    Exceptions?.Any(v => p.Quote.Contains(v, StringComparison.Ordinal)) == true ||
-                    References?.Any(v => p.Quote.Contains(v, StringComparison.Ordinal)) == true).ToArray()
-            };
+            support.Add((cited, DocumentNormalization.CheckDate(cited, fact.Date)?.Valeur));
         }
-        return null;
+        if (support.Count == 0)
+            return null;
+
+        // An omitted date says nothing. A conflicting date for this same
+        // appointment prevents agreement, regardless of proposal order.
+        var agreed = Date?.Valeur is { } day && support.Any(s => s.Date == day) &&
+            support.All(s => s.Date is null || day.StartsWith(s.Date, StringComparison.Ordinal)) ? Date : null;
+        // A duplicate may add a neighbour for contrast. Keep the shared
+        // passages and the separately verified qualifications of this post.
+        var evidence = Preuves.Where(p => support.All(s => s.Proof.Any(c => c.Passage == p.Passage)) ||
+            agreed?.Texte is { } date && p.Quote.Contains(date, StringComparison.Ordinal) &&
+                support.Any(s => s.Date == agreed.Valeur && s.Proof.Any(c => c.Passage == p.Passage)) ||
+            Exceptions?.Any(v => p.Quote.Contains(v, StringComparison.Ordinal)) == true ||
+            References?.Any(v => p.Quote.Contains(v, StringComparison.Ordinal)) == true).ToArray();
+        if (agreed?.Texte is { } text && !evidence.Any(c => c.Quote.Contains(text, StringComparison.Ordinal)))
+            agreed = null;
+        return Shared(Qualite, evidence) && Shared(Portee, evidence)
+            ? this with { Date = agreed, Preuves = evidence } : null;
 
         bool Personal(RawCitation c) => c.Passage == Passage && DocumentNormalization.ContainsLiteral(c.Quote, Titulaire)
             && (Objet is null || DocumentNormalization.ContainsLiteral(c.Quote, Objet));
