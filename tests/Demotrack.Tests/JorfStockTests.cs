@@ -454,13 +454,13 @@ public sealed class JorfStockTests
             Date: new("5 novembre 2026", "2026-11-05"));
         RawFact[] raw = [new("Nomination", proof)];
 
-        var appointment = Assert.IsType<DecisionReview>(review.ConfirmedAppointment([proposal], raw));
+        var appointment = Assert.IsType<DecisionReview>(CitedAppointment.Confirm(review, [proposal], raw));
         Assert.Equal(role, appointment.Fonction);
         Assert.Null(appointment.Date);
         var other = review with { Preuves = [proof[0], new(4, "Mme Iris Solfictive prend ses fonctions le 5 novembre 2026.")] };
-        Assert.Equal([proof[0]], other.ConfirmedAppointment([proposal], raw)!.Preuves);
+        Assert.Equal([proof[0]], CitedAppointment.Confirm(other, [proposal], raw)!.Preuves);
         var agreed = review with { Date = proposal.Date };
-        Assert.Equal(proposal.Date, agreed.ConfirmedAppointment([proposal], raw)!.Date);
+        Assert.Equal(proposal.Date, CitedAppointment.Confirm(agreed, [proposal], raw)!.Date);
 
         var confirming = proposal with { Date = review.Date };
         var undated = proposal with { Date = null };
@@ -479,12 +479,12 @@ public sealed class JorfStockTests
         RawFact[] neighbours = [new("Nomination", [clause]), new("Autre nomination", [sibling])];
         var contrasted = review with { Passage = 3, Preuves = [sibling, clause] };
         var duplicate = undated with { Appuis = [2] };
-        Assert.Equal([clause], contrasted.ConfirmedAppointment([confirming, duplicate], neighbours)!.Preuves);
-        Assert.Equal([clause], contrasted.ConfirmedAppointment([duplicate, confirming], neighbours)!.Preuves);
+        Assert.Equal([clause], CitedAppointment.Confirm(contrasted, [confirming, duplicate], neighbours)!.Preuves);
+        Assert.Equal([clause], CitedAppointment.Confirm(contrasted, [duplicate, confirming], neighbours)!.Preuves);
 
         void AssertCorroborated(NormalizedFact[] proposals, CitedDate? expectedDate)
         {
-            var supported = Assert.IsType<DecisionReview>(review.ConfirmedAppointment(proposals, raw));
+            var supported = Assert.IsType<DecisionReview>(CitedAppointment.Confirm(review, proposals, raw));
             Assert.Equal(role, supported.Fonction);
             Assert.Equal(proof, supported.Preuves);
             Assert.Equal(expectedDate, supported.Date);
@@ -505,11 +505,25 @@ public sealed class JorfStockTests
         var review = new DecisionReview(holder, "confirmed", proof, 4, Objet: remit, Portee: office,
             Fonction: role, Qualite: "ministres délégués");
 
-        Assert.Equal(role, review.ConfirmedAppointment([proposal], raw)!.Fonction);
-        Assert.Null(review.ConfirmedAppointment([proposal with { Organisme = "Auprès du ministre des ateliers" }], raw));
+        Assert.Equal(role, CitedAppointment.Confirm(review, [proposal], raw)!.Fonction);
+        Assert.Null(CitedAppointment.Confirm(review, [proposal with { Organisme = "Auprès du ministre des ateliers" }], raw));
         const string invented = "secrétaire d’État auprès de la ministre des cartes, " + remit;
         var mismatch = review with { Fonction = invented };
-        Assert.Null(mismatch.ConfirmedAppointment([proposal with { Fonction = invented }], raw));
+        Assert.Null(CitedAppointment.Confirm(mismatch, [proposal with { Fonction = invented }], raw));
+
+        const string alternate = "ministre déléguée, " + remit + ", auprès de la ministre des cartes";
+        var reversed = review with { Fonction = alternate };
+        var first = proposal with { Fonction = role, Organisme = null };
+        var last = first with { Fonction = alternate };
+        Assert.True(reversed.Anchored(["Composition", proof[0].Quote, proof[1].Quote, proof[2].Quote],
+            holder, 4, appointment: true));
+        Assert.Equal(alternate, CitedAppointment.Confirm(reversed, [last], raw)?.Fonction);
+        Assert.Equal(alternate, CitedAppointment.Confirm(reversed, [first], raw)?.Fonction);
+        Assert.Equal(role, CitedAppointment.Confirm(review, [last], raw)?.Fonction);
+        Assert.Null(CitedAppointment.Confirm(review, [last with
+        {
+            Fonction = "ministre déléguée, " + remit + ", auprès du ministre des ateliers"
+        }], raw));
 
         RawCitation[] repeated = [proof[0], proof[1], proof[0] with { Passage = 4 },
             proof[1] with { Passage = 5 }, proof[2] with { Passage = 6 }];
@@ -517,8 +531,24 @@ public sealed class JorfStockTests
             new("Second appui", repeated[2..])];
         var supported = review with { Passage = 6, Preuves = repeated };
         var duplicate = proposal with { N = 2 };
-        Assert.Equal(repeated, supported.ConfirmedAppointment([proposal, duplicate], readings)?.Preuves);
-        Assert.Equal(repeated, supported.ConfirmedAppointment([duplicate, proposal], readings)?.Preuves);
+        Assert.Equal(repeated, CitedAppointment.Confirm(supported, [proposal, duplicate], readings)?.Preuves);
+        Assert.Equal(repeated, CitedAppointment.Confirm(supported, [duplicate, proposal], readings)?.Preuves);
+    }
+
+    [Theory]
+    [InlineData("chargée des plans", "ministre chargée des plans de la culture", null, false)]
+    [InlineData("chargée des plans auprès du conseil", "ministre de la culture, chargée des plans auprès du conseil", "auprès du conseil", true)]
+    public void LaQualiteEtLAttributionCiteesRestentEntieres(string remit, string title, string? scope, bool expected)
+    {
+        const string holder = "Lison Nomfictive";
+        const string quality = "ministre de la culture";
+        RawCitation[] proof = [new(2, "Est nommée " + quality + " :"), new(3, $"Mme {holder}, {remit}.")];
+        var review = new DecisionReview(holder, "confirmed", proof, 3, Objet: remit,
+            Portee: scope,
+            Fonction: title, Qualite: quality);
+        var proposal = new NormalizedFact(1, "nomination", "affirme", holder, quality + ", " + remit);
+
+        Assert.Equal(expected, CitedAppointment.Confirm(review, [proposal], [new("Nomination", proof)]) is not null);
     }
 
     [Fact]
@@ -575,7 +605,7 @@ public sealed class JorfStockTests
         var proposal = new NormalizedFact(1, "nomination", "affirme", holder, role);
         var review = new DecisionReview(holder, "confirmed", proof, 3, Fonction: role, Qualite: "ministres délégués");
 
-        Assert.Equal(role, review.ConfirmedAppointment([proposal], [new("Nomination", proof)])?.Fonction);
+        Assert.Equal(role, CitedAppointment.Confirm(review, [proposal], [new("Nomination", proof)])?.Fonction);
     }
 
     [PostgreSqlFact]
