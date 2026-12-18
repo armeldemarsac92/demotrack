@@ -510,7 +510,7 @@ internal sealed partial record JorfReading
                     if (appointment)
                     {
                         if (!JorfConnector.OwnAppointment(passages[passage - 1], holder, review.Objet) ||
-                            review.ConfirmedAppointment(labels, raw) is not { } supported)
+                            CitedAppointment.Confirm(review, labels, raw) is not { } supported)
                             continue;
                         // A cited cross-reference can span headings omitted by normalization.
                         // Preserve that chain without importing a neighbour's clause.
