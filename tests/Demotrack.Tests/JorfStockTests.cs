@@ -498,6 +498,18 @@ public sealed class JorfStockTests
         Assert.False(JorfConnector.OwnAppointment(line, first, other));
         Assert.False(JorfConnector.OwnAppointment(line, second, null));
         Assert.False(JorfConnector.OwnAppointment(line.Replace(second, first), first, remit));
+
+        const string withdrawal = "La nomination au titre des plans est annulée.";
+        const string otherDenial = "La seconde nomination est annulée.";
+        const string shared = line + " " + otherDenial;
+        RawCitation[] proof = [new(2, shared), new(3, withdrawal)];
+        var correction = new DecisionReview(first, "contradicted", proof, 2, Objet: remit, Negation: withdrawal);
+        bool Denied(DecisionReview review) => JorfReading.DeniesAppointment(review, ["Composition", shared, withdrawal],
+            [new(1, "nomination", "nie", first)], [new("Retrait", proof)]);
+        Assert.True(Denied(correction));
+        Assert.False(Denied(correction with { Objet = other }));
+        Assert.False(Denied(correction with { Objet = null }));
+        Assert.False(Denied(correction with { Negation = otherDenial }));
     }
 
     [Fact]

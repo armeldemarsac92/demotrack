@@ -382,9 +382,11 @@ internal sealed partial record JorfReading
     // A denial on another line must belong to this same negative fact.
     // The verifier alone cannot withdraw a neighbour's appointment.
     internal static bool DeniesAppointment(DecisionReview review, string[] passages, List<NormalizedFact> proposals, RawFact[] raw) =>
-        review.Negation is { } denial && review.Preuves.Any(p =>
-            p.Quote.Contains(denial, StringComparison.Ordinal) && (p.Passage == review.Passage ||
-                !JorfConnector.NamesAnotherPerson(passages[p.Passage - 1], review.Titulaire) &&
+        review.Negation is { } denial &&
+        JorfConnector.OwnAppointment(passages[review.Passage - 1], review.Titulaire, review.Objet) &&
+        review.Preuves.Any(p => p.Quote.Contains(denial, StringComparison.Ordinal) && (p.Passage == review.Passage
+            ? JorfConnector.OwnAppointment(passages[p.Passage - 1], review.Titulaire, denial)
+            : !JorfConnector.NamesAnotherPerson(passages[p.Passage - 1], review.Titulaire) &&
                 proposals.Any(f => f is { Nature: "nomination", Modalite: "nie" } && f.Titulaire == review.Titulaire &&
                     f.Citations(raw).Any(c => c.Passage == p.Passage && c.Quote.Contains(denial, StringComparison.Ordinal)) &&
                     raw[f.N - 1].Citations.Any(c => c.Passage == review.Passage &&
@@ -493,9 +495,6 @@ internal sealed partial record JorfReading
 
                     var index = passage - 2;
                     var locator = JorfConnector.ArticleLocator(article.Path!, article.ArticleId, index);
-                    if (appointment && !JorfConnector.OwnAppointment(passages[passage - 1], holder,
-                            review.Verdict == "confirmed" ? review.Objet : null))
-                        continue;
                     if (review.Verdict == "contradicted")
                     {
                         if (appointment && !DeniesAppointment(review, passages, labels, raw))
@@ -510,7 +509,8 @@ internal sealed partial record JorfReading
                     }
                     if (appointment)
                     {
-                        if (review.ConfirmedAppointment(labels, raw) is not { } supported)
+                        if (!JorfConnector.OwnAppointment(passages[passage - 1], holder, review.Objet) ||
+                            review.ConfirmedAppointment(labels, raw) is not { } supported)
                             continue;
                         // A cited cross-reference can span headings omitted by normalization.
                         // Preserve that chain without importing a neighbour's clause.
