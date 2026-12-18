@@ -145,7 +145,7 @@ public sealed class JorfStockTests
             Segments = [grant, names, limit]
         };
         var owners = new Dictionary<string, string>();
-        JorfFact Read(string holder) => JorfConnector.Delegation(article, 1, holder, null, [0, 1], owners);
+        JorfFact Read(string holder) => JorfConnector.ReviewedDecision(article, 1, holder, null, [0, 1], owners);
         var deputy = Read(second);
         var director = Read(first);
         Assert.NotEqual(director.Id, deputy.Id);
@@ -154,7 +154,7 @@ public sealed class JorfStockTests
         Assert.Equal(director.Id, Read(second).Id);
         Assert.NotEqual(director.Id, Read(first).Id);
 
-        var limited = JorfConnector.Delegation(article, 1, first, null, [0, 1, 2], owners);
+        var limited = JorfConnector.ReviewedDecision(article, 1, first, null, [0, 1, 2], owners);
         Assert.Equal((grant + "\n" + limit, names), (limited.ContextExcerpt, limited.Excerpt));
         Assert.Contains("segment 3", limited.ContextLocator);
         // The reviewed decision cites the limit separately from the list of recipients.
@@ -259,7 +259,7 @@ public sealed class JorfStockTests
                 Title = title,
                 Segments = [heading, member]
             };
-            var witness = JorfConnector.Delegation(article with { ArticleId = FirstArticle, Path = "first.xml" },
+            var witness = JorfConnector.ReviewedDecision(article with { ArticleId = FirstArticle, Path = "first.xml" },
                 1, holder, null, [0, 1], new Dictionary<string, string>());
             stock = stock with { Acts = [stock.Acts.Single() with { Title = title, Facts = [witness], Readings = [article] }] };
             var raw = new RawFact("Signature", [new(2, heading), new(3, member)]);
@@ -330,7 +330,7 @@ public sealed class JorfStockTests
                 Title = title,
                 Segments = [clause, denial]
             };
-            var native = JorfConnector.Delegation(article, 0, holder, null, [0], new Dictionary<string, string>());
+            var native = JorfConnector.ReviewedDecision(article, 0, holder, null, [0], new Dictionary<string, string>());
             var act = stock.Acts.Single() with { Title = title, Facts = [native], Readings = [article] };
             stock = stock with { Acts = [act] };
             var projection = new IdentityProjection(dataSource);
@@ -423,6 +423,228 @@ public sealed class JorfStockTests
         config[grant + "MayPublish"] = "true";
         return config;
     }
+
+    [Fact]
+    public void LaDateDansUnAutreAlineaCompleteLaMemeNomination()
+    {
+        const string holder = "Lison Nomfictive";
+        const string role = "ministre des plans";
+        const string date = "La nomination prend effet le 6 novembre 2026.";
+        var article = new JorfArticleScope(TextId, SecondArticle, new DateOnly(2026, 11, 2))
+        {
+            Path = "article.xml",
+            Segments = [$"Mme {holder} est nommée {role}.", date]
+        };
+        var owners = new Dictionary<string, string>();
+        var initial = JorfConnector.ReviewedDecision(article, 0, holder, null, [0], owners, role);
+        var dated = JorfConnector.ReviewedDecision(article, 0, holder, "2026-11-06", [0, 1], owners, role);
+        Assert.Equal((initial.Id, date, "2026-11-06"), (dated.Id, dated.ContextExcerpt, dated.EffectiveAt));
+    }
+
+    [Fact]
+    public void LaDateContesteeResteInconnueSansPerdreLaFonctionCorroboree()
+    {
+        const string holder = "Lison Nomfictive";
+        const string role = "ministre des plans";
+        RawCitation[] proof = [new(2, $"Mme {holder} est nommée {role}."),
+            new(3, "Effet le 5 novembre 2026 sauf pour le premier alinéa, le 6 novembre 2026.")];
+        var proposal = new NormalizedFact(1, "nomination", "affirme", holder, role,
+            Date: new("6 novembre 2026", "2026-11-06"));
+        var review = new DecisionReview(holder, "confirmed", proof, 2, Objet: role, Fonction: role,
+            Date: new("5 novembre 2026", "2026-11-05"));
+        RawFact[] raw = [new("Nomination", proof)];
+
+        var appointment = Assert.IsType<DecisionReview>(review.ConfirmedAppointment([proposal], raw));
+        Assert.Equal(role, appointment.Fonction);
+        Assert.Null(appointment.Date);
+        var other = review with { Preuves = [proof[0], new(4, "Mme Iris Solfictive prend ses fonctions le 5 novembre 2026.")] };
+        Assert.Equal([proof[0]], other.ConfirmedAppointment([proposal], raw)!.Preuves);
+        var agreed = review with { Date = proposal.Date };
+        Assert.Equal(proposal.Date, agreed.ConfirmedAppointment([proposal], raw)!.Date);
+    }
+
+    [Fact]
+    public void LaTutelleExtraiteSeparementDoitCorrespondreALaMemeNomination()
+    {
+        const string holder = "Lison Nomfictive";
+        const string office = "Auprès de la ministre des cartes";
+        const string remit = "chargée des plans";
+        const string role = "ministre déléguée auprès de la ministre des cartes, " + remit;
+        RawCitation[] proof = [new(2, "Sont nommés ministres délégués :"), new(3, office + " :"),
+            new(4, $"Mme {holder}, {remit}.")];
+        RawFact[] raw = [new("Nomination", proof)];
+        var proposal = new NormalizedFact(1, "nomination", "affirme", holder, "ministre déléguée " + remit, office);
+        var review = new DecisionReview(holder, "confirmed", proof, 4, Objet: remit, Portee: office,
+            Fonction: role, Qualite: "ministres délégués");
+
+        Assert.Equal(role, review.ConfirmedAppointment([proposal], raw)!.Fonction);
+        Assert.Null(review.ConfirmedAppointment([proposal with { Organisme = "Auprès du ministre des ateliers" }], raw));
+        const string invented = "secrétaire d’État auprès de la ministre des cartes, " + remit;
+        var mismatch = review with { Fonction = invented };
+        Assert.Null(mismatch.ConfirmedAppointment([proposal with { Fonction = invented }], raw));
+    }
+
+    [Fact]
+    public void LesAttributionsDeDeuxPersonnesSurLaMemeLigneRestentDistinctes()
+    {
+        const string first = "Lison Nomfictive";
+        const string second = "Iris Solfictive";
+        const string remit = "chargée des plans";
+        const string other = "chargée des archives";
+        const string line = $"Sont nommées Mme {first}, {remit}, et Mme {second}, {other}.";
+
+        Assert.True(JorfConnector.OwnAppointment(line, first, remit));
+        Assert.True(JorfConnector.OwnAppointment(line, second, other));
+        Assert.False(JorfConnector.OwnAppointment(line, first, other));
+        Assert.False(JorfConnector.OwnAppointment(line, second, null));
+        Assert.False(JorfConnector.OwnAppointment(line.Replace(second, first), first, remit));
+
+        const string withdrawal = "La nomination au titre des plans est annulée.";
+        const string otherDenial = "La seconde nomination est annulée.";
+        const string shared = line + " " + otherDenial;
+        RawCitation[] proof = [new(2, shared), new(3, withdrawal)];
+        var correction = new DecisionReview(first, "contradicted", proof, 2, Objet: remit, Negation: withdrawal);
+        bool Denied(DecisionReview review) => JorfReading.DeniesAppointment(review, ["Composition", shared, withdrawal],
+            [new(1, "nomination", "nie", first)], [new("Retrait", proof)]);
+        Assert.True(Denied(correction));
+        Assert.False(Denied(correction with { Objet = other }));
+        Assert.False(Denied(correction with { Objet = null }));
+        Assert.False(Denied(correction with { Negation = otherDenial }));
+    }
+
+    [Fact]
+    public void LeRetraitDeLaNominationDUnTiersNeRevoquePasLaPremiere()
+    {
+        const string holder = "Lison Nomfictive";
+        bool Denied(string withdrawal)
+        {
+            string[] passages = ["Composition", $"Mme {holder} est nommée ministre des plans.", withdrawal];
+            RawCitation[] proof = [new(2, passages[1]), new(3, withdrawal)];
+            var review = new DecisionReview(holder, "contradicted", proof, 2, Negation: withdrawal);
+            return JorfReading.DeniesAppointment(review, passages, [new(1, "nomination", "nie", holder)],
+                [new("Retrait", proof)]);
+        }
+
+        Assert.False(Denied("La nomination de Mme Iris Solfictive est annulée."));
+        Assert.True(Denied("La première nomination de cet article est retirée."));
+    }
+
+    [Fact]
+    public void LeChapeauCollectifPeutPorterLaFonctionEntiere()
+    {
+        const string holder = "Lison Nomfictive";
+        const string role = "ministre déléguée";
+        RawCitation[] proof = [new(2, "Sont nommés ministres délégués :"), new(3, $"Mme {holder}.")];
+        var proposal = new NormalizedFact(1, "nomination", "affirme", holder, role);
+        var review = new DecisionReview(holder, "confirmed", proof, 3, Fonction: role, Qualite: "ministres délégués");
+
+        Assert.Equal(role, review.ConfirmedAppointment([proposal], [new("Nomination", proof)])?.Fonction);
+    }
+
+    [PostgreSqlFact]
+    public Task LaNominationGouvernementalePublieSeulementLaFonctionCorroboreeSousSaTutelle() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string holder = "Lison Nomfictive";
+            const string title = "Décret du 28 octobre 2026 relatif à la composition du Gouvernement";
+            const string quality = "ministres délégués";
+            const string heading = $"Sont nommés {quality} :";
+            const string firstOffice = "Auprès de la ministre des cartes fictives";
+            const string secondOffice = "Auprès du ministre des ateliers imaginaires";
+            const string firstRemit = "chargée des indices imaginaires";
+            const string secondRemit = "chargée des plans factices";
+            const string firstRole = "ministre déléguée auprès de la ministre des cartes fictives, " + firstRemit;
+            const string secondRole = "ministre déléguée auprès du ministre des ateliers imaginaires, " + secondRemit;
+            const string firstLine = $"Mme {holder}, {firstRemit} ;";
+            const string secondLine = $"Mme {holder}, {secondRemit}.";
+            const string endRole = "ministre des archives";
+            const string ending = $"Il est mis fin aux fonctions de Mme {holder}, {endRole}.";
+            string[] lines = [heading, firstOffice + " :", firstLine, secondOffice + " :", secondLine, ending];
+            var snapshot = Stock('a');
+            var act = snapshot.Acts.Single();
+            var article = new JorfArticleScope(TextId, SecondArticle, new DateOnly(2026, 11, 2))
+            {
+                Path = "article.xml",
+                Title = title,
+                Segments = lines
+            };
+            snapshot = snapshot with { Acts = [act with { Title = title, Facts = [act.Facts[0]], Readings = [article] }] };
+
+            RawCitation[] firstContext = [new(2, heading), new(3, lines[1])];
+            RawCitation firstMention = new(4, firstLine);
+            RawCitation[] firstEvidence = [new(1, title), .. firstContext, firstMention];
+            RawCitation[] secondEvidence = [new(1, title), new(2, heading), new(5, lines[3]), new(6, secondLine)];
+            var raw = string.Join('\n', JsonSerializer.Serialize(new RawFact(heading, firstContext)),
+                JsonSerializer.Serialize(new RawFact(firstLine, [firstMention])),
+                JsonSerializer.Serialize(new RawFact(secondLine, secondEvidence)),
+                JsonSerializer.Serialize(new RawFact(ending, [new(7, ending)])));
+            var first = new NormalizedFact(2, "nomination", "affirme", holder,
+                "ministre déléguée " + firstRemit + " auprès de la ministre des cartes fictives", Appuis: [1]);
+            // La seconde proposition emprunte la fonction d’un autre alinéa.
+            var second = new NormalizedFact(3, "nomination", "affirme", holder, firstRole);
+            var normalized = string.Join('\n', JsonSerializer.Serialize(first, JsonSerializerOptions.Web),
+                JsonSerializer.Serialize(second, JsonSerializerOptions.Web),
+                JsonSerializer.Serialize(new NormalizedFact(4, "fin_fonctions", "affirme", holder, endRole), JsonSerializerOptions.Web));
+            var reviewedPassages = new List<int>();
+            using var transport = new StockReadingReplies(raw, normalized, first: null)
+            {
+                ReviewInstructions = DecisionReview.AppointmentInstructions,
+                Review = input =>
+                {
+                    Assert.Equal([title, .. lines], input.GetProperty("passages").Deserialize<string[]>()!);
+                    var question = input.GetProperty("proposition");
+                    Assert.Equal("nomination", question.GetProperty("nature").GetString());
+                    Assert.Equal(holder, question.GetProperty("titulaire").GetString());
+                    Assert.False(question.TryGetProperty("fonction", out _));
+                    var passage = question.GetProperty("passage").GetInt32();
+                    reviewedPassages.Add(passage);
+                    return passage switch
+                    {
+                        4 => new(holder, "confirmed", firstEvidence, 4, Objet: firstRemit, Portee: firstOffice,
+                            Fonction: firstRole, Qualite: quality),
+                        6 => new(holder, "confirmed", secondEvidence, 6, Objet: secondRemit, Portee: secondOffice,
+                            Fonction: secondRole, Qualite: quality),
+                        7 => new(holder, "unknown", [], 7),
+                        _ => throw new InvalidOperationException("La vérification ne vise pas un alinéa personnel.")
+                    };
+                }
+            };
+            using var http = new HttpClient(transport);
+            using var catalogue = new StockCatalogue();
+            var (service, _) = AuthorizedStock(dataSource, catalogue, http, snapshot.Document.Sha256);
+            var projection = new IdentityProjection(dataSource);
+            var result = await service.ImportSnapshotAsync(snapshot, default);
+            Assert.Equal("accepted", result.Outcome);
+            Assert.Equal(5, transport.Calls);
+            Assert.Equal([4, 6, 7], reviewedPassages.Order());
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, "jorf", result.Revision), default);
+
+            const string decisions = """
+                SELECT subject_name, extracted_role_title, excerpt, context_excerpt FROM read_model.jorf_decision
+                WHERE article_id = @SecondArticle AND decision_kind = 'nomination'
+                """;
+            var published = await db.QuerySingleAsync<(string Holder, string Role, string Excerpt, string Context)>(
+                decisions, new { SecondArticle });
+            Assert.Equal((holder, firstRole, firstLine), (published.Holder, published.Role, published.Excerpt));
+            Assert.Contains(heading, published.Context);
+            Assert.Contains(firstOffice, published.Context);
+            Assert.DoesNotContain(secondOffice, published.Context);
+            Assert.Equal(endRole, await db.QuerySingleAsync<string>("""
+                SELECT extracted_role_title FROM read_model.jorf_decision
+                WHERE article_id = @SecondArticle AND decision_kind = 'fin_fonctions'
+                """, new { SecondArticle }));
+
+            Assert.Equal("unchanged", (await service.ImportSnapshotAsync(snapshot, default)).Outcome);
+            Assert.Equal(5, transport.Calls);
+            Assert.Equal(1, await db.ExecuteAsync("""
+                UPDATE knowledge.document_analysis_binding b SET withdrawn_at = statement_timestamp()
+                FROM ingestion.nominal_decision_observation n
+                WHERE b.binding_id = n.review_binding_id AND n.batch_id = @BatchId AND n.article_id = @SecondArticle
+                """, new { result.BatchId, SecondArticle }));
+            Assert.Empty(await db.QueryAsync(decisions, new { SecondArticle }));
+            Assert.True(await projection.RebuildAsync("jorf", default));
+            Assert.Empty(await db.QueryAsync(decisions, new { SecondArticle }));
+        });
 
     [PostgreSqlFact]
     public Task LeStockPublieSeulementLaNominationAttribueeParLaLectureAutorisee() =>
@@ -1922,6 +2144,7 @@ public sealed class JorfStockTests
     private sealed class StockReadingReplies(string raw, string normalized,
         HttpStatusCode? first = HttpStatusCode.TooManyRequests) : HttpMessageHandler
     {
+        public string ReviewInstructions { get; init; } = DecisionReview.Instructions;
         public Func<JsonElement, DecisionReview>? Review { get; init; }
         public int Calls { get; private set; }
         public Action? OnRaw { get; set; }
@@ -1940,7 +2163,7 @@ public sealed class JorfStockTests
             {
                 1 => DocumentExtraction.Instructions,
                 2 => DocumentNormalization.Instructions,
-                _ => DecisionReview.Instructions
+                _ => ReviewInstructions
             };
             Assert.Equal(instructions, payload.RootElement.GetProperty("instructions").GetString());
             if (stage == 1)

@@ -445,7 +445,8 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                 }
             }
             foreach (var (key, reading) in await JorfReading.VerifiedAsync(db, tx, prepared, coveredReadings, denials, token))
-                readings.TryAdd(key, reading);
+                if (reading.Review is not null || !readings.ContainsKey(key))
+                    readings[key] = reading;
             queued?.UnionWith(denials.Select(d => d.Article));
             if (selection is null && readings.Count == 0)
                 return await CompleteAsync(new(null, revision, "unverified", 0));

@@ -72,13 +72,13 @@ internal sealed record JorfChanges(IReadOnlyList<JorfArticleScope> Articles, IRe
             return;
         var batches = await db.QueryAsync<Guid>(new CommandDefinition("""
             INSERT INTO ingestion.nominal_article_scope AS article
-                (batch_id, text_id, article_id, published_on, denied_delegations)
+                (batch_id, text_id, article_id, published_on, denied_decisions)
             SELECT batch, text, article, day, jsonb_object_agg(proof, review)
             FROM json_to_recordset(@denials::json) d(batch uuid, text text, article text, day date, proof text, review uuid)
             GROUP BY batch, text, article, day
             ON CONFLICT (batch_id, text_id, article_id) DO UPDATE
-                SET denied_delegations = coalesce(article.denied_delegations, '{}') || EXCLUDED.denied_delegations
-                WHERE NOT coalesce(article.denied_delegations, '{}') @> EXCLUDED.denied_delegations
+                SET denied_decisions = coalesce(article.denied_decisions, '{}') || EXCLUDED.denied_decisions
+                WHERE NOT coalesce(article.denied_decisions, '{}') @> EXCLUDED.denied_decisions
             RETURNING batch_id
             """, new { denials = JsonSerializer.Serialize(denials, JsonSerializerOptions.Web) }, tx, cancellationToken: token));
         foreach (var batch in batches.Distinct())

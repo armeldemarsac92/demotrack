@@ -90,24 +90,53 @@ internal sealed partial class JorfConnector
 
     internal static bool IsDelegation(string? title) => ReadAdditionalMeasureKind(title) == SignatureDelegation;
 
+    internal static string? ReviewKind(JorfAct act) =>
+        IsDelegation(act.Title) ? SignatureDelegation :
+        ReadGovernmentAct(act.Nature, act.Title) == GovernmentAct.Composition ? "nomination" : null;
+
     // Keep the nominal format of the register. A job title alone cannot
     // supply the identity of a person, even when it occurs verbatim.
     internal static bool NamesPerson(string line, string holder) =>
         MeasureSubjects().Matches(CabinetLine(line)).Any(m => m.Groups["name"].Value == holder);
 
+    // In a shared paragraph require the individual's literal assignment
+    // between this name and the next. A repeated name remains ambiguous.
+    internal static bool OwnAppointment(string line, string holder, string? assignment)
+    {
+        var text = CabinetLine(line);
+        var names = MeasureSubjects().Matches(text);
+        if (names.Where(m => m.Groups["name"].Value == holder).ToArray() is not [var person])
+            return false;
+        if (names.Count == 1)
+            return true;
+        var end = names.FirstOrDefault(m => m.Index > person.Index)?.Index ?? text.Length;
+        return !string.IsNullOrWhiteSpace(assignment) &&
+            text[(person.Index + person.Length)..end].Contains(assignment, StringComparison.Ordinal);
+    }
+
+    internal static bool NamesAnotherPerson(string line, string holder) =>
+        MeasureSubjects().Matches(CabinetLine(line)).Any(m => m.Groups["name"].Value != holder);
+
     // The named clause identifies the beneficiary. Other cited clauses
     // support the decision without assigning a neighbour's words to them.
-    internal static JorfFact Delegation(JorfArticleScope article, int index, string holder, string? effective,
-        int[] cited, IReadOnlyDictionary<string, string> owners)
+    internal static JorfFact ReviewedDecision(JorfArticleScope article, int index, string holder, string? effective,
+        int[] cited, IReadOnlyDictionary<string, string> owners, string? role = null)
     {
         var lines = article.Segments!;
         string Line(int at) => CabinetLine(lines[at]);
         string Locator(int at) => ArticleLocator(article.Path!, article.ArticleId, at);
         var context = cited.Where(i => i != index).Distinct().Order().ToArray();
-        // Compute the key from the same complete scope that will be served.
-        var fact = CreateFact(article.ArticleId, article.Path!, index, SignatureDelegation, holder, Line(index), effective,
-            context.Length == 0 ? null : string.Join(" · ", context.Select(Locator)),
-            context.Length == 0 ? null : string.Join('\n', context.Select(Line)));
+        // A date supplied in a later paragraph can complete the same appointment.
+        // Keep the full scope for repeated clauses and for limits on a delegation.
+        var clause = Line(index);
+        var scope = role is not null && context.Any(i => i > index) && lines.Count(l => CabinetLine(l) == clause) == 1
+            ? context.TakeWhile(i => i < index).ToArray() : context;
+        string? Paragraphs(int[] indices) => indices.Length == 0 ? null : string.Join('\n', indices.Select(Line));
+        var fact = CreateFact(article.ArticleId, article.Path!, index, role is null ? SignatureDelegation : "nomination",
+            holder, clause, effective, context.Length == 0 ? null : string.Join(" · ", context.Select(Locator)),
+            Paragraphs(scope), extractedRoleTitle: role);
+        if (scope != context)
+            fact = fact with { ContextExcerpt = Paragraphs(context) };
         var header = context.Length > 0 && context[0] < index ? context[0] : index;
         return MeasureKey(fact, index, header, owners, MeasureSubjects().Match(fact.Excerpt).Groups["name"].Value == holder);
     }
