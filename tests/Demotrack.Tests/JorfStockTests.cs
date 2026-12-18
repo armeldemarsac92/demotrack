@@ -461,6 +461,34 @@ public sealed class JorfStockTests
         Assert.Equal([proof[0]], other.ConfirmedAppointment([proposal], raw)!.Preuves);
         var agreed = review with { Date = proposal.Date };
         Assert.Equal(proposal.Date, agreed.ConfirmedAppointment([proposal], raw)!.Date);
+
+        var confirming = proposal with { Date = review.Date };
+        var undated = proposal with { Date = null };
+        NormalizedFact[] competing = [confirming, proposal];
+        Assert.Equal(competing, DocumentNormalization.Check(competing, raw).ToArray());
+        Assert.True(review.Anchored(["Composition", proof[0].Quote, proof[1].Quote], holder, 2, appointment: true));
+
+        AssertCorroborated([confirming, proposal], null);
+        AssertCorroborated([proposal, confirming], null);
+        AssertCorroborated([confirming, confirming], review.Date);
+        AssertCorroborated([confirming, undated], review.Date);
+        AssertCorroborated([undated, confirming], review.Date);
+
+        RawCitation sibling = new(2, "Mme Iris Solfictive prend ses fonctions le 6 novembre 2026.");
+        RawCitation clause = new(3, proof[0].Quote + " Effet le 5 novembre 2026.");
+        RawFact[] neighbours = [new("Nomination", [clause]), new("Autre nomination", [sibling])];
+        var contrasted = review with { Passage = 3, Preuves = [sibling, clause] };
+        var duplicate = undated with { Appuis = [2] };
+        Assert.Equal([clause], contrasted.ConfirmedAppointment([confirming, duplicate], neighbours)!.Preuves);
+        Assert.Equal([clause], contrasted.ConfirmedAppointment([duplicate, confirming], neighbours)!.Preuves);
+
+        void AssertCorroborated(NormalizedFact[] proposals, CitedDate? expectedDate)
+        {
+            var supported = Assert.IsType<DecisionReview>(review.ConfirmedAppointment(proposals, raw));
+            Assert.Equal(role, supported.Fonction);
+            Assert.Equal(proof, supported.Preuves);
+            Assert.Equal(expectedDate, supported.Date);
+        }
     }
 
     [Fact]
@@ -482,6 +510,15 @@ public sealed class JorfStockTests
         const string invented = "secrétaire d’État auprès de la ministre des cartes, " + remit;
         var mismatch = review with { Fonction = invented };
         Assert.Null(mismatch.ConfirmedAppointment([proposal with { Fonction = invented }], raw));
+
+        RawCitation[] repeated = [proof[0], proof[1], proof[0] with { Passage = 4 },
+            proof[1] with { Passage = 5 }, proof[2] with { Passage = 6 }];
+        RawFact[] readings = [new("Premier appui", [repeated[0], repeated[1], repeated[4]]),
+            new("Second appui", repeated[2..])];
+        var supported = review with { Passage = 6, Preuves = repeated };
+        var duplicate = proposal with { N = 2 };
+        Assert.Equal(repeated, supported.ConfirmedAppointment([proposal, duplicate], readings)?.Preuves);
+        Assert.Equal(repeated, supported.ConfirmedAppointment([duplicate, proposal], readings)?.Preuves);
     }
 
     [Fact]
