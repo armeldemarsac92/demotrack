@@ -60,11 +60,7 @@ internal readonly record struct CitedAppointment(string? Quality, string? Author
     {
         if (Key(label) is not { } name)
             return null;
-        if (name == Remit && (Authority is null || name.Contains(Authority, StringComparison.Ordinal)))
-            return name;
-        if (Quality is not { } heading)
-            return null;
-
+        var heading = Quality;
         var remit = Remit;
         if (Authority is not null)
         {
@@ -75,9 +71,16 @@ internal readonly record struct CitedAppointment(string? Quality, string? Author
                 name = name.Remove(at, Authority.Length - 1);
             else if (Key(organization) is not { } office || !Authority.EndsWith(office, StringComparison.Ordinal))
                 return null;
-            heading = heading.Replace(Authority, " ", StringComparison.Ordinal);
+            heading = heading?.Replace(Authority, " ", StringComparison.Ordinal);
             remit = remit?.Replace(Authority, " ", StringComparison.Ordinal);
         }
+
+        // A complete personal title includes its own authority. It needs no
+        // collective heading, even when the proposal separates the organization.
+        if (name == remit && (Authority is null || Remit!.Contains(Authority, StringComparison.Ordinal)))
+            return name;
+        if (heading is null)
+            return null;
 
         // Each component stays in one piece. An attribution embedded in the
         // middle of a different position changes the meaning of both.

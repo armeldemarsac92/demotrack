@@ -535,6 +535,22 @@ public sealed class JorfStockTests
         Assert.Equal(repeated, CitedAppointment.Confirm(supported, [duplicate, proposal], readings)?.Preuves);
     }
 
+    [Fact]
+    public void LaTutelleDUnTitrePersonnelPeutEtreNormaliseeSeparement()
+    {
+        const string holder = "Lison Nomfictive";
+        const string role = "ministre auprès du ministre des cartes";
+        RawCitation[] proof = [new(2, $"Mme {holder} est nommée {role}.")];
+        RawFact[] raw = [new("Nomination", proof)];
+        var review = new DecisionReview(holder, "confirmed", proof, 2, Objet: role,
+            Portee: "auprès du ministre des cartes", Fonction: role);
+        var proposal = new NormalizedFact(1, "nomination", "affirme", holder, "ministre", "ministre des cartes");
+
+        Assert.Equal(role, CitedAppointment.Confirm(review, [proposal], raw)?.Fonction);
+        Assert.Null(CitedAppointment.Confirm(review, [proposal with { Organisme = "ministre des ateliers" }], raw));
+        Assert.Null(CitedAppointment.Confirm(review, [proposal with { Organisme = null }], raw));
+    }
+
     [Theory]
     [InlineData("chargée des plans", "ministre chargée des plans de la culture", null, false)]
     [InlineData("chargée des plans auprès du conseil", "ministre de la culture, chargée des plans auprès du conseil", "auprès du conseil", true)]
