@@ -773,6 +773,145 @@ public sealed class JorfStockTests
         await VerifierLesRetraitsAsync(lectures: false, retard: false);
     }
 
+    [PostgreSqlFact]
+    public Task LeRefusDUneNominationPourUnePeriodeConserveLaNominationPourLAutre() =>
+        VerifierLesPeriodesAsync(chapeauCommun: true);
+
+    [PostgreSqlFact]
+    public Task LeRefusDUneNominationPourUnePeriodeDistingueLaMemeDatePourUnTiers() =>
+        VerifierLesPeriodesAsync(chapeauCommun: false);
+
+    private static Task VerifierLesPeriodesAsync(bool chapeauCommun) =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string holder = "Lison Nomfictive";
+            const string title = "Décret du 28 octobre 2026 relatif à la composition du Gouvernement";
+            const string quality = "ministres délégués";
+            const string office = "auprès de la ministre des cartes";
+            const string heading = $"Sont nommés {quality} {office} :";
+            const string remit = "chargée des plans";
+            const string role = $"ministre déléguée {office}, {remit}";
+            const string member = $"Mme {holder}, {remit}.";
+            const string firstTiming = "La nomination suivante prend effet le 9 novembre 2026.";
+            const string secondTiming = "La nomination suivante prend effet le 10 novembre 2026.";
+            const string ambiguous = "La nomination est annulée.";
+            const string targeted = "La nomination prenant effet le 9 novembre 2026 est annulée.";
+            var firstDate = new CitedDate("9 novembre 2026", "2026-11-09");
+            var secondDate = chapeauCommun ? new CitedDate("10 novembre 2026", "2026-11-10") : null;
+            var article = new JorfArticleScope(TextId, SecondArticle, new DateOnly(2026, 11, 2))
+            {
+                Path = "article.xml",
+                Title = title,
+                Segments = chapeauCommun
+                    ? [heading, firstTiming, member, secondTiming, member]
+                    : [heading, firstTiming, member, heading, secondTiming, member, heading, firstTiming, "Mme Elsa Nomfictive, chargée des arts."]
+            };
+            var stock = Stock('a');
+            var act = stock.Acts.Single();
+            act = act with { Title = title, Facts = [act.Facts[0]], Readings = [article] };
+            stock = stock with { Acts = [act] };
+            using var catalogue = new StockCatalogue();
+            var projection = new IdentityProjection(dataSource);
+            var initial = await JorfStock.AcceptAsync(dataSource, stock, default);
+            Assert.Equal("accepted", initial.Outcome);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(initial.BatchId!.Value, "jorf", initial.Revision), default);
+
+            Task<IEnumerable<(string Holder, string Role, string Excerpt, string? Date, string Context)>> Published() => db.QueryAsync<
+                (string, string, string, string?, string)>("""
+                SELECT DISTINCT subject_name, coalesce(extracted_role_title, government_role), excerpt, effective_on::text, context_excerpt
+                FROM read_model.jorf_decision
+                WHERE article_id = @SecondArticle AND decision_kind = 'nomination' ORDER BY effective_on::text
+                """, new { SecondArticle });
+            Task<IEnumerable<(string? Date, int Total, int Reviewed)>> Supports() => db.QueryAsync<(string?, int, int)>("""
+                SELECT n.effective_on::text, count(*)::int, count(DISTINCT n.review_binding_id)::int
+                FROM ingestion.nominal_decision_observation n
+                JOIN ingestion.public_observation p ON p.id = n.observation_id
+                WHERE n.article_id = @SecondArticle
+                GROUP BY n.effective_on ORDER BY n.effective_on
+                """, new { SecondArticle });
+            var firstDecision = (holder, role, member, firstDate.Valeur!, heading + "\n" + firstTiming);
+            var secondDecision = (holder, role, member, secondDate?.Valeur, chapeauCommun ? heading + "\n" + secondTiming : heading);
+            var receipt = await Confirm(article with { Segments = [heading, firstTiming, member] },
+                [new(2, heading), new(3, firstTiming), new(4, member)], firstDate);
+            Assert.Equal([firstDecision], await Published());
+            // A reading citing just the repeated heading and clause cannot identify a period.
+            await Confirm(article, chapeauCommun
+                ? [new(2, heading), new(5, secondTiming), new(6, member)]
+                : [new(5, heading), new(7, member)], secondDate);
+            Assert.Equal([firstDecision, secondDecision], await Published());
+            Assert.Equal([(firstDate.Valeur!, 1, 1), (secondDate?.Valeur, 1, 1)], await Supports());
+
+            var complete = article with { Segments = [.. article.Segments, ambiguous, targeted] };
+            var next = Stock('c', 10) with { Acts = [act with { Readings = [complete] }] };
+            var baseline = await JorfStock.AcceptAsync(dataSource, next, default);
+            Assert.Equal("accepted", baseline.Outcome);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(baseline.BatchId!.Value, "jorf", baseline.Revision), default);
+            // The date is in the input, but the first refusal does not cite it.
+            await Deny(ambiguous, citeDate: false);
+            Assert.Equal([firstDecision, secondDecision], await Published());
+            Assert.Equal([(firstDate.Valeur!, 1, 1), (secondDate?.Valeur, 1, 1)], await Supports());
+
+            var earlier = Stock('b', 9);
+            var native = JorfConnector.ReviewedDecision(article, 2, holder, firstDate.Valeur, [0, 1, 2],
+                new Dictionary<string, string>(), role) with
+            { GovernmentRole = role, ExtractedRoleTitle = null };
+            await AcceptAndProjectAsync(dataSource, projection, earlier with
+            {
+                Stock = earlier.Stock! with { Selector = "stock:2026", Start = new DateOnly(2026, 1, 1) },
+                Acts = [act with { Facts = [native] }]
+            });
+            Assert.Equal([(firstDate.Valeur!, 2, 1), (secondDate?.Valeur, 1, 1)], await Supports());
+            Assert.Equal([firstDecision, secondDecision], await Published());
+            await Deny(targeted, citeDate: true);
+            Assert.Equal([secondDecision], await Published());
+            Assert.Equal([(secondDate?.Valeur, 1, 1)], await Supports());
+            await projection.ProjectAsync(receipt, default);
+            Assert.Equal([secondDecision], await Published());
+            Assert.True(await projection.RebuildAsync("jorf", default));
+            Assert.Equal([secondDecision], await Published());
+            Assert.Equal([(secondDate?.Valeur, 1, 1)], await Supports());
+
+            async Task<ObservationBatchAccepted> Confirm(JorfArticleScope scope, RawCitation[] proof, CitedDate? date)
+            {
+                var selected = stock with { Acts = [act with { Facts = [], Readings = [scope] }] };
+                using var replies = new StockReadingReplies(JsonSerializer.Serialize(new RawFact(member, proof)),
+                    JsonSerializer.Serialize(new NormalizedFact(1, "nomination", "affirme", holder, role, Date: date), JsonSerializerOptions.Web), first: null)
+                {
+                    ReviewInstructions = DecisionReview.AppointmentInstructions,
+                    Review = _ => new(holder, "confirmed", proof, proof[^1].Passage, Objet: remit,
+                        Portee: office, Date: date, Fonction: role, Qualite: quality)
+                };
+                using var client = new HttpClient(replies);
+                var (reader, _) = AuthorizedStock(dataSource, catalogue, client, stock.Document.Sha256);
+                var result = await reader.ImportSnapshotAsync(selected, default, (initial.BatchId.Value, [SecondArticle]));
+                Assert.Equal("accepted", result.Outcome);
+                Assert.Equal(3, replies.Calls);
+                var message = ObservationBatchAccepted.Create(result.BatchId!.Value, "jorf", result.Revision);
+                await projection.ProjectAsync(message, default);
+                return message;
+            }
+
+            async Task Deny(string denial, bool citeDate)
+            {
+                string[] segments = [heading, firstTiming, member, denial];
+                var selected = next with { Acts = [act with { Facts = [], Readings = [article with { Segments = segments }] }] };
+                var proof = segments.Select((segment, i) => new RawCitation(i + 2, segment))
+                    .Where(c => citeDate || c.Passage != 3).ToArray();
+                using var replies = new StockReadingReplies(JsonSerializer.Serialize(new RawFact(denial, proof)),
+                    JsonSerializer.Serialize(new NormalizedFact(1, "nomination", "nie", holder, Organisme: office), JsonSerializerOptions.Web), first: null)
+                {
+                    ReviewInstructions = DecisionReview.AppointmentInstructions,
+                    Review = _ => new(holder, "contradicted", proof, segments.Length, Objet: remit,
+                        Portee: office, Negation: denial, Qualite: quality)
+                };
+                using var client = new HttpClient(replies);
+                var (reader, _) = AuthorizedStock(dataSource, catalogue, client, next.Document.Sha256);
+                var result = await reader.ImportSnapshotAsync(selected, default, (baseline.BatchId.Value, [SecondArticle]));
+                Assert.Equal(("unchanged", baseline.BatchId), (result.Outcome, result.BatchId));
+                Assert.Equal(3, replies.Calls);
+            }
+        });
+
     private static Task VerifierLesRetraitsAsync(bool lectures, bool retard) =>
         WithDatabase(async (dataSource, db) =>
         {
