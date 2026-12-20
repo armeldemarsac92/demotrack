@@ -91,7 +91,8 @@ internal sealed class MobilityOpinionRepository(NpgsqlDataSource dataSource)
               AND @SameReading;
             SELECT knowledge.reconcile_mandates(ARRAY[@BatchId]);
             """, new { Kind, request.Id, fingerprint, check.BatchId, check.SameReading }, tx, cancellationToken: token));
-        await DocumentCitations.RefreshAsync(db, tx, ProjectionChange.Publication(check.BatchId), "deferred_recheck", token);
+        var change = ProjectionChange.Publication(check.BatchId);
+        await IdentityProjection.RecheckDocumentaryLinksAsync(db, tx, change, "deferred_recheck", token);
         await tx.CommitAsync(token);
         return true;
     }

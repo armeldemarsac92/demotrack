@@ -17,17 +17,17 @@ internal sealed class MandateSummaryRepository(NpgsqlConnection db, NpgsqlTransa
         if (change.Batches.Length != 0 && !await db.ExecuteScalarAsync<bool>(Command("""
             SELECT EXISTS (SELECT FROM ingestion.mandate_summary_input WHERE batch_id = ANY(@Batches)) OR
                    EXISTS (SELECT FROM ingestion.withdrawal WHERE changed_in = pg_current_xact_id_if_assigned()) OR
-                   EXISTS (SELECT FROM knowledge.document_analysis_binding WHERE changed_in = pg_current_xact_id_if_assigned())
+                   EXISTS (SELECT FROM knowledge.document_analysis_binding WHERE changed_in = pg_current_xact_id_if_assigned()) OR
+                   EXISTS (SELECT FROM knowledge.identity_candidate WHERE changed_in = pg_current_xact_id_if_assigned()
+                           AND method NOT IN ('mandate_summary', 'named_document_citation'))
             """, change)))
             return [];
 
-        var names = (await db.QueryAsync<string>(Command(ChangedNames, change))).ToArray();
-        if (names.Length != 0)
-            await db.ExecuteAsync(Command("""
-                SELECT pg_advisory_xact_lock(hashtextextended(name, 515))
-                FROM unnest(@names::text[]) touched(name) ORDER BY name
-                """, new { names }));
-        return names;
+        async Task<(string Name, long Block)[]> ReadAsync() =>
+            (await db.QueryAsync<(string, long)>(Command(ChangedNames, change))).ToArray();
+
+        var affected = await ProjectionLocks.AcquireAsync(db, tx, ReadAsync, row => row.Block, token);
+        return affected.Select(row => row.Name).ToArray();
     }
 
     internal async Task<long[]> PreviousObservationsAsync(string[] names) =>
@@ -50,17 +50,46 @@ internal sealed class MandateSummaryRepository(NpgsqlConnection db, NpgsqlTransa
         """, new { supports = JsonSerializer.Serialize(supports, Fields) }));
 
     private const string ChangedNames = """
-        WITH inputs AS NOT MATERIALIZED (
-            SELECT observation_id, batch_id FROM ingestion.mandate_summary_dependency
+        WITH RECURSIVE inputs AS MATERIALIZED (
+            SELECT observation_id, batch_id, name FROM ingestion.mandate_summary_dependency
         ),
         """ + ProjectionChange.ChangedObservations + """
-        SELECT DISTINCT dependency.name FROM changed c
-        JOIN ingestion.mandate_summary_dependency dependency ON dependency.observation_id = c.id
-        UNION
-        SELECT input.name FROM withdrawals w
-        JOIN ingestion.batch b ON b.source = w.source
-        JOIN ingestion.mandate_summary_input input ON input.batch_id = b.id
-        WHERE w.scope = 'observation' AND w.external_id = 'canonical:person:' || input.person_key
+        , owners AS (
+            SELECT DISTINCT endpoint.id AS entity_id FROM knowledge.identity_candidate d
+            CROSS JOIN LATERAL (VALUES (d.claimant_id), (d.subject_id)) endpoint(id)
+            WHERE d.changed_in = pg_current_xact_id_if_assigned()
+              AND d.method NOT IN ('mandate_summary', 'named_document_citation')
+        ), seeds AS (
+            SELECT dependency.name FROM inputs dependency WHERE dependency.observation_id IN (SELECT id FROM changed)
+            UNION
+            SELECT input.name FROM withdrawals w
+            JOIN ingestion.batch b ON b.source = w.source
+            JOIN ingestion.mandate_summary_input input ON input.batch_id = b.id
+            WHERE w.scope = 'observation' AND w.external_id = 'canonical:person:' || input.person_key
+            UNION
+            SELECT input.name FROM owners
+            JOIN knowledge.identity_evidence evidence ON evidence.entity_id = owners.entity_id
+            JOIN ingestion.mandate_summary_input input ON input.holder_id = evidence.observation_id
+        ), holders AS MATERIALIZED (
+            SELECT DISTINCT input.name, e.entity_id
+            FROM ingestion.mandate_summary_input input
+            JOIN knowledge.identity_evidence e ON e.observation_id = input.holder_id
+        ), spellings AS MATERIALIZED (
+            SELECT name, entity_id FROM holders
+            UNION ALL
+            SELECT holder.name, pair.canonical_id
+            FROM holders holder JOIN knowledge.confirmed_identity_pair pair ON pair.alias_id = holder.entity_id
+            WHERE pair.method NOT IN ('mandate_summary', 'named_document_citation')
+        ), affected(name) AS (
+            SELECT name FROM seeds
+            UNION
+            -- Include all spellings held by independently connected witnesses.
+            -- Only the live proof readers can then establish their identity.
+            SELECT peer.name FROM affected a
+            JOIN spellings holder ON holder.name = a.name
+            JOIN spellings peer ON peer.entity_id = holder.entity_id AND peer.name <> a.name
+        )
+        SELECT name, hashtextextended(name, 515) FROM affected
         """;
 
     private const string CurrentWitnesses = """

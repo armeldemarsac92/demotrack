@@ -66,7 +66,7 @@ internal static class BiographyManifest
         {
             await BiographyCaptureRepository.FinishManifestAsync(db, tx, source, collectedAt, fingerprint, collection.Gone, collection.Received, token);
             if (collection.Gone.Length != 0)
-                await MandateSummaryProjection.RefreshAsync(db, tx, ProjectionChange.Anchors, "withdrawal", token);
+                await IdentityProjection.RecheckDocumentaryLinksAsync(db, tx, ProjectionChange.Anchors, "withdrawal", token);
             await tx.CommitAsync(token);
         }
         return result;

@@ -9,7 +9,6 @@ internal sealed class CitationDependencies(NpgsqlConnection connection, NpgsqlTr
 
     // An act registration and a holder requiring it share one key even
     // before the first holder exists. Act/role keys still protect citations.
-    // Reacquire the complete set in order if a concurrent commit expands it.
     public async Task<long[]> LockAsync(ProjectionChange change, CancellationToken token)
     {
         async Task<Dependency[]> ReadAsync() =>
@@ -17,31 +16,9 @@ internal sealed class CitationDependencies(NpgsqlConnection connection, NpgsqlTr
                 cancellationToken: token))).ToArray();
 
         using var activity = Telemetry.Activities.StartActivity("canonical.citations.select");
-        var affected = await ReadAsync();
-        const string point = "citation_dependencies";
-        while (affected.Length != 0)
-        {
-            var blocks = affected.Select(row => row.Block).ToHashSet();
-            await transaction.SaveAsync(point, token);
-            await connection.ExecuteAsync(new CommandDefinition("""
-                SELECT pg_advisory_xact_lock(key)
-                FROM unnest(@keys::bigint[]) AS ordered(key) ORDER BY key
-                """, new { keys = blocks.Order().ToArray() }, transaction, cancellationToken: token));
-
-            affected = await ReadAsync();
-            if (affected.All(row => blocks.Contains(row.Block)))
-            {
-                await transaction.ReleaseAsync(point, token);
-                activity?.SetTag("demotrack.citations.blocks", blocks.Count);
-                return affected.Select(row => row.Observation).OfType<long>().Distinct().ToArray();
-            }
-
-            await transaction.RollbackAsync(point, token);
-            await transaction.ReleaseAsync(point, token);
-        }
-
-        activity?.SetTag("demotrack.citations.blocks", 0);
-        return [];
+        var affected = await ProjectionLocks.AcquireAsync(connection, transaction, ReadAsync, row => row.Block, token);
+        activity?.SetTag("demotrack.citations.blocks", affected.Select(row => row.Block).Distinct().Count());
+        return affected.Select(row => row.Observation).OfType<long>().Distinct().ToArray();
     }
 
     // Follow exact references and proof owners, including the witnesses of

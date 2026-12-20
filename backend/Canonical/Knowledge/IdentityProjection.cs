@@ -80,8 +80,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 await RecusalProjection.RefreshAsync(connection, transaction, message.Source, token);
             var change = ProjectionChange.Publication(edition.ImportId, previousImport);
             await RegionalCouncilProjection.RefreshAsync(connection, transaction, change, "observation_batch", token);
-            await MandateSummaryProjection.RefreshAsync(connection, transaction, change, "observation_batch", token);
-            await DocumentCitations.RefreshAsync(connection, transaction, change, "observation_batch", token);
+            await RecheckDocumentaryLinksAsync(connection, transaction, change, "observation_batch", token);
         }
 
         await connection.ExecuteAsync(Command("""
@@ -94,6 +93,15 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
     }
 
     public Task<bool> RebuildAsync(string source, CancellationToken token) => RebuildAsync(source, null, token);
+
+    // A change of independent identity proof reopens all documentary
+    // decisions using that anchor, in the same lock order as publication.
+    internal static async Task RecheckDocumentaryLinksAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        ProjectionChange change, string operation, CancellationToken token)
+    {
+        await MandateSummaryProjection.RefreshAsync(connection, transaction, change, operation, token);
+        await DocumentCitations.RefreshAsync(connection, transaction, change, operation, token);
+    }
 
     // A withdrawn roster may have provided the shared participant of a
     // still-licensed episode. Rebuild only a collection touched by this withdrawal.
@@ -167,8 +175,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                     "SELECT knowledge.refresh_dated_mandate_members(@batches)", new { batches }, transaction, cancellationToken: token));
             var change = scope is null ? ProjectionChange.Rebuild(source) : new ProjectionChange(batches);
             await RegionalCouncilProjection.RefreshAsync(connection, transaction, change, "rebuild_repair", token);
-            await MandateSummaryProjection.RefreshAsync(connection, transaction, change, "rebuild_repair", token);
-            await DocumentCitations.RefreshAsync(connection, transaction, change, "rebuild_repair", token);
+            await RecheckDocumentaryLinksAsync(connection, transaction, change, "rebuild_repair", token);
         }
         await transaction.CommitAsync(token);
         return editions.Count != 0 || careers;

@@ -50,14 +50,13 @@ internal static class DocumentCitations
             return;
 
         var ids = candidates.SelectMany(p => p.EarlierHolders.Cast<Guid>().Concat(p.LaterHolders.Cast<Guid>())).Distinct().ToArray();
-        var anchors = await repository.AnchorsAsync(ids);
-        var additionalRoots = anchors.Select(pair => pair.Root).Except(ids).ToArray();
-        if (additionalRoots.Length > 0)
-            anchors.UnionWith(await repository.AnchorsAsync(additionalRoots));
+        var decisionsStore = new IdentityDecisionRepository(connection, transaction);
+        var independent = await decisionsStore.AnchorsAsync(ids, token);
+        var anchors = independent.Links;
 
         // A holder can be attested several times. A citation cannot supply
         // the independent anchor used to determine how many holders exist.
-        var roots = ids.ToDictionary(id => id, id => IndependentRoot(id, anchors));
+        var roots = ids.ToDictionary(id => id, independent.Root);
         var proofs = candidates.Select(candidate => candidate.Resolve(roots)).OfType<Proof>().ToHashSet();
         var current = Orient(proofs, confirmed, anchors);
         var confirmedPieces = confirmed.Select(Pieces).ToHashSet();
@@ -65,18 +64,8 @@ internal static class DocumentCitations
         var decisions = current.Where(p => !rebuilding || confirmedPieces.Contains(Pieces(p)))
             .Select(p => new IdentityDecision(p.ClaimantId, p.SubjectId, p.ClaimObservationId, p.DecisionObservationId,
                 p.ReferenceId, Conflicts(p, links) ? "ambiguous" : "confirmed"));
-        await new IdentityDecisionRepository(connection, transaction).SaveAsync(
+        await decisionsStore.SaveAsync(
             "named_document_citation", affected, decisions, operation, token, rebuilding);
-    }
-
-    private static Guid? IndependentRoot(Guid id, HashSet<(Guid Root, Guid Alias)> anchors)
-    {
-        var roots = anchors.Where(pair => pair.Alias == id).Select(pair => pair.Root).Distinct().ToArray();
-        if (roots.Length == 0)
-            return id;
-        if (roots.Length != 1 || anchors.Any(pair => pair.Root == id || pair.Alias == roots[0]))
-            return null;
-        return roots[0];
     }
 
     private static (long Claim, long Decision) Pieces(Proof proof) =>

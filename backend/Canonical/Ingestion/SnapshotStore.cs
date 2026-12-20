@@ -503,8 +503,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
         await IdentityProjection.RecheckPositionHistoryAsync(connection, transaction, source, token);
         var change = ProjectionChange.Withdrawal(source, scope, key);
         await RegionalCouncilProjection.RefreshAsync(connection, transaction, change, "withdrawal", token);
-        await MandateSummaryProjection.RefreshAsync(connection, transaction, change, "withdrawal", token);
-        await DocumentCitations.RefreshAsync(connection, transaction, change, "withdrawal", token);
+        await IdentityProjection.RecheckDocumentaryLinksAsync(connection, transaction, change, "withdrawal", token);
         await transaction.CommitAsync(token);
     }
 

@@ -13,6 +13,21 @@ internal sealed class IdentityDecisionRepository(NpgsqlConnection connection, Np
 {
     private static readonly JsonSerializerOptions Fields = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
 
+    internal async Task<IndependentIdentityAnchors> AnchorsAsync(Guid[] ids, CancellationToken token)
+    {
+        async Task<HashSet<(Guid Root, Guid Alias)>> ReadAsync(Guid[] witnesses) => witnesses.Length == 0 ? [] :
+            (await connection.QueryAsync<(Guid, Guid)>(new CommandDefinition("""
+                SELECT canonical_id, alias_id FROM read_model.independent_person_anchor
+                WHERE canonical_id = ANY(@witnesses) OR alias_id = ANY(@witnesses)
+                """, new { witnesses }, transaction, cancellationToken: token))).ToHashSet();
+
+        var anchors = await ReadAsync(ids);
+        var additionalRoots = anchors.Select(pair => pair.Root).Except(ids).ToArray();
+        if (additionalRoots.Length > 0)
+            anchors.UnionWith(await ReadAsync(additionalRoots));
+        return new IndependentIdentityAnchors(anchors);
+    }
+
     internal Task SaveAsync(string method, long[] affected, IEnumerable<IdentityDecision> current, string operation,
         CancellationToken token, bool rebuilding = false)
     {
