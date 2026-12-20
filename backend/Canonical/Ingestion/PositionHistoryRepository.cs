@@ -9,17 +9,51 @@ internal sealed class PositionHistoryRepository(NpgsqlConnection db, NpgsqlTrans
 {
     private CommandDefinition Command(string sql, object args) => new(sql, args, tx, cancellationToken: token);
 
-    internal async Task<ObservationSnapshot> BindWithdrawalsAsync(ObservationSnapshot input, PositionCorrection[] changes)
+    internal async Task<PositionCorrection[]> ReadCorrectionsAsync(string source)
     {
         var recorded = await db.QueryAsync<string>(Command("""
             SELECT DISTINCT correction::text
             FROM ingestion.position_snapshot s JOIN ingestion.batch b ON b.id = s.batch_id
             CROSS JOIN LATERAL jsonb_array_elements(s.corrections) correction
-            WHERE b.source = @Source AND s.corrections <> '[]'::jsonb
-            """, new { input.Source }));
-        return PositionCorrections.BindWithdrawals(input,
-            changes.Concat(recorded.Select(row => JsonSerializer.Deserialize<PositionCorrection>(row)!)));
+            WHERE b.source = @source AND s.corrections <> '[]'::jsonb
+            """, new { source }));
+        return recorded.Select(row => JsonSerializer.Deserialize<PositionCorrection>(row)!).ToArray();
     }
+
+    internal Task<bool> HasChangedCorrectionEvidenceAsync(long[] members, string configurationFingerprint) =>
+        db.ExecuteScalarAsync<bool>(Command("""
+            WITH latest AS (
+                SELECT DISTINCT ON (document_id, correction) document_id, state, evidence_fingerprint
+                FROM knowledge.position_correction_review
+                WHERE document_id = ANY(@members) AND configuration_fingerprint = @configurationFingerprint
+                ORDER BY document_id, correction, id DESC
+            )
+            SELECT EXISTS (SELECT FROM latest
+                JOIN ingestion.available_document_reading d ON d.id = latest.document_id
+                CROSS JOIN LATERAL knowledge.position_correction_evidence(d.id) evidence
+                WHERE latest.state = 'pending' AND latest.evidence_fingerprint <> evidence.fingerprint)
+            """, new { members, configurationFingerprint }));
+
+    // The source lock protects the read and append. Keep the earlier judgment
+    // when an authorization, a correction or its supporting answers change.
+    internal Task RecordReviewAsync(long documentId, PositionCorrection correction, string configurationFingerprint,
+        long? obsolete, string? reason) =>
+        db.ExecuteAsync(Command("""
+            INSERT INTO knowledge.position_correction_review(document_id, correction, configuration_fingerprint,
+                obsolete_observation_id, reason, attempts, evidence_fingerprint)
+            SELECT @documentId, @correction::jsonb, @configurationFingerprint, @obsolete, @reason, evidence.attempts, evidence.fingerprint
+            FROM knowledge.position_correction_evidence(@documentId) evidence
+            LEFT JOIN LATERAL (
+                SELECT * FROM knowledge.position_correction_review
+                WHERE document_id = @documentId AND correction = @correction::jsonb
+                ORDER BY id DESC LIMIT 1
+            ) prior ON true
+            WHERE (prior.configuration_fingerprint, prior.obsolete_observation_id, prior.reason, prior.evidence_fingerprint)
+                IS DISTINCT FROM (@configurationFingerprint, @obsolete::bigint, @reason::text, evidence.fingerprint)
+            """, new { documentId, correction = JsonSerializer.Serialize(correction), configurationFingerprint, obsolete, reason }));
+
+    internal async Task<ObservationSnapshot> BindWithdrawalsAsync(ObservationSnapshot input, PositionCorrection[] changes) =>
+        PositionCorrections.BindWithdrawals(input, changes.Concat(await ReadCorrectionsAsync(input.Source)));
 
     internal async Task<Dictionary<long, string?>> ReadAsync(ObservationSnapshot input, Guid previous, HashSet<string> incoming)
     {

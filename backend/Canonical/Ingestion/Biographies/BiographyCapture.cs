@@ -82,10 +82,9 @@ internal static class BiographyCapture
         {
             // A cited correction may arrive after the reading. Reuse its exact
             // approved inputs, including the archive hash and withdrawal keys.
-            var corrections = selected.Where(n => n.Grant is not null)
-                .SelectMany(n => PositionCorrections.Read(configuration, source, n.Notice.Document.Sha256))
-                .Distinct().ToArray();
-            if (corrections.Length != 0 && await BiographyPublicationRepository.HasPendingCorrectionAsync(db, tx, source, corrections, token))
+            var corrections = CorrectionFingerprint(configuration, source);
+            if ((previous.CorrectionFingerprint ?? Digest(Array.Empty<string>())) != corrections ||
+                await new PositionHistoryRepository(db, tx, token).HasChangedCorrectionEvidenceAsync(previous.Members, corrections))
             {
                 await BiographyCaptureRepository.StageCaptureAsync(db, tx, source, collectedAt, fingerprint, previous.Members,
                     gone, received, previous.Ready, token);
@@ -148,6 +147,9 @@ internal static class BiographyCapture
         await tx.CommitAsync(token);
         return new(null, revision, ready ? "analysis-queued" : "transfer-pending", 0);
     }
+
+    internal static string CorrectionFingerprint(IConfiguration configuration, string source) =>
+        Digest(PositionCorrections.Read(configuration, source).Select(c => JsonSerializer.Serialize(c)).Order(StringComparer.Ordinal));
 
     internal static async Task<HashSet<long>> AllowedAsync(NpgsqlConnection db, IConfiguration configuration, string source, long[] ids,
         CancellationToken token, NpgsqlTransaction? tx = null)

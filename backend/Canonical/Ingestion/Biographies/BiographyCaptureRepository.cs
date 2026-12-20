@@ -16,6 +16,7 @@ internal sealed record BiographyCaptureState
     public int Received { get; init; }
     public bool Ready { get; init; }
     public bool Completed { get; init; }
+    public string? CorrectionFingerprint { get; init; }
     public DateTime? NextPublication { get; init; }
 
     internal bool PublicationDue(DateOnly today) => NextPublication <= today.ToDateTime(TimeOnly.MinValue);
@@ -30,7 +31,7 @@ internal static class BiographyCaptureRepository
     internal static Task<BiographyCaptureState?> ReadCaptureAsync(NpgsqlConnection db, NpgsqlTransaction? tx, string source, CancellationToken token) =>
         db.QuerySingleOrDefaultAsync<BiographyCaptureState>(new CommandDefinition("""
             SELECT captured_at AS CapturedAt, fingerprint, members, gone, received, ready, completed,
-                   next_publication::timestamp AS NextPublication FROM ingestion.biography_capture WHERE source = @source
+                   correction_fingerprint AS CorrectionFingerprint, next_publication::timestamp AS NextPublication FROM ingestion.biography_capture WHERE source = @source
             """, new { source }, tx, cancellationToken: token));
 
     internal static Task<DocumentApproval?> ReadApprovalAsync(NpgsqlConnection db, NpgsqlTransaction tx, long id, CancellationToken token) =>
@@ -140,7 +141,7 @@ internal static class BiographyCaptureRepository
             """, new { source, fingerprint, id });
 
     internal static async Task FinishPublicationAsync(NpgsqlConnection db, NpgsqlTransaction tx, string source, Guid? batchId,
-        bool completed, CancellationToken token)
+        bool completed, string correctionFingerprint, CancellationToken token)
     {
         var due = await db.ExecuteScalarAsync<DateTime?>(new CommandDefinition("""
             SELECT min(p.effective_from)::timestamp FROM ingestion.position_observation p
@@ -149,8 +150,8 @@ internal static class BiographyCaptureRepository
             WHERE p.batch_id = @BatchId AND p.temporal_status = 'planned'
             """, new { BatchId = batchId, source }, tx, cancellationToken: token));
         await db.ExecuteAsync(new CommandDefinition("""
-            UPDATE ingestion.biography_capture SET completed = @completed, next_publication = @due WHERE source = @source
-            """, new { source, due, completed }, tx, cancellationToken: token));
+            UPDATE ingestion.biography_capture SET completed = @completed, next_publication = @due, correction_fingerprint = @correctionFingerprint WHERE source = @source
+            """, new { source, due, completed, correctionFingerprint }, tx, cancellationToken: token));
     }
 
     internal static Task FinishManifestAsync(NpgsqlConnection db, NpgsqlTransaction tx, string source, DateTimeOffset collectedAt,

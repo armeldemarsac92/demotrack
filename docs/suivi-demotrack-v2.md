@@ -31,7 +31,7 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 
 ## Travaux ponctuels
 
-**Reprise du 20 décembre 2026.** La [revue de #255](https://github.com/armeldemarsac92/demotrack/pull/255#issuecomment-7885476081) demande de laisser en attente un remplacement non corroboré sans bloquer les autres fonctions de la même pièce ni les autres notices. Vérifier la [rectification autonome](https://github.com/armeldemarsac92/demotrack/pull/255#issuecomment-7885551142) sans clés de correction fournies, avec réexamen des périodes et reconstruction. Vérifier aussi le format des dates renvoyées lors de la lecture indépendante des notices.
+**Reprise du 20 décembre 2026.** Reprendre les dates des lectures indépendantes avec les réponses réelles archivées. Qualifier la [rectification autonome demandée sur #255](https://github.com/armeldemarsac92/demotrack/pull/255#issuecomment-7885551142) sans clés de correction fournies, y compris les périodes, la restriction d’une preuve et la reconstruction. Reprendre ensuite les dossiers gouvernementaux puis les auditions.
 
 | Parcours | Preuve disponible et limite |
 |---|---|
@@ -45,6 +45,7 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 | 18.08-41 à 43, notices | Cinq notices, treize fonctions, une identité avec trois mandats du Sénat et huit références. Sur V, 56 fonctions Écologie et neuf Bercy. Les deux collectes de sept et 116 notices ne démontrent aucune admission sémantique nouvelle. Compléter S52 à S55. |
 | 18.08-41 à 43, historique des fonctions | Deux exercices distincts au même repère, correction et retrait sélectifs vérifiés sur scénarios PostgreSQL. Vérifier ce cas sur pièces réelles si disponible. |
 | 18.08-41 à 43, preuves de mandat | Un titulaire peut conserver plusieurs synthèses et plusieurs producteurs vérifiés. Deux ordres et retraits sur PostgreSQL. Huit références accessibles sur le rapprochement réel du Sénat. Multiplicité contrôlée sur scénarios. |
+| 18.08-41 à 43, abstentions | Une correction en attente laisse passer les fonctions indépendantes des deux notices. Rejeu hors ligne et retraits vérifiés sur scénarios. La désignation automatique de la cible reste à démontrer. |
 | 18.08-44 à 66, 18.09 et 19 | Auditions et recherche documentaire, employeurs, pièces privées, identités, carrières, recherche, exports, graphe, exploitation, bascule et charge. Les mandats, votes, amendements, collaborations, intérêts, marchés et activités de lobbying restent dans le bilan global. |
 
 Distinguer contrôles simulés, archives réelles restaurées, accès au fournisseur, code intégré, déploiement et exploitation. Mesurer les parcours utilisables et les croisements de producteurs distincts. Deux flux du même producteur ne démontrent pas ce dernier point.
