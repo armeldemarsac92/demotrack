@@ -10,6 +10,9 @@ internal sealed class EthicsObservations(EthicsConnector connector, NpgsqlDataSo
 {
     internal const string MappingVersion = "rules:4";
 
+    internal static ActIdentifier Opinion(string number, DateOnly day) =>
+        new("hatvp-mobility-opinion", number.ToUpperInvariant().Replace("-A-", "-", StringComparison.Ordinal), day);
+
     public async Task<SnapshotResult> ImportAsync(CancellationToken token) =>
         await AcceptAsync(await connector.ReadAsync(token), token);
 
@@ -45,7 +48,11 @@ internal sealed class EthicsObservations(EthicsConnector connector, NpgsqlDataSo
                 [opinion.ReferenceUrl], DocumentAliases: [opinion.ReferenceUrl, catalogue.Id, catalogue.Sha256, catalogue.Url]);
             return new EthicsOpinionObservation(evidence, opinion.Number, date, opinion.Category, opinion.Outcome,
                 opinion.ReferenceUrl, opinion.NominalSubjectName is { } name ? ObservationNames.Normalize(name) : null,
-                opinion.PublicationFormat);
+                opinion.PublicationFormat)
+            {
+                Registration = EthicsConnector.MobilityCategories.Contains(opinion.Category)
+                    ? new ActRegistration(Opinion(opinion.Number, date), opinion.ReferenceUrl) : null
+            };
         }).ToArray();
         var snapshot = new ObservationSnapshot(EthicsConnector.Source, document, observations, opinions.Count, 0,
             new Dictionary<string, int> { ["ethics_opinion"] = 1 });

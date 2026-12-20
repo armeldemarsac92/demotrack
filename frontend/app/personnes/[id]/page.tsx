@@ -63,6 +63,7 @@ function identityProofLabel(method: string) {
     case "exact_hatvp_parliament_declaration": return "Voir le rapprochement avec la déclaration HATVP";
     case "exact_provider_id": return "Voir la preuve du même identifiant parlementaire";
     case "nominal_document": return "Voir la nomination et l’affectation";
+    case "named_document_citation": return "Voir le document qui nomme la personne et l’acte cité";
     case "official_holder_attestation": return "Voir les nominations et le décret d’attributions";
     case "lobbying_documented_cabinet": return "Voir les pièces du parcours après le cabinet";
     case "lobbying_documented_management": return "Voir les pièces du rapprochement avec le répertoire HATVP";

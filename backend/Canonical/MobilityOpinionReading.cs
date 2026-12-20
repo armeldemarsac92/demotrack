@@ -57,14 +57,17 @@ internal sealed class MobilityOpinionReading(NpgsqlDataSource dataSource, IHttpC
             grant.Id != $"ethics:{entry.Number}:{DocumentExtraction.Digest(url.AbsoluteUri)}")
             return "idle";
         bool Permitted() => FindGrant(grant.Id) == grant && FindTransfer(grant) == transfer;
-        bool MayPublish() => Permitted() && transfer.MayPublish && grant.Approval is not null;
+        bool MayPublish() => Permitted() && transfer.MayPublish && (grant.Approval is not null || grant.Attestation is not null);
 
         var admission = new HatvpMobilityOpinionEnrichment(dataSource);
         var approval = grant.Approval is null ? null : JsonSerializer.Deserialize<MobilityApproval>(grant.Approval, Strict);
         if (approval is not null && (approval.DocumentSha256 != grant.Sha256 || approval.InputSha256 != grant.InputSha256))
             return "transfer-pending";
-        var request = new MobilityReadingKey(grant.Id, grant.Sha256, grant.InputSha256, Fingerprint(grant, transfer));
-        if (approval is not null && MayPublish() &&
+        var permission = grant.Attestation is null ? null : JsonSerializer.Deserialize<MobilityAttestationPermission>(grant.Attestation, Strict);
+        if (grant.Attestation is not null && permission is not { Valid: true })
+            return "transfer-pending";
+        var request = new MobilityReadingKey(grant.Id, grant.Sha256, grant.InputSha256, Fingerprint(grant, transfer), permission is not null);
+        if (MayPublish() &&
             await CheckPublishedAsync(entry, request, url, MayPublish, token) is { } checkedOutcome)
             return checkedOutcome;
 
@@ -91,6 +94,9 @@ internal sealed class MobilityOpinionReading(NpgsqlDataSource dataSource, IHttpC
         if (!Permitted())
             return await Finish("transfer-pending");
 
+        if (permission is not null)
+            return await ReadAttestedAsync(permission);
+
         if (claim.Continuation is null)
         {
             if (grant.Input is null || !TryInput(grant, entry, pdf, out var input))
@@ -98,10 +104,6 @@ internal sealed class MobilityOpinionReading(NpgsqlDataSource dataSource, IHttpC
             if (!transfer.Online)
                 return await Finish("transfer-pending");
 
-            var luna = LunaResponses.Create(clients.CreateClient(nameof(LunaResponses)), configuration);
-            var proposal = luna?.Destination == transfer.Destination && Permitted()
-                ? luna.Prepare(MobilityReadingInstructions.Instructions, input, new DocumentNotice(entry.Producer, entry.License))
-                : null;
             var identity = DocumentExtraction.Digest(JsonSerializer.Serialize(new
             {
                 Contract = HatvpMobilityOpinionEnrichment.LunaContract,
@@ -112,20 +114,9 @@ internal sealed class MobilityOpinionReading(NpgsqlDataSource dataSource, IHttpC
                 transfer.Reference,
                 transfer.Destination
             }));
-            var store = new DocumentAnalysisStore(dataSource);
-            var binding = new MobilityAnalysisBinding(entry.Id, grant.Sha256, entry.Version);
-            var started = await store.BeginAsync(claim, new DocumentAnalysisInput(identity, LunaResponses.Model,
-                HatvpMobilityOpinionEnrichment.LunaContract, "12", "10", Binding: binding), proposal, token);
-            if (started is not { Kind: DocumentAnalysisStartKind.Submit or DocumentAnalysisStartKind.Reuse, Attempt: { } attempt })
-                return started.Kind is DocumentAnalysisStartKind.NoProviderAccess or DocumentAnalysisStartKind.TooExpensive
-                    ? await Finish("transfer-pending") : started.Kind.ToString();
-
-            claim = claim with { Continuation = attempt.Id.ToString() };
-            if (started.Kind == DocumentAnalysisStartKind.Submit)
-            {
-                if (await binding.SubmitAsync(dataSource, claim, attempt, store, luna!, Permitted, token) is { } refusal)
-                    return refusal;
-            }
+            if (await StartReading(input, HatvpMobilityOpinionEnrichment.LunaContract,
+                MobilityReadingInstructions.Instructions, "12", identity, Permitted) is { } refusal)
+                return refusal;
         }
 
         var capture = await admission.ReadArchivedAsync(claim, grant.Sha256, token);
@@ -137,6 +128,77 @@ internal sealed class MobilityOpinionReading(NpgsqlDataSource dataSource, IHttpC
 
         var published = await admission.AcceptAsync(claim, approval, capture, pdf, token, MayPublish);
         return published?.Outcome ?? await Finish("unverified");
+
+        async Task<string> ReadAttestedAsync(MobilityAttestationPermission permission)
+        {
+            if (!MayPublish())
+                return await Finish("read-only");
+            if (!TryInput(grant, entry, pdf, out var input) ||
+                !MobilityAdmission.MatchesPermission(JsonElement.Parse(input), permission))
+                return await Finish("input-pending");
+
+            var firstKey = Identity(MobilityReadingInstructions.FirstContract, MobilityReadingInstructions.FirstInstructions);
+            var secondKey = Identity(MobilityReadingInstructions.AttestationContract, MobilityReadingInstructions.AttestationInstructions);
+            if (claim.Continuation is null && await StartReading(input, MobilityReadingInstructions.FirstContract,
+                MobilityReadingInstructions.FirstInstructions, "13", firstKey, MayPublish) is { } firstRefusal)
+                return firstRefusal;
+            var capture = await admission.ReadArchivedAsync(claim, grant.Sha256, token);
+            if (!Matches(capture))
+                return await Finish("unverified");
+            if (capture!.Contract == MobilityReadingInstructions.FirstContract && capture.ReuseKey == firstKey)
+            {
+                // The second request contains the document only. The first receipt remains bound
+                // to this generation, including when the second reservation is deferred.
+                if (!await _repository.AdvanceAsync(claim, token))
+                    return "superseded";
+                claim = claim with { Continuation = null };
+                if (await StartReading(input, MobilityReadingInstructions.AttestationContract,
+                    MobilityReadingInstructions.AttestationInstructions, "14", secondKey, MayPublish) is { } secondRefusal)
+                    return secondRefusal;
+                capture = await admission.ReadArchivedAsync(claim, grant.Sha256, token);
+            }
+            if (!Matches(capture) || capture!.Contract != MobilityReadingInstructions.AttestationContract ||
+                capture.ReuseKey != secondKey || !MayPublish())
+                return await Finish("unverified");
+            var accepted = await admission.AcceptAttestedAsync(claim, capture, pdf, permission, firstKey, token, MayPublish);
+            return accepted?.Outcome ?? await Finish("unverified");
+
+            bool Matches(HatvpMobilityOpinionEnrichment.Capture? capture) => capture is not null &&
+                capture.Analysis.Input.GetRawText() == input;
+
+            string Identity(string contract, string instructions) => DocumentExtraction.Digest(JsonSerializer.Serialize(new
+            {
+                Contract = contract,
+                Model = LunaResponses.Model,
+                Instructions = DocumentExtraction.Digest(instructions),
+                grant.Id,
+                entry.Producer,
+                entry.License,
+                grant.InputSha256,
+                grant.Sha256,
+                transfer.Reference,
+                transfer.Destination
+            }));
+        }
+
+        async Task<string?> StartReading(string input, string contract, string instructions, string prompt, string identity,
+            Func<bool> permitted)
+        {
+            using var client = transfer.Online ? clients.CreateClient(nameof(LunaResponses)) : null;
+            var luna = client is null ? null : LunaResponses.Create(client, configuration);
+            var proposal = luna?.Destination == transfer.Destination && permitted()
+                ? luna.Prepare(instructions, input, new DocumentNotice(entry.Producer, entry.License)) : null;
+            var store = new DocumentAnalysisStore(dataSource);
+            var binding = new MobilityAnalysisBinding(entry.Id, grant.Sha256, entry.Version);
+            var started = await store.BeginAsync(claim, new DocumentAnalysisInput(identity, LunaResponses.Model,
+                contract, prompt, "10", Binding: binding), proposal, token);
+            if (started is not { Kind: DocumentAnalysisStartKind.Submit or DocumentAnalysisStartKind.Reuse, Attempt: { } attempt })
+                return started.Kind is DocumentAnalysisStartKind.NoProviderAccess or DocumentAnalysisStartKind.TooExpensive
+                    ? await Finish("transfer-pending") : started.Kind.ToString();
+            claim = claim with { Continuation = attempt.Id.ToString() };
+            return started.Kind == DocumentAnalysisStartKind.Submit
+                ? await binding.SubmitAsync(dataSource, claim, attempt, store, luna!, permitted, token) : null;
+        }
 
         async Task<string> Finish(string outcome)
         {
@@ -175,9 +237,12 @@ internal sealed class MobilityOpinionReading(NpgsqlDataSource dataSource, IHttpC
             available = false;
         }
 
+        // A new release scope must pass admission before it can restore a missing document.
+        if (available && !check.SameReading)
+            return null;
         if (!await _repository.RecordAvailabilityAsync(entry, request, check, available, permitted, token))
             return "superseded";
-        return !available ? "document-unavailable" : check.SameReading ? "unchanged" : null;
+        return available ? "unchanged" : "document-unavailable";
     }
 
     private DocumentTransfer? FindTransfer(Grant grant) =>
@@ -192,9 +257,10 @@ internal sealed class MobilityOpinionReading(NpgsqlDataSource dataSource, IHttpC
         if (section["Id"] is not { Length: > 0 } id || section["Sha256"] is not { Length: 64 } sha ||
             section["InputSha256"] is not { Length: 64 } input || !sha.All(char.IsAsciiHexDigit) ||
             !input.All(char.IsAsciiHexDigit) || section.GetChildren().Any(child =>
-                child.Key is not ("Id" or "Sha256" or "InputSha256" or "Input" or "Approval")))
+                child.Key is not ("Id" or "Sha256" or "InputSha256" or "Input" or "Approval" or "Attestation")) ||
+            section["Approval"] is not null && section["Attestation"] is not null)
             return null;
-        return new Grant(id, sha, input, section["Input"], section["Approval"]);
+        return new Grant(id, sha, input, section["Input"], section["Approval"], section["Attestation"]);
     }
 
     private static bool TryInput(Grant grant, MobilityCatalogueEntry entry, byte[] pdf, out string input)
@@ -214,13 +280,25 @@ internal sealed class MobilityOpinionReading(NpgsqlDataSource dataSource, IHttpC
         }
     }
 
-    private sealed record Grant(string Id, string Sha256, string InputSha256, string? Input, string? Approval)
+    private sealed record Grant(string Id, string Sha256, string InputSha256, string? Input, string? Approval, string? Attestation)
     {
         public override string ToString() => nameof(Grant);
     }
 
     private static byte[] Fingerprint(Grant grant, DocumentTransfer transfer) =>
-        SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        grant.Attestation is not null ? SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            grant.Sha256,
+            grant.InputSha256,
+            grant.Attestation,
+            MobilityReadingInstructions.FirstContract,
+            MobilityReadingInstructions.AttestationContract,
+            FirstInstructions = DocumentExtraction.Digest(MobilityReadingInstructions.FirstInstructions),
+            AttestationInstructions = DocumentExtraction.Digest(MobilityReadingInstructions.AttestationInstructions),
+            transfer.Reference,
+            transfer.Destination,
+            transfer.MayPublish
+        })) : SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
             grant.Sha256,
             grant.InputSha256,

@@ -5,7 +5,7 @@ using Npgsql;
 
 namespace Demotrack.Canonical.Ingestion;
 
-internal sealed record MobilityReadingKey(string Id, string Sha256, string InputSha256, byte[] Fingerprint)
+internal sealed record MobilityReadingKey(string Id, string Sha256, string InputSha256, byte[] Fingerprint, bool Autonomous = false)
 {
     public override string ToString() => nameof(MobilityReadingKey);
 }
@@ -65,9 +65,24 @@ internal sealed class MobilityOpinionRepository(NpgsqlDataSource dataSource)
             WHERE b.id = @BatchId AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = pdf.id)
               AND EXISTS (SELECT FROM read_model.prevention_proof WHERE id = @CatalogueId)
               AND EXISTS (SELECT FROM ingestion.source WHERE key = @Source AND revision = @LatestRevision)
+              AND (NOT @available OR @SameReading AND EXISTS (
+                  SELECT FROM knowledge.enrichment_request work
+                  JOIN knowledge.document_analysis_binding proof ON proof.admitted_batch_id = b.id
+                      AND proof.documentary_generation = work.documentary_generation
+                  WHERE (work.kind, work.request_key, work.documentary_input) = (b.source, b.publication_scope, @fingerprint)
+                    AND proof.withdrawn_at IS NULL AND proof.mobility_release))
             ON CONFLICT (batch_id) DO UPDATE SET checked_at = EXCLUDED.checked_at, available = EXCLUDED.available
             RETURNING true
-            """, new { EthicsConnector.Source, check.BatchId, available, CatalogueId = entry.Id, entry.LatestRevision }, tx, cancellationToken: token)))
+            """, new
+        {
+            EthicsConnector.Source,
+            check.BatchId,
+            check.SameReading,
+            available,
+            fingerprint,
+            CatalogueId = entry.Id,
+            entry.LatestRevision
+        }, tx, cancellationToken: token)))
             return false;
 
         await db.ExecuteAsync(new CommandDefinition("""
@@ -76,7 +91,7 @@ internal sealed class MobilityOpinionRepository(NpgsqlDataSource dataSource)
               AND @SameReading;
             SELECT knowledge.reconcile_mandates(ARRAY[@BatchId]);
             """, new { Kind, request.Id, fingerprint, check.BatchId, check.SameReading }, tx, cancellationToken: token));
-        await DocumentCitations.RefreshAsync(db, tx, Kind, "deferred_recheck", token);
+        await DocumentCitations.RefreshAsync(db, tx, "deferred_recheck", token);
         await tx.CommitAsync(token);
         return true;
     }
@@ -98,6 +113,22 @@ internal sealed class MobilityOpinionRepository(NpgsqlDataSource dataSource)
             """, new { key, EthicsConnector.Source }, cancellationToken: token));
     }
 
+    internal async Task<bool> AdvanceAsync(EnrichmentClaim claim, CancellationToken token)
+    {
+        await using var db = await dataSource.OpenConnectionAsync(token);
+        await using var tx = await db.BeginTransactionAsync(token);
+        await SnapshotStore.LockSourceAsync(db, tx, EthicsConnector.Source, token);
+        await SnapshotStore.LockSourceAsync(db, tx, Kind, token);
+        if (!await EnrichmentQueue.LockCurrentAsync(db, tx, claim, token))
+            return false;
+        await db.ExecuteAsync(new CommandDefinition("""
+            UPDATE knowledge.enrichment_request SET continuation = NULL
+            WHERE (kind, request_key, lease_token) = (@Kind, @RequestKey, @LeaseToken)
+            """, new { claim.Kind, claim.RequestKey, claim.LeaseToken }, tx, cancellationToken: token));
+        await tx.CommitAsync(token);
+        return true;
+    }
+
     internal async Task<bool> ScheduleAsync(MobilityCatalogueEntry entry, MobilityReadingKey request, CancellationToken token)
     {
         var fingerprint = request.Fingerprint;
@@ -117,7 +148,7 @@ internal sealed class MobilityOpinionRepository(NpgsqlDataSource dataSource)
                 JOIN ingestion.ethics_opinion_observation e ON e.observation_id = b.catalogue_observation_id
                 JOIN ingestion.batch previous ON previous.id = e.batch_id
                 JOIN ingestion.document d ON d.id = previous.document_id
-                WHERE (b.kind, b.request_key, b.document_sha256, e.opinion_number, e.opinion_on,
+                WHERE NOT @Autonomous AND (b.kind, b.request_key, b.document_sha256, e.opinion_number, e.opinion_on,
                        e.category, e.reference_url, d.producer, d.license) =
                     (@Kind, @RequestKey, @Sha256, @Number, @Day::date, @Category, @Url, @Producer, @License)
                   AND b.withdrawn_at IS NULL AND a.payload_redacted_at IS NULL AND a.status = 'response_received'
@@ -165,8 +196,9 @@ internal sealed class MobilityOpinionRepository(NpgsqlDataSource dataSource)
                   (@Kind, @RequestKey, @Revision, @fingerprint)
               AND work.lease_token IS NULL AND work.next_attempt_at <= statement_timestamp()
               AND (work.outcome IS NULL OR work.outcome IN ('document-unavailable', 'document-changed', 'transfer-pending', 'input-pending'))
-              AND work.continuation IS NULL AND b.withdrawn_at IS NULL
+              AND NOT @Autonomous AND work.continuation IS NULL AND b.withdrawn_at IS NULL
               AND a.status = 'response_received' AND a.payload_redacted_at IS NULL
+              AND a.contract_version NOT IN (@FirstContract, @AttestationContract)
               AND b.document_sha256 = @Sha256
               AND CASE WHEN pg_input_is_valid(a.request_json, 'jsonb')
                   THEN encode(sha256(convert_to(a.request_json::jsonb ->> 'input', 'UTF8')), 'hex') = @InputSha256
@@ -188,7 +220,10 @@ internal sealed class MobilityOpinionRepository(NpgsqlDataSource dataSource)
             request.InputSha256,
             fingerprint,
             HatvpMobilityOpinionEnrichment.LunaContract,
-            LunaResponses.Model
+            LunaResponses.Model,
+            request.Autonomous,
+            MobilityReadingInstructions.FirstContract,
+            MobilityReadingInstructions.AttestationContract
         }, tx, cancellationToken: token));
         var current = await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
             SELECT EXISTS (SELECT FROM knowledge.enrichment_request WHERE (kind, request_key, input_revision, documentary_input) =

@@ -77,7 +77,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 new PublishedEdition(edition.ImportId, edition.Source, edition.Revision, edition.Scope, previousImport), token);
             if (scope.Length == 0)
                 await RecusalProjection.RefreshAsync(connection, transaction, message.Source, token);
-            await DocumentCitations.RefreshAsync(connection, transaction, message.Source, "observation_batch", token);
+            await DocumentCitations.RefreshAsync(connection, transaction, "observation_batch", token);
         }
 
         await connection.ExecuteAsync(Command("""
@@ -126,9 +126,10 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         // Cross-scope proofs must see all editions, including the last one.
         var careers = scope is null && await connection.QuerySingleAsync<bool>(new CommandDefinition(
             "SELECT knowledge.rebuild_lobbying_proofs(@source)", new { source }, transaction, cancellationToken: token));
-        var citations = scope is null && await DocumentCitations.RefreshAsync(connection, transaction, source, "rebuild_repair", token);
+        if (editions.Count != 0 || careers)
+            await DocumentCitations.RefreshAsync(connection, transaction, "rebuild_repair", token);
         await transaction.CommitAsync(token);
-        return editions.Count != 0 || careers || citations;
+        return editions.Count != 0 || careers;
     }
 
     private sealed record PublishedEdition(Guid ImportId, string Source, long Revision, string Scope, Guid? PreviousImport);
@@ -347,6 +348,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         SELECT knowledge.reconcile_provider_people(@Source) WHERE @Scope = '';
         SELECT knowledge.recheck_provider_links('observation_batch') WHERE @Scope = '';
         SELECT knowledge.index_candidates(@ImportId);
+        SELECT knowledge.index_named_acts(@ImportId);
         SELECT knowledge.index_assignments(@ImportId, @PreviousImport);
         SELECT knowledge.index_holder_appointments(@ImportId, @PreviousImport);
         SELECT knowledge.reconcile_assignments(array_agg(DISTINCT proof.office))

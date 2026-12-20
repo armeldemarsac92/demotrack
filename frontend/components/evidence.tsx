@@ -87,6 +87,7 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
           <dd><DeclaredDate value={evidence.declaredEndDate} raw={evidence.declaredEndDateRaw} precision={evidence.declaredEndDatePrecision} /></dd>
         </div>}
         {evidence.version && <div><dt>{evidence.declarationVersion ? "Version du document" : "Version"}</dt><dd>{evidence.version}</dd></div>}
+        {evidence.sha256 && <div className="metadata-full"><dt>Empreinte SHA-256 du document</dt><dd><code>{evidence.sha256}</code></dd></div>}
         {evidence.revision != null && <div><dt>Révision</dt><dd>{evidence.revision}</dd></div>}
         <div><dt>Collecte</dt><dd>{formatDate(evidence.collectedAt)}</dd></div>
         <div><dt>Licence</dt><dd>{evidence.license || "Non précisée"}</dd></div>

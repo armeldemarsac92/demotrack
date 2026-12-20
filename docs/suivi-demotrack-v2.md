@@ -17,6 +17,7 @@ La base de reprise est [la fusion de #240](https://github.com/armeldemarsac92/de
 | 18.08-36, catalogue des avis | 855 références réelles dont les 842 références de V à l’identique. Deux contrats de pagination, lien officiel et fiche de l’édition contrôlés dans Chrome. |
 | 18.08-37, mobilité | 827 demandes éligibles, aucune soumission externe. Les autorisations, les nominations, le retrait sélectif et le rejeu de citations sont testés sur pièces contrôlées. Restent le corpus indépendant, les croisements réels et leur restitution sur la copie mise à niveau. |
 | 18.08-36, pièces partagées | V restaurée, 842 avis et 108 déports sur les deux API. Fiche du catalogue et référence publique ouvertes aux deux largeurs. Retrait du fichier testé en transaction, sans effet sur les déports. |
+| 18.08-37, citation et attestation | Sur V le lien historique retrouve ses deux pièces, avec les dix pièces du parcours de cabinet. Les deux API et Chrome sont vérifiés. Citation d’un autre producteur et admission aveugle sur deux réponses Luna vérifiées en simulation. Les autorisations et mesures sur corpus indépendant restent ouvertes. |
 | 18.08-44 à 66, 18.09 et 19 | Les sources documentaires, la recherche, les exports, la continuité d’exploitation, la bascule intégrale et les six campagnes de charge restent à qualifier. Les parcours existants de lobbying, de votes et d’amendements restent dans le périmètre de la vérification finale. Une lecture de preuve BODACC a dépassé le délai de deux secondes à froid sur la copie. |
 
 ## Conditions obligatoires de chaque étape du GOAL
@@ -29,6 +30,8 @@ Ces conditions s’appliquent à chaque tranche de parité, y compris les correc
 - Avant chaque PR, revoir l’architecture et le parcours de la collecte à la restitution. Vérifier la capacité ajoutée, sa réutilisation, la traçabilité, la reconstruction, la lisibilité et les retraits. Corriger les écarts avérés au fil de l’eau, sans attendre 18.09. Consigner et différer les améliorations locales non bloquantes.
 - Après chaque mise à jour et avant fusion, relire la synthèse automatique, les commentaires de conversation et les fils de code de toutes les révisions. Vérifier les retours du passage horaire, y compris sur les PR déjà intégrées.
 - Suivre la [revue de #243](https://github.com/armeldemarsac92/demotrack/pull/243#issuecomment-7880154936). Dans un lot hétérogène, persister tous les détails typés et leurs pièces après l’admission commune. Tester la visibilité, les retraits isolés et la reconstruction. Une seule stratégie par type décide les équivalences et les conflits. La projection et les alias de retrait partagent leurs justificatifs. La pagination lit ces décisions sans relancer le rapprochement.
+
+- Appliquer la [revue de #245](https://github.com/armeldemarsac92/demotrack/pull/245#issuecomment-7880864691). L’autorité d’un acte et son producteur sont distincts. Réévaluer les rapprochements quand une ancre ou un appui change, même chez un autre producteur. Vérifier les décisions et transitions persistées, les deux API et les pièces sur base neuve et restaurée. Un droit de traitement ou de diffusion est distinct d’une interprétation sémantique. Les lectures automatiques se corroborent à l’aveugle et s’abstiennent par fait. Les témoins manuels servent à qualifier ou traiter les exceptions.
 
 ## Points de contrôle fonctionnels
 

@@ -170,6 +170,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                 evidence.Producer,
                 dataset = reference.Source,
                 evidence.ExternalId,
+                evidence.Sha256,
                 reference.ObservationKey,
                 evidence.Url,
                 evidence.Version,
@@ -862,7 +863,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
 
     private const string EvidenceQuery = """
         SELECT coalesce(holder.title, document.title) AS Title, document.producer, document.external_id AS ExternalId,
-               document.url, document.version, document.license, document.collected_at AS CollectedAt,
+               document.url, document.version, document.sha256, document.license, document.collected_at AS CollectedAt,
                CASE WHEN holder.observation_id IS NOT NULL THEN evidence.observed_on
                     WHEN position.position_kind = 'parliamentary_mandate' THEN position.source_published_on
                     WHEN @Kind IN ('lobbying_activity', 'lobbying_exercise', 'lobbying_client') THEN evidence.observed_on
@@ -1427,7 +1428,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
     }
 
     private sealed record DocumentaryEvidence(string Title, string Producer, string ExternalId, string Url, string Version,
-        string License, DateTime CollectedAt, string? PublishedAt, DateTime? UpdatedAt, string? ObservedAt, string Locator,
+        string Sha256, string License, DateTime CollectedAt, string? PublishedAt, DateTime? UpdatedAt, string? ObservedAt, string Locator,
         Array References, string AssertionKind, string? RecordUrl, string? ContextLocator, string? Excerpt, string? FiledAt,
         string? DeclarationId, string? DeclarationVersion, bool? DeclaredRetained, string? DeclaredStartDate, string? DeclaredEndDate,
         string? ElectedAt, string? SourceStatus, string? DeclaredStartDateRaw, string? DeclaredEndDateRaw,

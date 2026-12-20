@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Net;
 using System.Runtime.ExceptionServices;
 using Dapper;
+using Demotrack.Canonical.Knowledge;
 using Demotrack.Ingestion;
 using Npgsql;
 
@@ -74,13 +75,19 @@ internal sealed class HatvpParliamentChecks(
     internal static async Task RecheckAsync(NpgsqlDataSource dataSource, string origin, CancellationToken token)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
-        await RecheckAsync(connection, origin, token);
+        await using var transaction = await connection.BeginTransactionAsync(token);
+        await RecheckAsync(connection, origin, token, transaction);
+        await transaction.CommitAsync(token);
     }
 
-    private static Task RecheckAsync(NpgsqlConnection connection, string origin, CancellationToken token,
-        NpgsqlTransaction? transaction = null) =>
-        connection.ExecuteAsync(new CommandDefinition("SELECT knowledge.recheck_provider_links(@origin)",
+    private static async Task RecheckAsync(NpgsqlConnection connection, string origin, CancellationToken token,
+        NpgsqlTransaction transaction)
+    {
+        await connection.ExecuteAsync(new CommandDefinition("SELECT knowledge.recheck_provider_links(@origin)",
             new { origin }, transaction, cancellationToken: token));
+        await DocumentCitations.RefreshAsync(connection, transaction,
+            origin == "rebuild_repair" ? origin : "deferred_recheck", token);
+    }
 
     private async Task<int> CollectIndexAsync(NpgsqlConnection connection, int limit, int batches, string origin,
         CancellationToken token)

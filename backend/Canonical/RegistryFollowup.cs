@@ -1,4 +1,5 @@
 using Dapper;
+using Demotrack.Canonical.Knowledge;
 using Npgsql;
 
 namespace Demotrack.Canonical;
@@ -66,6 +67,9 @@ internal sealed class RegistryFollowup(NpgsqlDataSource dataSource, ILogger<Regi
                 !await connection.ExecuteScalarAsync<bool>(Command(
                     "SELECT knowledge.request_registry_employers(@Batch, @EventId)", job)))
                 return false;
+
+            if (job.Kind == "careers")
+                await DocumentCitations.RefreshAsync(connection, transaction, "deferred_recheck", token);
 
             // Acceptance can advance during a recheck. Take the source lock only for settlement.
             if (!await connection.ExecuteScalarAsync<bool>(Command(
