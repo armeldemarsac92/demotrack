@@ -47,8 +47,16 @@ internal static class CanonicalHost
             Console.Error.WriteLine("Indiquer la date d’édition de l’annuaire au format AAAA-MM-JJ.");
             return 2;
         }
-        var sourceArchive = args is ["import", var archiveSource, _] && SourceCatalog.Find(archiveSource)?.AcceptsArchive == true;
+
+        var archiveAdapter = args is ["import", var archiveSource, _] ? SourceCatalog.Find(archiveSource) : null;
+        var sourceArchive = archiveAdapter?.AcceptsArchive == true;
         var archive = (jorf || directoryArchive || sourceArchive) && args.Length == 3 ? args[2] : null;
+        if (sourceArchive && archiveAdapter!.ValidArchive is { } valid && !valid(archive!))
+        {
+            Console.Error.WriteLine("Le sélecteur d’édition demandé est invalide.");
+            return 2;
+        }
+
         if (jorf && archive is not null and not "auto" && !JorfConnector.IsArchiveSelector(archive))
         {
             Console.Error.WriteLine("Indiquer auto, stock, stock:AAAA, stock:AAAA-AAAA, stock:articles:JORFARTI… ou JORF_aaaaMMdd-HHmmss.tar.gz.");
@@ -81,7 +89,9 @@ internal static class CanonicalHost
             or ["retry-registry-followup", "directory" or "careers"] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import dila [AAAA-MM-JJ]|import <hatvp|ethics|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import jorf [auto|stock|stock:AAAA[-AAAA]|stock:articles:JORFARTI…|JORF_aaaaMMdd-HHmmss.tar.gz]|import jorf-attributions [stock]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|import recusals|import recusals-stock|import biographies [manifeste]|import <ecologie-biographies|bercy-biographies>|verify recusals-archives|verify senat-agas|enrich <hatvp|bodacc|entreprises|hatvp-mobility-opinions|ecologie-biographies|bercy-biographies>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
+
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import dila [AAAA-MM-JJ]|import <hatvp|ethics|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import jorf [auto|stock|stock:AAAA[-AAAA]|stock:articles:JORFARTI…|JORF_aaaaMMdd-HHmmss.tar.gz]|import jorf-attributions [stock]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|import recusals|import recusals-stock|import biographies [manifeste]|import <ecologie-biographies|bercy-biographies>|import <assemblee-hearings|senat-hearings> [sélecteur]|verify recusals-archives|verify senat-agas|enrich <hatvp|bodacc|entreprises|hatvp-mobility-opinions|ecologie-biographies|bercy-biographies|assemblee-hearings|senat-hearings|assemblee-affiliation-search|senate-affiliation-search>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
+
             return 2;
         }
 
@@ -175,6 +185,7 @@ internal static class CanonicalHost
         await RecusalProjection.RecoverAsync(dataSource, token);
         await GovernmentIdentityProjection.RecoverAsync(dataSource, token);
         await MandateSummaryProjection.RecoverAsync(dataSource, token);
+        await OfficialAffiliationProjection.RecoverAsync(dataSource, token);
     }
 
     internal static async Task<int> VerifySenatAgasAsync(WebApplication app, bool requireUniqueMandate)

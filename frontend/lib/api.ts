@@ -91,6 +91,8 @@ export type Evidence = PositionPeriods & {
 };
 
 export type Position = PositionPeriods & {
+  hearing?: Hearing | null;
+  affiliationRole?: string | null;
   legalIdentity?: { siren: string; sources: Evidence[] };
   id: string;
   title: string;
@@ -219,6 +221,7 @@ type CanonicalPosition = PositionPeriods & {
   sector?: string | null;
   temporalConflict?: boolean;
   hearing?: Hearing | null;
+  affiliationRole?: string | null;
   affiliationHearingOn?: string | null;
   publishedOn?: string | null;
   effectiveFrom: string | null;

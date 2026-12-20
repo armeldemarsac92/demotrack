@@ -185,6 +185,10 @@ public sealed class ArchivedSenateTests
                 new { url, cover });
             Assert.NotNull(await reader.ReadArchivedAsync(claim, approvedSha256, token));
 
+            await db.ExecuteAsync("UPDATE knowledge.enrichment_request SET lease_expires_at = now() - interval '1 second'");
+            Assert.Equal("review-pending", await ParliamentaryHearingImport.ReplayArchivedSenateAsync(dataSource, token));
+            Assert.Equal(attemptId.ToString(), await db.ExecuteScalarAsync<string>("SELECT continuation FROM knowledge.enrichment_request"));
+
             await new SnapshotStore(dataSource).WithdrawAsync(kind, "document", cover, token);
             Assert.Null(await reader.ReadArchivedAsync(claim, approvedSha256, token));
             Assert.True(await db.QuerySingleAsync<bool>("""

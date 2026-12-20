@@ -101,7 +101,7 @@ internal static class CanonicalIdentityReads
 
     private static IEnumerable<object> Links(IReadOnlyList<Piece> rows) => rows.Where(p => p.AliasId.HasValue)
         .GroupBy(p => (p.AliasId, p.Method, p.RuleVersion, p.ReferenceId, p.ActorEvidenceId, p.AliasEvidenceId,
-            p.AssignmentId, p.AppointmentId, p.MandateId, p.FilingId))
+            p.AssignmentId, p.AppointmentId, p.MandateId, p.FilingId, p.AffiliationClaimId, p.AffiliationDecisionId))
         .Select(group => Link(group.ToArray()));
 
     private const string IdentityProofs = """
@@ -119,12 +119,12 @@ internal static class CanonicalIdentityReads
                 FROM requested CROSS JOIN LATERAL (
                     SELECT CASE WHEN count(DISTINCT canonical_id) = 1 THEN (array_agg(canonical_id))[1] END AS unique_id,
                            count(DISTINCT canonical_id) > 1 AS conflict
-                    FROM read_model.current_person_link WHERE alias_id = requested.entity_id
+                    FROM read_model.person_representatives(requested.entity_id)
                 ) AS anchor
             ), links AS MATERIALIZED (
                 SELECT d.claimant_id AS canonical_id, d.subject_id AS alias_id, d.method, d.rule_version, d.reference_id,
                        d.claim_observation_id AS canonical_observation_id, d.decision_observation_id AS alias_observation_id,
-                       false AS is_documentary, NULL::bigint[] AS mandate_pieces,
+                       false AS is_documentary, NULL::bigint[] AS support_ids,
                        NULL::bigint AS assignment_id, NULL::bigint AS appointment_id,
                        NULL::bigint AS mandate_id, NULL::bigint AS filing_id,
                        NULL::text AS official_reference, NULL::date AS starts_on,
@@ -136,11 +136,11 @@ internal static class CanonicalIdentityReads
                 WHERE NOT root.conflict
                 UNION ALL
                 SELECT d.canonical_id, d.alias_id, d.method, d.rule_version, d.reference_id,
-                       d.canonical_observation_id, d.alias_observation_id, true, d.mandate_pieces,
+                       d.canonical_observation_id, d.alias_observation_id, true, d.support_ids,
                        NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
                 FROM root
                 CROSS JOIN LATERAL (
-                    SELECT *, NULL::bigint[] AS mandate_pieces FROM read_model.career_identity WHERE canonical_id = root.canonical_id
+                    SELECT *, NULL::bigint[] AS support_ids FROM read_model.career_identity WHERE canonical_id = root.canonical_id
                     UNION ALL
                     SELECT *, NULL::bigint[] FROM read_model.cited_identity WHERE canonical_id = root.canonical_id
                     UNION ALL
@@ -151,6 +151,14 @@ internal static class CanonicalIdentityReads
                     FROM read_model.territorial_mandate_identity WHERE canonical_id = root.canonical_id
                     UNION ALL
                     SELECT * FROM read_model.mandate_summary_documents WHERE canonical_id = root.canonical_id
+                    UNION ALL
+                    SELECT DISTINCT canonical_id, alias_id, method, rule_version, reference_id,
+                           canonical_observation_id, alias_observation_id, ARRAY[claim_observation_id, decision_observation_id]
+                    FROM read_model.official_affiliation_identity WHERE canonical_id = root.canonical_id
+                    UNION ALL
+                    SELECT canonical_id, alias_id, method, rule_version, reference_id,
+                           canonical_observation_id, alias_observation_id, ARRAY[claim_observation_id, decision_observation_id]
+                    FROM read_model.reviewed_hearing_identity WHERE canonical_id = root.canonical_id
                     OFFSET 0
                 ) d
                 WHERE NOT root.conflict
@@ -168,9 +176,11 @@ internal static class CanonicalIdentityReads
                 SELECT link.*, actor.source_entity_id AS actor_key, actor.source AS actor_source,
                        actor.display_name AS actor_name, author.source AS alias_source,
                        author.source_entity_id AS alias_key, author.display_name AS alias_name,
-                       actor.document_id AS actor_document_id, author.document_id AS alias_document_id,
+                       actor.document_id AS actor_document_id, coalesce(hearing_support.document_id, author.document_id) AS alias_document_id,
                        actor.revision AS actor_revision, author.revision AS alias_revision,
-                       a.external_id AS actor_record, a.locator AS actor_locator, f.external_id AS alias_record, f.locator AS alias_locator,
+                       a.external_id AS actor_record, a.locator AS actor_locator, f.external_id AS alias_record,
+                       CASE WHEN hearing_support.external_id IS NOT NULL THEN hearing_role.locator ELSE f.locator END AS alias_locator,
+                       hearing_support.external_id IS NOT NULL AS supported_hearing,
                        p.reference_id AS checked_id, p.index_document_id, p.index_locator, p.xml_document_id, p.dossier_url,
                        p.declaration_observation_id, p.declaration_locator, p.declaration_id, p.declaration_version, p.valid_until,
                        roster.profile_url AS profile_url
@@ -188,6 +198,11 @@ internal static class CanonicalIdentityReads
                 LEFT JOIN ingestion.person_observation AS roster ON roster.observation_id = actor.observation_id
                 JOIN ingestion.observation AS a ON a.id = link.canonical_observation_id
                 JOIN ingestion.observation AS f ON f.id = link.alias_observation_id
+                LEFT JOIN ingestion.observation AS hearing_role ON link.method = 'official_position_affiliation'
+                    AND hearing_role.id = link.support_ids[2]
+                LEFT JOIN knowledge.document_support AS hearing_support ON hearing_support.external_id = hearing_role.external_id
+                    AND (hearing_support.source, hearing_support.person_key) = (author.source, f.external_id)
+                    AND hearing_support.hearing_review_id IS NOT NULL AND hearing_support.withdrawn_at IS NULL
                 LEFT JOIN LATERAL (
                     SELECT * FROM read_model.parliament_proofs_for_pair(link.canonical_id, link.alias_id)
                     WHERE link.method = 'exact_hatvp_parliament_declaration' OFFSET 0
@@ -204,8 +219,7 @@ internal static class CanonicalIdentityReads
                       SELECT FROM read_model.identified_person_link published
                       WHERE (published.alias_id, published.canonical_id) = (link.alias_id, link.canonical_id) OFFSET 0))
                   AND NOT EXISTS (
-                      SELECT FROM read_model.current_person_link published
-                      WHERE published.alias_id = link.alias_id AND published.canonical_id <> link.canonical_id OFFSET 0)
+                      SELECT FROM read_model.person_representatives(link.alias_id, link.canonical_id))
             )
             SELECT root.source_entity_id AS RequestedKey, root.display_name AS RequestedName, root.source AS RequestedSource,
                    CASE WHEN p.canonical_id IS NULL THEN read_model.directory_identity_state(root.entity_id)
@@ -232,7 +246,11 @@ internal static class CanonicalIdentityReads
                    p.starts_on AS ComparisonDate, p.uses_signature AS UsesSignature,
                    p.silent_act_articles AS SilentActArticles,
                    p.assignment_id AS AssignmentId, p.appointment_id AS AppointmentId,
-                   p.mandate_id AS MandateId, p.filing_id AS FilingId
+                   p.mandate_id AS MandateId, p.filing_id AS FilingId,
+                   CASE WHEN p.method = 'official_position_affiliation' THEN p.support_ids[1] END AS AffiliationClaimId,
+                   CASE WHEN p.method = 'official_position_affiliation' THEN p.support_ids[2] END AS AffiliationDecisionId,
+                   CASE WHEN p.method = 'official_position_affiliation' AND p.supported_hearing AND piece.role = 'hearing_organization'
+                        THEN p.support_ids[2] END AS SupportObservationId
             FROM root LEFT JOIN pairs AS p ON true
             LEFT JOIN ingestion.observation AS filing ON filing.id = p.declaration_observation_id
             LEFT JOIN LATERAL (
@@ -249,7 +267,10 @@ internal static class CanonicalIdentityReads
                 ) AS parliamentary(role, document_id, locator, revision, external_id)
                 WHERE NOT p.is_documentary AND parliamentary.document_id IS NOT NULL
                 UNION ALL
-                SELECT endpoint.role, NULL, NULL, NULL, NULL, endpoint.observation_id, endpoint.ordinal,
+                SELECT endpoint.role,
+                       CASE WHEN p.supported_hearing AND endpoint.role = 'filing' THEN p.alias_document_id END,
+                       CASE WHEN p.supported_hearing AND endpoint.role = 'filing' THEN p.alias_locator END,
+                       NULL, NULL, endpoint.observation_id, endpoint.ordinal,
                        NULL, NULL, NULL, NULL, NULL, NULL, NULL
                 FROM (VALUES ('actor', p.canonical_observation_id, -2), ('filing', p.alias_observation_id, -1))
                     AS endpoint(role, observation_id, ordinal)
@@ -259,7 +280,7 @@ internal static class CanonicalIdentityReads
                        proof.context_locator, proof.record_url, NULL, NULL, NULL, NULL, NULL
                 FROM read_model.career_proof_pieces(p.canonical_id, p.alias_id) AS proof
 
-                WHERE p.is_documentary AND p.method NOT IN ('nominal_document', 'official_holder_attestation', 'named_document_citation', 'dated_mandate', 'mandate_summary', 'government_appointment')
+                WHERE p.is_documentary AND p.method NOT IN ('nominal_document', 'official_holder_attestation', 'named_document_citation', 'dated_mandate', 'mandate_summary', 'government_appointment', 'official_position_affiliation', 'reviewed_assembly_hearing_split')
 
                 UNION ALL
                 SELECT proof.kind, NULL, proof.locator, NULL, NULL, proof.observation_id, proof.ordinal,
@@ -283,7 +304,7 @@ internal static class CanonicalIdentityReads
                 UNION ALL
                 SELECT 'mandate', NULL, NULL, NULL, NULL, piece.observation_id, piece.ordinal::integer,
                        NULL, NULL, NULL, NULL, NULL, NULL, NULL
-                FROM unnest(p.mandate_pieces) WITH ORDINALITY piece(observation_id, ordinal)
+                FROM unnest(p.support_ids) WITH ORDINALITY piece(observation_id, ordinal)
                 WHERE p.method = 'mandate_summary'
                 UNION ALL
                 SELECT proof.kind, NULL, proof.locator, NULL, NULL, proof.observation_id, proof.ordinal,
@@ -292,6 +313,17 @@ internal static class CanonicalIdentityReads
                     p.filing_id, p.official_reference) AS proof
                 WHERE p.method = 'government_appointment'
 
+                UNION ALL
+                SELECT piece.kind, piece.document_id, piece.locator, NULL, NULL, piece.observation_id, piece.ordinal::integer,
+                       NULL, NULL, NULL, NULL, NULL, NULL, NULL
+                FROM read_model.official_affiliation_pieces(p.canonical_id, p.alias_id) piece
+                WHERE p.method = 'official_position_affiliation'
+                  AND (piece.claim_observation_id, piece.decision_observation_id) = (p.support_ids[1], p.support_ids[2])
+                UNION ALL
+                SELECT 'hearing', NULL, NULL, NULL, NULL, piece.observation_id, piece.ordinal,
+                       NULL, NULL, NULL, NULL, NULL, NULL, NULL
+                FROM unnest(p.support_ids) WITH ORDINALITY piece(observation_id, ordinal)
+                WHERE p.method = 'reviewed_assembly_hearing_split'
             ) AS piece ON true
             LEFT JOIN LATERAL (
                 SELECT id, batch_id, kind, assertion_kind, external_id, locator
@@ -375,11 +407,13 @@ internal static class CanonicalIdentityReads
         bool IsDocumentary, long? ObservationId, string? ObservationKind, string? AssertionKind, string? ObservationSource,
         string? ContextLocator, string? RecordUrl, string? Excerpt, string? ContextExcerpt,
         string? SignatureExcerpt, string? CitationLocator, DateOnly? ComparisonDate, bool? UsesSignature, Array? SilentActArticles,
-        long? AssignmentId, long? AppointmentId, long? MandateId, long? FilingId)
+        long? AssignmentId, long? AppointmentId, long? MandateId, long? FilingId,
+        long? AffiliationClaimId, long? AffiliationDecisionId, long? SupportObservationId)
     {
         public bool IsEndpoint => Role is "actor" or "filing";
         public bool HolderLink => Method == "official_holder_attestation";
-        public bool IsEvidenceSource => !IsEndpoint || (Method is not ("nominal_document" or "government_appointment") && !HolderLink);
+        public bool IsEvidenceSource => !IsEndpoint || (!HolderLink && Method is not
+            ("nominal_document" or "government_appointment" or "official_position_affiliation" or "reviewed_assembly_hearing_split"));
 
         public string? DossierLocator => ProfileConfirms && ActorLocator is not null
             ? ActorLocator.Replace(".etatCivil.ident", ".uri_hatvp", StringComparison.Ordinal) : null;
@@ -417,7 +451,7 @@ internal static class CanonicalIdentityReads
                 _ => declaration ? "declaration" : "person"
             };
             var target = Revision is { } revision && ObservationKey is not null
-                ? CanonicalReads.Reference(kind, ObservationSource ?? Dataset!, revision, ObservationKey) : null;
+                ? CanonicalReads.Reference(kind, ObservationSource ?? Dataset!, revision, ObservationKey, SupportObservationId) : null;
             if (IsDocumentary)
             {
                 var title = Role switch
@@ -426,6 +460,11 @@ internal static class CanonicalIdentityReads
                     "assignment" when Method == "government_appointment" => $"Affectation officielle · {Title}",
                     "declared_mandate" => $"Mandat déclaré · {Title}",
                     "declaration" => $"Déclaration · {Title}",
+                    "reference_affiliation" => $"Fonction dans l’annuaire · {Title}",
+                    "reference_organization" => $"Organisme de l’annuaire · {Title}",
+                    "hearing_affiliation" => $"Fonction citée en audition · {Title}",
+                    "hearing_organization" => $"Organisme cité en audition · {Title}",
+                    "hearing" => $"Rôle cité en audition · {Title}",
                     "official_holder_attestation" => $"Décret d’attributions · {ActTitle ?? Title}",
                     _ => Title
                 };

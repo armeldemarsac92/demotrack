@@ -1,0 +1,618 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Dapper;
+using Demotrack.Canonical;
+using Demotrack.Canonical.Ingestion;
+using Demotrack.Canonical.Knowledge;
+using Demotrack.Canonical.Messaging;
+using Demotrack.Ingestion;
+using Microsoft.Extensions.Configuration;
+using UglyToad.PdfPig.Content;
+using UglyToad.PdfPig.Core;
+using UglyToad.PdfPig.Fonts.Standard14Fonts;
+using UglyToad.PdfPig.Writer;
+using Xunit;
+using static Demotrack.Tests.PostgreSqlTest;
+
+namespace Demotrack.Tests;
+
+public sealed class ParliamentaryHearingImportTests
+{
+    private const string Source = ParliamentaryHearingImport.SenateSource;
+    private const string Url = "https://www.senat.fr/compte-rendu-commissions/20250324/cult.html";
+    private const string Date = "Mercredi 26 mars 2025";
+    private const string Label = "Mme Alix Personnefictive, directrice du Conseil fictif";
+    private const string Role = "directrice";
+    private const string Firm = "Conseil fictif";
+    private static readonly string HTML = $"""
+        <!doctype html><html><head><meta charset="utf-8"><title>Culture</title></head>
+        <body><header><h1 class="page-title">COMPTES RENDUS DE LA COMMISSION</h1></header>
+        <div class="page-content"><div class="container">
+          <ul class="list-links"><li><a href="#toc1">{Date}</a><ul>
+            <li><a href="#toc2">Audition commune</a></li><li><a href="#toc3">Débat</a></li>
+          </ul></li></ul>
+          <a name="toc1"></a><h2>{Date}</h2><h3 id="toc2">Audition commune</h3>
+          <a name="par8"></a><p><strong>{Label}</strong>. – Je remercie <strong>une personne tierce</strong>.</p>
+          <h3 id="toc3">Débat</h3><a name="par9"></a><p><strong>Une autre personne</strong>. – Intervention.</p>
+        </div></div></body></html>
+        """;
+
+    [Theory]
+    [InlineData("assemblee-hearings", "2025-01-01", true)]
+    [InlineData("assemblee-hearings", "publication:2025-01-01..2025-01-31", true)]
+    [InlineData("assemblee-hearings", "publication:2025-01-01..2025-02-01", false)]
+    [InlineData("assemblee-hearings", "2024-01-01", false)]
+    [InlineData("senat-hearings", "2025-01-01..2025-01-31", true)]
+    [InlineData("senat-hearings", "/rap/r24-999/r24-9991.html", true)]
+    [InlineData("senat-hearings", "https://example.test/rap/r24-999/r24-9991.html", false)]
+    public void SelectorsHaveSourceSpecificBoundaries(string source, string selector, bool expected) =>
+        Assert.Equal(expected, ParliamentaryHearingImport.IsSelector(source, selector));
+
+    [Fact]
+    public void ManualAndScheduledOperationsShareCataloguesAndSearchRequiresPermission()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        foreach (var source in new[] { ParliamentaryHearingImport.AssembleeSource, Source })
+        {
+            var adapter = SourceCatalog.Get(source);
+            Assert.NotNull(adapter.Import);
+            Assert.True(adapter.AcceptsArchive);
+            Assert.True(adapter.ValidArchive!("auto"));
+            Assert.False(adapter.ValidArchive!("invalid"));
+            Assert.NotNull(EnrichmentCatalog.Find(source));
+            Assert.Contains(CanonicalWorker.EnabledSchedules(configuration), item => item.Source == source);
+        }
+        var kind = ParliamentaryHearingImport.SenateSearch;
+        Assert.NotNull(EnrichmentCatalog.Find(kind));
+        Assert.DoesNotContain(EnrichmentCatalog.Scheduled(configuration), job => job.Kind == kind);
+        configuration[ParliamentaryHearingImport.SearchEnabled(kind)] = "true";
+        Assert.Contains(EnrichmentCatalog.Scheduled(configuration), job => job.Kind == kind);
+        configuration[$"Sync:Sources:{Source}"] = "false";
+        Assert.DoesNotContain(EnrichmentCatalog.Scheduled(configuration), job => job.Kind == kind);
+        Assert.DoesNotContain(CanonicalWorker.EnabledSchedules(configuration), item => item.Source == Source);
+    }
+
+    [Fact]
+    public async Task SenateAnnexChecksItsCoverAndAnExplicitHearingDate()
+    {
+        const string coverUrl = "https://www.senat.fr/rap/r24-999/r24-999.html";
+        const string path = "/rap/r24-999/r24-9991.html";
+        const string appendixUrl = "https://www.senat.fr" + path;
+        const string heading = "LISTE DES PERSONNES ENTENDUES";
+        string Document(string body) => $"""
+            <!doctype html><html><head><meta charset="utf-8"><link rel="canonical" href="{coverUrl}"></head><body>
+            <header><h1 class="page-title">Rapport de qualification</h1>
+                <p>Rapport n° 999 (2024-2025), déposé le <time date="2025-04-05">5 avril 2025</time></p></header>
+            <div class="page-content"><section class="section">{body}</section></div></body></html>
+            """;
+        var cover = Document($"<ul><li><a href=\"{path}#toc1\">{heading}</a></li></ul>");
+        var appendix = Document($"<h2><a id=\"toc1\"></a>{heading}</h2><p>{Date}</p><p>{Label}</p><h2>Autre section</h2><p>Texte hors audition.</p>");
+        var handler = new DelegatePage(request => new StringContent(request.RequestUri!.AbsoluteUri == coverUrl ? cover : appendix,
+            Encoding.UTF8, "text/html"));
+        var collector = new SenatHearingObservations(handler, TimeProvider.System);
+        var asset = Assert.IsType<HearingAsset>((await collector.ReadManualReportAsync(path, default)).Asset);
+        Assert.Null(asset.Document.PublishedOn);
+        Assert.Equal(new DateOnly(2025, 4, 5), asset.DepositedOn);
+        Assert.Equal(["toc1@p1", "toc1@p2"], asset.Passages.Select(p => p.Locator));
+        var proof = new HearingAnnexProof(asset.Scope, appendixUrl, coverUrl, asset.Passages.Select(p => p.Locator).ToArray(), asset.DepositedOn);
+        var texts = asset.Passages.Select(p => p.Text).ToArray();
+        var adapter = SourceCatalog.Get(Source).HearingProof;
+        Assert.True(proof.Matches(adapter, appendixUrl, asset.Document.Sha256, Encoding.UTF8.GetBytes(appendix), texts));
+        Assert.False(proof.Matches(adapter, appendixUrl, asset.Document.Sha256, Encoding.UTF8.GetBytes(appendix.Replace(Label, "Texte altéré.")), texts));
+        Assert.False(proof.Matches(SourceCatalog.Get(ParliamentaryHearingImport.AssembleeSource).HearingProof,
+            appendixUrl, asset.Document.Sha256, Encoding.UTF8.GetBytes(appendix), texts));
+        var subject = appendixUrl + "#toc1@p2";
+        var review = new PositionVerification(1, [1, 2], "exercice", Role, Firm, PositionKind: "professional_affiliation",
+            HearingOn: new DateOnly(2025, 3, 26), HearingDatePassage: 1);
+        Assert.True(proof.MatchesDate(review, subject, texts, DateOnly.FromDateTime(DateTime.UtcNow), asset.Passages));
+        Assert.False(proof.MatchesDate(review with { HearingOn = new DateOnly(2025, 3, 27) }, subject, texts, DateOnly.FromDateTime(DateTime.UtcNow), asset.Passages));
+        Assert.True(proof.MatchesDate(review with { HearingOn = null, HearingDatePassage = null }, subject, texts, DateOnly.FromDateTime(DateTime.UtcNow), asset.Passages));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnnexReviewDoesNotCrossAnOmittedSession(bool assembly)
+    {
+        const string heading = "Liste des personnes entendues";
+        const string secondDate = "Jeudi 27 mars 2025";
+        const string key = "RINFANR5L17B0101";
+        const string senateScope = "r24-999:hearings";
+        const string senateCover = "https://www.senat.fr/rap/r24-999/r24-999.html";
+        var url = assembly ? AssembleeHearingConnector.OfficialReportUrl(key).AbsoluteUri : "https://www.senat.fr/rap/r24-999/r24-9991.html";
+        var anchor = assembly ? "_Toc101" : "toc1";
+        var rows = $"<h2 id=\"{anchor}\">{heading}</h2><p>{Date}</p><p>{secondDate}</p><p>{Label}</p>";
+        var html = assembly ? $"<!DOCTYPE html><html><body><div class=\"assnatSection2\">{rows}</div></body></html>" : $"""
+            <!doctype html><html><head><link rel="canonical" href="{senateCover}"></head><body>
+            <header><h1 class="page-title">Rapport fictif</h1><p>Rapport n° 999 (2024-2025), déposé le <time date="2025-04-05">5 avril 2025</time></p></header>
+            <div class="page-content"><section class="section">{rows}</section></div></body></html>
+            """;
+        var proof = new HearingAnnexProof(assembly ? key : senateScope, url, assembly ? url : senateCover,
+            [$"{anchor}@p1", $"{anchor}@p3"], new DateOnly(2025, 4, 5));
+        var adapter = SourceCatalog.Get(assembly ? ParliamentaryHearingImport.AssembleeSource : Source).HearingProof!;
+        var edition = Assert.IsType<HearingPassage[]>(adapter.ReadAnnex(proof, Encoding.UTF8.GetBytes(html)));
+        Assert.Equal(3, edition.Length);
+        var check = new PositionVerification(1, [1, 2], "exercice", Role, Firm, PositionKind: "professional_affiliation",
+            HearingOn: new DateOnly(2025, 3, 26), HearingDatePassage: 1);
+        Assert.False(proof.MatchesDate(check, url + "#" + proof.Locators[1], [Date, Label], new DateOnly(2025, 4, 5), edition));
+        var correct = proof with { Locators = [$"{anchor}@p2", $"{anchor}@p3"] };
+        Assert.True(correct.MatchesDate(check with { HearingOn = new DateOnly(2025, 3, 27) }, url + "#" + correct.Locators[1],
+            [secondDate, Label], new DateOnly(2025, 4, 5), edition));
+        Assert.True(proof.MatchesDate(check with { HearingOn = null, HearingDatePassage = null }, url + "#" + proof.Locators[1],
+            [Date, Label], new DateOnly(2025, 4, 5), edition));
+        var source = new ObservationDocument(proof.Scope, "qualification", "Producteur fictif", "Rapport fictif",
+            url, "Licence fictive", DateTimeOffset.UtcNow, null, new string('a', 64));
+        var asset = new HearingAsset(source, proof.DepositedOn, proof.Cover, edition);
+        RawCitation[] citations = [new(1, Date), new(2, Label)];
+        var publication = Assert.Single(HearingAdmission.Publications(Guid.NewGuid(), new string('a', 64), Guid.NewGuid(),
+            [new(1, "exercice", "affirme", "Alix Personnefictive", Role, Firm)], [new(Label, citations)],
+            [new(Role, Firm, null, null, true, true, citations, N: 1, Titulaire: "Alix Personnefictive", Nature: "exercice",
+                Prenom: "Alix", Nom: "Personnefictive", PassageTitulaire: 2, Audition: new(Date, "2025-03-26"), PassageAudition: 1)],
+            proof, [Date, Label], new DateOnly(2025, 4, 5), HearingRelease.DatedAffiliation, edition: asset));
+        Assert.Null(Assert.Single(publication.Facts).HearingOn);
+    }
+
+    [PostgreSqlFact]
+    public Task AuthorizedMinutesUseCommonReadingAndWithdrawal() => WithDatabase(async (dataSource, db) =>
+    {
+        var replies = new Replies();
+        using var responses = new HttpClient(replies);
+        var luna = new LunaResponses(responses, "test", "qualification", false);
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Canonical:DocumentAnalysis:Region"] = "Global",
+            ["Canonical:DocumentAnalysis:ProjectId"] = "qualification"
+        }).Build();
+        using var factory = new DelegatePage(request =>
+        {
+            Assert.Equal(Url, request.RequestUri!.AbsoluteUri);
+            return new StringContent(HTML, Encoding.UTF8, "text/html");
+        });
+        var senate = new SenatHearingObservations(factory, TimeProvider.System);
+        var extraction = new DocumentExtraction(dataSource, luna);
+        var service = new ParliamentaryHearingImport(dataSource, configuration,
+            new AssembleeHearingConnector(factory, TimeProvider.System), senate, extraction, TimeProvider.System);
+        var asset = Assert.IsType<HearingAsset>((await senate.ReadCommissionMinutesAsync(new Uri(Url), default)).Asset);
+        Assert.Null(asset.Document.PublishedOn);
+        Assert.Equal(["toc1", "par8"], asset.Passages.Select(p => p.Locator));
+        Assert.True(await service.CaptureAsync(Source, asset, "manual_import", default));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.document WHERE analysis_input IS NOT NULL"));
+        Assert.Equal(0, replies.Calls);
+
+        var grant = ParliamentaryHearingImport.Authorizations(Source) + ":0:";
+        configuration[grant + "Id"] = Url + "|toc1,par8";
+        configuration[grant + "Sha256"] = asset.Document.Sha256;
+        configuration[grant + "Reference"] = "qualification";
+        configuration[grant + "Destination"] = luna.Destination;
+        configuration[grant + "MayPublish"] = "true";
+        Assert.False(await service.CaptureAsync(Source, asset, "manual_import", default));
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.available_document_reading"));
+        replies.Answers.Enqueue(JsonSerializer.Serialize(new
+        {
+            fait = Label,
+            preuves = new[] { new { passage = 2, citation = Label } }
+        }));
+        replies.Answers.Enqueue(JsonSerializer.Serialize(new
+        {
+            n = 1,
+            nature = "exercice",
+            modalite = "affirme",
+            titulaire = "Alix Personnefictive",
+            fonction = Role,
+            organisme = Firm
+        }));
+        Assert.Equal("review-pending", await service.EnrichAsync(Source, default));
+        Assert.Equal(2, replies.Calls);
+        var approval = await db.QuerySingleAsync<DocumentApproval>("""
+            SELECT id AS "DocumentId", sha256 AS "Sha256", input_sha256 AS "InputSha256" FROM ingestion.available_document_reading
+            """);
+        var (attempt, fingerprint) = await db.QuerySingleAsync<(Guid, string)>("""
+            SELECT attempt_id, encode(sha256(convert_to(facts::text,'UTF8')), 'hex')
+            FROM knowledge.document_normalized_facts WHERE document_id = @DocumentId
+            """, approval);
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_support"));
+        var hearing = asset.Passages[1].Hearing!;
+        var publication = new DocumentPublication(attempt, fingerprint, hearing.Reference(Url), "Alix", "Personnefictive", "hearing",
+            [new PositionVerification(1, [2], "exercice", Role, Firm)], true, Encoding.UTF8.GetBytes(HTML));
+        var admission = new DocumentAdmission(dataSource);
+        Assert.Null(await admission.AcceptAsync(approval, publication with { GivenName = "Autre" }, default));
+        Assert.Null(await admission.AcceptAsync(approval, publication, default));
+        configuration[grant + "PublishFields"] = HearingRelease.DatedAffiliation;
+        replies.Answers.Enqueue(JsonSerializer.Serialize(new
+        {
+            n = 1,
+            nature = "exercice",
+            titulaire = "Alix Personnefictive",
+            prenom = "Alix",
+            nom = "Personnefictive",
+            fonction = Role,
+            organisme = Firm,
+            debut = (string?)null,
+            fin = (string?)null,
+            affirmee = true,
+            seule = true,
+            passageTitulaire = 2,
+            preuves = new[] { new { passage = 2, citation = Label } }
+        }));
+        Assert.Equal("accepted", await service.EnrichAsync(Source, default));
+        Assert.Equal(3, replies.Calls);
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_support WHERE withdrawn_at IS NULL"));
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_support WHERE hearing_review_id IS NOT NULL AND withdrawn_at IS NULL"));
+        Assert.Equal(new DateOnly(2025, 3, 26), DateOnly.FromDateTime(await db.ExecuteScalarAsync<DateTime>(
+            "SELECT hearing_on::timestamp FROM read_model.hearing")));
+        await new SnapshotStore(dataSource).WithdrawAsync(Source, "document", Url, default);
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.available_document_reading"));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_support WHERE withdrawn_at IS NULL"));
+        Assert.Null(await admission.AcceptAsync(approval, publication, default));
+        Assert.Equal(3, replies.Calls);
+        configuration["Canonical:ParliamentaryAffiliationSearch:senate-affiliation-search:Enabled"] = "true";
+        Assert.Equal("unchanged", await service.EnrichAsync(ParliamentaryHearingImport.SenateSearch, default));
+    }, qualification: false);
+
+    [PostgreSqlFact]
+    public Task AssemblyCatalogueProofAndCorrectionKeepDistinctDates() => AssemblyCatalogueProofAndCorrection(publish: false);
+
+    [PostgreSqlFact]
+    public Task AssemblyAnnexReleasesUndatedAffiliation() => AssemblyCatalogueProofAndCorrection(publish: true);
+
+    [PostgreSqlFact]
+    public Task AssemblyReportPageReleasesVerifiedAffiliation() => AssemblyCatalogueProofAndCorrection(publish: true, pdf: true);
+
+    private static Task AssemblyCatalogueProofAndCorrection(bool publish, bool pdf = false) => WithDatabase(async (dataSource, db) =>
+    {
+        const string assemblySource = ParliamentaryHearingImport.AssembleeSource;
+        const string key = "RINFANR5L17B0101";
+        var url = AssembleeHearingConnector.OfficialReportUrl(key).AbsoluteUri;
+        var html = $"""
+            <!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"></head><body>
+            <div class="assnatSection1">
+                <p>N° 101</p><p>ASSEMBLÉE NATIONALE</p><p>RAPPORT D’INFORMATION</p>
+                <p>Enregistré à la Présidence de l’Assemblée nationale le 16 octobre 2024</p>
+            </div>
+            <div class="assnatSection2">
+                <h2 id="_Toc101">Liste des personnes entendues</h2><p>{Label}</p>
+                <h2>Contributions écrites</h2><p>Texte hors audition.</p>
+            </div></body></html>
+            """;
+        using var buffer = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZipArchive(buffer, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+        {
+            using var entry = zip.CreateEntry($"json/document/{key}.json").Open();
+            JsonSerializer.Serialize(entry, new
+            {
+                document = new
+                {
+                    uid = key,
+                    classification = new { type = new { code = "RINF" } },
+                    titres = new { titrePrincipal = "Rapport de qualification" },
+                    cycleDeVie = new { chrono = new { dateDepot = "2024-10-16T00:00:00.000+02:00", datePublicationWeb = "2024-11-04T21:20:00.000+01:00" } }
+                }
+            });
+        }
+        var archive = buffer.ToArray();
+        var pdfBuilder = new PdfDocumentBuilder();
+        var font = pdfBuilder.AddStandard14Font(Standard14Font.Helvetica);
+        var pdfPage = pdfBuilder.AddPage(PageSize.A4);
+        pdfPage.AddText("LISTE DES PERSONNES ENTENDUES", 12, new PdfPoint(40, 750), font);
+        pdfPage.AddText(Label, 12, new PdfPoint(40, 730), font);
+        var pdfBytes = pdfBuilder.Build();
+        HttpContent PdfContent()
+        {
+            var content = new ByteArrayContent(pdfBytes);
+            content.Headers.ContentType = new("application/pdf");
+            return content;
+        }
+        var handler = new DelegatePage(request => request.RequestUri == AssembleeHearingConnector.CatalogueUrl
+            ? new ByteArrayContent(archive) : request.RequestUri!.AbsoluteUri.EndsWith(".pdf", StringComparison.Ordinal) ?
+                PdfContent() : new StringContent(html, Encoding.UTF8, "text/html"));
+        var assembly = new AssembleeHearingConnector(handler, TimeProvider.System);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Canonical:DocumentAnalysis:Region"] = "Global",
+            ["Canonical:DocumentAnalysis:ProjectId"] = "qualification"
+        }).Build();
+        var replies = new Replies();
+        using var responses = new HttpClient(replies);
+        var luna = new LunaResponses(responses, "test", "qualification", false);
+        var service = new ParliamentaryHearingImport(dataSource, config, assembly,
+            new SenatHearingObservations(handler, TimeProvider.System), new DocumentExtraction(dataSource, luna), TimeProvider.System);
+        var selector = "publication:2024-11-04..2024-11-04";
+        Assert.Equal("accepted", (await service.ImportAsync(assemblySource, selector, default))!.Outcome);
+        var (deposit, publication, license) = await db.QuerySingleAsync<(DateTime, DateTime, string)>("""
+            SELECT c.deposited_on::timestamp, d.published_on::timestamp, d.license FROM ingestion.hearing_report_capture c
+            JOIN ingestion.document d ON d.id = c.document_id
+            """);
+        Assert.Equal(new DateTime(2024, 10, 16), deposit);
+        Assert.Equal(new DateTime(2024, 11, 4), publication);
+        Assert.Contains("https://www.assemblee-nationale.fr/dyn/info-site", license);
+        var grant = ParliamentaryHearingImport.Authorizations(assemblySource) + ":0:";
+        config[grant + "Id"] = url + "|_Toc101@p1" + (pdf ? "|page:1" : "");
+        config[grant + "Sha256"] = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(html)));
+        config[grant + "Reference"] = "qualification";
+        config[grant + "Destination"] = luna.Destination;
+        config[grant + "MayPublish"] = "true";
+        if (publish)
+            config[grant + "PublishFields"] = HearingRelease.Affiliation;
+        Assert.Equal("unchanged", (await service.ImportAsync(assemblySource, selector, default))!.Outcome);
+        replies.Answers.Enqueue(JsonSerializer.Serialize(new { fait = Label, preuves = new[] { new { passage = 1, citation = Label } } }));
+        replies.Answers.Enqueue(JsonSerializer.Serialize(new
+        {
+            n = 1,
+            nature = "exercice",
+            modalite = "affirme",
+            titulaire = "Alix Personnefictive",
+            fonction = Role,
+            organisme = Firm
+        }));
+        if (publish)
+            replies.Answers.Enqueue(JsonSerializer.Serialize(new
+            {
+                n = 1,
+                nature = "exercice",
+                titulaire = "Alix Personnefictive",
+                prenom = "Alix",
+                nom = "Personnefictive",
+                fonction = Role,
+                organisme = Firm,
+                debut = (string?)null,
+                fin = (string?)null,
+                affirmee = true,
+                seule = true,
+                passageTitulaire = 1,
+                preuves = new[] { new { passage = 1, citation = Label } }
+            }));
+        Assert.Equal(publish ? "accepted" : "review-pending", await service.EnrichAsync(assemblySource, default));
+        Assert.Equal(publish ? 3 : 2, replies.Calls);
+        var approval = await db.QuerySingleAsync<DocumentApproval>("""
+            SELECT id AS "DocumentId", sha256 AS "Sha256", input_sha256 AS "InputSha256" FROM ingestion.available_document_reading
+            """);
+        var (attempt, fingerprint) = await db.QuerySingleAsync<(Guid, string)>("""
+            SELECT attempt_id, encode(sha256(convert_to(facts::text,'UTF8')), 'hex') FROM knowledge.document_normalized_facts
+            WHERE document_id = @DocumentId
+            """, approval);
+        var review = new DocumentPublication(attempt, fingerprint, url + "#_Toc101@p1", "Alix", "Personnefictive", "hearing_list",
+            [new PositionVerification(1, [1], "exercice", Role, Firm, PositionKind: "professional_affiliation")], true, Encoding.UTF8.GetBytes(html));
+        var admission = new DocumentAdmission(dataSource);
+        if (publish)
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_support WHERE hearing_review_id IS NOT NULL AND withdrawn_at IS NULL"));
+        else
+        {
+            Assert.Null(await admission.AcceptAsync(approval, review with { SubjectReference = url + "#_Toc101@p2" }, default));
+            Assert.NotNull(await admission.AcceptAsync(approval, review, default));
+        }
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.hearing WHERE hearing_on IS NULL"));
+        if (pdf)
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM knowledge.document_support s JOIN ingestion.document d ON d.id = s.document_id
+                WHERE d.url LIKE '%.pdf#page=1' AND s.approved->>'Locator' = 'Liste des personnes entendues · page 1 · § 1'
+                """));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.position_observation WHERE effective_from IS NOT NULL OR effective_to IS NOT NULL"));
+        html = html.Replace("Texte hors audition.", "Texte corrigé.", StringComparison.Ordinal);
+        Assert.Equal("accepted", (await service.ImportAsync(assemblySource, selector, default))!.Outcome);
+        Assert.Null(await admission.AcceptAsync(approval, review, default));
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_support WHERE withdrawn_at IS NULL"));
+        await new SnapshotStore(dataSource).WithdrawAsync(assemblySource, "observation", key, default);
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_support WHERE withdrawn_at IS NULL"));
+        html = "<body>Edition incomplète";
+        Assert.Equal("partial", (await service.ImportAsync(assemblySource, "archive-retry:2024-11-04..2024-11-10", default))!.Outcome);
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.hearing_collection_window WHERE archive AND split"));
+        Assert.Equal("partial", (await service.ImportAsync(assemblySource, "archive", default))!.Outcome);
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.hearing_collection_window WHERE archive AND split"));
+        Assert.Equal("unchanged", (await service.ImportAsync(assemblySource, "auto", default))!.Outcome);
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.hearing_collection_window WHERE automatic AND NOT archive AND complete"));
+    }, qualification: !pdf);
+
+    [PostgreSqlFact]
+    public Task SenateAnnexReleasesOnlyCorroboratedAuthorizedAffiliation() => WithDatabase(async (dataSource, db) =>
+    {
+        const string coverUrl = "https://www.senat.fr/rap/r24-999/r24-999.html";
+        const string path = "/rap/r24-999/r24-9991.html";
+        const string appendixUrl = "https://www.senat.fr" + path;
+        const string heading = "LISTE DES PERSONNES ENTENDUES";
+        const string disputed = "M. Émile Exemple, directeur de l'Organisme fictif ou intervenant invité";
+        string Document(string body) => $"""
+            <!doctype html><html><head><meta charset="utf-8"><link rel="canonical" href="{coverUrl}"></head><body>
+            <header><h1 class="page-title">Rapport de qualification</h1>
+                <p>Rapport n° 999 (2024-2025), déposé le <time date="2025-04-05">5 avril 2025</time></p></header>
+            <div class="page-content"><section class="section">{body}</section></div></body></html>
+            """;
+        var cover = Document($"<ul><li><a href=\"{path}#toc1\">{heading}</a></li></ul>");
+        var appendix = Document($"<h2><a id=\"toc1\"></a>{heading}</h2><p>{Date}</p><p>{Label}</p><p>{disputed}</p>");
+        var handler = new DelegatePage(request => new StringContent(request.RequestUri!.AbsoluteUri == coverUrl ? cover : appendix,
+            Encoding.UTF8, "text/html"));
+        var collector = new SenatHearingObservations(handler, TimeProvider.System);
+        var asset = Assert.IsType<HearingAsset>((await collector.ReadManualReportAsync(path, default)).Asset);
+        var replies = new Replies();
+        using var responses = new HttpClient(replies);
+        var luna = new LunaResponses(responses, "test", "qualification", false);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Canonical:DocumentAnalysis:Region"] = "Global",
+            ["Canonical:DocumentAnalysis:ProjectId"] = "qualification"
+        }).Build();
+        var service = new ParliamentaryHearingImport(dataSource, config, new AssembleeHearingConnector(handler, TimeProvider.System),
+            collector, new DocumentExtraction(dataSource, luna), TimeProvider.System);
+        var grant = ParliamentaryHearingImport.Authorizations(Source) + ":0:";
+        config[grant + "Id"] = appendixUrl + "|toc1@p1,toc1@p2,toc1@p3";
+        config[grant + "Sha256"] = asset.Document.Sha256;
+        config[grant + "Reference"] = "qualification";
+        config[grant + "Destination"] = luna.Destination;
+        config[grant + "MayPublish"] = "true";
+        Assert.True(await service.CaptureAsync(Source, asset, "manual_import", default));
+        replies.Answers.Enqueue(string.Join('\n',
+            JsonSerializer.Serialize(new { fait = Label, preuves = new[] { new { passage = 1, citation = Date }, new { passage = 2, citation = Label } } }),
+            JsonSerializer.Serialize(new { fait = disputed, preuves = new[] { new { passage = 3, citation = disputed } } })));
+        replies.Answers.Enqueue(string.Join('\n',
+            JsonSerializer.Serialize(new { n = 1, nature = "exercice", modalite = "affirme", titulaire = "Alix Personnefictive", fonction = Role, organisme = Firm }),
+            JsonSerializer.Serialize(new { n = 2, nature = "exercice", modalite = "affirme", titulaire = "Émile Exemple", fonction = "directeur", organisme = "Organisme fictif" })));
+        Assert.Equal("review-pending", await service.EnrichAsync(Source, default));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_support"));
+        var approval = await db.QuerySingleAsync<DocumentApproval>("""
+            SELECT id AS "DocumentId", sha256 AS "Sha256", input_sha256 AS "InputSha256" FROM ingestion.available_document_reading
+            """);
+        var (attempt, fingerprint) = await db.QuerySingleAsync<(Guid, string)>("""
+            SELECT attempt_id, encode(sha256(convert_to(facts::text,'UTF8')), 'hex') FROM knowledge.document_normalized_facts
+            WHERE document_id = @DocumentId
+            """, approval);
+        var manualReview = new DocumentPublication(attempt, fingerprint, appendixUrl + "#toc1@p2", "Alix", "Personnefictive", "hearing_list",
+            [new PositionVerification(1, [1, 2], "exercice", Role, Firm, PositionKind: "professional_affiliation")], true, Encoding.UTF8.GetBytes(appendix));
+        Assert.Null(await new DocumentAdmission(dataSource).AcceptAsync(approval, manualReview, default));
+        config[grant + "PublishFields"] = HearingRelease.DatedAffiliation;
+        replies.Answers.Enqueue(string.Join('\n',
+            JsonSerializer.Serialize(new
+            {
+                n = 1,
+                nature = "exercice",
+                titulaire = "Alix Personnefictive",
+                prenom = "Alix",
+                nom = "Personnefictive",
+                fonction = Role,
+                organisme = Firm,
+                debut = (string?)null,
+                fin = (string?)null,
+                affirmee = true,
+                seule = true,
+                passageTitulaire = 2,
+                audition = new { texte = Date, valeur = "2025-03-26" },
+                passageAudition = 1,
+                preuves = new[] { new { passage = 1, citation = Date }, new { passage = 2, citation = Label } }
+            }),
+            JsonSerializer.Serialize(new
+            {
+                n = 2,
+                nature = "exercice",
+                titulaire = "Émile Exemple",
+                fonction = "directeur",
+                organisme = "Organisme fictif",
+                debut = (string?)null,
+                fin = (string?)null,
+                affirmee = false,
+                seule = false,
+                preuves = Array.Empty<object>()
+            })));
+        replies.OnAnswer = call => { if (call == 3) config[grant + "PublishFields"] = null; };
+        Assert.Equal("unchanged", await service.EnrichAsync(Source, default));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_support"));
+        config[grant + "PublishFields"] = HearingRelease.DatedAffiliation;
+        Assert.Equal("accepted", await service.EnrichAsync(Source, default));
+        Assert.Equal(3, replies.Calls);
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_support WHERE hearing_review_id IS NOT NULL AND withdrawn_at IS NULL"));
+        var (batch, revision) = await db.QuerySingleAsync<(Guid, long)>("SELECT id, revision FROM ingestion.batch WHERE source = @Source", new { Source });
+        var projection = new IdentityProjection(dataSource);
+        await projection.ProjectAsync(ObservationBatchAccepted.Create(batch, Source, revision), default);
+        Assert.True(await db.ExecuteScalarAsync<bool>("SELECT visible FROM knowledge.published_revision WHERE source = @Source AND revision = @revision", new { Source, revision }));
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position WHERE title = @Role", new { Role }));
+        Assert.Equal(new DateTime(2025, 3, 26), await db.ExecuteScalarAsync<DateTime>("SELECT hearing_on::timestamp FROM read_model.hearing"));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.position_observation WHERE effective_from IS NOT NULL OR effective_to IS NOT NULL"));
+        Assert.Equal("unchanged", await service.EnrichAsync(Source, default));
+        Assert.Equal(3, replies.Calls);
+        await new SnapshotStore(dataSource).WithdrawAsync(Source, "document", coverUrl, default);
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_support WHERE withdrawn_at IS NULL"));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.available_document_reading"));
+        Assert.Empty(await db.QueryAsync<string>("SELECT title FROM read_model.position"));
+        Assert.Equal("unchanged", await service.EnrichAsync(Source, default));
+        Assert.Equal(3, replies.Calls);
+    }, qualification: false);
+
+    [PostgreSqlFact]
+    public Task SenateIntegralPdfReleasesReviewedLine() => WithDatabase(async (dataSource, db) =>
+    {
+        const string coverUrl = "https://www.senat.fr/rap/r24-999/r24-999.html";
+        const string pdfUrl = "https://www.senat.fr/rap/r24-999/r24-9991.pdf";
+        var cover = $"""
+            <!doctype html><html><head><link rel="canonical" href="{coverUrl}"></head><body>
+            <header><h1 class="page-title">Rapport fictif</h1><p>Rapport n° 999 (2024-2025), déposé le <time date="2025-04-05">5 avril 2025</time></p></header>
+            <div class="page-content"><section class="section"><nav class="page-pagination"><div class="dropdown-menu">
+                <a class="dropdown-item" href="{pdfUrl}">PDF</a></div></nav></section></div></body></html>
+            """;
+        var bytes = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "audition-senat-fictive.pdf"));
+        using var factory = new DelegatePage(request =>
+        {
+            if (request.RequestUri!.AbsoluteUri == coverUrl)
+                return new StringContent(cover, Encoding.UTF8, "text/html");
+            Assert.Equal(pdfUrl, request.RequestUri.AbsoluteUri);
+            var content = new ByteArrayContent(bytes);
+            content.Headers.ContentType = new("application/pdf");
+            return content;
+        });
+        var collector = new SenatHearingObservations(factory, TimeProvider.System);
+        var asset = Assert.IsType<HearingAsset>((await collector.ReadCatalogueReportAsync(new SenateHearingReport(new Uri(coverUrl)), default)).Asset);
+        var line = Assert.Single(asset.Passages);
+        Assert.Equal("page=4&line=3", line.Locator);
+        Assert.Equal(Label, line.Text);
+        var replies = new Replies();
+        using var responses = new HttpClient(replies);
+        var luna = new LunaResponses(responses, "test", "qualification", false);
+        var grant = ParliamentaryHearingImport.Authorizations(Source) + ":0:";
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Canonical:DocumentAnalysis:Region"] = "Global",
+            ["Canonical:DocumentAnalysis:ProjectId"] = "qualification",
+            [grant + "Id"] = pdfUrl + "|" + line.Locator,
+            [grant + "Sha256"] = asset.Document.Sha256,
+            [grant + "Reference"] = "qualification",
+            [grant + "Destination"] = luna.Destination,
+            [grant + "MayPublish"] = "true",
+            [grant + "PublishFields"] = HearingRelease.Affiliation
+        }).Build();
+        var service = new ParliamentaryHearingImport(dataSource, config, new AssembleeHearingConnector(factory, TimeProvider.System),
+            collector, new DocumentExtraction(dataSource, luna), TimeProvider.System);
+        Assert.True(await service.CaptureAsync(Source, asset, "manual_import", default));
+        replies.Answers.Enqueue(JsonSerializer.Serialize(new { fait = Label, preuves = new[] { new { passage = 1, citation = Label } } }));
+        replies.Answers.Enqueue(JsonSerializer.Serialize(new { n = 1, nature = "exercice", modalite = "affirme", titulaire = "Alix Personnefictive", fonction = Role, organisme = Firm }));
+        replies.Answers.Enqueue(JsonSerializer.Serialize(new
+        {
+            n = 1,
+            nature = "exercice",
+            titulaire = "Alix Personnefictive",
+            prenom = "Alix",
+            nom = "Personnefictive",
+            fonction = Role,
+            organisme = Firm,
+            debut = (string?)null,
+            fin = (string?)null,
+            affirmee = true,
+            seule = true,
+            passageTitulaire = 1,
+            preuves = new[] { new { passage = 1, citation = Label } }
+        }));
+        Assert.Equal("accepted", await service.EnrichAsync(Source, default));
+        Assert.Equal(3, replies.Calls);
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("""
+            SELECT count(*) FROM knowledge.document_support s JOIN ingestion.document d ON d.id = s.document_id
+            WHERE d.url = @pdfUrl AND s.hearing_review_id IS NOT NULL AND s.approved->>'Locator' = 'Liste des personnes entendues · page=4&line=3'
+            """, new { pdfUrl }));
+        await new SnapshotStore(dataSource).WithdrawAsync(Source, "document", coverUrl, default);
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_support WHERE withdrawn_at IS NULL"));
+    }, qualification: false);
+
+    private sealed class DelegatePage(Func<HttpRequestMessage, HttpContent> reply) : HttpMessageHandler, IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = request, Content = reply(request) });
+    }
+
+    private sealed class Replies : HttpMessageHandler
+    {
+        public Queue<string> Answers { get; } = new();
+        public Action<int>? OnAnswer { get; set; }
+        public int Calls { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Calls++;
+            OnAnswer?.Invoke(Calls);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new
+                {
+                    model = LunaResponses.Model,
+                    status = "completed",
+                    output = new[] { new { type = "message", role = "assistant", status = "completed", content = new[] { new { type = "output_text", text = Answers.Dequeue() } } } },
+                    usage = new { input_tokens = 20, input_tokens_details = new { cached_tokens = 0, cache_write_tokens = 0 }, output_tokens = 32 }
+                }))
+            });
+        }
+    }
+}

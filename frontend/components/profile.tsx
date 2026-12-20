@@ -85,11 +85,13 @@ export function Timeline({ positions, entity }: { positions: Position[]; entity:
   return (
     <ol className="timeline">
       {chronology.map((position) => {
+        const hearing = position.hearing;
+        const reference = position.affiliationRole === "reference";
         const counterpart = entity.kind === "person" ? position.employer ?? position.organization : position.person;
         return (
           <li key={`${position.id}:${position.employer?.id ?? position.organization?.id}:${position.startDate}:${position.endDate}:${position.title}`}>
             <div className="position-tags">
-              <span className="tag">{displayStatus(position.status, statusLabels)}</span>
+              <span className="tag">{hearing ? "Affiliation citée en audition" : reference ? "Fonction indiquée dans l’annuaire officiel" : displayStatus(position.status, statusLabels)}</span>
               {position.sector && <span className="tag">{displayStatus(position.sector, sectorLabels)}</span>}
             </div>
             <h3>{position.title}</h3>
@@ -98,14 +100,20 @@ export function Timeline({ positions, entity }: { positions: Position[]; entity:
               <p>Organisation citée dans la pièce : <Link className="text-link" href={entityPath(position.organization)}>{position.organization.name}</Link></p>
             )}
             <dl className="position-dates">
-              {position.mandatePeriod && <AttestedPeriodDetails period={position.mandatePeriod} label="du mandat" />}
-              {position.functionPeriod ? <AttestedPeriodDetails period={position.functionPeriod} label="de la fonction" /> : <>
-                <div><dt>Début</dt><dd>{formatDate(position.startDate)}</dd></div>
-                <div><dt>Fin</dt><dd>{formatDate(position.endDate)}</dd></div>
+              {hearing ? <>
+                <div><dt>Date de l’audition</dt><dd>{hearing.on ? formatDate(hearing.on) : "Non établie"}</dd></div>
+                {position.sources[0]?.publishedAt && <div><dt>Publication du document</dt><dd>{formatDate(position.sources[0].publishedAt)}</dd></div>}
+              </> : <>
+                {position.mandatePeriod && <AttestedPeriodDetails period={position.mandatePeriod} label="du mandat" />}
+                {position.functionPeriod ? <AttestedPeriodDetails period={position.functionPeriod} label="de la fonction" /> : <>
+                  <div><dt>Début</dt><dd>{formatDate(position.startDate)}</dd></div>
+                  <div><dt>Fin</dt><dd>{formatDate(position.endDate)}</dd></div>
+                </>}
+                <div><dt>{reference ? "Observation dans l’annuaire" : "Observation"}</dt><dd>{formatDate(position.observedAt)}</dd></div>
               </>}
-              <div><dt>Observation</dt><dd>{formatDate(position.observedAt)}</dd></div>
             </dl>
-            {position.dateConflict && <p className="note">Les dates déclarées sont contradictoires.</p>}
+            {hearing && <p className="note">Période d’exercice indéterminée dans cette pièce.</p>}
+            {!hearing && position.dateConflict && <p className="note">Les dates déclarées sont contradictoires.</p>}
             <EvidenceList sources={position.sources} />
             {position.legalIdentity && <EvidenceList sources={position.legalIdentity.sources} label={`Unité légale SIREN ${position.legalIdentity.siren}`} />}
           </li>

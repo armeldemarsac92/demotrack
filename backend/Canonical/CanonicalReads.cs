@@ -238,6 +238,8 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
     private static bool IsSourceKey(string source) =>
         source.Length is >= 1 and <= 64 && source.All(character => character is >= 'a' and <= 'z' or >= '0' and <= '9' or '-');
 
+    private const string SupportedOrganization = "organization-via-";
+
     private static ProofReference? ParseReference(string id)
     {
         if (id.Length > 2200 || id.Split(':') is not ["pg1", var kind, var source, var version, var key]
@@ -245,9 +247,15 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             || key.Length is < 1 or > MaxEncodedKeyLength || key.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('_' or '-')))
             return null;
 
-        long? edgeId = null;
+        long? edgeId = null, supportId = null;
         if (kind.StartsWith("edge-", StringComparison.Ordinal) && PositiveNumber(kind[5..], out var edge))
             edgeId = edge;
+        else if (kind.StartsWith(SupportedOrganization, StringComparison.Ordinal) &&
+                 PositiveNumber(kind[SupportedOrganization.Length..], out var support))
+        {
+            kind = "organization";
+            supportId = support;
+        }
         else if (kind is not ("position" or "organization" or "person" or "relationship" or "entity" or "decision" or "institutional_attachment" or
             "declaration" or "interest" or "ballot" or "vote" or "amendment" or "amendment-author" or
             "lobbying_exercise" or "lobbying_activity" or "lobbying_client" or "public_contract" or OfficialHolderProofKind or
@@ -261,7 +269,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                 return null;
 
             var observationKey = StrictUtf8.GetString(bytes);
-            return observationKey.Contains('\0') ? null : new ProofReference(kind, source, revision, observationKey, edgeId);
+            return observationKey.Contains('\0') ? null : new ProofReference(kind, source, revision, observationKey, edgeId, supportId);
         }
         catch (Exception error) when (error is FormatException or DecoderFallbackException)
         {
@@ -637,7 +645,8 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                    declared.original_position_key AS OriginalPositionKey,
                    detail.municipality_code AS MunicipalityCode, detail.municipality_code_locator AS MunicipalityCodeLocator,
                    document.collected_at AS CollectedAt,
-                   period.mandate_period::text AS MandatePeriodData, period.function_period::text AS FunctionPeriodData
+                   period.mandate_period::text AS MandatePeriodData, period.function_period::text AS FunctionPeriodData,
+                   CASE WHEN detail.position_kind <> 'elected_mandate' THEN detail.affiliation_identity_role END AS AffiliationRole
             FROM read_model.projected_position AS position
             JOIN ingestion.position_observation AS detail ON detail.observation_id = position.observation_id
             LEFT JOIN read_model.admitted_origin AS origin ON origin.observation_id = position.observation_id
@@ -1193,6 +1202,12 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                 """, address, token)).SingleOrDefault();
         }
 
+        // A shared organization can be cited by several roles in a single
+        // edition. The role supplies the document and locator for this proof.
+        // Never substitute another role, the registry or a later edition.
+        if (reference.SupportId is not null)
+            return await ReadAsync(ObservationKey + "\n" + SupportedParticipant, reference);
+
         var evidence = await ReadAsync(publication, reference);
         if (evidence is null && reference.Kind == "organization")
             evidence = await ReadAsync(legalUnitKey + "\n" + selectProof + VisibleLegalUnit, reference);
@@ -1206,6 +1221,16 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         }
         return evidence;
     }
+
+    private const string SupportedParticipant = """
+        SELECT DISTINCT piece.support_observation_id AS id, piece.document_id
+        FROM observation_key member
+        JOIN knowledge.identity_candidate pair ON pair.decision_observation_id = @SupportId
+            AND (pair.method, pair.rule_version, pair.state) = ('official_position_affiliation', 1, 'confirmed')
+        CROSS JOIN LATERAL read_model.official_affiliation_pieces(pair.claimant_id, pair.subject_id) piece
+        WHERE (piece.kind, piece.observation_id, piece.support_observation_id) = ('hearing_organization', member.id, @SupportId)
+          AND piece.claim_observation_id = pair.claim_observation_id
+        """;
 
     private const string VisibleEdge = """
         FROM read_model.graph_proof_key(@EdgeId) AS edge
@@ -1340,7 +1365,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         public string? SourceReference => Reference("organization", Source, Revision, ObservationKey);
     }
 
-    private sealed record ProofReference(string Kind, string Source, long Revision, string ObservationKey, long? EdgeId)
+    private sealed record ProofReference(string Kind, string Source, long Revision, string ObservationKey, long? EdgeId, long? SupportId)
     {
         // DECP subproofs share the parent's indexed observation and refer to a separate locator within the same file.
         public string ParentObservationKey
@@ -1442,7 +1467,8 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         [property: JsonIgnore] string? OriginalPositionKey,
         [property: JsonIgnore] string? MunicipalityCode, [property: JsonIgnore] string? MunicipalityCodeLocator,
         [property: JsonIgnore] DateTime CollectedAt,
-        [property: JsonIgnore] string? MandatePeriodData, [property: JsonIgnore] string? FunctionPeriodData)
+        [property: JsonIgnore] string? MandatePeriodData, [property: JsonIgnore] string? FunctionPeriodData,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AffiliationRole)
     {
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public AttestedPeriod? MandatePeriod => AttestedPeriod.FromJson(MandatePeriodData);
@@ -1469,11 +1495,17 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
     private static string? DeclarationProofReference(string kind, string source, long? revision, string? observationKey) =>
         revision is { } value && observationKey is not null ? Reference(kind, source, value, observationKey) : null;
 
-    internal static string? Reference(string kind, string source, long revision, string observationKey)
+    internal static string? Reference(string kind, string source, long revision, string observationKey, long? supportId = null)
     {
         if (!IsSourceKey(source) || Encoding.UTF8.GetByteCount(observationKey) > MaxEncodedKeyLength * 3 / 4)
             return null;
 
+        if (supportId is not null)
+        {
+            if (kind != "organization" || supportId <= 0)
+                return null;
+            kind = SupportedOrganization + supportId.Value.ToString(CultureInfo.InvariantCulture);
+        }
         var key = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(observationKey));
         return FormattableString.Invariant($"pg1:{kind}:{source}:{revision}:{key}");
     }

@@ -1,0 +1,95 @@
+%PDF-1.4
+% Demotrack - document fictif pour les tests
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 5 /Kids [ 5 0 R 7 0 R 9 0 R 11 0 R 13 0 R ] >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>
+endobj
+6 0 obj
+<< /Length 291 >>
+stream
+BT /F1 12 Tf 40 750 Td (N\260 999) Tj ET
+BT /F1 12 Tf 40 725 Td (S\311NAT) Tj ET
+BT /F1 12 Tf 40 700 Td (SESSION ORDINAIRE DE 2024-2025) Tj ET
+BT /F1 12 Tf 40 675 Td (Enregistr\351 \340 la Pr\351sidence du S\351nat le 5 avril 2025) Tj ET
+BT /F1 12 Tf 40 650 Td (RAPPORT D'INFORMATION) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 8 0 R >>
+endobj
+8 0 obj
+<< /Length 286 >>
+stream
+BT /F1 12 Tf 285 800 Td (- 2 -) Tj ET
+BT /F2 12 Tf 263 730 Td (SOMMAIRE) Tj ET
+BT /F1 12 Tf 40 690 Td (INTRODUCTION ................. 3) Tj ET
+BT /F1 12 Tf 40 670 Td (LISTE DES PERSONNES ENTENDUES ................. 4) Tj ET
+BT /F1 12 Tf 40 650 Td (CONCLUSION ................. 5) Tj ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 10 0 R >>
+endobj
+10 0 obj
+<< /Length 136 >>
+stream
+BT /F1 12 Tf 285 800 Td (- 3 -) Tj ET
+BT /F2 12 Tf 252 730 Td (INTRODUCTION) Tj ET
+BT /F1 12 Tf 40 690 Td (Introduction fictive.) Tj ET
+endstream
+endobj
+11 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 12 0 R >>
+endobj
+12 0 obj
+<< /Length 186 >>
+stream
+BT /F1 12 Tf 285 800 Td (- 4 -) Tj ET
+BT /F2 12 Tf 188 730 Td (LISTE DES PERSONNES ENTENDUES) Tj ET
+BT /F1 12 Tf 40 690 Td (Mme Alix Personnefictive, directrice du Conseil fictif) Tj ET
+endstream
+endobj
+13 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 14 0 R >>
+endobj
+14 0 obj
+<< /Length 132 >>
+stream
+BT /F1 12 Tf 285 800 Td (- 5 -) Tj ET
+BT /F2 12 Tf 252 730 Td (CONCLUSION) Tj ET
+BT /F1 12 Tf 40 690 Td (Conclusion fictive.) Tj ET
+endstream
+endobj
+xref
+0 15
+0000000000 65535 f
+0000000054 00000 n
+0000000103 00000 n
+0000000188 00000 n
+0000000285 00000 n
+0000000387 00000 n
+0000000523 00000 n
+0000000864 00000 n
+0000001000 00000 n
+0000001336 00000 n
+0000001473 00000 n
+0000001660 00000 n
+0000001798 00000 n
+0000002035 00000 n
+0000002173 00000 n
+trailer
+<< /Size 15 /Root 1 0 R >>
+startxref
+2356
+%%EOF

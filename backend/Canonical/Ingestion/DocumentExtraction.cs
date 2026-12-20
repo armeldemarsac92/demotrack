@@ -114,12 +114,12 @@ internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, Lu
     // Ask a separate question against the original passages, without the proposed employer,
     // attribution, dates, conclusions of the first reading or any identity from the stock.
     internal async Task<(string Outcome, Guid? Attempt, PositionReview[] Witnesses)> VerifyAsync(
-        DocumentApproval approval, string question, bool repeated, Func<bool> permitted, CancellationToken token, bool documentPositions = false, bool documentRelations = false)
+        DocumentApproval approval, string question, PositionReviewKind reviewKind, Func<bool> permitted, CancellationToken token)
     {
         if (!permitted())
             return ("transfer-pending", null, []);
-        var (outcome, key) = await RunStageAsync(approval, token, null, permitted, question, repeated, requireCurrentEdition: !documentPositions && !documentRelations,
-            documentPositions: documentPositions, documentRelations: documentRelations);
+        var (outcome, key) = await RunStageAsync(approval, token, null, permitted, (question, reviewKind),
+            requireCurrentEdition: reviewKind is PositionReviewKind.Single or PositionReviewKind.Repeated);
         if (outcome != "verified")
             return (outcome, null, []);
 
@@ -155,10 +155,9 @@ internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, Lu
         new DecisionProposal(nature, holder, passage).Version);
 
     private async Task<(string Outcome, string? Request)> RunStageAsync(DocumentApproval approval, CancellationToken token,
-        Guid? rawAttemptId, Func<bool>? permitted = null, string? verification = null, bool repeated = false,
+        Guid? rawAttemptId, Func<bool>? permitted = null, (string Question, PositionReviewKind Kind)? verification = null,
         bool requireCurrentEdition = true, bool batch = false, string[]? preferredRequests = null,
-        DecisionProposal? decision = null, bool documentPositions = false, bool documentRelations = false,
-        RelationComparison? comparison = null)
+        DecisionProposal? decision = null, bool documentRelations = false, RelationComparison? comparison = null)
     {
         await using var db = dataSource.CreateConnection();
         var capture = await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition("""
@@ -198,6 +197,7 @@ internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, Lu
         }
 
         var generation = raw is null ? 0 : DocumentNormalization.Generation;
+        var promptVersion = raw is null ? "2" : documentRelations ? "5" : "4";
         var legacyPositionDates = false;
         var timing = DecisionReview.IsTiming(decision?.Nature);
         string? relationInput = null;
@@ -209,6 +209,7 @@ internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, Lu
                 return ("transfer-pending", null);
             contract = RelationContract;
             (instructions, generation) = PositionRelation.Question(comparison.Independent);
+            promptVersion = comparison.Independent ? "2" : "1";
             version = ":" + fingerprint;
         }
         else if (decision is not null)
@@ -218,29 +219,30 @@ internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, Lu
                 return ("no-anchored-fact", null);
             contract = DecisionReview.Contract;
             (instructions, generation) = DecisionReview.Question(decision.Nature, decision.Personal);
+            promptVersion = "1";
             version = decision.Version;
         }
-        else if (verification is not null)
+        else if (verification is { } review)
         {
-            generation = documentRelations ? 1 : documentPositions ? 8 : 4;
             contract = "verified-positions-v1";
-            instructions = documentRelations ? PositionReview.RelationInstructions : documentPositions ? PositionReview.DocumentInstructions : PositionReview.Instructions + (repeated ? PositionReview.Occurrences : "");
-            version = ":" + Digest(verification);
-            if (documentPositions && !documentRelations)
+            (instructions, generation, promptVersion) = PositionReview.Prompt(review.Kind);
+            version = ":" + Digest(review.Question);
+            if (review.Kind == PositionReviewKind.Document)
             {
-                var legacyOperation = Operation(contract, PositionReview.CompatibleDocumentInstructions, scope.Notice);
+                var legacyPrompt = PositionReview.Prompt(review.Kind, legacyDocumentDates: true);
+                var legacyOperation = Operation(contract, legacyPrompt.Instructions, scope.Notice);
                 var legacyReuseKey = Digest($"{legacyOperation}:{scope.ContentKey}{version}");
                 // Replay the exact paid question with the new local conversion. Its prompt and
                 // reuse key remain distinct from the question for new requests.
                 legacyPositionDates = await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
                     SELECT EXISTS (SELECT FROM knowledge.document_analysis_attempt
                         WHERE reuse_key = @legacyReuseKey AND model = @Model
-                          AND contract_version = @contract AND prompt_version = '3' AND schema_version = '1'
+                          AND contract_version = @contract AND prompt_version = @legacyPromptVersion AND schema_version = '1'
                           AND (status IN ('submission_started', 'outcome_unknown')
                             OR status = 'response_received' AND request_json IS NOT NULL AND payload_redacted_at IS NULL))
-                    """, new { legacyReuseKey, LunaResponses.Model, contract }, cancellationToken: token));
+                    """, new { legacyReuseKey, LunaResponses.Model, contract, legacyPromptVersion = legacyPrompt.PromptVersion }, cancellationToken: token));
                 if (legacyPositionDates)
-                    instructions = PositionReview.CompatibleDocumentInstructions;
+                    (instructions, generation, promptVersion) = legacyPrompt;
             }
         }
         else if (raw is null && permitted is not null && scope.Notice is null)
@@ -316,17 +318,14 @@ internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, Lu
             return (previous == "normalized" && permitted is null ? await ReconcileAsync(db, approval, "reading:" + key, token) : previous, "reading:" + key);
         }
 
-        var promptVersion = comparison is not null ? (comparison.Independent ? "2" : "1") :
-            documentRelations ? (isVerification ? "4" : "5") :
-            documentPositions ? (legacyPositionDates ? "3" : "5") : isVerification ? (repeated ? "2" : "1") : raw is null ? "2" : "4";
         var input = new DocumentAnalysisInput(reuseKey, LunaResponses.Model, contract, promptVersion, "1", approval, rawAttemptId, rawFactsSha256,
             comparison?.Binding);
         var request = !legacyPositionDates && luna?.Destination == scope.Destination && (raw is not null || isVerification || instructions == Instructions)
             && permitted?.Invoke() is not false
             ? luna.Prepare(instructions, relationInput ?? (decision is not null
                 ? JsonSerializer.Serialize(new { passages = scope.Passages, proposition = decision }, Fields)
-                : verification is not null
-                ? JsonSerializer.Serialize(new { passages = scope.Passages, fonctions = JsonElement.Parse(verification) })
+                : verification is { } positionQuestion
+                ? JsonSerializer.Serialize(new { passages = scope.Passages, fonctions = JsonElement.Parse(positionQuestion.Question) })
                 : raw is null
                 ? JsonSerializer.Serialize(scope.Passages.Select((texte, i) => new { passage = i + 1, texte }))
                 : JsonSerializer.Serialize(raw.Select((f, i) => new { n = i + 1, citations = f.Citations.Select(c => c.Quote) }))),
@@ -387,8 +386,8 @@ internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, Lu
             : decision is not null
             ? JsonSerializer.Serialize(ReadDecisions(body, scope.Passages, decision.Titulaire!, decision.Passage!.Value,
                 decision.Nature == "nomination"), Fields)
-            : verification is not null
-            ? JsonSerializer.Serialize(ReadPositionReviews(body, scope.Passages, documentPositions, documentRelations, legacyPositionDates), Fields)
+            : verification is { } positionReview
+            ? JsonSerializer.Serialize(ReadPositionReviews(body, scope.Passages, positionReview.Kind, legacyPositionDates), Fields)
             : raw is null ? JsonSerializer.Serialize(Read(body, scope.Passages))
             : JsonSerializer.Serialize(DocumentNormalization.Check(Proposals(body, raw), raw), Fields);
         var outcome = facts == "[]" ? "no-anchored-fact" : isVerification ? "verified" : raw is null ? "documented" : "normalized";
@@ -519,18 +518,21 @@ internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, Lu
             .DistinctBy(v => JsonSerializer.Serialize(v, Fields)).ToArray();
 
     internal static PositionReview[] ReadPositionReviews(string body, string[] passages,
-        bool documentPositions = false, bool documentRelations = false, bool legacyPositionDates = false)
+        PositionReviewKind kind, bool legacyPositionDates = false)
     {
-        if (documentPositions && !documentRelations)
+        if (kind == PositionReviewKind.Document)
             return ReadDocumentPositions(body, passages, legacyPositionDates);
+        if (kind is PositionReviewKind.Hearing or PositionReviewKind.HearingSplit)
+            return ReadHearingReviews(body, passages);
 
-        return ReadLines<PositionReview>(body, Fields).Where(v => documentRelations ? v.AnchoredRelation(passages) : v.Anchored(passages))
+        var relation = kind == PositionReviewKind.Relation;
+        return ReadLines<PositionReview>(body, Fields).Where(v => relation ? v.AnchoredRelation(passages) : v.Anchored(passages))
             .Select(v => v with
             {
                 Debut = DocumentNormalization.CheckDate(v.Preuves, v.Debut),
                 Fin = DocumentNormalization.CheckDate(v.Preuves, v.Fin),
-                Date = documentRelations ? DocumentNormalization.CheckDate(v.Preuves, v.Date) : null,
-                Modification = documentRelations ? DocumentNormalization.CheckDate(v.Preuves, v.Modification) : null
+                Date = relation ? DocumentNormalization.CheckDate(v.Preuves, v.Date) : null,
+                Modification = relation ? DocumentNormalization.CheckDate(v.Preuves, v.Modification) : null
             }).ToArray();
     }
 
@@ -596,6 +598,28 @@ internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, Lu
             // The complete answer is required to establish the absence of an indication.
         }
         return [];
+    }
+
+    private static PositionReview[] ReadHearingReviews(string body, string[] passages)
+    {
+        try
+        {
+            using var response = JsonDocument.Parse(body, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            if (!ArchivedDocumentAnalysis.HasValue(response.RootElement, "model", LunaResponses.Model) ||
+                ArchivedDocumentAnalysis.ReadCompletedText(body) is not { } text)
+                return [];
+            var reviews = text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(line => JsonSerializer.Deserialize<PositionReview>(line, TimingFields)).ToArray();
+            if (reviews.Any(r => r is null || r.N is not > 0 || r.Affirmee && r.Seule && !r.AnchoredHearing(passages)))
+                return [];
+            return reviews.OfType<PositionReview>().Select(r => r.Affirmee && r.Seule ? r :
+                new PositionReview("", null, null, null, false, false, [], N: r.N,
+                    PassageTitulaire: r.PassageTitulaire is > 0 && r.PassageTitulaire <= passages.Length ? r.PassageTitulaire : null)).ToArray();
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
     }
 
     private static List<T> ReadLines<T>(string body, JsonSerializerOptions options)

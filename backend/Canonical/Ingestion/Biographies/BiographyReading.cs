@@ -132,7 +132,7 @@ internal static class BiographyReading
         if (proposals.Length == 0)
             return adapter.Contract.Accepts([]) ? [] : null;
         var question = JsonSerializer.Serialize(proposals.Select(p => new { n = p.Index, fonction = p.Title, citations = p.Citations }), Fields);
-        var verification = await extraction.VerifyAsync(approval, question, repeated: true, allowed, token, documentPositions: true);
+        var verification = await extraction.VerifyAsync(approval, question, PositionReviewKind.Document, allowed, token);
         if (verification.Outcome == "no-anchored-fact" && adapter.Contract.Accepts([]))
             return [];
         if (verification is not { Outcome: "verified", Attempt: { } review } || !allowed())
