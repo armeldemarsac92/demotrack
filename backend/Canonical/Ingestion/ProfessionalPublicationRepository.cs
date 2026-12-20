@@ -55,22 +55,34 @@ internal sealed class ProfessionalPublicationRepository(NpgsqlConnection db, Npg
                 FROM ingestion.available_document_reading WHERE id = @Id
                 """, new { id }, cancellationToken: token));
 
-    internal static async Task<IEnumerable<(long Id, string? Json, bool Deferred)>> ResumeDueAsync(NpgsqlConnection db,
+    internal sealed record Work(long Id, string? Json, string Version);
+
+    internal static async Task<IEnumerable<Work>> ResumeDueAsync(NpgsqlConnection db,
         string source, IConfigurationSection[] grants, CancellationToken token)
     {
-        var due = (await DocumentAdmission.DueAsync(db, source, "GrantId", "ArchiveSha256", grants, token))
+        var due = (await DocumentAdmission.DueAsync(db, source, "GrantId", "ArchiveSha256", grants, token, independentQuestions: true))
             .DistinctBy(item => item.Id).ToDictionary(item => item.Id);
         if (due.Count == 0)
             return [];
 
         // Keep the admission queue's eligibility rules and resume the oldest due work first.
-        var ids = await db.QueryAsync<long>(new CommandDefinition("""
-            SELECT input_revision FROM knowledge.enrichment_request
+        var ids = await db.QueryAsync<(long Id, string Version)>(new CommandDefinition("""
+            SELECT input_revision, xmin::text FROM knowledge.enrichment_request
             WHERE kind = 'document-admission' AND input_revision = ANY(@ids)
+                AND (next_attempt_at <= statement_timestamp() OR outcome = 'publication-pending')
             ORDER BY next_attempt_at NULLS FIRST, input_revision
             """, new { ids = due.Keys.ToArray() }, cancellationToken: token));
-        return ids.Select(id => due[id]);
+        return ids.Select(row => new Work(row.Id, due[row.Id].Json, row.Version));
     }
+
+    // This transaction-local comparison never leaves the current processing pass.
+    // A worker that read fewer answers cannot restore pending work after another committed.
+    internal Task<bool> IsCurrentAsync(Work work, CancellationToken token) =>
+        db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT EXISTS (SELECT FROM knowledge.enrichment_request
+                WHERE kind = 'document-admission' AND request_key = @Id::text AND input_revision = @Id
+                  AND xmin::text = @Version FOR UPDATE)
+            """, work, tx, cancellationToken: token));
 
     internal static Task DeferReadingAsync(NpgsqlConnection db, long id, string outcome, CancellationToken token) =>
         db.ExecuteAsync(new CommandDefinition("""
@@ -115,26 +127,70 @@ internal sealed class ProfessionalPublicationRepository(NpgsqlConnection db, Npg
             WHERE (s.source,s.scope) = (@source,@scope)
             """, new { source, scope }, tx, cancellationToken: token));
 
-    internal Task RecordAsync(Guid batchId, long documentId, string publicationKey, string request, Review review, CancellationToken token) =>
+    internal Task ClassifyAsync(long documentId, string[] holders, CancellationToken token, bool initial = false) =>
         db.ExecuteAsync(new CommandDefinition("""
-            INSERT INTO ingestion.professional_publication_receipt(batch_id,input_id,publication_key,publisher_id)
-            VALUES (@BatchId,@DocumentId,@publicationKey,@PublisherId);
+            INSERT INTO knowledge.publication_review AS work(input_id, pending_holders)
+            SELECT @documentId, @holders
+            WHERE NOT @initial OR (
+                NOT EXISTS (SELECT FROM ingestion.professional_publication_receipt WHERE input_id = @documentId)
+                AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = @documentId))
+            ON CONFLICT (input_id) DO UPDATE SET pending_holders = EXCLUDED.pending_holders
+            WHERE NOT @initial AND work.pending_holders IS DISTINCT FROM EXCLUDED.pending_holders
+            """, new { documentId, holders, initial }, tx, cancellationToken: token));
+
+    internal async Task RecordAsync(Guid batchId, long documentId, string publicationKey, string occurrenceKey,
+        string request, Review review, CancellationToken token)
+    {
+        var readings = review.Verifications!.Select(v => (v.DocumentId, v.Request, v.Attempt)).ToList();
+        readings.Add((documentId, request, review.AttemptId));
+        if (review.Publisher is { } publisher)
+            readings.Add((publisher.DocumentId, publisher.Request, publisher.AttemptId));
+
+        var bound = await db.ExecuteScalarAsync<int>(new CommandDefinition("""
+            INSERT INTO ingestion.professional_publication_receipt(batch_id,input_id,publication_key,publisher_id,occurrence_key)
+            VALUES (@BatchId,@DocumentId,@publicationKey,@PublisherId,@occurrenceKey);
             UPDATE ingestion.batch SET native_publication = true WHERE id = @BatchId;
-            UPDATE knowledge.document_analysis_binding SET admitted_batch_id = @BatchId, admitted_at = statement_timestamp()
-            WHERE input_document_id = @DocumentId AND withdrawn_at IS NULL AND
-                ((request_key,attempt_id) = (@request,@Attempt) OR attempt_id = ANY(@VerificationAttempts));
             INSERT INTO ingestion.observation_document(observation_id,document_id)
             SELECT o.id, @PublisherId FROM ingestion.observation o WHERE o.batch_id = @BatchId AND o.kind = 'organization'
                 AND @PublisherId::bigint IS NOT NULL
             ON CONFLICT (observation_id) DO UPDATE SET document_id = EXCLUDED.document_id;
+            WITH direct AS MATERIALIZED (
+                SELECT b.binding_id, b.input_document_id, a.raw_attempt_id
+                FROM knowledge.document_analysis_binding b
+                JOIN knowledge.document_analysis_attempt a ON a.id = b.attempt_id
+                JOIN unnest(@documents, @requests, @attempts) r(document_id, request_key, attempt_id)
+                  ON (b.input_document_id,b.request_key,b.attempt_id) = (r.document_id,r.request_key,r.attempt_id)
+                WHERE b.withdrawn_at IS NULL FOR SHARE OF b
+            ), extracts AS (
+                SELECT raw.binding_id FROM direct d
+                JOIN knowledge.document_analysis_binding raw
+                  ON (raw.input_document_id, raw.attempt_id) = (d.input_document_id, d.raw_attempt_id)
+                WHERE raw.withdrawn_at IS NULL FOR SHARE OF raw
+            ), supports AS (
+                INSERT INTO knowledge.position_review_binding(batch_id, binding_id)
+                SELECT @BatchId, binding_id FROM direct
+                UNION SELECT @BatchId, binding_id FROM extracts
+                RETURNING binding_id
+            ), first_release AS (
+                UPDATE knowledge.document_analysis_binding
+                SET admitted_batch_id = @BatchId, admitted_at = statement_timestamp()
+                WHERE binding_id IN (SELECT binding_id FROM direct)
+                  AND admitted_batch_id IS NULL AND input_document_id = @DocumentId
+            )
+            SELECT count(*) FROM supports
             """, new
         {
             batchId,
             documentId,
             publicationKey,
-            request,
-            Attempt = review.AttemptId,
+            occurrenceKey,
             PublisherId = review.Publisher?.DocumentId,
-            VerificationAttempts = review.Verifications!.Where(v => v.DocumentId == documentId).Select(v => v.Attempt).ToArray()
+            documents = readings.Select(r => r.DocumentId).ToArray(),
+            requests = readings.Select(r => r.Request).ToArray(),
+            attempts = readings.Select(r => r.Attempt).ToArray()
         }, tx, cancellationToken: token));
+        var extracts = review.Publisher is null ? 1 : 2;
+        if (bound != readings.Count + extracts)
+            throw new InvalidDataException("Le reçu ne couvre pas toutes les lectures de l’attribution.");
+    }
 }

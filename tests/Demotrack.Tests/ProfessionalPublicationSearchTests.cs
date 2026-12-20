@@ -1,6 +1,11 @@
+using System.Globalization;
+using System.Net;
+using System.Text;
 using Dapper;
 using Demotrack.Canonical;
 using Demotrack.Canonical.Ingestion;
+using Demotrack.Canonical.Knowledge;
+using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,6 +17,191 @@ namespace Demotrack.Tests;
 
 public sealed class ProfessionalPublicationSearchTests
 {
+    [PostgreSqlFact]
+    public Task CatalogueSearchReachesTheFourthAuthorizedArticle() => CatalogueSearchReachesAsync(4);
+
+    [PostgreSqlFact]
+    public Task CatalogueSearchReachesTheSeventhAuthorizedArticle() => CatalogueSearchReachesAsync(7);
+
+    private static Task CatalogueSearchReachesAsync(int count) => WithDatabase(async (dataSource, db) =>
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        await LeadFixtureAsync(db, today.AddDays(-70).ToDateTime(TimeOnly.MinValue));
+        using var pages = new SosPages(today, count);
+        var connector = new GroupeSosNewsConnector(pages, TimeProvider.System);
+        var config = new ConfigurationManager();
+        await AuthorizeAsync(config, connector, pages, count);
+        config["Canonical:DocumentAnalysis:Region"] = "Global";
+        config["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
+        var reply = ProfessionalPublicationTests.ConfirmedAffiliation("Alix Exemple, directrice de Société Exemple.");
+        using var http = new HttpClient(reply);
+        await using var services = Services(dataSource, config, connector, new LunaResponses(http, "test", "qualification", false));
+
+        for (var completed = 0; completed + 3 < count; completed += 3)
+        {
+            Assert.Equal("search-partial", await GroupeSosAffiliationEnrichment.EnrichAsync(services, default));
+            Assert.Equal(Enumerable.Range(1, completed + 3), pages.Visits);
+            Assert.True(await db.ExecuteScalarAsync<bool>("""
+                SELECT outcome = 'search-partial' AND next_attempt_at <= statement_timestamp()
+                FROM knowledge.enrichment_request WHERE kind = 'groupe-sos-news'
+                """));
+        }
+        Assert.Equal("accepted", await GroupeSosAffiliationEnrichment.EnrichAsync(services, default));
+        Assert.Equal(Enumerable.Range(1, count), pages.Visits);
+        Assert.Equal(3, reply.Calls);
+        var batch = await db.QuerySingleAsync<(Guid Id, long Revision)>("""
+            SELECT import_id, revision FROM events.event_journal WHERE source = 'groupe-sos-news'
+            """);
+        await new IdentityProjection(dataSource).ProjectAsync(
+            ObservationBatchAccepted.Create(batch.Id, GroupeSosNewsConnector.Source, batch.Revision), default);
+        Assert.Equal("directrice", await db.QuerySingleAsync<string>("""
+            SELECT title FROM read_model.graph_edge e WHERE source = 'groupe-sos-news' AND fact_kind = 'position'
+                AND read_model.ordinary_graph_edge_is_public(e)
+            """));
+        var reading = await db.QuerySingleAsync<(string Url, string Passage)>("""
+            SELECT d.url, r.analysis_input->'Passages'->>0 FROM ingestion.available_document_reading r
+            JOIN ingestion.document d USING (id) WHERE r.source = 'groupe-sos-news'
+            """);
+        Assert.Equal(pages.Entry(count).ArticleUrl.AbsoluteUri, reading.Url);
+        Assert.Contains("Alix Exemple, directrice de Société Exemple.", reading.Passage);
+        Assert.Equal("publication-pending", await db.QuerySingleAsync<string>("""
+            SELECT outcome FROM knowledge.enrichment_request WHERE kind = 'groupe-sos-news'
+            """));
+        Assert.Equal(count, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.professional_search_progress"));
+        var originalDigest = await db.QuerySingleAsync<string>("""
+            SELECT document_sha256 FROM knowledge.professional_search_progress WHERE reference = @reference
+            """, new { reference = pages.Entry(1).ArticleUrl.AbsoluteUri });
+
+        // A later catalogue refresh has a new reference and a changed card;
+        // unchanged recent references never consume the three available visits.
+        pages.Articles.Insert(0, 0);
+        pages.ChangedCards.Add(1);
+        await MakeDueAsync(db);
+        await GroupeSosAffiliationEnrichment.EnrichAsync(services, default);
+        Assert.Equal(Enumerable.Range(1, count).Concat([0, 1]), pages.Visits);
+        Assert.NotEqual(originalDigest, await db.QuerySingleAsync<string>("""
+            SELECT document_sha256 FROM knowledge.professional_search_progress WHERE reference = @reference
+            """, new { reference = pages.Entry(1).ArticleUrl.AbsoluteUri }));
+        Assert.Single(await db.QueryAsync("SELECT * FROM ingestion.available_document_reading WHERE source = 'groupe-sos-news'"));
+        Assert.Equal(3, reply.Calls);
+        Assert.Equal(3, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+    });
+
+    [PostgreSqlFact]
+    public Task InterruptedCatalogueSearchResumesAndChangedLeadStartsANewTraversal() => WithDatabase(async (dataSource, db) =>
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        await LeadFixtureAsync(db, today.AddDays(-70).ToDateTime(TimeOnly.MinValue));
+        using var pages = new SosPages(today, 7);
+        var connector = new GroupeSosNewsConnector(pages, TimeProvider.System);
+        using var stopping = new CancellationTokenSource();
+        pages.BeforeArticle = number =>
+        {
+            if (number == 3)
+                stopping.Cancel();
+        };
+        await using (var services = Services(dataSource, connector: connector))
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => GroupeSosAffiliationEnrichment.EnrichAsync(services, stopping.Token));
+        Assert.Equal(new[] { 1, 2, 3 }, pages.Visits);
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.professional_search_progress"));
+
+        // Recover the expired lease with a new service provider. Two completed
+        // captures survive the interrupted third article and a catalogue insertion.
+        await db.ExecuteAsync("""
+            UPDATE knowledge.enrichment_request SET lease_expires_at = statement_timestamp() - interval '1 second'
+            WHERE kind = 'groupe-sos-news'
+            """);
+        pages.BeforeArticle = null;
+        pages.Articles.Insert(0, 0);
+        await using var restarted = Services(dataSource, connector: connector);
+        Assert.Equal("search-partial", await GroupeSosAffiliationEnrichment.EnrichAsync(restarted, default));
+        Assert.Equal(new[] { 1, 2, 3, 0, 3, 4 }, pages.Visits);
+        Assert.Equal(5, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.professional_search_progress"));
+
+        await db.ExecuteAsync("UPDATE knowledge.qualification_publication_lead SET proofs = ARRAY[1,3]::bigint[]");
+        Assert.Equal("search-partial", await GroupeSosAffiliationEnrichment.EnrichAsync(restarted, default));
+        Assert.Equal(new[] { 1, 2, 3, 0, 3, 4, 0, 1, 2 }, pages.Visits);
+        Assert.Equal(3, await db.ExecuteScalarAsync<int>("""
+            SELECT count(*) FROM knowledge.professional_search_progress WHERE documentary_generation = 1
+            """));
+        Assert.Equal(5, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.document WHERE source = 'groupe-sos-news'"));
+    });
+
+    [PostgreSqlFact]
+    public Task CatalogueFailuresDoNotConsumeLaterCandidatesOrBlockOtherSources() => WithDatabase(async (dataSource, db) =>
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        await LeadFixtureAsync(db, today.AddDays(-70).ToDateTime(TimeOnly.MinValue));
+        using var pages = new SosPages(today, 7);
+        var connector = new GroupeSosNewsConnector(pages, TimeProvider.System);
+        await using var services = Services(dataSource, connector: connector);
+        pages.Status = number => number == 1 ? HttpStatusCode.BadGateway : HttpStatusCode.OK;
+        Assert.Equal("search-partial", await GroupeSosAffiliationEnrichment.EnrichAsync(services, default));
+        Assert.Equal(new[] { 1, 2, 3 }, pages.Visits);
+        pages.Status = number => number == 4 ? HttpStatusCode.TooManyRequests : HttpStatusCode.OK;
+        Assert.Equal("rate-limited", await GroupeSosAffiliationEnrichment.EnrichAsync(services, default));
+        Assert.Equal("rate-limited", await GroupeSosAffiliationEnrichment.EnrichAsync(services, default));
+        Assert.Equal(new[] { 1, 2, 3, 4 }, pages.Visits);
+        Assert.Equal("no-documentary-claim", await ProfessionalAffiliationSearch.RunAsync(services, EmployerAffiliationConnector.Source,
+            (_, _) => Task.FromResult("no-documentary-claim"), default, requiresWebsite: true));
+
+        await db.ExecuteAsync("""
+            UPDATE knowledge.enrichment_provider_cooldown SET blocked_until = statement_timestamp() - interval '1 second'
+                WHERE provider = 'groupe-sos-news'
+            """);
+        await MakeDueAsync(db);
+        pages.Status = null;
+        Assert.Equal("search-partial", await GroupeSosAffiliationEnrichment.EnrichAsync(services, default));
+        Assert.Equal("incomplete-search", await GroupeSosAffiliationEnrichment.EnrichAsync(services, default));
+        Assert.Equal(new[] { 1, 2, 3, 4, 4, 5, 6, 7 }, pages.Visits);
+
+        await db.ExecuteAsync("""
+            UPDATE knowledge.professional_search_progress SET checked_at = statement_timestamp() - interval '8 days'
+            WHERE outcome = 'incomplete-search'
+            """);
+        await MakeDueAsync(db);
+        Assert.Equal("transfer-pending", await GroupeSosAffiliationEnrichment.EnrichAsync(services, default));
+        Assert.Equal(new[] { 1, 2, 3, 4, 4, 5, 6, 7, 1 }, pages.Visits);
+    });
+
+    [PostgreSqlFact]
+    public Task StockWithdrawalReopensTheAffectedLeadWithItsCompatibleProgress() => WithDatabase(async (dataSource, db) =>
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        await LeadFixtureAsync(db, today.AddDays(-70).ToDateTime(TimeOnly.MinValue));
+        using var pages = new SosPages(today, 7);
+        var connector = new GroupeSosNewsConnector(pages, TimeProvider.System);
+        var config = new ConfigurationManager();
+        await AuthorizeAsync(config, connector, pages, 2);
+        await using var services = Services(dataSource, config, connector);
+        Assert.Equal("search-partial", await GroupeSosAffiliationEnrichment.EnrichAsync(services, default));
+        Assert.Equal(new[] { 1, 2, 3 }, pages.Visits);
+
+        await db.ExecuteAsync("""
+            INSERT INTO knowledge.qualification_publication_lead
+                (request_key,siren,employer_name,website_origin,given_name,family_name,after_on,document_id,proofs)
+            SELECT 'other',siren,employer_name,website_origin,'Camille',family_name,after_on,document_id,proofs
+            FROM knowledge.qualification_publication_lead WHERE request_key = 'fixture';
+            INSERT INTO knowledge.qualification_publication_evidence (request_key, source)
+            VALUES ('fixture','groupe-sos-news'),('other','employer-affiliation');
+            """);
+        await GroupeSosAffiliationEnrichment.EnrichAsync(services, default);
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("""
+            SELECT count(*) FROM knowledge.enrichment_request WHERE kind = 'groupe-sos-news' AND outcome = 'documented'
+            """));
+        Assert.Equal(new[] { 1, 2, 3 }, pages.Visits);
+        await new SnapshotStore(dataSource).WithdrawAsync(GroupeSosNewsConnector.Source, "document", pages.Entry(2).ArticleUrl.AbsoluteUri, default);
+        await db.ExecuteAsync("DELETE FROM knowledge.qualification_publication_evidence WHERE request_key = 'fixture'");
+        Assert.Equal("search-partial", await GroupeSosAffiliationEnrichment.EnrichAsync(services, default));
+        Assert.Equal("transfer-pending", await GroupeSosAffiliationEnrichment.EnrichAsync(services, default));
+        Assert.Equal(Enumerable.Range(1, 7), pages.Visits);
+        Assert.Equal("documented", await db.QuerySingleAsync<string>("""
+            SELECT outcome FROM knowledge.enrichment_request WHERE kind = 'groupe-sos-news' AND request_key = 'other'
+            """));
+        Assert.Empty(await db.QueryAsync("SELECT * FROM ingestion.available_document_reading WHERE source = 'groupe-sos-news'"));
+        Assert.Equal(7, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.professional_search_progress"));
+    });
+
     [PostgreSqlFact]
     public Task ChangedLeadAndWithdrawnEvidenceReopenOnlyTheRelevantWork() => WithDatabase(async (dataSource, db) =>
     {
@@ -165,9 +355,102 @@ public sealed class ProfessionalPublicationSearchTests
         }
     });
 
-    private static ServiceProvider Services(NpgsqlDataSource dataSource, IConfiguration? config = null) => new ServiceCollection().AddSingleton(dataSource)
-        .AddSingleton<IConfiguration>(config ?? new ConfigurationManager()).AddSingleton(TimeProvider.System)
-        .AddSingleton(new DocumentExtraction(dataSource, null)).BuildServiceProvider();
+    private static ServiceProvider Services(NpgsqlDataSource dataSource, IConfiguration? config = null,
+        GroupeSosNewsConnector? connector = null, LunaResponses? luna = null)
+    {
+        var services = new ServiceCollection().AddSingleton(dataSource)
+            .AddSingleton<IConfiguration>(config ?? new ConfigurationManager()).AddSingleton(TimeProvider.System)
+            .AddSingleton(ProfessionalPublisher.BuiltIn.Single(p => p.Source == GroupeSosNewsConnector.Source))
+            .AddSingleton(new DocumentExtraction(dataSource, luna));
+        if (connector is not null)
+            services.AddSingleton(connector);
+        return services.BuildServiceProvider();
+    }
+
+    private static Task MakeDueAsync(NpgsqlConnection db) => db.ExecuteAsync("""
+        UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp()
+        WHERE kind = 'groupe-sos-news'
+        """);
+
+    private static async Task AuthorizeAsync(ConfigurationManager config, GroupeSosNewsConnector connector, SosPages pages, int number)
+    {
+        pages.Attestation = number;
+        var document = (await connector.ReadArticleAsync(pages.Entry(number), default)).Document;
+        var grant = ProfessionalPublication.Authorizations + ":0:";
+        config[grant + "Id"] = GroupeSosNewsConnector.Source + ":" + document.ExternalId;
+        config[grant + "Sha256"] = document.Sha256;
+        config[grant + "Reference"] = "fixture-rights";
+        config[grant + "MayPublish"] = "true";
+        config[grant + "Destination"] = DocumentExtraction.Digest("Global:qualification");
+        pages.Visits.Clear();
+    }
+
+    private sealed class SosPages(DateOnly today, int count) : HttpMessageHandler, IHttpClientFactory
+    {
+        private const string Employer = "Société Exemple";
+        internal List<int> Articles { get; } = [.. Enumerable.Range(1, count)];
+        internal List<int> Visits { get; } = [];
+        internal HashSet<int> ChangedCards { get; } = [];
+        internal int? Attestation { get; set; }
+        internal Func<int, HttpStatusCode>? Status { get; set; }
+        internal Action<int>? BeforeArticle { get; set; }
+
+        internal GroupeSosCatalogueEntry Entry(int number) => new(today.AddDays(-number), Employer,
+            new Uri($"https://www.groupe-sos.org/actualites/article-{number}/"), ChangedCards.Contains(number) ? "Communiqué corrigé" : "");
+
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var uri = request.RequestUri!;
+            var status = HttpStatusCode.OK;
+            string body;
+            if (uri.AbsolutePath == "/actus/")
+            {
+                var cards = Articles.Select((number, index) =>
+                {
+                    var entry = Entry(number);
+                    return $"""
+                        <div class="item elem-{index + 1}"><div class="item_actus_content_outer">
+                        <p class="small">{Date(number)}</p><h3>{Employer}</h3>
+                        <div class="item_actus_content">{entry.Teaser}</div>
+                        <a class="readmorebutton" href="{entry.ArticleUrl}">Lire</a>
+                        </div></div>
+                        """;
+                });
+                body = $"""
+                    <div class="block_categorygrid"><div id="grid_test" class="flexible_section_content">{string.Concat(cards)}</div>
+                    <div class="paginationholder paginationholder_test"></div></div>
+                    """;
+            }
+            else
+            {
+                var number = int.Parse(uri.Segments[^1].TrimEnd('/').Split('-')[1]);
+                Visits.Add(number);
+                BeforeArticle?.Invoke(number);
+                token.ThrowIfCancellationRequested();
+                status = Status?.Invoke(number) ?? HttpStatusCode.OK;
+                var text = number == Attestation ? "Alix Exemple, directrice de Société Exemple." : "Nouvelle activité de Société Exemple.";
+                if (ChangedCards.Contains(number))
+                    text += " Communiqué corrigé.";
+                body = $"""
+                    <div id="single_post"><div class="block_innertemplate">
+                    <div id="actus_tetiere"><h1>{Employer}</h1></div>
+                    <div id="actusdetail"><h4 class="actus_liste_elem_cont_date">{Date(number)} • Actualité</h4>
+                    <div class="actualites_content"><p>{text} Publication {number}.</p></div>
+                    </div></div></div>
+                    """;
+            }
+            return Task.FromResult(new HttpResponseMessage(status)
+            {
+                RequestMessage = request,
+                Content = new StringContent($"""<!doctype html><html><head><link rel="canonical" href="{uri}"></head><body>{body}<footer id="footer"></footer></body></html>""",
+                    Encoding.UTF8, "text/html")
+            });
+        }
+
+        private string Date(int number) => today.AddDays(-number).ToString("d MMMM yyyy", CultureInfo.GetCultureInfo("fr-FR"));
+    }
 
     // Exercise the scheduler against live SQL views without constructing an unrelated registry/career dataset.
     private static async Task LeadFixtureAsync(NpgsqlConnection db, DateTime after)

@@ -49,10 +49,58 @@ public sealed class ProfessionalPublicationReviewTests
         Assert.Equal("Alice", person.GivenName);
         Assert.Equal(1, Assert.Single(person.Facts).Index);
 
-        answers[("Alice Exemple", 1)] = [new("Alice Exemple", "unknown", [], 1)];
-        Assert.Empty(ProfessionalPublication.ResolveAffiliations(passages, facts, raw, false, answers)!);
         answers.Remove(("Bruno Exemple", 2));
-        Assert.Null(ProfessionalPublication.ResolveAffiliations(passages, facts, raw, false, answers));
+        var partial = Assert.Single(ProfessionalPublication.ResolveAffiliations(passages, facts, raw, false, answers));
+        Assert.Equal("Alice", partial.GivenName);
+        answers[("Alice Exemple", 1)] = [new("Alice Exemple", "unknown", [], 1)];
+        Assert.Empty(ProfessionalPublication.ResolveAffiliations(passages, facts, raw, false, answers));
+    }
+
+    [Fact]
+    public void ContradictoryNamePartsAtTheSameOccurrenceCannotElectTheFirstRole()
+    {
+        const string holder = "Marie Anne Martin";
+        const string text = "Marie Anne Martin est directrice du Cabinet A et administratrice du Cabinet C.";
+        RawFact[] raw = [new(text, [new(1, text)])];
+        NormalizedFact[] facts =
+        [
+            new(1, "exercice", "affirme", holder, "directrice", "Cabinet A"),
+            new(1, "exercice", "affirme", holder, "administratrice", "Cabinet C")
+        ];
+        var answers = new Dictionary<(string Holder, int Passage), DecisionReview[]>
+        {
+            [(holder, 1)] =
+            [
+                new(holder, "confirmed", [new(1, text)], 1, "directrice", "Cabinet A", Prenom: "Marie Anne", Nom: "Martin"),
+                new(holder, "confirmed", [new(1, text)], 1, "administratrice", "Cabinet C", Prenom: "Marie", Nom: "Anne Martin")
+            ]
+        };
+        Assert.Empty(ProfessionalPublication.ResolveAffiliations([text], facts, raw, false, answers));
+        Assert.Empty(ProfessionalPublication.ResolveAffiliations([text], [.. facts.Reverse()], raw, false, answers));
+    }
+
+    [Fact]
+    public void AnUnavailableReadingOfTheSameWordsHoldsOnlyTheOverlappingAttribution()
+    {
+        const string first = "Marie Anne Martin, directrice de Cabinet A.";
+        const string second = "Bruno Exemple, directeur de Cabinet B.";
+        string[] passages = [first, second];
+        RawFact[] raw = [new(first, [new(1, first)]), new(second, [new(2, second)])];
+        NormalizedFact[] facts =
+        [
+            new(1, "exercice", "affirme", "Marie Anne Martin", "directrice", "Cabinet A"),
+            new(1, "exercice", "affirme", "Anne Martin", "directrice", "Cabinet A"),
+            new(2, "exercice", "affirme", "Bruno Exemple", "directeur", "Cabinet B")
+        ];
+        var answers = new Dictionary<(string Holder, int Passage), DecisionReview[]>
+        {
+            [("Marie Anne Martin", 1)] = [new("Marie Anne Martin", "confirmed", [new(1, first)], 1,
+                "directrice", "Cabinet A", Prenom: "Marie Anne", Nom: "Martin")],
+            [("Bruno Exemple", 2)] = [new("Bruno Exemple", "confirmed", [new(2, second)], 2,
+                "directeur", "Cabinet B", Prenom: "Bruno", Nom: "Exemple")]
+        };
+        Assert.Equal(3, ProfessionalPublication.AffiliationQuestions(passages, facts, raw, false).Length);
+        Assert.Equal("Bruno", Assert.Single(ProfessionalPublication.ResolveAffiliations(passages, facts, raw, false, answers)).GivenName);
     }
 
     [Theory]
@@ -97,22 +145,24 @@ public sealed class ProfessionalPublicationReviewTests
     [PostgreSqlFact]
     public Task DatedPublicationMapsHomonymousRolesToDistinctPersons() => WithDatabase(async (dataSource, db) =>
     {
-        const string holder = "Alice Exemple";
+        const string holder = "Alice Marie Exemple";
         const string source = "fixture-journal";
         const string externalId = "fixture-homonyms";
-        string[] passages = ["Alice Exemple est directrice du Cabinet A.", "Alice Exemple est conseillère du Cabinet B."];
+        string[] passages = ["Alice Marie Exemple est directrice du Cabinet A.", "Alice Marie Exemple est conseillère du Cabinet B."];
         var digest = DocumentExtraction.Digest(string.Join("\n", passages));
         var raw = passages.Select((text, i) => new RawFact(text, [new(i + 1, text)])).ToArray();
         NormalizedFact[] facts =
         [
             new(1, "exercice", "affirme", holder, "directrice", "Cabinet A"),
-            new(2, "exercice", "affirme", holder, "conseillère", "Cabinet B")
+            new(2, "exercice", "affirme", holder, "conseillère", "Cabinet B"),
+            new(1, "exercice", "affirme", "Marie Exemple", "directrice", "Cabinet A")
         ];
         string Lines<T>(IEnumerable<T> rows) =>
             string.Join("\n", rows.Select(row => JsonSerializer.Serialize(row, JsonSerializerOptions.Web)));
         string Confirm(NormalizedFact fact) => Lines([new DecisionReview(holder, "confirmed", raw[fact.N - 1].Citations,
-            fact.N, fact.Fonction, fact.Organisme, Prenom: "Alice", Nom: "Exemple")]);
-        using var http = new HttpClient(new Replies(Lines(raw), Lines(facts), Confirm(facts[0]), Confirm(facts[1])));
+            fact.N, fact.Fonction, fact.Organisme, Prenom: "Alice Marie", Nom: "Exemple")]);
+        var abstention = Lines([new DecisionReview("Marie Exemple", "unknown", [], 1)]);
+        using var http = new HttpClient(new Replies(Lines(raw), Lines(facts), Confirm(facts[0]), Confirm(facts[1]), abstention));
         var luna = new LunaResponses(http, "test", "qualification", false);
         var config = new ConfigurationManager();
         var grant = ProfessionalPublication.Authorizations + ":0:";
@@ -145,7 +195,18 @@ public sealed class ProfessionalPublicationReviewTests
             role => Assert.Equal(("Cabinet B", "conseillère"), (role.Employer, role.Title)));
         Assert.NotEqual(roles[0].Person, roles[1].Person);
         Assert.Equal(2, await db.ExecuteScalarAsync<int>("""
-            SELECT count(*) FROM ingestion.person_observation WHERE given_name = 'Alice' AND family_name = 'Exemple'
+            SELECT count(*) FROM ingestion.person_observation WHERE given_name = 'Alice Marie' AND family_name = 'Exemple'
+            """));
+
+        // Only the first attribution relies on the competing reading of the same words.
+        Assert.Equal(1, await db.ExecuteAsync("""
+            UPDATE knowledge.document_analysis_binding b SET withdrawn_at = statement_timestamp()
+            FROM knowledge.document_analysis_attempt a WHERE a.id = b.attempt_id AND a.contract_version = 'verified-decisions-v1'
+              AND (a.request_json::jsonb->>'input')::jsonb->'proposition'->>'titulaire' = 'Marie Exemple'
+            """));
+        Assert.Equal("conseillère", await db.QuerySingleAsync<string>("""
+            SELECT role.title FROM ingestion.position_observation role
+            JOIN ingestion.public_observation proof ON proof.id = role.observation_id
             """));
     });
 

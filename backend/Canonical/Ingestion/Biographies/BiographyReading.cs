@@ -44,15 +44,10 @@ internal static class BiographyReading
             }
             if (input.Sha256 != notice.Sha256 || input.ArchiveSha256 != current.Fingerprint || !Allowed())
                 continue;
-            try
-            {
-                if (await ReadNoticeAsync(db, adapter, extraction, notice, input, Allowed, token) is { } facts)
-                    resolved.Add(new(notice, input, facts));
-            }
-            catch (HttpRequestException) when (!token.IsCancellationRequested)
-            {
-                // The shared analysis store retains an unresolved submission. Its siblings can still be admitted.
-            }
+            var facts = await PositionAdmission.ReadIndependentAsync(
+                () => ReadNoticeAsync(db, adapter, extraction, notice, input, Allowed, token), token);
+            if (facts is not null)
+                resolved.Add(new(notice, input, facts));
         }
 
         var comparisons = new List<BiographyPositionChanges>();

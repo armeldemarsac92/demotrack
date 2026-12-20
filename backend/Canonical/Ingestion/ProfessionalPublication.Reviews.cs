@@ -20,17 +20,28 @@ internal static partial class ProfessionalPublication
 
         List<Verification> verifications = [];
         Dictionary<(string Holder, int Passage), DecisionReview[]> decisions = [];
-        foreach (var (holder, passage) in AffiliationQuestions(capture.Passages, facts, raw, employer))
+        var questions = AffiliationQuestions(capture.Passages, facts, raw, employer);
+        if (questions.Length > 0)
         {
-            var independent = await ReadDecisionAsync(db, extraction, approval, "affiliation-professionnelle", holder,
-                passage, capture, permitted, token);
-            if (independent is null)
+            await using var tx = await db.BeginTransactionAsync(token);
+            await SnapshotStore.LockSourceAsync(db, tx, source, token);
+            if (!permitted())
                 return null;
-            verifications.Add(independent.Value.Verification);
-            decisions.Add((holder, passage), independent.Value.Decisions);
+            var holders = questions.Select(q => PendingKey(q.Holder)).Distinct().Order(StringComparer.Ordinal).ToArray();
+            await new ProfessionalPublicationRepository(db, tx).ClassifyAsync(approval.DocumentId, holders, token, initial: true);
+            await tx.CommitAsync(token);
         }
-        var people = ResolveAffiliations(capture.Passages, facts, raw, employer, decisions);
-        if (people is null || !permitted())
+        foreach (var (holder, passage) in questions)
+        {
+            var independent = await PositionAdmission.ReadIndependentAsync(() =>
+                ReadDecisionAsync(db, extraction, approval, "affiliation-professionnelle", holder, passage, capture, permitted, token), token);
+            if (independent is null)
+                continue;
+            verifications.Add(independent.Verification);
+            decisions.Add((holder, passage), independent.Decisions);
+        }
+        var people = ResolveAffiliations(capture.Passages, facts, raw, employer, decisions, out var pending);
+        if (!permitted())
             return null;
 
         PublisherReview? publisher = null;
@@ -41,8 +52,9 @@ internal static partial class ProfessionalPublication
                 return null;
             (publisher, people) = certified.Value;
         }
-        return permitted() ? new(answer.Attempt, DocumentExtraction.Digest(answer.Facts), people, true, publisher,
-            verifications.Distinct().ToArray()) : null;
+        return permitted() ? new Review(answer.Attempt, DocumentExtraction.Digest(answer.Facts), people, pending.Length == 0,
+            publisher, verifications.Distinct().ToArray())
+        { PendingHolders = pending } : null;
     }
 
     // null means that proof could not be completed. A completed review of the profile
@@ -105,13 +117,13 @@ internal static partial class ProfessionalPublication
                 passage.Key, input, Permitted, token);
             if (independent is null)
                 return null;
-            verifications.Add(independent.Value.Verification);
-            var witnesses = passage.Where(item => PublisherConfirms(independent.Value.Decisions, input.Passages,
+            verifications.Add(independent.Verification);
+            var witnesses = passage.Where(item => PublisherConfirms(independent.Decisions, input.Passages,
                 lead.EmployerName, lead.Siren, item.Citation)).ToArray();
             if (witnesses.Length > 0)
                 certified ??= new(legal.DocumentId, answer.Attempt, DocumentExtraction.Digest(answer.Facts), witnesses[0].Index,
                     lead.Siren, lead.EmployerName, request);
-            else if (independent.Value.Decisions.Any(d => d.Verdict != "unknown"))
+            else if (independent.Decisions.Any(d => d.Verdict != "unknown"))
                 disputed = true;
         }
         return !Permitted() ? null : certified is null || disputed ? (null, []) : (certified, matching);
@@ -139,7 +151,9 @@ internal static partial class ProfessionalPublication
         return new(answer.Attempt, answer.Facts, answer.Raw);
     }
 
-    private static async Task<(Verification Verification, DecisionReview[] Decisions)?> ReadDecisionAsync(NpgsqlConnection db,
+    private sealed record DecisionReading(Verification Verification, DecisionReview[] Decisions);
+
+    private static async Task<DecisionReading?> ReadDecisionAsync(NpgsqlConnection db,
         DocumentExtraction extraction, DocumentApproval approval, string nature, string holder, int passage, Stored capture,
         Func<bool> permitted, CancellationToken token)
     {
@@ -150,6 +164,7 @@ internal static partial class ProfessionalPublication
         var answer = await new ProfessionalReadingRepository(db).DecisionAsync(approval, request, nature, token);
         return answer is not null && answer.Response is not null && permitted() &&
             CompleteDecision(answer.Response, answer.Facts, capture.Passages, holder, passage) is { } decisions
-            ? (new(approval.DocumentId, request, answer.Attempt, DocumentExtraction.Digest(answer.Facts), DecisionReview.Question(nature).Generation), decisions) : null;
+            ? new(new(approval.DocumentId, request, answer.Attempt, DocumentExtraction.Digest(answer.Facts),
+                DecisionReview.Question(nature).Generation), decisions) : null;
     }
 }

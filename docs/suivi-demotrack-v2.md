@@ -20,6 +20,12 @@ Avant chaque étape, identifier la capacité partagée, le type d’entité et l
 
 Une fenêtre de contemporanéité sert à comparer deux pièces datées. Réexaminer ensuite la décision sur ces pièces exactes, leurs droits et les appuis concurrents. Le renouvellement d’une référence, un changement de fonction, une interruption ou une omission ne suffisent pas à révoquer une preuve. La publication d’une pièce historique reste limitée aux observations nécessaires et autorisées.
 
+Une lecture indisponible suspend les attributions dont elle peut changer la décision. Les mots partagés, les concurrents d’une rectification et l’identité de l’éditeur font partie de ces dépendances. Les faits indépendants gardent chacun leur preuve et leur reçu. Vérifier la reprise après interruption, y compris si le coût d’une soumission reste inconnu.
+
+Une capture autorisée entre dans la comparaison dès son dépôt. Avant de rectifier un fait, vérifier que les éditions encore illisibles ne peuvent pas changer la cible. Une réponse tardive, une abstention ou un retrait doit permettre le réexamen des décisions concernées. Comparer les preuves et les arêtes après reconstruction dans les deux ordres.
+
+Une limite par passage doit permettre de finir le parcours. La progression suit la génération de la piste, les références et les éditions. Une recherche partielle ne démontre aucune absence.
+
 Pour chaque anomalie, reproduire le cas, identifier la règle commune et rechercher les autres chemins exposés, SQL compris. Partager la politique et les scénarios de régression quand les besoins coïncident. Vérifier les deux ordres, l’appui concurrent, la correction ciblée, le retrait d’un appui puis du dernier et les preuves restituées. Distinguer les cas acceptés, écartés et ambigus.
 
 Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline, la réutilisation, la reconstruction et la maintenabilité. Relire synthèse du bot, avis, conversation et fils de toutes les révisions après changement et avant fusion. Pendant le travail, contrôler les PR intégrées à la reprise, au moins une fois par heure et avant clôture. Rattacher chaque conclusion au signalement. Vérifier l’intégration avant la livraison suivante.
@@ -62,6 +68,7 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 | 18.08-44 à 47, historique des annuaires | Sur copie de V, le renouvellement réel de DILA faisait passer 17 rapprochements à zéro. Les 17 sont rétablis après reprise et reconstruction, avec leurs 61 pièces. Les deux contrats et Chrome aux deux largeurs sont contrôlés. |
 | 18.08-44 à 47, extension des lectures | Un lecteur fictif rejoint le parcours commun de la collecte au retrait. Deux formats sous une autre clé gardent les dates et les droits attendus. Deux collectes réelles ciblées puis cinq fonctions et leurs preuves relues sans nouvel appel. |
 | 18.08-48 à 50, employeurs et publications | Sept articles, trois entrées et 112 pages collectés sans envoi à Luna. Sur la copie de V habilitée pour le Sénat, 15 liens de carrière, 79 pièces vérifiées. Quatre parcours ouverts à deux largeurs. Chacun des trois retraits isolés ramène le nombre de liens à 13. Rectificatifs dans les deux ordres sur scénarios. |
+| 18.08-48 à 50, reprises | La première attribution reste consultable pendant l’attente de la seconde. La quatrième et la septième référence sont atteintes aux deuxième et troisième passages. Vérifié sur scénarios PostgreSQL avec réponses simulées. |
 | 18.08-51 à 66, 18.09 et 19 | Pièces privées, identités, carrières, recherche, exports, graphe, exploitation, bascule et charge. Les mandats, votes, amendements, collaborations, intérêts, marchés et activités de lobbying restent dans le bilan global. |
 
 Distinguer contrôles simulés, archives réelles restaurées, accès au fournisseur, code intégré, déploiement et exploitation. Mesurer les parcours utilisables et les croisements de producteurs distincts. Deux flux du même producteur ne démontrent pas ce dernier point.

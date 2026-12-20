@@ -25,7 +25,7 @@ public sealed class ProfessionalPublicationTests
             new Uri($"https://www.groupe-sos.org/actualites/article-{i}/")))
             .Append(new(today, "Société ExemplePlus", new("https://www.groupe-sos.org/actualites/autre/")));
         var selected = GroupeSosAffiliationEnrichment.SelectCandidates(entries, "Société Exemple", null, today.AddDays(-5));
-        Assert.Equal(4, selected.Length);
+        Assert.Equal(5, selected.Length);
         Assert.All(selected, entry => Assert.Equal("Société Exemple", entry.Title));
         foreach (var source in new[] { GroupeSosNewsPublication.Source, FranceInvestPublication.Source })
         {
@@ -65,7 +65,12 @@ public sealed class ProfessionalPublicationTests
     });
 
     [PostgreSqlFact]
-    public Task AuthorizedPublicationUsesIndependentReadingOfOriginalPassages() => WithDatabase(async (dataSource, db) =>
+    public Task AuthorizedPublicationUsesIndependentReadingOfOriginalPassages() => CheckIndependentReadingAsync(false);
+
+    [PostgreSqlFact]
+    public Task AWithdrawnObservationCannotLeaveAnUnpublishedBatchAtTheNextRevision() => CheckIndependentReadingAsync(true);
+
+    private static Task CheckIndependentReadingAsync(bool prewithdrawn) => WithDatabase(async (dataSource, db) =>
     {
         const string source = FranceInvestStudiesConnector.Source;
         const string text = "Alix Exemple, directrice de Société Exemple.";
@@ -80,10 +85,7 @@ public sealed class ProfessionalPublicationTests
         config[grant + "Sha256"] = digest;
         config[grant + "Reference"] = "fixture-rights";
         config[grant + "MayPublish"] = "true";
-        var reply = new Reply(JsonSerializer.Serialize(new RawFact("attribution", [new(1, text)])),
-            JsonSerializer.Serialize(new NormalizedFact(1, "exercice", "affirme", "Alix Exemple", "directrice", "Société Exemple"), JsonSerializerOptions.Web),
-            JsonSerializer.Serialize(new DecisionReview("Alix Exemple", "confirmed", [new(1, text)], 1,
-                Objet: "directrice", Portee: "Société Exemple", Prenom: "Alix", Nom: "Exemple"), JsonSerializerOptions.Web));
+        var reply = ConfirmedAffiliation(text);
         using var http = new HttpClient(reply);
         var luna = new LunaResponses(http, "test", "qualification", false);
         config[grant + "Destination"] = luna.Destination;
@@ -93,7 +95,15 @@ public sealed class ProfessionalPublicationTests
         var document = new SourceDocument("fixture-edition", "France Invest", "Études", externalId, url,
             "Étude fictive", "2026-12-20T00:00:00Z", "2026-12-01", "test-auto.pdf", "Droits réservés", digest);
         Assert.Equal("captured", await ProfessionalPublication.CaptureAsync(services, source, new(document, [text], ["Page PDF 2"], [url]), default));
+        if (prewithdrawn)
+            await new SnapshotStore(dataSource).WithdrawAsync(source, "observation", externalId, default);
         var admitted = await ProfessionalPublication.ResumeAsync(services, source, default);
+        if (prewithdrawn)
+        {
+            Assert.Empty(await db.QueryAsync("SELECT id FROM ingestion.batch WHERE source = @source", new { source }));
+            Assert.Empty(await db.QueryAsync("SELECT scope FROM ingestion.source_scope WHERE source = @source", new { source }));
+            return;
+        }
         Assert.Equal("accepted", admitted?.Outcome);
         Assert.Equal(3, admitted?.Observations);
         Assert.Equal(3, reply.Calls);
@@ -116,6 +126,11 @@ public sealed class ProfessionalPublicationTests
         Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.batch"));
         Assert.Null(await ProfessionalPublication.ResumeAsync(services, source, default));
         Assert.Equal(3, reply.Calls);
+        Assert.Equal(1, await db.ExecuteAsync("""
+            UPDATE knowledge.document_analysis_binding b SET withdrawn_at = statement_timestamp()
+            FROM knowledge.document_analysis_attempt a WHERE a.id = b.attempt_id AND a.contract_version = 'raw-facts-v1'
+            """));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.public_observation"));
     });
 
     [PostgreSqlFact]
@@ -339,12 +354,20 @@ public sealed class ProfessionalPublicationTests
         Assert.True(await db.QuerySingleAsync<bool>("SELECT same_episode FROM read_model.mandate_identity"));
     });
 
-    internal sealed class Reply(params string[] answers) : HttpMessageHandler
+    internal static Reply ConfirmedAffiliation(string text) =>
+        new(JsonSerializer.Serialize(new RawFact("attribution", [new(1, text)])),
+            JsonSerializer.Serialize(new NormalizedFact(1, "exercice", "affirme", "Alix Exemple", "directrice", "Société Exemple"), JsonSerializerOptions.Web),
+            JsonSerializer.Serialize(new DecisionReview("Alix Exemple", "confirmed", [new(1, text)], 1,
+                Objet: "directrice", Portee: "Société Exemple", Prenom: "Alix", Nom: "Exemple"), JsonSerializerOptions.Web));
+
+    internal sealed class Reply(params string?[] answers) : HttpMessageHandler
     {
         public int Calls { get; private set; }
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             var text = answers[Calls++];
+            if (text is null)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
             var body = JsonSerializer.Serialize(new
             {
                 model = LunaResponses.Model,

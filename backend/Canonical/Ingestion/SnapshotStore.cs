@@ -307,6 +307,11 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             document = document with { ProviderUpdatedAt = new DateTimeOffset(knownUpdate, TimeSpan.Zero) };
         }
 
+        // A caller can accept several captures, or finish a queue item, in one
+        // transaction. The withdrawal check below also sees the keys of rows
+        // filtered during insertion. Never commit a batch without its event.
+        const string savepoint = "accept_observation_snapshot";
+        await transaction.SaveAsync(savepoint, cancellationToken);
         var documentId = await connection.QuerySingleAsync<long>(Command("""
             INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at,
                                             published_on, sha256, provider_updated_at, withdrawal_aliases, public_key)
@@ -449,7 +454,11 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
 
         if (isCapture && count != snapshot.Observations.Count && (privateAdmission != PrivateAdmission.IndependentFacts || count == 0)
             || await DocumentWithdrawnAsync())
+        {
+            await transaction.RollbackAsync(savepoint, cancellationToken);
+            await transaction.ReleaseAsync(savepoint, cancellationToken);
             return new SnapshotResult(null, revision, "withdrawn", 0);
+        }
 
         if (history is not null)
             await history.SaveAsync(batchId, documentId, snapshot.Corrections, admitted.Keys.ToArray());
@@ -458,6 +467,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             new { snapshot.Source, Revision = nextRevision }));
         await PostgreSqlOutbox.RecordAsync(connection, transaction,
             ObservationBatchAccepted.Create(batchId, snapshot.Source, nextRevision), cancellationToken);
+        await transaction.ReleaseAsync(savepoint, cancellationToken);
         return new SnapshotResult(batchId, nextRevision, "accepted", count);
     }
 
@@ -503,6 +513,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             transaction, cancellationToken: token));
         await RecusalProjection.RefreshAsync(connection, transaction, source, token);
         await IdentityProjection.RecheckPositionHistoryAsync(connection, transaction, source, token);
+        await ProfessionalRevisionRepository.ReopenAsync(connection, transaction, source, token);
         var change = ProjectionChange.Withdrawal(source, scope, key);
         await RegionalCouncilProjection.RefreshAsync(connection, transaction, change, "withdrawal", token);
         await IdentityProjection.RecheckDocumentaryLinksAsync(connection, transaction, change, "withdrawal", token);

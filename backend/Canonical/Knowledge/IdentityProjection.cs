@@ -94,6 +94,19 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
 
     public Task<bool> RebuildAsync(string source, CancellationToken token) => RebuildAsync(source, null, token);
 
+    // Reapply only the affected published editions under the existing source lock.
+    // An edition awaiting its first event must still follow normal delivery.
+    internal static async Task RefreshPublishedAsync(NpgsqlConnection db, NpgsqlTransaction tx, Guid[] batches,
+        CancellationToken token)
+    {
+        var editions = await db.QueryAsync<PublishedEdition>(new CommandDefinition("""
+            SELECT id AS "ImportId", source, revision, scope, id AS "PreviousImport"
+            FROM knowledge.maintained_batch WHERE id = ANY(@batches) ORDER BY source, scope
+            """, new { batches }, tx, cancellationToken: token));
+        foreach (var edition in editions)
+            await PublishAsync(db, tx, edition, token);
+    }
+
     // A change of independent identity proof reopens all documentary
     // decisions using that anchor, in the same lock order as publication.
     internal static async Task RecheckDocumentaryLinksAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
