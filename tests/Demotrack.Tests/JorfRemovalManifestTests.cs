@@ -1,6 +1,7 @@
 using System.Formats.Tar;
 using System.IO.Compression;
 using System.Text;
+using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical;
 using Demotrack.Canonical.Knowledge;
@@ -32,6 +33,9 @@ public sealed class JorfRemovalManifestTests
         "et auprès du ministre des ateliers imaginaires, chargée des plans factices";
     private const string CitedDecree = "JORFTEXT000000000005";
     private const string InitialDate = "2999-01-01";
+    private const string GovernmentTitle = "Décret du 9 décembre 2026 relatif à la composition du Gouvernement";
+    private const string GovernmentAppointment = "<p>Sont nommés ministres :</p><p>Mme Ariane FICTIVE, ministre des archives.</p>";
+    private const string PublicationClause = "<p>Le présent décret entrera en vigueur le 11 décembre 2026.</p>";
     private static readonly DateOnly PublishedOn = new(2026, 12, 10);
 
     [Fact]
@@ -151,6 +155,87 @@ public sealed class JorfRemovalManifestTests
         var article = Assert.Single(snapshot.ReplacedArticles!);
         Assert.Equal(fact.ArticleId, article.ArticleId);
         Assert.Equal(new[] { fact.ContextExcerpt, fact.Excerpt }, article.Segments);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GovernmentRegisterIncludesArticlesWithoutAppointments(bool stock)
+    {
+        var snapshot = await ReadGovernmentArchive(stock, GovernmentStructure(), Version("DECRET", GovernmentTitle),
+            Article("DECRET", GovernmentTitle, GovernmentAppointment),
+            Article("DECRET", GovernmentTitle, PublicationClause, id: OmittedArticleId));
+
+        var act = Assert.Single(snapshot.Acts);
+        Assert.Equal(ArticleId, Assert.Single(act.Facts).ArticleId);
+        Assert.Equal(new[] { ArticleId, OmittedArticleId }, act.CompleteArticleIds);
+        Assert.Null(act.Readings);
+        var restored = JsonSerializer.Deserialize<JorfAct>(JsonSerializer.Serialize(act));
+        Assert.Equal(act.CompleteArticleIds, restored!.CompleteArticleIds);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IncompleteGovernmentRegisterKeepsTheAppointment(bool stock)
+    {
+        var appointment = Article("DECRET", GovernmentTitle, GovernmentAppointment);
+        var version = Version("DECRET", GovernmentTitle);
+        var missing = await ReadGovernmentArchive(stock, GovernmentStructure(), version, appointment);
+        var inconsistent = await ReadGovernmentArchive(stock, GovernmentStructure(), version, appointment,
+            Article("DECRET", GovernmentTitle, PublicationClause, "2026-12-08", OmittedArticleId));
+        var unknownContent = await ReadGovernmentArchive(stock, GovernmentStructure(), version, appointment,
+            Article("DECRET", GovernmentTitle, "<unknown>Disposition générale.</unknown>", id: OmittedArticleId));
+        var outsideContent = await ReadGovernmentArchive(stock, GovernmentStructure(), version, appointment,
+            Article("DECRET", GovernmentTitle, PublicationClause, id: OmittedArticleId,
+                outsideContent: "<unknown>Disposition générale.</unknown>"));
+        var duplicate = await ReadGovernmentArchive(stock,
+            GovernmentStructure($"<LIEN_ART id=\"{ArticleId}\"/><LIEN_ART id=\"{ArticleId}\"/>"), version, appointment);
+        var unknownStructure = await ReadGovernmentArchive(stock,
+            GovernmentStructure($"<LIEN_ART id=\"{ArticleId}\"/><unknown/>"), version, appointment);
+        var omittedPath = ArticlePath.Replace(ArticleId, OmittedArticleId, StringComparison.Ordinal);
+        var repeatedArticle = await ReadGovernmentArchive(stock, GovernmentStructure(), version, appointment,
+            Xml(omittedPath, $"<ARTICLE>{Meta(OmittedArticleId, omittedPath)}</ARTICLE>"),
+            Article("DECRET", GovernmentTitle, PublicationClause, id: OmittedArticleId));
+        Assert.DoesNotContain(repeatedArticle.ReplacedArticles ?? [], article => article.ArticleId == OmittedArticleId);
+
+        foreach (var snapshot in new[] { missing, inconsistent, unknownContent, outsideContent, duplicate, unknownStructure, repeatedArticle })
+        {
+            var act = Assert.Single(snapshot.Acts);
+            Assert.Equal(ArticleId, Assert.Single(act.Facts).ArticleId);
+            Assert.Null(act.CompleteArticleIds);
+            Assert.DoesNotContain(nameof(JorfAct.CompleteArticleIds), JsonSerializer.Serialize(act));
+        }
+    }
+
+    [Fact]
+    public async Task DailyGovernmentRegisterRequiresTheSignatureInTheDatedTitle()
+    {
+        var snapshot = await ReadGovernmentArchive(false, GovernmentStructure(),
+            Version("DECRET", GovernmentTitle, signature: "2026-12-08"),
+            Article("DECRET", GovernmentTitle, GovernmentAppointment, "2026-12-08"),
+            Article("DECRET", GovernmentTitle, PublicationClause, "2026-12-08", OmittedArticleId));
+
+        var act = Assert.Single(snapshot.Acts);
+        Assert.Single(act.Facts);
+        Assert.Null(act.CompleteArticleIds);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PrimeMinisterRegisterUsesTheHistoricalDateInTheSharedTitle(bool stock)
+    {
+        const string title = "Décret du 9 décembre 2026 portant nomination du Premier ministre";
+        var snapshot = await ReadGovernmentArchive(stock, GovernmentStructure(),
+            Version("DECRET", title, signature: InitialDate),
+            Article("DECRET", title, "<p>M. Nestor IMAGINAIRE est nommé Premier ministre.</p>", signature: null),
+            Article("DECRET", title, PublicationClause, signature: null, id: OmittedArticleId));
+
+        var act = Assert.Single(snapshot.Acts);
+        Assert.Equal(Signature, act.SignedAt);
+        Assert.Equal("Premier ministre", Assert.Single(act.Facts).GovernmentRole);
+        Assert.Equal(new[] { ArticleId, OmittedArticleId }, act.CompleteArticleIds);
     }
 
     [PostgreSqlFact]
@@ -292,12 +377,21 @@ public sealed class JorfRemovalManifestTests
         </TEXTELR>
         """);
 
-    private static (string Path, byte[] Bytes) Version(string nature, string title, string evidence = "") =>
+    private static (string Path, byte[] Bytes) GovernmentStructure(string? links = null) => Xml(StructurePath, $"""
+        <TEXTELR>{Meta(TextId, StructurePath, details: $"""
+            <META_SPEC><META_TEXTE_CHRONICLE><CID>{TextId}</CID><DATE_PUBLI>{Publication}</DATE_PUBLI>
+              <DATE_TEXTE>{Signature}</DATE_TEXTE></META_TEXTE_CHRONICLE></META_SPEC>
+            """)}
+          <STRUCT>{links ?? $"""<LIEN_ART id="{ArticleId}"/><LIEN_ART id="{OmittedArticleId}"/>"""}</STRUCT>
+        </TEXTELR>
+        """);
+
+    private static (string Path, byte[] Bytes) Version(string nature, string title, string evidence = "", string signature = Signature) =>
         Xml(VersionPath, $"""
             <TEXTE_VERSION>{Meta(TextId, VersionPath, nature, $"""
                 <META_SPEC>
                   <META_TEXTE_CHRONICLE><CID>{TextId}</CID><DATE_PUBLI>{Publication}</DATE_PUBLI>
-                    <DATE_TEXTE>{Signature}</DATE_TEXTE></META_TEXTE_CHRONICLE>
+                    <DATE_TEXTE>{signature}</DATE_TEXTE></META_TEXTE_CHRONICLE>
                   <META_TEXTE_VERSION><TITREFULL>{title}</TITREFULL></META_TEXTE_VERSION>
                 </META_SPEC>
                 """)}
@@ -305,15 +399,20 @@ public sealed class JorfRemovalManifestTests
             </TEXTE_VERSION>
             """);
 
-    private static (string Path, byte[] Bytes) Article(string nature, string title, string content, string signature = Signature) =>
-        Xml(ArticlePath, $"""
-            <ARTICLE>{Meta(ArticleId, ArticlePath, nature)}
-              <CONTEXTE><TEXTE cid="{TextId}" nature="{nature}" date_publi="{Publication}" date_signature="{signature}">
+    private static (string Path, byte[] Bytes) Article(string nature, string title, string content,
+        string? signature = Signature, string id = ArticleId, string outsideContent = "")
+    {
+        var path = ArticlePath.Replace(ArticleId, id, StringComparison.Ordinal);
+        var signatureAttribute = signature is null ? "" : $" date_signature=\"{signature}\"";
+        return Xml(path, $"""
+            <ARTICLE>{Meta(id, path, nature)}
+              <CONTEXTE><TEXTE cid="{TextId}" nature="{nature}" date_publi="{Publication}"{signatureAttribute}>
                 <TITRE_TXT id_txt="{TextId}">{title}</TITRE_TXT>
               </TEXTE></CONTEXTE>
-              <BLOC_TEXTUEL><CONTENU>{content}</CONTENU></BLOC_TEXTUEL>
+              <BLOC_TEXTUEL><CONTENU>{content}</CONTENU></BLOC_TEXTUEL>{outsideContent}
             </ARTICLE>
             """);
+    }
 
     private static string Meta(string id, string path, string nature = "DECRET", string details = "") => $"""
         <META><META_COMMUN><ID>{id}</ID><ORIGINE>JORF</ORIGINE><URL>{path}.xml</URL><NATURE>{nature}</NATURE>
@@ -329,6 +428,35 @@ public sealed class JorfRemovalManifestTests
     private static Task<JorfSnapshot> ReadArchive(byte[] archive) =>
         new JorfConnector(new ArchiveClientFactory(archive), TimeProvider.System)
             .ReadAsync($"JORF_{Edition}.tar.gz", CancellationToken.None);
+
+    internal static Task<JorfSnapshot> IncompleteDailyAct() => ReadGovernmentArchive(false,
+        GovernmentStructure($"""<LIEN_ART id="{ArticleId}"/><LIEN_ART id="{OmittedArticleId}"/><LIEN_ART id="JORFARTI000000000009"/>"""),
+        Version("DECRET", GovernmentTitle), Article("DECRET", GovernmentTitle, GovernmentAppointment),
+        Article("DECRET", GovernmentTitle, "<p>Le présent décret sera publié au Journal officiel.</p>", id: OmittedArticleId));
+
+    internal static (IHttpClientFactory Clients, string Filename) GovernmentTimingStock(bool later = false,
+        bool omit = false, bool mention = false, bool samePassages = false)
+    {
+        var filename = later ? "Freemium_jorf_global_20261211-114907.tar.gz" : "Freemium_jorf_global_20261210-080000.tar.gz";
+        var entries = new List<(string Path, byte[] Bytes)>
+        {
+            GovernmentStructure(omit ? $"<LIEN_ART id=\"{ArticleId}\"/>" : null),
+            Version("DECRET", GovernmentTitle), Article("DECRET", GovernmentTitle, GovernmentAppointment)
+        };
+        if (!omit)
+            entries.Add(Article("DECRET", GovernmentTitle,
+                later && !samePassages || mention ? PublicationClause : "<p>Le présent décret sera publié au Journal officiel.</p>", id: OmittedArticleId));
+        if (samePassages)
+            entries.Reverse();
+        return (new ArchiveClientFactory(Archive(entries.Select(entry =>
+            (entry.Path[(Edition.Length + 1)..], entry.Bytes)).ToArray()), filename), filename);
+    }
+
+    private static Task<JorfSnapshot> ReadGovernmentArchive(bool stock, params (string Path, byte[] Bytes)[] entries) =>
+        stock ? new JorfConnector(new ArchiveClientFactory(Archive(entries.Select(entry =>
+                (entry.Path[(Edition.Length + 1)..], entry.Bytes)).ToArray()), AttributionStock), TimeProvider.System)
+            .ReadStockAsync(AttributionStock, recent: false, CancellationToken.None)
+        : ReadArchive(Archive(entries));
 
     private static byte[] Archive(params (string Path, byte[] Bytes)[] entries) => Gzip(Tar(entries));
 

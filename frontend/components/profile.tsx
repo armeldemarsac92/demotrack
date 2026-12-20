@@ -150,9 +150,23 @@ export function Decisions({ decisions, heading: Heading = "h3" }: { decisions: D
           <dl className="position-dates">
             <div><dt>Signature</dt><dd>{formatDate(decision.signedAt)}</dd></div>
             <div><dt>Publication</dt><dd>{formatDate(decision.publishedAt)}</dd></div>
-            <div><dt>Prise d’effet</dt><dd>{formatDate(decision.effectiveAt)}</dd></div>
+            <div><dt>Prise d’effet</dt><dd>
+              {!decision.effectiveAt && decision.silentActArticles?.length
+                ? "Aucune date précisée dans l’acte"
+                : formatDate(decision.effectiveAt)}
+            </dd></div>
             {decision.nor && <div><dt>NOR</dt><dd>{decision.nor}</dd></div>}
           </dl>
+          {!decision.effectiveAt && decision.silentActArticles?.length ? (
+            <details>
+              <summary>Articles vérifiés ({decision.silentActArticles.length})</summary>
+              <ul>
+                {decision.silentActArticles.map((article) => (
+                  <li key={article}><a href={`https://www.legifrance.gouv.fr/jorf/article_jo/${encodeURIComponent(article)}`}>{article}</a></li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
           <EvidenceList sources={decision.sources} />
         </li>
       ))}

@@ -10,7 +10,7 @@ namespace Demotrack.Canonical;
 internal sealed partial record JorfReading
 {
     internal sealed record Input(Guid BatchId, JorfAct Act, JorfArticleScope Article, DocumentApproval Approval,
-        string Request, Func<bool> Permitted, bool Partial = false);
+        string Request, Func<bool> Permitted, bool Partial = false, string? Timing = null);
 
     internal sealed record Denial(Guid Batch, string Text, string Article, DateOnly Day, string Proof, Guid Review);
 
@@ -144,7 +144,7 @@ internal sealed partial record JorfReading
 
     internal static async Task<Input?> PrepareAsync(NpgsqlDataSource dataSource, IConfiguration configuration,
         DocumentExtraction extraction, JorfSnapshot snapshot, Guid batchId, JorfAct act, JorfArticleScope article,
-        HashSet<string>? pendingSelection, CancellationToken token, long? capturedId = null, bool follow = false,
+        HashSet<string>? accountedSelection, CancellationToken token, long? capturedId = null, bool follow = false,
         List<string>? preferred = null)
     {
         var document = snapshot.Document;
@@ -195,7 +195,7 @@ internal sealed partial record JorfReading
                                AND b.id IS DISTINCT FROM (SELECT latest.id {JorfStock.PublishedStock})
                     FROM ingestion.batch b JOIN ingestion.document d ON d.id = b.document_id
                     WHERE b.id = @batchId AND b.source = 'jorf'
-                      {(pendingSelection is not null ? "AND b.id = (SELECT latest.id " + JorfStock.PublishedStock + ")" : "")}
+                      {(accountedSelection is not null ? "AND b.id = (SELECT latest.id " + JorfStock.PublishedStock + ")" : "")}
                       AND (b.coverage_start IS NOT NULL OR EXISTS (
                           SELECT FROM ingestion.nominal_article_scope s
                           WHERE (s.batch_id, s.text_id, s.article_id) = (b.id, @TextId, @ArticleId)))
@@ -267,7 +267,7 @@ internal sealed partial record JorfReading
             if (capturedId is not null && approval.DocumentId != capturedId)
                 return null;
             await DocumentAdmission.ScheduleAsync(db, tx, approval, token);
-            if (pendingSelection is null)
+            if (accountedSelection is null)
             {
                 var newer = (await CoveringStocksAsync(db, tx, batchId, [approval.DocumentId], token)).AsList();
                 if (newer is [{ Pending: true }] || pending && newer.Count == 0)
@@ -287,14 +287,22 @@ internal sealed partial record JorfReading
             var reader = authorization.Online && !historical && (follow ? enabled : !batch)
                 ? extraction : new DocumentExtraction(dataSource, null);
             var priority = batch ? preferred?.ToArray() : null;
-            bool Waiting((string Outcome, string? Request) stage)
+            async Task<bool> WaitingAsync((string Outcome, string? Request) stage)
             {
                 if (stage.Outcome is "documented" or "normalized" or "verified" or "no-anchored-fact" or "withdrawn")
+                    return false;
+                if (stage is ("openai-rejected", { } requestKey) &&
+                    await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+                        SELECT EXISTS (SELECT FROM knowledge.enrichment_request
+                            WHERE kind = 'document-facts'
+                              AND (request_key, input_revision) = (substring(@requestKey FROM 9), @DocumentId)
+                              AND outcome = 'openai-rejected' AND next_attempt_at IS NULL)
+                        """, new { requestKey, approval.DocumentId }, cancellationToken: token)))
                     return false;
                 if (authorization.Online && Permitted())
                 {
                     if (batch)
-                        pendingSelection?.Add(article.ArticleId);
+                        accountedSelection?.Add(article.ArticleId);
                     if (snapshot.Stock is null && stage is ("BudgetDeferred" or OpenAiBudget.DeferredOutcome, { } waiting))
                         preferred?.Add(waiting);
                 }
@@ -303,59 +311,78 @@ internal sealed partial record JorfReading
 
             var reading = await reader.ReadAsync(approval, Permitted, token, requireCurrentEdition: false, batch: batch,
                 preferredRequests: priority);
-            if (Waiting(reading) && historical && reading.Outcome == "transfer-pending")
+            var readingPending = await WaitingAsync(reading);
+            if (readingPending && historical && reading.Outcome == "transfer-pending")
                 await DocumentAdmission.FinishAsync(db, null, [approval.DocumentId], "evidence-pending", token);
-            if (reading.Outcome is "no-anchored-fact" or "openai-rejected" or "withdrawn" && Permitted())
-                await DocumentAdmission.FinishAsync(db, null, [approval.DocumentId], reading.Outcome, token);
-            if (reading is not ("normalized", { } request) || !Permitted() ||
-                await DocumentExtraction.ReconcileAsync(db, approval, request, token) != "normalized")
-                return null;
 
             var partial = false;
-            if (JorfConnector.ReviewKind(act) is { } kind)
+            async Task<string?> ReviewAsync(string kind, string? holder = null, int? passage = null, bool personal = false)
             {
-                var response = await db.QuerySingleOrDefaultAsync<(string Facts, string Raw, string? Proposal)>(new CommandDefinition("""
-                    SELECT n.facts::text, raw.anchored_facts::text, CASE WHEN @appointment THEN a.response_json END
-                    FROM knowledge.document_normalized_facts n
-                    JOIN knowledge.document_analysis_attempt a ON a.id = n.attempt_id
-                    JOIN knowledge.document_analysis_attempt raw ON raw.id = n.raw_attempt_id
-                    WHERE (n.document_id, n.request_key) = (@DocumentId, @request)
-                    """, new { approval.DocumentId, request, appointment = kind == "nomination" }, cancellationToken: token));
-                if (response.Raw is null)
-                    return null;
-                await db.CloseAsync();
-                var raw = JsonSerializer.Deserialize<RawFact[]>(response.Raw)!;
-                var proposals = response.Proposal is null ? [] : DocumentExtraction.Proposals(response.Proposal, raw);
-                foreach (var (holder, passage, personal) in Mentions(response.Facts, raw, segments, proposals))
+                (string Outcome, string? Request) answer;
+                try
                 {
-                    (string Outcome, string? Request) answer;
-                    try
-                    {
-                        answer = await reader.ReviewAsync(approval, kind, holder, passage,
-                            Permitted, token, batch, priority, personal);
-                    }
-                    catch (HttpRequestException) when (!token.IsCancellationRequested)
-                    {
-                        // The attempt keeps its reservation. Archived answers for other holders can still be used.
-                        partial = true;
-                        reader = new DocumentExtraction(dataSource, null);
-                        continue;
-                    }
-                    if (answer.Outcome == "openai-rejected")
-                    {
-                        var requestKey = DocumentExtraction.ReviewRequest(approval, kind, holder, passage, personal: personal);
-                        if (await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
-                            SELECT EXISTS (SELECT FROM knowledge.enrichment_request
-                                WHERE kind = 'document-facts'
-                                  AND (request_key, input_revision) = (substring(@requestKey FROM 9), @DocumentId)
-                                  AND outcome = 'openai-rejected' AND next_attempt_at IS NULL)
-                            """, new { requestKey, approval.DocumentId }, cancellationToken: token)))
-                            continue;
-                    }
-                    partial |= Waiting(answer);
+                    answer = await reader.ReviewAsync(approval, kind, holder, passage, Permitted, token, batch, priority, personal);
                 }
-                if (partial && historical)
-                    await DocumentAdmission.FinishAsync(db, null, [approval.DocumentId], "evidence-pending", token);
+                catch (HttpRequestException) when (!token.IsCancellationRequested)
+                {
+                    // The attempt keeps its reservation. Archived answers for other questions can still be used.
+                    partial = true;
+                    reader = new DocumentExtraction(dataSource, null);
+                    return null;
+                }
+                partial |= await WaitingAsync(answer);
+                // A checked execution clause may yield no fact. It still belongs
+                // to the pinned selection and must not invalidate its siblings.
+                if (kind == "temporalite" && answer.Outcome == "no-anchored-fact" && Permitted())
+                    accountedSelection?.Add(article.ArticleId);
+                return answer.Outcome == "verified" ? answer.Request : null;
+            }
+
+            var request = reading.Request;
+            if (reading.Outcome == "normalized" && request is not null && Permitted())
+            {
+                if (await DocumentExtraction.ReconcileAsync(db, approval, request, token) != "normalized")
+                    return null;
+                if (JorfConnector.ReviewKind(act) is { } kind)
+                {
+                    var response = await db.QuerySingleOrDefaultAsync<(string Facts, string Raw, string? Proposal)>(new CommandDefinition("""
+                        SELECT n.facts::text, raw.anchored_facts::text, CASE WHEN @appointment THEN a.response_json END
+                        FROM knowledge.document_normalized_facts n
+                        JOIN knowledge.document_analysis_attempt a ON a.id = n.attempt_id
+                        JOIN knowledge.document_analysis_attempt raw ON raw.id = n.raw_attempt_id
+                        WHERE (n.document_id, n.request_key) = (@DocumentId, @request)
+                        """, new { approval.DocumentId, request, appointment = kind == "nomination" }, cancellationToken: token));
+                    if (response.Raw is null)
+                        return null;
+                    await db.CloseAsync();
+                    var raw = JsonSerializer.Deserialize<RawFact[]>(response.Raw)!;
+                    var proposals = response.Proposal is null ? [] : DocumentExtraction.Proposals(response.Proposal, raw);
+                    foreach (var (holder, passage, personal) in Mentions(response.Facts, raw, segments, proposals))
+                        await ReviewAsync(kind, holder, passage, personal);
+                }
+            }
+            else
+                request = null;
+
+            // An execution article can prove timing without naming anyone. Never
+            // infer silence from an omission or send a sibling with this article.
+            string? timing = null;
+            if (reading.Outcome != "withdrawn" && Permitted() &&
+                act.CompleteArticleIds is { Length: > 0 } articles && articles.Contains(article.ArticleId) &&
+                !act.Facts.Any(f => f.EffectiveAt is not null) && articles.All(id =>
+                    DocumentTransfer.Find(configuration, JorfStock.Authorizations, id, document.Sha256, publication: true)
+                        is { MayPublish: true }))
+            {
+                partial |= readingPending;
+                timing = await ReviewAsync("temporalite");
+            }
+            if (partial && historical)
+                await DocumentAdmission.FinishAsync(db, null, [approval.DocumentId], "evidence-pending", token);
+            if (request is null && timing is null)
+            {
+                if (!partial && reading.Outcome is "no-anchored-fact" or "openai-rejected" or "withdrawn" && Permitted())
+                    await DocumentAdmission.FinishAsync(db, null, [approval.DocumentId], reading.Outcome, token);
+                return null;
             }
             if (!authorization.MayPublish)
             {
@@ -363,7 +390,7 @@ internal sealed partial record JorfReading
                     await DocumentAdmission.FinishAsync(db, null, [approval.DocumentId], "publication-pending", token);
                 return null;
             }
-            return Permitted() ? new(batchId, act, article, approval, request, Permitted, partial) : null;
+            return Permitted() ? new(batchId, act, article, approval, request ?? "", Permitted, partial, timing) : null;
         }
         catch (HttpRequestException) when (!token.IsCancellationRequested)
         {
@@ -432,7 +459,8 @@ internal sealed partial record JorfReading
             : null;
 
     internal static async Task<Dictionary<string, JorfReading>> VerifiedAsync(NpgsqlConnection db, NpgsqlTransaction tx,
-        List<Input> prepared, Dictionary<string, Guid>? covered, List<Denial> denials, CancellationToken token)
+        List<Input> prepared, Dictionary<string, Guid>? covered, List<Denial> denials,
+        List<(long Document, Guid Batch, long Revision)> admittedTiming, CancellationToken token)
     {
         Dictionary<string, JorfReading> readings = new(StringComparer.Ordinal);
         var byId = prepared.ToDictionary(i => i.Approval.DocumentId);
@@ -475,8 +503,8 @@ internal sealed partial record JorfReading
             requests = prepared.Select(i => i.Request).ToArray(),
             DocumentNormalization.Generation
         }, tx, cancellationToken: token));
-        var reviews = (await db.QueryAsync<(string Request, Guid Binding, string Answer, int Generation)>(new CommandDefinition("""
-            SELECT b.request_key, b.binding_id, a.anchored_facts::text, a.conversion_generation
+        var reviews = (await db.QueryAsync<(string Request, Guid Binding, string Answer, int Generation, long Document)>(new CommandDefinition("""
+            SELECT b.request_key, b.binding_id, a.anchored_facts::text, a.conversion_generation, b.input_document_id
             FROM knowledge.document_analysis_binding b
             JOIN knowledge.document_analysis_attempt a ON a.id = b.attempt_id
             JOIN knowledge.enrichment_request q ON q.kind = 'document-facts'
@@ -488,10 +516,61 @@ internal sealed partial record JorfReading
             FOR SHARE OF b, a, q
             """, new
         {
-            ids = prepared.Where(i => JorfConnector.ReviewKind(i.Act) is not null).Select(i => i.Approval.DocumentId).ToArray(),
+            ids = prepared.Where(i => i.Timing is not null || JorfConnector.ReviewKind(i.Act) is not null)
+                .Select(i => i.Approval.DocumentId).ToArray(),
             DecisionReview.Contract,
             LunaResponses.Model
         }, tx, cancellationToken: token))).ToDictionary(r => r.Request);
+        bool ReviewedTiming(Input item)
+        {
+            if (item.Timing is null || item.Timing != DocumentExtraction.ReviewRequest(item.Approval, "temporalite") ||
+                !reviews.TryGetValue(item.Timing, out var answer) || answer.Document != item.Approval.DocumentId ||
+                answer.Generation != DecisionReview.Question("temporalite").Generation ||
+                item.Act.CompleteArticleIds is not { Length: > 0 } ids || !ids.Contains(item.Article.ArticleId) ||
+                item.Act.JorfText != item.Article.TextId || item.Act.Title != item.Article.Title || !item.Permitted())
+                return false;
+            string[] passages = [item.Act.Title, .. item.Article.Segments!];
+            return DocumentExtraction.Digest(JsonSerializer.Serialize(passages)) == item.Approval.Sha256 &&
+                JsonSerializer.Deserialize<TimingReview[]>(answer.Answer, JsonSerializerOptions.Web) is [var review] &&
+                review.Anchored(passages);
+        }
+        var timing = prepared.Where(ReviewedTiming)
+            .Select(i => new
+            {
+                document = i.Approval.DocumentId,
+                batch = i.BatchId,
+                text = i.Article.TextId,
+                article = i.Article.ArticleId,
+                day = i.Article.PublishedOn,
+                articles = i.Act.CompleteArticleIds,
+                binding = reviews[i.Timing!].Binding
+            }).ToArray();
+        if (timing.Length > 0)
+            admittedTiming.AddRange(await db.QueryAsync<(long, Guid, long)>(new CommandDefinition("""
+                INSERT INTO ingestion.nominal_text_scope AS existing (batch_id, text_id, published_on, act_articles)
+                SELECT DISTINCT batch, text, day, articles
+                FROM json_to_recordset(@timing::json) item(batch uuid, text text, day date, articles text[])
+                ON CONFLICT (batch_id, text_id) DO UPDATE SET act_articles = EXCLUDED.act_articles
+                    WHERE existing.act_articles IS NULL;
+
+                INSERT INTO ingestion.nominal_article_scope AS existing
+                    (batch_id, text_id, article_id, published_on, timing_reviews)
+                SELECT batch, text, article, day, ARRAY[binding]
+                FROM json_to_recordset(@timing::json) item(batch uuid, text text, article text, day date,
+                                                           articles text[], binding uuid)
+                JOIN ingestion.nominal_text_scope scope ON (scope.batch_id, scope.text_id, scope.act_articles) = (batch, text, articles)
+                ON CONFLICT (batch_id, text_id, article_id) DO UPDATE
+                    SET timing_reviews = existing.timing_reviews || EXCLUDED.timing_reviews
+                    WHERE NOT existing.timing_reviews @> EXCLUDED.timing_reviews;
+
+                SELECT item.document, batch.id, batch.revision
+                FROM json_to_recordset(@timing::json) item(document bigint, batch uuid, text text, article text, articles text[], binding uuid)
+                JOIN ingestion.nominal_text_scope scope ON (scope.batch_id, scope.text_id, scope.act_articles) =
+                    (item.batch, item.text, item.articles)
+                JOIN ingestion.nominal_article_scope part ON (part.batch_id, part.text_id, part.article_id) =
+                    (item.batch, item.text, item.article) AND item.binding = ANY(part.timing_reviews)
+                JOIN ingestion.batch batch ON batch.id = item.batch
+                """, new { timing = JsonSerializer.Serialize(timing) }, tx, cancellationToken: token)));
         var owners = (await db.QueryAsync<(string Key, string Name)>(new CommandDefinition("""
             SELECT DISTINCT ON (n.person_key) n.person_key, btrim(concat_ws(' ', p.given_name, p.family_name))
             FROM ingestion.nominal_decision_observation n

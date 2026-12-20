@@ -80,6 +80,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
     };
 
     private static readonly JsonSerializerOptions Fields = new(Strict) { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    private static readonly JsonSerializerOptions TimingFields = new(Fields) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
 
     internal async Task<string> RunAsync(DocumentApproval approval, CancellationToken token, Guid? rawAttemptId = null) =>
         (await RunStageAsync(approval, token, rawAttemptId)).Outcome;
@@ -130,12 +131,13 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
     }
 
     internal async Task<(string Outcome, string? Request)> ReviewAsync(DocumentApproval approval, string nature,
-        string holder, int passage, Func<bool> permitted, CancellationToken token, bool batch = false,
+        string? holder, int? passage, Func<bool> permitted, CancellationToken token, bool batch = false,
         string[]? preferredRequests = null, bool personal = false)
     {
         if (!permitted())
             return ("transfer-pending", null);
-        if (string.IsNullOrWhiteSpace(nature) || string.IsNullOrWhiteSpace(holder) || passage <= 0)
+        if (nature == "temporalite" ? holder is not null || passage is not null :
+            string.IsNullOrWhiteSpace(nature) || string.IsNullOrWhiteSpace(holder) || passage is not > 0)
             return ("no-anchored-fact", null);
 
         var result = await RunStageAsync(approval, token, null, permitted, requireCurrentEdition: false,
@@ -143,7 +145,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         return permitted() ? result : ("transfer-pending", null);
     }
 
-    internal static string ReviewRequest(DocumentApproval approval, string nature, string holder, int passage,
+    internal static string ReviewRequest(DocumentApproval approval, string nature, string? holder = null, int? passage = null,
         DocumentNotice? notice = null, bool personal = false) => "reading:" + StageKey(approval,
         Operation(DecisionReview.Contract, DecisionReview.Question(nature, personal).Text, notice),
         new DecisionProposal(nature, holder, passage).Version);
@@ -191,9 +193,11 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         }
 
         var generation = raw is null ? 0 : DocumentNormalization.Generation;
+        var timing = decision?.Nature == "temporalite";
         if (decision is not null)
         {
-            if (!DecisionReview.HasHolder(scope.Passages, decision.Titulaire, decision.Passage))
+            if (!timing && (decision.Titulaire is not { } holder || decision.Passage is not { } passage ||
+                !DecisionReview.HasHolder(scope.Passages, holder, passage)))
                 return ("no-anchored-fact", null);
             contract = DecisionReview.Contract;
             (instructions, generation) = DecisionReview.Question(decision.Nature, decision.Personal);
@@ -254,13 +258,13 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         if (batch && luna is null)
         {
             var deferred = await db.ExecuteScalarAsync<string>(new CommandDefinition("""
-                SELECT CASE WHEN @review AND outcome = 'openai-rejected' AND next_attempt_at IS NULL
+                SELECT CASE WHEN outcome = 'openai-rejected' AND next_attempt_at IS NULL
                             THEN outcome ELSE 'batch-pending' END
                 FROM knowledge.enrichment_request
                 WHERE (kind, request_key, input_revision) = (@Kind, @key, @DocumentId)
                   AND NOT EXISTS (SELECT FROM knowledge.document_analysis_attempt
                       WHERE reuse_key = @reuseKey AND status = 'response_received' AND payload_redacted_at IS NULL)
-                """, new { Kind, key, approval.DocumentId, reuseKey, parameters.review }, cancellationToken: token));
+                """, new { Kind, key, approval.DocumentId, reuseKey }, cancellationToken: token));
             if (deferred is not null)
                 return (deferred, deferred == "batch-pending" ? null : "reading:" + key);
         }
@@ -318,7 +322,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         }
         if (started.Kind == DocumentAnalysisStartKind.Submit &&
             await luna!.SubmitAsync(claim, attempt, store, token) is { } refusal)
-            return (refusal, null);
+            return (refusal, refusal == "openai-rejected" ? "reading:" + key : null);
         if (attempt.FailureOutcome is { } outcomeOfFailure)
         {
             await queue.FinishAsync(claim, outcomeOfFailure, token);
@@ -334,8 +338,9 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             """, new { attempt.Id, approval.DocumentId }, cancellationToken: token));
         if (body is null)
             return ("withdrawn", null);
-        var facts = decision is not null
-            ? JsonSerializer.Serialize(ReadDecisions(body, scope.Passages, decision.Titulaire, decision.Passage,
+        var facts = timing ? JsonSerializer.Serialize(ReadTiming(body, scope.Passages), Fields)
+            : decision is not null
+            ? JsonSerializer.Serialize(ReadDecisions(body, scope.Passages, decision.Titulaire!, decision.Passage!.Value,
                 decision.Nature == "nomination"), Fields)
             : verification is not null
             ? JsonSerializer.Serialize(ReadLines<PositionReview>(body, Fields).Where(v => v.Anchored(scope.Passages))
@@ -463,6 +468,23 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             .OfType<DecisionReview>()
             .DistinctBy(v => JsonSerializer.Serialize(v, Fields)).ToArray();
 
+    internal static TimingReview[] ReadTiming(string body, string[] passages)
+    {
+        try
+        {
+            var response = JsonElement.Parse(body, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            if (ArchivedDocumentAnalysis.HasValue(response, "model", LunaResponses.Model) &&
+                ArchivedDocumentAnalysis.ReadCompletedText(body) is { } text &&
+                JsonSerializer.Deserialize<TimingReview>(text, TimingFields) is { } review && review.Anchored(passages))
+                return [review];
+        }
+        catch (JsonException)
+        {
+            // The complete answer is required to establish the absence of an indication.
+        }
+        return [];
+    }
+
     private static List<T> ReadLines<T>(string body, JsonSerializerOptions options)
     {
         var result = new List<T>();
@@ -513,7 +535,9 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
     private sealed record Capture(string Authorization, string Destination, string[] Passages, string ContentKey,
         DocumentNotice? Notice = null, bool RequiresPermission = false);
 
-    private sealed record DecisionProposal(string Nature, string Titulaire, int Passage,
+    private sealed record DecisionProposal(string Nature,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Titulaire = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Passage = null,
         [property: JsonIgnore] bool Personal = false)
     {
         internal string Version => ":" + Digest(JsonSerializer.Serialize(this, Fields));

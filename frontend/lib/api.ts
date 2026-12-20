@@ -244,6 +244,7 @@ export type Decision = {
   publishedAt?: string | null;
   signedAt?: string | null;
   effectiveAt?: string | null;
+  silentActArticles?: string[] | null;
   excerpt?: string | null;
   sources: Evidence[];
 };

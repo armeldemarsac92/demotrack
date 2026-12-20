@@ -9,6 +9,7 @@ using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Xunit;
 using static Demotrack.Tests.PostgreSqlTest;
@@ -182,6 +183,176 @@ public sealed class DocumentExtractionTests
         Assert.NotEqual(request, DocumentExtraction.ReviewRequest(capture, nature, holder, 1));
         Assert.NotEqual(request, DocumentExtraction.ReviewRequest(capture with { InputSha256 = "corrected" }, nature, holder, 2));
     }
+
+    [Fact]
+    public void DocumentTimingRequiresOneCompleteAnswerWithEveryDispositionQuotedInFull()
+    {
+        string[] passages = ["Arrêté du 15 mars 2024", "La commission est composée comme suit.\nDeux membres sont désignés.",
+            "La commission adresse un rapport au ministre."];
+        RawCitation[] citations = [new(2, passages[1]), new(3, passages[2])];
+        var silent = new TimingReview("sans_mention", citations);
+        string Answer(TimingReview review) => JsonSerializer.Serialize(review, JsonSerializerOptions.Web);
+        TimingReview[] Read(TimingReview review) => DocumentExtraction.ReadTiming(Response(Answer(review)), passages);
+
+        Assert.Equal(citations, Assert.Single(Read(silent)).Preuves);
+        Assert.Single(Read(silent with { Preuves = [new(1, passages[0]), .. citations] }));
+        Assert.Empty(Read(silent with { Preuves = [new(1, "15 mars 2024"), .. citations] }));
+        Assert.Empty(Read(silent with { Preuves = [citations[0]] }));
+        Assert.Empty(Read(silent with { Preuves = [new(2, "Deux membres sont désignés."), citations[1]] }));
+        Assert.Empty(Read(silent with { Preuves = [.. citations, citations[0]] }));
+        Assert.Empty(Read(silent with { Verdict = "incertain" }));
+        var mentioned = silent with { Verdict = "mention" };
+        Assert.Equal("mention", Assert.Single(Read(mentioned)).Verdict);
+        Assert.Empty(DocumentExtraction.ReadTiming(Response(Answer(silent) + "\n" + Answer(mentioned)), passages));
+        Assert.Empty(DocumentExtraction.ReadTiming(Response(Answer(silent), "incomplete"), passages));
+    }
+
+    [PostgreSqlFact]
+    public Task WholeActTimingRequiresEveryArticleAndSurvivesOnlyWithItsPublicProofs() => CheckWholeActTiming(ActCase.Withdrawal);
+
+    [PostgreSqlFact]
+    public Task WholeActTimingIsRecheckedWhenTheExecutionArticleChanges() => CheckWholeActTiming(ActCase.ChangedArticle);
+
+    [PostgreSqlFact]
+    public Task WholeActTimingIsRecheckedWhenTheArticleRegisterChanges() => CheckWholeActTiming(ActCase.ShorterRegister);
+
+    [PostgreSqlFact]
+    public Task WholeActTimingDoesNotAssertSilenceWhenAnotherArticleMentionsEffectiveness() => CheckWholeActTiming(ActCase.Mention);
+
+    [PostgreSqlFact]
+    public Task WholeActTimingIsSuspendedWhenADailyAddsAnArticleWithoutItsBody() => CheckWholeActTiming(ActCase.NewArticle);
+
+    [PostgreSqlFact]
+    public Task WholeActTimingAbstentionClosesTheSelectedExecutionArticle() => CheckWholeActTiming(ActCase.Abstention);
+
+    [PostgreSqlFact]
+    public Task WholeActTimingDoesNotRetryAPermanentRawRejection() => CheckWholeActTiming(ActCase.Rejection);
+
+    [PostgreSqlFact]
+    public Task WholeActTimingCannotReuseSilenceAcrossADissentingReview() => CheckWholeActTiming(ActCase.NewReview);
+
+    private enum ActCase { Withdrawal, ChangedArticle, ShorterRegister, Mention, NewArticle, Abstention, Rejection, NewReview }
+
+    private static Task CheckWholeActTiming(ActCase scenario) =>
+        WithDatabase(async (source, db) =>
+        {
+            var mention = scenario == ActCase.Mention;
+            var (clients, filename) = JorfRemovalManifestTests.GovernmentTimingStock(mention: mention);
+            var connector = new JorfConnector(clients, TimeProvider.System);
+            var snapshot = await connector.ReadStockAsync(filename, recent: false, default,
+                new HashSet<string> { "JORFARTI000000000001", "JORFARTI000000000004" });
+            var act = Assert.Single(snapshot.Acts);
+            var articles = Assert.IsAssignableFrom<IReadOnlyList<JorfArticleScope>>(act.Readings);
+            Assert.Equal(2, articles.Count);
+            var reply = new Reply();
+            using var provider = new HttpClient(reply);
+            var luna = new LunaResponses(provider, "test", "qualification", false);
+            var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
+            config["Canonical:DocumentAnalysis:Region"] = "Global";
+            config["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
+            for (var i = 0; i < articles.Count; i++)
+            {
+                var grant = JorfStock.Authorizations + ":" + i + ":";
+                config[grant + "Id"] = articles[i].ArticleId;
+                config[grant + "Sha256"] = snapshot.Document.Sha256;
+                config[grant + "Destination"] = luna.Destination;
+                config[grant + "Reference"] = "qualification";
+                config[grant + "MayPublish"] = "true";
+                if (i == 1 && scenario == ActCase.Rejection)
+                    reply.RejectAt = 3;
+                else
+                    reply.Answers.Enqueue("{}"); // No anchored nominative proposal.
+                var verdict = i == 0 ? "sans_mention" : scenario switch
+                {
+                    ActCase.Mention => "mention",
+                    ActCase.Abstention => "incertain",
+                    _ => "sans_mention"
+                };
+                reply.Answers.Enqueue(JsonSerializer.Serialize(new TimingReview(verdict,
+                    articles[i].Segments!.Select((line, at) => new RawCitation(at + 2, line)).ToArray()), JsonSerializerOptions.Web));
+            }
+            var stock = new JorfStock(source, connector, new JorfCatalogueReader(clients), config, new DocumentExtraction(source, luna));
+            var native = await stock.ImportSnapshotAsync(snapshot with { Acts = [act with { Readings = [articles[0]] }] }, default);
+            Assert.Equal("accepted", native.Outcome);
+            var projection = new IdentityProjection(source);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(native.BatchId!.Value, "jorf", native.Revision), default);
+            var observation = await db.QuerySingleAsync<long>("SELECT observation_id FROM read_model.jorf_decision");
+            Task<string[]?> Silence() => db.ExecuteScalarAsync<string[]?>("SELECT ingestion.silent_act_articles(@observation)", new { observation });
+            Assert.Null(await Silence());
+
+            var selection = (native.BatchId!.Value, new[] { articles[1].ArticleId });
+            var sibling = snapshot with { Acts = [act with { Readings = [articles[1]] }] };
+            Assert.Equal("unchanged", (await stock.ImportSnapshotAsync(sibling, default, selection)).Outcome);
+            if (scenario is ActCase.Abstention or ActCase.Rejection)
+            {
+                Assert.Equal(0, await db.ExecuteScalarAsync<int>("""
+                    SELECT count(*) FROM knowledge.enrichment_request
+                    WHERE kind = 'document-admission' AND next_attempt_at IS NOT NULL
+                    """));
+                Assert.Equal(scenario == ActCase.Rejection ? act.CompleteArticleIds : null, await Silence());
+                return;
+            }
+            Assert.Equal(mention ? null : act.CompleteArticleIds, await Silence());
+            var subject = await db.QuerySingleAsync<Guid>("SELECT subject_id FROM read_model.jorf_decision");
+            var page = await DecisionReads.PageAsync(source, subject, 0, 10, default);
+            var result = JsonSerializer.SerializeToElement(page, JsonSerializerOptions.Web).GetProperty("items")[0];
+            if (mention)
+                Assert.False(result.TryGetProperty("silentActArticles", out _));
+            else
+                Assert.Equal(act.CompleteArticleIds, result.GetProperty("silentActArticles").Deserialize<string[]>());
+            Assert.Equal(JsonValueKind.Null, result.GetProperty("effectiveOn").ValueKind);
+            Assert.Equal(4, reply.Calls);
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM knowledge.enrichment_request
+                WHERE kind = 'document-admission' AND outcome = 'admitted' AND admission_event_id IS NOT NULL
+                """));
+            if (mention)
+                return;
+            Assert.True(await projection.RebuildAsync("jorf", default));
+            Assert.Equal(act.CompleteArticleIds, await Silence());
+            string? effective = await db.QuerySingleAsync<string?>("SELECT effective_on::text FROM read_model.jorf_decision");
+            Assert.Null(effective);
+
+            var offline = new JorfStock(source, connector, new JorfCatalogueReader(clients), config, new DocumentExtraction(source, null));
+            Assert.Equal("unchanged", (await offline.ImportSnapshotAsync(sibling, default, selection)).Outcome);
+            Assert.Equal(act.CompleteArticleIds, await Silence());
+            Assert.Equal(4, reply.Calls);
+            if (scenario == ActCase.NewReview)
+            {
+                var (nextClients, edition) = JorfRemovalManifestTests.GovernmentTimingStock(later: true, samePassages: true);
+                var next = await new JorfConnector(nextClients, TimeProvider.System).ReadStockAsync(edition, recent: false, default,
+                    articles.Select(article => article.ArticleId).ToHashSet());
+                for (var i = 0; i < articles.Count; i++)
+                {
+                    config[$"{JorfStock.Authorizations}:{i}:Reference"] = "qualification-nouvelle";
+                    config[$"{JorfStock.Authorizations}:{i}:Sha256"] = next.Document.Sha256;
+                    reply.Answers.Enqueue("{}");
+                    reply.Answers.Enqueue(JsonSerializer.Serialize(new TimingReview(i == 1 ? "mention" : "sans_mention",
+                        articles[i].Segments!.Select((line, at) => new RawCitation(at + 2, line)).ToArray()), JsonSerializerOptions.Web));
+                }
+                var change = await stock.ImportSnapshotAsync(next, default);
+                Assert.Equal("accepted", change.Outcome);
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(change.BatchId!.Value, "jorf", change.Revision), default);
+                Assert.Equal(8, reply.Calls);
+            }
+            else if (scenario != ActCase.Withdrawal)
+            {
+                var (updatedClients, updatedName) = JorfRemovalManifestTests.GovernmentTimingStock(later: true, omit: scenario == ActCase.ShorterRegister);
+                var updated = scenario == ActCase.NewArticle
+                    ? await JorfRemovalManifestTests.IncompleteDailyAct()
+                    : await new JorfConnector(updatedClients, TimeProvider.System).ReadStockAsync(updatedName, recent: false, default);
+                var change = await JorfStock.AcceptAsync(source, updated, default);
+                Assert.Equal("accepted", change.Outcome);
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(change.BatchId!.Value, "jorf", change.Revision), default);
+            }
+            else
+                await new SnapshotStore(source).WithdrawAsync("jorf", "document", articles[1].ArticleId, default);
+            Assert.Null(await Silence());
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(DISTINCT external_id) FROM read_model.jorf_decision"));
+            Assert.True(await projection.RebuildAsync("jorf", default));
+            Assert.Null(await Silence());
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(DISTINCT external_id) FROM read_model.jorf_decision"));
+        });
 
     [PostgreSqlFact]
     public Task CorporateAppointmentBindsTheExactNoticeAndRetainsOnlyItsCitedDate() =>
@@ -820,6 +991,7 @@ public sealed class DocumentExtractionTests
         public string? Xml { get; set; }
         public DateTimeOffset? Modified { get; set; }
         public Queue<string> Answers { get; } = new();
+        public int? RejectAt { get; set; }
         public bool Limited { get; init; }
         public int Calls { get; private set; }
         public int Downloads { get; private set; }
@@ -832,6 +1004,8 @@ public sealed class DocumentExtractionTests
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Xml) { Headers = { LastModified = Modified } } };
             }
             Calls++;
+            if (Calls == RejectAt)
+                return new HttpResponseMessage(HttpStatusCode.BadRequest);
             if (Limited)
                 return new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromMinutes(5)) } };
             if (BeforeReply is not null)

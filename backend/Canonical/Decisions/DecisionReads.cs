@@ -53,6 +53,9 @@ internal static class DecisionReads
                     Nor = head.Nor ?? proof.Nor,
                     SignedOn = head.SignedOn ?? proof.SignedOn,
                     EffectiveOn = head.EffectiveOn ?? proof.EffectiveOn,
+                    SilentActArticles = head.EffectiveOn is not null || proof.EffectiveOn is not null ? null :
+                        head.SilentActArticles ?? (head.SignedOn == proof.SignedOn && head.TextId == proof.TextId &&
+                            head.ArticleId == proof.ArticleId && head.Title == proof.Title ? proof.SilentActArticles : null),
                     ExtractedRoleTitle = head.ExtractedRoleTitle ?? proof.ExtractedRoleTitle,
                     GovernmentRole = head.GovernmentRole ?? proof.GovernmentRole
                 };
@@ -80,6 +83,7 @@ internal static class DecisionReads
         publishedAt = row.PublishedOn,
         signedAt = row.SignedOn,
         effectiveAt = row.EffectiveOn,
+        row.SilentActArticles,
         sources = new[] { row }.Concat(row.Supplements ?? []).Select(DecisionSource)
     };
 
@@ -124,6 +128,8 @@ internal sealed record DecisionItem
     public string? PublishedOn { get; init; }
     public string? SignedOn { get; init; }
     public string? EffectiveOn { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? SilentActArticles { get; init; }
     public string? ContextLocator { get; init; }
     public string? ContextExcerpt { get; init; }
     public required string Source { get; init; }
