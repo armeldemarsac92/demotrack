@@ -182,7 +182,9 @@ internal static class CanonicalHost
     internal static async Task InitializeDatabaseAsync(IServiceProvider services, CancellationToken token)
     {
         await services.GetRequiredService<PostgreSqlMigrator>().ApplyAsync(token);
-        await OfficialAppointmentRecovery.ApplyAsync(services.GetRequiredService<NpgsqlDataSource>(), token);
+        var dataSource = services.GetRequiredService<NpgsqlDataSource>();
+        await OfficialAppointmentRecovery.ApplyAsync(dataSource, token);
+        await RecusalProjection.RecoverAsync(dataSource, token);
     }
 
     internal static async Task<int> VerifySenatAgasAsync(WebApplication app, bool requireUniqueMandate)

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Dapper;
+using Demotrack.Canonical.Knowledge;
 using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
 using Npgsql;
@@ -339,8 +340,16 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         }
         else
         {
-            var register = counts.ContainsKey("lobbying_exercise") || counts.ContainsKey("lobbying_activity") ||
+            var hasLobbying = counts.ContainsKey("lobbying_exercise") || counts.ContainsKey("lobbying_activity") ||
                 counts.ContainsKey("lobbying_client");
+            // Optional writers share the same admitted rows and the same atomic receipt.
+            var writeObservations = WriteObservationRows;
+            if (hasLobbying)
+                writeObservations += WriteLobbyingDetails;
+            if (counts.ContainsKey("recusal"))
+                writeObservations += WriteRecusalDetails;
+            writeObservations += CountObserved;
+
             // Carry every restriction before writing the first dependent fact.
             foreach (var group in snapshot.Observations.Where(item => item.Evidence.CarryWithdrawal is not null)
                 .Chunk(WriteBatchSize))
@@ -356,7 +365,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
 
             count = 0;
             var ordered = overlapping ? snapshot.WithParticipantProofs() : snapshot.Observations;
-            IEnumerable<IReadOnlyList<Observation>> groups = register || overlapping
+            IEnumerable<IReadOnlyList<Observation>> groups = hasLobbying || overlapping
                 ? ordered.Chunk(WriteBatchSize)
                 : [snapshot.Observations];
             foreach (var group in groups)
@@ -367,7 +376,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                         SELECT ingestion.restrict_members(@Source, NULL, CAST(@Rows AS jsonb))
                         WHERE EXISTS (SELECT FROM ingestion.withdrawal WHERE source = @Source AND scope = 'observation')
                         """, rows));
-                count += await connection.QuerySingleAsync<int>(Command(register ? WriteLobbyingObservations : counts.ContainsKey("recusal") ? WriteRecusalObservations : WriteObservations, rows));
+                count += await connection.QuerySingleAsync<int>(Command(writeObservations, rows));
                 if (group.Any(item => item.Evidence is { WithdrawalAliases.Length: > 0 } or
                     { DocumentAliases.Length: > 0 } or { WithdrawalGroup: not null } or
                     { WithdrawalMember: not null } or { MemberAliases.Length: > 0 }))
@@ -417,6 +426,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             SELECT knowledge.reconcile_provider_people(@source, CASE WHEN @scope = 'observation' THEN @key END);
             SELECT knowledge.recheck_provider_links('withdrawal');
             """, new { source, scope, key }, transaction, cancellationToken: token));
+        await RecusalProjection.RefreshAsync(connection, transaction, source, token);
         await transaction.CommitAsync(token);
     }
 
@@ -839,9 +849,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         """;
 
     private const string CountObserved = "\nSELECT count(*)::integer FROM observed";
-    private const string WriteObservations = WriteObservationRows + CountObserved;
 
-    private const string WriteLobbyingObservations = WriteObservationRows + """
+    private const string WriteLobbyingDetails = """
         , exercises AS (
             INSERT INTO ingestion.lobbying_exercise_observation (
                 observation_id, batch_id, organization_key, exercise_id, starts_on, ends_on, published_at, publication_value,
@@ -879,5 +888,5 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'lobbying_client'
         )
-        """ + CountObserved;
+        """;
 }

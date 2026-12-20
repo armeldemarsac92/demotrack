@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical.Ingestion;
+using Demotrack.Canonical.Knowledge;
 using Demotrack.Ingestion;
 using Npgsql;
 
@@ -82,19 +83,8 @@ internal sealed class RecusalArchiveObservations(RecusalConnector connector, Npg
 
     public async Task<ObservationSnapshot> ReadAsync(CancellationToken token)
     {
-        RecusalActReference[] previous;
-        await using (var connection = await dataSource.OpenConnectionAsync(token))
-        {
-            previous = (await connection.QueryAsync<RecusalActReference>(new CommandDefinition(
-                RecusalActReference.PublicReferences, cancellationToken: token))).ToArray();
-        }
-        // An omitted notice is still a valid lookup. If the published references
-        // conflict, wait for an unambiguous notice or original article.
-        var priorReferences = RecusalActReference.Group(previous)
-            .GroupBy(group => group[0].ActNumber, StringComparer.Ordinal)
-            .Where(groups => groups.Count() == 1)
-            .Select(groups => groups.Single().OrderByDescending(item => item.ArticleId is not null).First())
-            .Select(item => new RecusalArchiveReference(item.ActNumber, item.SignedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        var previous = await RecusalRepository.ReferencesAsync(dataSource, token);
+        var priorReferences = previous.Select(item => new RecusalArchiveReference(item.ActNumber, item.SignedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 item.Cid is { } cid ? $"https://www.legifrance.gouv.fr/jorf/id/{cid}" : item.ReferenceUrl)).ToArray();
         var archive = await connector.ReadHistoricalAsync(token, priorReferences);
         if (archive.Measures.Count == 0 || archive.Measures.Count + archive.Ambiguous + archive.Missing + archive.Unsupported != archive.RegisteredEligible)
@@ -134,62 +124,6 @@ internal sealed class RecusalArchiveObservations(RecusalConnector connector, Npg
             archive.Ambiguous + archive.Missing + archive.Unsupported, new Dictionary<string, int> { ["recusal"] = 1 });
     }
 
-}
-
-// A decree is identified by its number and signature date together with the
-// reference actually attested by each proof. An original article supplies the
-// correspondence between the legal text ID, NOR and numbered reference.
-internal sealed record RecusalActReference(long ProofId, string ActNumber, DateOnly SignedOn,
-    string ReferenceKey, string ReferenceUrl, string? TextId = null, string? Nor = null,
-    string? ArticleId = null, string? ExternalId = null)
-{
-    public string? Cid => TextId ?? FromKey("cid:");
-    private string? VerifiedNor => Nor ?? FromKey("nor:");
-    private string? FromKey(string prefix) => ReferenceKey.StartsWith(prefix, StringComparison.Ordinal)
-        ? ReferenceKey[prefix.Length..] : null;
-
-    public IEnumerable<string> Keys()
-    {
-        yield return ReferenceKey;
-        if (Cid is { } cid) yield return "cid:" + cid;
-        if (VerifiedNor is { } nor) yield return "nor:" + nor;
-        if (ArticleId is not null) yield return "number:" + ActNumber;
-    }
-
-    private bool Contradicts(RecusalActReference other) => ActNumber != other.ActNumber || SignedOn != other.SignedOn ||
-        (Cid is not null && other.Cid is not null && Cid != other.Cid) ||
-        (VerifiedNor is not null && other.VerifiedNor is not null && VerifiedNor != other.VerifiedNor);
-
-    public bool Matches(RecusalActReference other) => !Contradicts(other) && Keys().Intersect(other.Keys(), StringComparer.Ordinal).Any();
-
-    public static IReadOnlyList<List<RecusalActReference>> Group(IEnumerable<RecusalActReference> references)
-    {
-        var result = new List<List<RecusalActReference>>();
-        foreach (var sameAct in references.GroupBy(reference => (reference.ActNumber, reference.SignedOn)))
-        {
-            var groups = new List<List<RecusalActReference>>();
-            foreach (var reference in sameAct.OrderByDescending(item => item.ArticleId is not null).ThenBy(item => item.ProofId))
-            {
-                var candidates = groups.Where(group => group.All(item => !reference.Contradicts(item)) &&
-                    group.Any(reference.Matches)).ToArray();
-                if (candidates.Length == 1)
-                    candidates[0].Add(reference);
-                else
-                    groups.Add([reference]);
-            }
-            result.AddRange(groups);
-        }
-        return result;
-    }
-
-    public const string PublicReferences = """
-        SELECT proof.id AS ProofId, detail.act_number AS ActNumber, detail.signed_on AS SignedOn,
-               detail.reference_key AS ReferenceKey, detail.reference_url AS ReferenceUrl,
-               detail.text_id AS TextId, detail.nor AS Nor, detail.article_id AS ArticleId, proof.external_id AS ExternalId
-        FROM read_model.prevention_proof proof
-        JOIN ingestion.recusal_observation detail ON detail.observation_id = proof.id
-        WHERE proof.kind = 'recusal'
-        """;
 }
 
 internal static class RecusalLegacyKeys
