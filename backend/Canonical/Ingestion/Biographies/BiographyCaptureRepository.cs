@@ -184,14 +184,15 @@ internal static class BiographyCaptureRepository
                     AND ('observation:' || w.external_id) = ANY(d.withdrawal_aliases)))
             """, new { members, source }, tx, cancellationToken: token))).ToArray();
 
-    internal static Task<bool> AnswersAvailableAsync(NpgsqlConnection db, NpgsqlTransaction tx, BiographyFact fact, CancellationToken token) =>
+    internal static Task<bool> AnswersAvailableAsync(NpgsqlConnection db, NpgsqlTransaction tx, long documentId, Guid? readingAttempt,
+        Guid? reviewAttempt, CancellationToken token) =>
         db.ExecuteScalarAsync<bool>(new CommandDefinition("""
             SELECT count(DISTINCT b.attempt_id) = 2 FROM knowledge.document_analysis_binding b
             JOIN knowledge.document_analysis_attempt a ON a.id = b.attempt_id
             JOIN ingestion.available_document_reading d ON d.id = b.input_document_id
             WHERE d.id = @DocumentId AND b.withdrawn_at IS NULL AND a.payload_redacted_at IS NULL
               AND a.status = 'response_received' AND b.attempt_id IN (@ReadingAttempt, @ReviewAttempt)
-            """, fact, tx, cancellationToken: token));
+            """, new { documentId, readingAttempt, reviewAttempt }, tx, cancellationToken: token));
 
     internal static Task<BiographyReadingAnswer?> ReadAnswerAsync(NpgsqlConnection db, DocumentApproval approval, string request, CancellationToken token) =>
         db.QuerySingleOrDefaultAsync<BiographyReadingAnswer>(new CommandDefinition("""

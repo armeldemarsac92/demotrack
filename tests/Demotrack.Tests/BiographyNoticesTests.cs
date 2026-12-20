@@ -15,7 +15,7 @@ using static Demotrack.Tests.PostgreSqlTest;
 
 namespace Demotrack.Tests;
 
-public sealed class BiographyNoticesTests
+public sealed partial class BiographyNoticesTests
 {
     private const string Holder = "Camille Exemple";
     private const string Passage = "Camille Exemple a exercé comme directrice au Conseil fictif de juin 2021 à août 2022.";
@@ -265,7 +265,8 @@ public sealed class BiographyNoticesTests
                 var replay = await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Ecologie,
                     new DocumentExtraction(database, null), default);
                 Assert.Equal("unchanged", replay?.Outcome);
-                Assert.Equal(9, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+                // Nine extraction steps plus two independent comparisons per unconfigured renewal.
+                Assert.Equal(delayed ? 11 : 13, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
                 await projection.ProjectAsync(next, default);
                 await projection.ProjectAsync(replacement, default);
                 Assert.True(await projection.RebuildAsync(Source, default));
@@ -340,7 +341,7 @@ public sealed class BiographyNoticesTests
                 Assert.Equal(new[] { "2020-01-01" }, await db.QueryAsync<string>("SELECT effective_from::text FROM read_model.position"));
                 Assert.True(await projection.RebuildAsync(Source, default));
                 Assert.Equal(new[] { "2020-01-01" }, await db.QueryAsync<string>("SELECT effective_from::text FROM read_model.position"));
-                Assert.Equal(9, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+                Assert.Equal(removed == "2013" ? 13 : 11, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
             });
     }
 
@@ -515,7 +516,7 @@ public sealed class BiographyNoticesTests
         Assert.Equal("analysis-queued", (await BiographyCapture.StageAsync(database, settings, BiographyNotices.Ecologie,
             [challenged, independent], [], 2, sha, Acquired.AddMinutes(1), default)).Outcome);
         using var provider = new HttpClient(new Replies([first[0] + "\n" + second[0], first[1] + "\n" + second[1],
-            first[2] + "\n" + second[2], .. third]));
+            first[2] + "\n" + second[2], .. third, "", ""]));
         var result = await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Ecologie,
             new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false)), default);
         Assert.Equal("accepted", result?.Outcome);
@@ -601,14 +602,14 @@ public sealed class BiographyNoticesTests
             "Parcours professionnel", [Holder, $"{Holder} a exercé comme {title} au Conseil fictif de {episode.Start} à {episode.End}."], [0, 1]);
         Assert.Equal("analysis-queued", (await BiographyCapture.StageAsync(database, settings, BiographyNotices.Ecologie,
             [capture], [], 1, episode.Sha, Acquired.AddMinutes(ordinal), default)).Outcome);
-        using var provider = new HttpClient(new Replies(ExerciseReplies(capture, episode.Start, episode.Start, episode.End, episode.End, title: title)));
+        using var provider = new HttpClient(new Replies([.. ExerciseReplies(capture, episode.Start, episode.Start, episode.End, episode.End, title: title), "", ""]));
         var result = await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Ecologie,
             new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false)), default);
         Assert.Equal("accepted", result?.Outcome);
         return ObservationBatchAccepted.Create(result!.BatchId!.Value, Source, result.Revision);
     }
 
-    private static string ExerciseKey(string start, string end, string id = Reference, string title = "directrice") => "biographies:position:" + id + ":" + BiographyValues.Digest(new
+    private static string ExerciseKey(string start, string? end, string id = Reference, string title = "directrice") => "biographies:position:" + id + ":" + BiographyValues.Digest(new
     {
         Title = title,
         Organization = "Conseil fictif",

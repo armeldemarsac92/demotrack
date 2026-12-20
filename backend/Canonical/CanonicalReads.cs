@@ -208,6 +208,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                 evidence.SourceStatus,
                 evidence.MandatePeriod,
                 evidence.FunctionPeriod,
+                evidence.CorrectionHistory,
                 publicReference = true,
                 filename = reference.Kind == "public_contract" && evidence.Title.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
                     ? evidence.Title : (evidence.ExternalId.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
@@ -947,7 +948,9 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                END AS Locators, decision.context_excerpt AS ContextExcerpt,
                decision.cabinet_issuer ->> 'authorityExcerpt' AS AuthorityExcerpt,
                coalesce(holder.signature_excerpt, decision.cabinet_issuer ->> 'signatureExcerpt') AS SignatureExcerpt,
-               period.mandate_period::text AS MandatePeriodData, period.function_period::text AS FunctionPeriodData
+               period.mandate_period::text AS MandatePeriodData, period.function_period::text AS FunctionPeriodData,
+               CASE WHEN evidence.kind = 'position' THEN read_model.position_revision_evidence(evidence.id)::text
+               END AS CorrectionHistoryData
         FROM allowed
         CROSS JOIN LATERAL (
             SELECT * FROM ingestion.public_observation WHERE id = allowed.id LIMIT 1
@@ -1483,9 +1486,10 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         string? DeclaredStartDatePrecision, string? DeclaredEndDatePrecision, bool? DeclaredDateConflict, string? FiledPrecision,
         bool IsDeclaredPosition, bool IsDeclarationReading, long? DeclarationRevision, string? DeclarationKey, string? OriginalPositionKey,
         Array? Locators, string? ContextExcerpt, string? AuthorityExcerpt, string? SignatureExcerpt,
-        string? MandatePeriodData, string? FunctionPeriodData)
+        string? MandatePeriodData, string? FunctionPeriodData, string? CorrectionHistoryData)
     {
         public AttestedPeriod? MandatePeriod => AttestedPeriod.FromJson(MandatePeriodData);
         public AttestedPeriod? FunctionPeriod => AttestedPeriod.FromJson(FunctionPeriodData);
+        public PositionRevisionEvidence[]? CorrectionHistory => PositionRevisionEvidence.FromJson(CorrectionHistoryData);
     }
 }

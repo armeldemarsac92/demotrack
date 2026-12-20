@@ -83,7 +83,8 @@ internal static class BiographyCapture
             // A cited correction may arrive after the reading. Reuse its exact
             // approved inputs, including the archive hash and withdrawal keys.
             var corrections = CorrectionFingerprint(configuration, source);
-            if ((previous.CorrectionFingerprint ?? Digest(Array.Empty<string>())) != corrections ||
+            var evidence = await PositionRelationRepository.PublicationFingerprintAsync(db, tx, previous.Members, corrections, token);
+            if ((previous.CorrectionFingerprint ?? Digest(Array.Empty<string>())) != evidence ||
                 await new PositionHistoryRepository(db, tx, token).HasChangedCorrectionEvidenceAsync(previous.Members, corrections))
             {
                 await BiographyCaptureRepository.StageCaptureAsync(db, tx, source, collectedAt, fingerprint, previous.Members,

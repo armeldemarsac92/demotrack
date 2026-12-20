@@ -30,6 +30,9 @@ internal static class BiographyPublicationRepository
                 proof.observed_on::text AS Observed, p.source_published_on::text AS Published,
                 proof.locator, person.locator AS PersonLocator, org.locator AS OrganizationLocator,
                 d.url, d.sha256, d.id AS DocumentId,
+                org_link.document_id AS OrganizationDocumentId,
+                ARRAY(SELECT DISTINCT k.external_id FROM ingestion.observation_withdrawal_key k WHERE k.observation_id = org.id AND scope = 'document')
+                    AS OrganizationDocumentAliases,
                 attestation.fingerprint AS PriorAttestationDigest,
                 ARRAY(SELECT DISTINCT k.external_id FROM ingestion.observation_withdrawal_key k WHERE k.observation_id = proof.id AND scope = 'observation') AS RoleAliases,
                 ARRAY(SELECT DISTINCT k.external_id FROM ingestion.observation_withdrawal_key k WHERE k.observation_id = person.id AND scope = 'observation') AS PersonAliases,
@@ -45,6 +48,7 @@ internal static class BiographyPublicationRepository
             JOIN ingestion.observation person ON person.id = holder.observation_id
             JOIN ingestion.organization_observation employer ON (employer.batch_id, employer.source_entity_id) = (coalesce(h.origin_batch, p.batch_id), p.organization_key)
             JOIN ingestion.observation org ON org.id = employer.observation_id
+            LEFT JOIN ingestion.observation_document org_link ON org_link.observation_id = org.id
             JOIN ingestion.batch b ON b.id = p.batch_id
             LEFT JOIN ingestion.observation_document link ON link.observation_id = proof.id
             JOIN ingestion.document d ON d.id = coalesce(link.document_id, b.document_id)

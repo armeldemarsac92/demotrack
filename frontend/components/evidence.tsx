@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowUpRight, ChevronDown, FileText } from "lucide-react";
-import { externalLink, sourcePath, type AttestedPeriod, type Evidence } from "@/lib/api";
+import { externalLink, sourcePath, type AttestedPeriod, type Evidence, type PositionRevisionEvidence } from "@/lib/api";
 import { displayStatus, formatCivilDate, formatDate, formatNumber } from "@/lib/format";
 import { documentarySourceLabels, sourcePermalink } from "@/lib/source-evidence";
 
@@ -72,6 +72,36 @@ function SourceLink({ value }: { value: string }) {
   return <a className="source-url" href={url}>{value} <ArrowUpRight size={14} aria-hidden="true" /></a>;
 }
 
+const correctedFieldLabels = {
+  debut: "Début",
+  fin: "Fin",
+  fonction: "Fonction",
+  organisme: "Organisme",
+};
+
+function CorrectionHistory({ pieces }: { pieces: PositionRevisionEvidence[] }) {
+  return <section className="timing-proof" aria-label="Pièces de l’exercice rectifié">
+    <p><strong>Exercice rectifié</strong></p>
+    <p className="note">La pièce principale porte la rectification. Les pièces antérieures attestent les éléments qui restent valides.</p>
+    <ul className="evidence-list">
+      {pieces.map((piece, index) => <li key={`${piece.sha256}:${index}`}>
+        <p><strong>{piece.title}</strong></p>
+        <dl className="metadata">
+          <div className="metadata-full"><dt>Champs rectifiés</dt><dd>{piece.correctedFields.map(field => correctedFieldLabels[field]).join(" · ")}</dd></div>
+          <div><dt>Producteur</dt><dd>{piece.producer || "Non précisé"}</dd></div>
+          <div><dt>Publication</dt><dd>{formatDate(piece.publishedAt)}</dd></div>
+          <div><dt>Collecte</dt><dd>{formatDate(piece.collectedAt)}</dd></div>
+          <div><dt>Version</dt><dd>{piece.version}</dd></div>
+          <div className="metadata-full"><dt>Localisation dans le document</dt><dd>{piece.locator}</dd></div>
+          <div className="metadata-full"><dt>Empreinte SHA-256 du document</dt><dd><code>{piece.sha256}</code></dd></div>
+          <div className="metadata-full"><dt>Licence</dt><dd>{piece.license || "Non précisée"}</dd></div>
+          <div className="metadata-full"><dt>URL originale</dt><dd><SourceLink value={piece.url} /></dd></div>
+        </dl>
+      </li>)}
+    </ul>
+  </section>;
+}
+
 export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evidence; permalink?: boolean }) {
   const href = permalink ? sourcePermalink(evidence) : null;
   const showsDeclaredRetention = evidence.dataset !== "lobbying" &&
@@ -134,6 +164,7 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
         <p>Textes cités par la source</p>
         <ul>{evidence.references.map((reference) => <li key={reference}><SourceLink value={reference} /></li>)}</ul>
       </div>}
+      {!!evidence.correctionHistory?.length && <CorrectionHistory pieces={evidence.correctionHistory} />}
       {href && (
         <Link className="text-link" href={href} prefetch={false}>Lien vers la référence <ArrowUpRight size={15} aria-hidden="true" /></Link>
       )}

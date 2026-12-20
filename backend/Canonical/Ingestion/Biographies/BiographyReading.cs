@@ -9,6 +9,13 @@ using static Demotrack.Canonical.BiographyValues;
 
 namespace Demotrack.Canonical;
 
+internal sealed record NoticeReading(BiographyReadingDocument Document, BiographyNoticeInput Input, BiographyFact[] Facts)
+{
+    internal long DocumentId => Document.Id;
+    internal string Sha256 => Document.Sha256;
+    internal DocumentApproval Approval => new(DocumentId, Sha256, Document.InputSha256);
+}
+
 internal static class BiographyReading
 {
     private static readonly JsonSerializerOptions Fields = JsonSerializerOptions.Web;
@@ -40,7 +47,7 @@ internal static class BiographyReading
             try
             {
                 if (await ReadNoticeAsync(db, adapter, extraction, notice, input, Allowed, token) is { } facts)
-                    resolved.Add(new(notice.Id, notice.Sha256, facts));
+                    resolved.Add(new(notice, input, facts));
             }
             catch (HttpRequestException) when (!token.IsCancellationRequested)
             {
@@ -51,6 +58,12 @@ internal static class BiographyReading
         var candidates = resolved.SelectMany(n => n.Facts).ToArray();
         if (adapter.Corroborate is { } corroborate && clients is not null && clock is not null && candidates.Length > 0)
             candidates = await corroborate(candidates, clients, clock, token);
+
+        var comparisons = new List<BiographyPositionChanges>();
+        if (adapter.Publication.Anchor == BiographyEpisodeAnchor.CareerEntry)
+            foreach (var notice in resolved)
+                if (await BiographyPositionChanges.CompareAsync(database, db, configuration, source, notice, extraction, token) is { } comparison)
+                    comparisons.Add(comparison);
 
         await using var tx = await db.BeginTransactionAsync(token);
         var revision = await SnapshotStore.LockSourceAsync(db, tx, source, token);
@@ -63,7 +76,8 @@ internal static class BiographyReading
         var permitted = await BiographyCapture.AllowedAsync(db, configuration, source, resolved.Select(n => n.DocumentId).ToArray(), token, tx);
         foreach (var notice in resolved)
             if (permitted.Contains(notice.DocumentId) && notice.Facts.Length != 0 &&
-                !await BiographyCaptureRepository.AnswersAvailableAsync(db, tx, notice.Facts[0], token))
+                !await BiographyCaptureRepository.AnswersAvailableAsync(db, tx, notice.DocumentId, notice.Facts[0].ReadingAttempt,
+                    notice.Facts[0].ReviewAttempt, token))
                 permitted.Remove(notice.DocumentId);
         var withdrawn = await BiographyCaptureRepository.WithdrawnMembersAsync(db, tx, source, current.Members, token);
         permitted.ExceptWith(withdrawn);
@@ -75,12 +89,18 @@ internal static class BiographyReading
         var correctionFingerprint = BiographyCapture.CorrectionFingerprint(configuration, source);
         var corrections = resolved.Where(n => permitted.Contains(n.DocumentId))
             .SelectMany(n => PositionCorrections.Read(configuration, source, n.Sha256)
-                .Select(c => new BiographyCorrection(n.DocumentId, n.Sha256, c))).ToArray();
+                .Select(c => new BiographyCorrection(n.DocumentId, n.Sha256, c))).ToList();
+        foreach (var comparison in comparisons.Where(c => permitted.Contains(c.Notice.DocumentId)))
+        {
+            await comparison.ApplyAsync(db, tx, configuration, adapter, factsToPublish, corrections, token);
+            pending |= comparison.Retry;
+        }
         var result = await BiographyPublication.PublishAsync(db, tx, adapter.Publication, current.Fingerprint, current.Received, factsToPublish, current.Gone,
-            new DateTimeOffset(current.CapturedAt, TimeSpan.Zero), today, token, corrections, correctionFingerprint);
+            new DateTimeOffset(current.CapturedAt, TimeSpan.Zero), today, token, corrections.ToArray(), correctionFingerprint);
         if (result.Outcome is "accepted" or "unchanged")
         {
-            await BiographyCaptureRepository.FinishPublicationAsync(db, tx, source, result.BatchId, !pending, correctionFingerprint, token);
+            var evidence = await PositionRelationRepository.PublicationFingerprintAsync(db, tx, current.Members, correctionFingerprint, token);
+            await BiographyCaptureRepository.FinishPublicationAsync(db, tx, source, result.BatchId, !pending, evidence, token);
             var receipt = result.BatchId is { } batch ? ObservationBatchAccepted.Create(batch, source, result.Revision).EventId : (Guid?)null;
             var admitted = factsToPublish.Select(f => f.DocumentId).Distinct().ToArray();
             await DocumentAdmission.FinishAsync(db, tx, admitted, "admitted", token, eventId: receipt);
@@ -117,23 +137,24 @@ internal static class BiographyReading
         var verified = BiographyPositionVerification.Verify(input, proposals, verification.Witnesses);
         if (!adapter.Contract.Accepts(verified))
             return null;
-        return verified.Select(role => ReadFact(notice, input, role, approval, answer.AttemptId, review, adapter)).ToArray();
+        return verified.Select(role => ReadFact(notice, input, role.Proposal.Holder, role.Proposal.Title, role.Proposal.Organization,
+            role.Start, role.End, role.Citations, approval, answer.AttemptId, review, adapter)).ToArray();
     }
 
-    private static BiographyFact ReadFact(BiographyReadingDocument notice, BiographyNoticeInput input, BiographyVerifiedRole role, DocumentApproval approval,
-        Guid attempt, Guid review, ReadingAdapter adapter)
+    internal static BiographyFact ReadFact(BiographyReadingDocument notice, BiographyNoticeInput input, string name, string title,
+        string employer, string? start, string? end, RawCitation[] citations, DocumentApproval approval, Guid attempt, Guid review, ReadingAdapter adapter)
     {
-        var holder = role.Proposal.Holder.Split(' ', 2);
+        var holder = name.Split(' ', 2);
         var person = "biographies:person:" + input.BiographyId;
-        var organization = "biographies:org:" + input.BiographyId + ":" + Digest(ObservationNames.Normalize(role.Proposal.Organization))[..24];
+        var organization = "biographies:org:" + input.BiographyId + ":" + Digest(ObservationNames.Normalize(employer))[..24];
         var key = "biographies:position:" + input.BiographyId + ":" + Digest(new
         {
-            role.Proposal.Title,
-            role.Proposal.Organization,
-            role.Start,
-            role.End
+            Title = title,
+            Organization = employer,
+            Start = start,
+            End = end
         })[..32];
-        var cited = role.Citations.Select(c => c.Passage).Distinct().Order().ToArray();
+        var cited = citations.Select(c => c.Passage).Distinct().Order().ToArray();
         var locator = input.Section + ", " + string.Join(", ", cited.Where(i => i > 1).Select(i =>
             adapter.PassageLabel + input.Numbers[i - 1]));
         return new BiographyFact
@@ -143,12 +164,12 @@ internal static class BiographyReading
             RoleKey = key,
             GivenName = holder[0],
             FamilyName = holder[1],
-            Title = role.Proposal.Title,
-            Organization = role.Proposal.Organization,
+            Title = title,
+            Organization = employer,
             Kind = "documented_position",
             Sector = "unknown",
-            Start = role.Start,
-            End = role.End,
+            Start = start,
+            End = end,
             Observed = input.UpdatedAt ?? notice.Publication?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             Published = notice.Publication?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             Locator = locator,
@@ -166,5 +187,4 @@ internal static class BiographyReading
         };
     }
 
-    private sealed record NoticeReading(long DocumentId, string Sha256, BiographyFact[] Facts);
 }
