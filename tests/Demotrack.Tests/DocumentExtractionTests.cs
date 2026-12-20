@@ -229,9 +229,12 @@ public sealed class DocumentExtractionTests
     public Task WholeActTimingDoesNotRetryAPermanentRawRejection() => CheckWholeActTiming(ActCase.Rejection);
 
     [PostgreSqlFact]
+    public Task WholeActTimingRejectionKeepsTheSelectedSiblingsWithoutProvingSilence() => CheckWholeActTiming(ActCase.TimingRejection);
+
+    [PostgreSqlFact]
     public Task WholeActTimingCannotReuseSilenceAcrossADissentingReview() => CheckWholeActTiming(ActCase.NewReview);
 
-    private enum ActCase { Withdrawal, ChangedArticle, ShorterRegister, Mention, NewArticle, Abstention, Rejection, NewReview }
+    private enum ActCase { Withdrawal, ChangedArticle, ShorterRegister, Mention, NewArticle, Abstention, Rejection, TimingRejection, NewReview }
 
     private static Task CheckWholeActTiming(ActCase scenario) =>
         WithDatabase(async (source, db) =>
@@ -262,6 +265,11 @@ public sealed class DocumentExtractionTests
                     reply.RejectAt = 3;
                 else
                     reply.Answers.Enqueue("{}"); // No anchored nominative proposal.
+                if (i == 1 && scenario == ActCase.TimingRejection)
+                {
+                    reply.RejectAt = 4;
+                    continue;
+                }
                 var verdict = i == 0 ? "sans_mention" : scenario switch
                 {
                     ActCase.Mention => "mention",
@@ -283,13 +291,14 @@ public sealed class DocumentExtractionTests
             var selection = (native.BatchId!.Value, new[] { articles[1].ArticleId });
             var sibling = snapshot with { Acts = [act with { Readings = [articles[1]] }] };
             Assert.Equal("unchanged", (await stock.ImportSnapshotAsync(sibling, default, selection)).Outcome);
-            if (scenario is ActCase.Abstention or ActCase.Rejection)
+            if (scenario is ActCase.Abstention or ActCase.Rejection or ActCase.TimingRejection)
             {
                 Assert.Equal(0, await db.ExecuteScalarAsync<int>("""
                     SELECT count(*) FROM knowledge.enrichment_request
                     WHERE kind = 'document-admission' AND next_attempt_at IS NOT NULL
                     """));
                 Assert.Equal(scenario == ActCase.Rejection ? act.CompleteArticleIds : null, await Silence());
+                Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.jorf_decision"));
                 return;
             }
             Assert.Equal(mention ? null : act.CompleteArticleIds, await Silence());

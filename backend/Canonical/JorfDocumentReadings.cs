@@ -330,10 +330,11 @@ internal sealed partial record JorfReading
                     reader = new DocumentExtraction(dataSource, null);
                     return null;
                 }
-                partial |= await WaitingAsync(answer);
-                // A checked execution clause may yield no fact. It still belongs
-                // to the pinned selection and must not invalidate its siblings.
-                if (kind == "temporalite" && answer.Outcome == "no-anchored-fact" && Permitted())
+                var waiting = await WaitingAsync(answer);
+                partial |= waiting;
+                // A terminal refusal or abstention completes the selected article
+                // without providing any evidence of silence.
+                if (kind == "temporalite" && !waiting && answer.Outcome is ("no-anchored-fact" or "openai-rejected") && Permitted())
                     accountedSelection?.Add(article.ArticleId);
                 return answer.Outcome == "verified" ? answer.Request : null;
             }
