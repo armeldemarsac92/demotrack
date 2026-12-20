@@ -1,33 +1,16 @@
-using AngleSharp.Html.Parser;
 using Demotrack.Canonical.Ingestion;
-using Demotrack.Ingestion;
 
 namespace Demotrack.Canonical;
 
-// The registered source determines which documentary forms and reviewed facts may be admitted.
+// A connector supplies the verifier for each form it can attest. No transport
+// is needed while the admission transaction checks the original bytes.
 internal sealed record HearingProofAdapter(Func<HearingAnnexProof, byte[], HearingPassage[]?> ReadAnnex,
     bool AcceptsReviewedSplit = false, string? RequiredAnnexPositionKind = null,
-    bool AcceptsMinutes = false, bool AcceptsReportPage = false)
-{
-    internal static readonly HearingProofAdapter Assemblee = new(ReadAssembleeAnnex,
-        AcceptsReviewedSplit: true, AcceptsReportPage: true);
+    VerifyHearingMinutes? Minutes = null, HearingReportFormat? Report = null);
 
-    internal static readonly HearingProofAdapter Senate = new(ReadSenateAnnex,
-        RequiredAnnexPositionKind: "professional_affiliation", AcceptsMinutes: true);
+internal delegate bool VerifyHearingMinutes(HearingReference reference, byte[] html, string sha256, string url,
+    string[] passages, string holder, DateOnly knownBy);
 
-    private static HearingPassage[]? ReadAssembleeAnnex(HearingAnnexProof annex, byte[] original)
-    {
-        if (!AssembleeHearingConnector.IsReportKey(annex.Scope) ||
-            annex.Url != AssembleeHearingConnector.OfficialReportUrl(annex.Scope).AbsoluteUri ||
-            annex.Cover != annex.Url || !HearingAnnexProof.CompleteHtml(original))
-            return null;
-        using var stream = new MemoryStream(original);
-        using var html = new HtmlParser().ParseDocument(stream);
-        return AssembleeHearingConnector.ReadAnchoredPassages(html, annex.Scope, CancellationToken.None);
-    }
+internal sealed record HearingReportFormat(string VersionPrefix, VerifyReportPage Matches);
 
-    private static HearingPassage[]? ReadSenateAnnex(HearingAnnexProof annex, byte[] original) =>
-        annex.DepositedOn is { } deposit
-            ? SenatHearingObservations.ProofPassages(annex.Scope, annex.Url, annex.Cover, deposit, original)
-            : null;
-}
+internal delegate bool VerifyReportPage(ReportPage page, byte[] pdf, string sha256, string url, string[] passages);

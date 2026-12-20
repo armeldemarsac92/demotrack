@@ -35,7 +35,7 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 
 ## Travaux ponctuels
 
-**Reprise du 20 décembre 2026.** Démontrer l’ajout d’un troisième producteur d’auditions sans modifier le traitement commun, puis poursuivre les employeurs, leurs publications et la recherche d’affiliations, avec vérification distincte du site, de l’éditeur et des preuves de fonction. La [demande de #255](https://github.com/armeldemarsac92/demotrack/pull/255#issuecomment-7885551142) est qualifiée sur trois notices fictives avec réponses Luna réelles. La mesure sur corpus indépendant reste ouverte.
+**Reprise du 20 décembre 2026.** Poursuivre les employeurs, leurs publications et la recherche d’affiliations, avec vérification distincte du site, de l’éditeur et des preuves de fonction. La [demande de #255](https://github.com/armeldemarsac92/demotrack/pull/255#issuecomment-7885551142) est qualifiée sur trois notices fictives avec réponses Luna réelles. La mesure sur corpus indépendant reste ouverte.
 
 | Parcours | Preuve disponible et limite |
 |---|---|
@@ -60,6 +60,7 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 | 18.08-23 et 44 à 47, lectures de carrière | Quinze liens avec les pièces du Sénat en qualification, treize hors de ce périmètre. Sur la copie de qualification, 46 lectures d’identité et 79 pièces après le regroupement des contrôles. Le débit reste à vérifier en 19. |
 | 18.08-44 à 47, listes collectives | Sur copie, les trois réponses conservées d’une annexe réelle de l’Assemblée donnent cinq fonctions vérifiées et une abstention. Cinq fiches et leurs pièces ouvertes aux deux largeurs. Quatre fonctions après retrait individuel, aucune après retrait du rapport. |
 | 18.08-44 à 47, historique des annuaires | Sur copie de V, le renouvellement réel de DILA faisait passer 17 rapprochements à zéro. Les 17 sont rétablis après reprise et reconstruction, avec leurs 61 pièces. Les deux contrats et Chrome aux deux largeurs sont contrôlés. |
+| 18.08-44 à 47, extension des lectures | Un lecteur fictif rejoint le parcours commun de la collecte au retrait. Deux formats sous une autre clé gardent les dates et les droits attendus. Deux collectes réelles ciblées puis cinq fonctions et leurs preuves relues sans nouvel appel. |
 | 18.08-48 à 66, 18.09 et 19 | Employeurs, pièces privées, identités, carrières, recherche, exports, graphe, exploitation, bascule et charge. Les mandats, votes, amendements, collaborations, intérêts, marchés et activités de lobbying restent dans le bilan global. |
 
 Distinguer contrôles simulés, archives réelles restaurées, accès au fournisseur, code intégré, déploiement et exploitation. Mesurer les parcours utilisables et les croisements de producteurs distincts. Deux flux du même producteur ne démontrent pas ce dernier point.

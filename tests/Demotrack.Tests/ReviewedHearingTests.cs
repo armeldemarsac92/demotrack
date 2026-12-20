@@ -18,7 +18,7 @@ namespace Demotrack.Tests;
 
 public sealed class ReviewedHearingTests
 {
-    private const string Source = ParliamentaryHearingImport.AssembleeSource;
+    private const string Source = AssembleeHearingConnector.Source;
     private const string Key = "RINFANR5L17B0102";
     private const string DateLocator = "_Toc101@p1";
     private const string Locator = "_Toc101@p2";
@@ -96,7 +96,7 @@ public sealed class ReviewedHearingTests
             string.Join('\n', Witnesses.Select(w => JsonSerializer.Serialize(w with { Scission = null }, JsonSerializerOptions.Web))),
             string.Join('\n', Witnesses.Select(w => JsonSerializer.Serialize(w, JsonSerializerOptions.Web)))));
         var luna = new LunaResponses(responses, "test", "qualification", false);
-        var grant = ParliamentaryHearingImport.Authorizations(Source) + ":0:";
+        var grant = AssembleeHearingReader.Definition.Authorizations + ":0:";
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Canonical:DocumentAnalysis:Region"] = "Global",
@@ -109,7 +109,7 @@ public sealed class ReviewedHearingTests
             [grant + "PublishFields"] = HearingRelease.DatedAffiliation
         }).Build();
 
-        var service = new ParliamentaryHearingImport(database, configuration,
+        var service = HearingReaderTests.Service(database, configuration,
             new AssembleeHearingConnector(transport, TimeProvider.System),
             new SenatHearingObservations(transport, TimeProvider.System), new DocumentExtraction(database, luna), TimeProvider.System);
         Assert.Equal("accepted", (await service.ImportAsync(Source, "publication:2024-11-04..2024-11-04", default))!.Outcome);

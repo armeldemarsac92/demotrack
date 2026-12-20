@@ -59,7 +59,7 @@ public sealed class OfficialAffiliationTests
     private static Task CheckAffiliationAsync(bool concurrent, bool? undatedFirst = null,
         bool hearingAfterOmission = false, string reference = "reference-fixture") => WithDatabase(async (database, db) =>
     {
-        const string source = ParliamentaryHearingImport.SenateSource;
+        const string source = SenatHearingObservations.Source;
         const string coverUrl = "https://www.senat.fr/rap/r24-999/r24-999.html";
         const string path = "/rap/r24-999/r24-9991.html";
         const string appendixUrl = "https://www.senat.fr" + path;
@@ -155,11 +155,11 @@ public sealed class OfficialAffiliationTests
             ["Canonical:DocumentAnalysis:Region"] = "Global",
             ["Canonical:DocumentAnalysis:ProjectId"] = "qualification"
         }).Build();
-        var service = new ParliamentaryHearingImport(database, config, new AssembleeHearingConnector(pages, TimeProvider.System),
+        var service = HearingReaderTests.Service(database, config, new AssembleeHearingConnector(pages, TimeProvider.System),
             collector, new DocumentExtraction(database, luna), TimeProvider.System);
         for (var index = 0; index < readings.Length; index++)
         {
-            var grant = ParliamentaryHearingImport.Authorizations(source) + $":{index}:";
+            var grant = SenateHearingReader.Definition.Authorizations + $":{index}:";
             config[grant + "Id"] = appendixUrl + (readings[index] ? "|toc1@p1,toc1@p2" : "|toc1@p2");
             config[grant + "Sha256"] = asset.Document.Sha256;
             config[grant + "Reference"] = "qualification";

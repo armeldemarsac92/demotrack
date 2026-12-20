@@ -167,8 +167,7 @@ internal static class SourceCatalog
             Enabled = config => config.GetValue<bool>(SenatAgasConnector.EnabledKey) &&
                 config.GetValue($"Sync:Sources:{SenatAgasConnector.Source}", true)
         },
-        Hearings(ParliamentaryHearingImport.AssembleeSource, HearingProofAdapter.Assemblee),
-        Hearings(ParliamentaryHearingImport.SenateSource, HearingProofAdapter.Senate),
+        .. HearingSource.BuiltIn.Select(Hearings),
         Amendments(AmendmentsConnector.AssembleeSource, AmendmentsConnector.AssembleeUrl),
         Amendments(AmendmentsConnector.SenatSource, AmendmentsConnector.SenatUrl)
     ];
@@ -234,16 +233,20 @@ internal static class SourceCatalog
         }, async (services, _, token) => await services.GetRequiredService<AssembleeObservations>().ImportAsync(source, token))
         { RecheckProviderLinks = true };
 
-    private static SourceAdapter Hearings(string source, HearingProofAdapter proof) =>
-        new(source, "", Daily, ParliamentaryHearingImport.Register,
+    internal static SourceAdapter Hearings(HearingSource reader) =>
+        new(reader.Source, "", Daily, services =>
+        {
+            ParliamentaryHearingImport.Register(services);
+            reader.Register(services);
+        },
             (services, selection, token) => services.GetRequiredService<ParliamentaryHearingImport>()
-                .ImportAsync(source, selection.Archive ?? "auto", token))
+                .ImportAsync(reader.Source, selection.Archive ?? "auto", token))
         {
             AcceptsArchive = true,
-            ValidArchive = selector => ParliamentaryHearingImport.IsSelector(source, selector),
-            HearingProof = proof,
+            ValidArchive = reader.IsSelector,
+            HearingProof = reader.Proof,
             Collect = (services, config, _, token) => services.GetRequiredService<ParliamentaryHearingImport>()
-                .CollectAsync(source, config, Daily, token)
+                .CollectAsync(reader.Source, config, Daily, token)
         };
 
     private static SourceAdapter Amendments(string source, string url) =>

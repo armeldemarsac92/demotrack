@@ -111,10 +111,10 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
             WHERE d.id = @DocumentId AND (@release OR starts_with(current_database(), 'demotrack_qualification_'))
             FOR NO KEY UPDATE OF s
             """, new { document.DocumentId, release = releaseDeclaration is not null || releaseHearing is not null }));
-        var hearingProof = source is null ? null : SourceCatalog.Find(source)?.HearingProof;
+        var hearingProof = source is null ? null : SourceCatalog.Find(source)?.HearingProof ?? releaseHearing?.Proof;
         if (source is null || releaseDeclaration is not null &&
             (!structured || publication.AssertionKind != "declaration" || !releaseDeclaration(source)) ||
-            releaseHearing is not null && (structured || hearingProof is null ||
+            releaseHearing is not null && (structured || releaseHearing.Source != source || hearingProof != releaseHearing.Proof ||
                 releaseHearing.ReviewedSplit is not null && !hearingProof.AcceptsReviewedSplit ||
                 publication.AssertionKind is not ("hearing_list" or "hearing") || !releaseHearing.Permitted()))
             return null;
@@ -143,7 +143,7 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
                   'document:' || d.url, 'document:' || split_part(d.url, '#', 1),
                   'document:' || split_part(d.url, '#', 1) || '#' || (d.analysis_input->'Hearing'->>'Session')])
               AND (NOT d.analysis_input ? 'ReportPage' OR (
-                  d.version = 'assembly-page:' || (d.analysis_input->'ReportPage'->>'HtmlSha256')
+                  d.version = @reportPrefix::text || (d.analysis_input->'ReportPage'->>'HtmlSha256')
                   AND (d.analysis_input->'Aliases') ?& ARRAY[
                       'document:' || d.external_id, 'document:' || d.url, 'document:' || split_part(d.url, '#', 1),
                       'document:' || (d.analysis_input->'ReportPage'->>'HtmlUrl'),
@@ -154,7 +154,15 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
                       'document:' || (d.analysis_input->'HearingAnnex'->>'Scope')]))
               AND b.reconciliation IS NOT NULL AND b.withdrawn_at IS NULL
             FOR SHARE OF d, b, a, raw
-            """, new { document.DocumentId, document.Sha256, document.InputSha256, publication.AttemptId, publication.FactsSha256 }));
+            """, new
+        {
+            document.DocumentId,
+            document.Sha256,
+            document.InputSha256,
+            publication.AttemptId,
+            publication.FactsSha256,
+            reportPrefix = hearingProof?.Report?.VersionPrefix
+        }));
         if (capture is null)
             return null;
 
@@ -218,14 +226,14 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
         HearingPassage[] fullEdition = [];
         if (releaseHearing is not null)
         {
-            if (capture.Locators is null || JsonSerializer.Deserialize<string[]>(capture.Locators) is not { } locators ||
-                (hearing is not null && hearingProof?.AcceptsMinutes != true) || (page is not null && hearingProof?.AcceptsReportPage != true) ||
+            if (releaseHearing.Edition is not { } edition || capture.Locators is null ||
+                JsonSerializer.Deserialize<string[]>(capture.Locators) is not { } locators ||
+                (hearing is not null && hearingProof?.Minutes is null) || (page is not null && hearingProof?.Report is null) ||
                 !releaseHearing.Matches(annex, hearing, page, capture.Version, capture.Url, document.Sha256, passages, locators,
                     capture.GrantId, capture.GrantHash,
                     capture.Authorization, capture.Destination, capture.PublishedOn, capture.ProviderUpdatedAt,
                     capture.Title, capture.Producer, capture.License) || publication.Facts is not [{ Review: { } hearingReview }])
                 return null;
-            var edition = releaseHearing.Edition;
             fullEdition = edition.Passages;
             var proof = annex ?? new HearingAnnexProof(edition.Scope, edition.Document.Url, edition.Cover, locators, edition.DepositedOn);
             var witnesses = await db.ExecuteScalarAsync<string>(Command("""
@@ -242,7 +250,7 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
             if (witnesses is null || !HearingAdmission.Publications(publication.AttemptId, publication.FactsSha256, hearingReview,
                     facts, raw, JsonSerializer.Deserialize<PositionReview[]>(witnesses, Fields)!, proof, passages,
                     DateOnly.ParseExact(capture.KnownBy, "yyyy-MM-dd", CultureInfo.InvariantCulture), releaseHearing.Fields, releaseHearing.ReviewedSplit,
-                    edition, hearing, page)
+                    edition, hearing, page, hearingProof)
                 .Any(expected => HearingAdmission.Matches(publication, expected)))
                 return null;
         }
@@ -254,17 +262,17 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
         }
         else if (hearing is not null)
         {
-            if (hearingProof?.AcceptsMinutes != true || page is not null || publication.AssertionKind != "hearing" ||
+            if (hearingProof?.Minutes is null || page is not null || publication.AssertionKind != "hearing" ||
                 publication.OriginalDocument is not { } html ||
-                !hearing.Matches(html, document.Sha256, capture.Url, passages, holder,
+                !hearingProof.Minutes(hearing, html, document.Sha256, capture.Url, passages, holder,
                     DateOnly.ParseExact(capture.KnownBy, "yyyy-MM-dd", CultureInfo.InvariantCulture)) ||
                 publication.SubjectReference != hearing.Reference(capture.Url))
                 return null;
         }
         else if (page is not null)
         {
-            if (hearingProof?.AcceptsReportPage != true || publication.AssertionKind != "hearing_list" ||
-                publication.OriginalDocument is not { } pdf || !page.Matches(pdf, document.Sha256, capture.Url, passages))
+            if (hearingProof?.Report is null || publication.AssertionKind != "hearing_list" ||
+                publication.OriginalDocument is not { } pdf || !hearingProof.Report.Matches(page, pdf, document.Sha256, capture.Url, passages))
                 return null;
         }
         else if (hearingProof is not null || publication.AssertionKind is "hearing" or "hearing_list")

@@ -16,7 +16,7 @@ public sealed class ArchivedSenateTests
     [InlineData("mardi 17 février 2026 - 18 février 2026")]
     public void ADateAfterDepositOrAContradictoryHeadingCannotDateTheHearing(string heading)
     {
-        Assert.Null(SenateHearingAnalysisEnrichment.ParseHearingDate(heading, new DateOnly(2026, 3, 5)));
+        Assert.Null(HearingDate.Parse(heading, new DateOnly(2026, 3, 5)));
     }
 
     [Fact]
@@ -39,12 +39,12 @@ public sealed class ArchivedSenateTests
             </div></div></body></html>
             """);
         var sha = Convert.ToHexStringLower(SHA256.HashData(html));
-        Assert.True(hearing.Matches(html, sha, url, [date, label], "Camille Exemple", hearing.On));
-        Assert.False(hearing.Matches(html, sha, url, [date, "M. Autre Exemple"], "Autre Exemple", hearing.On));
-        Assert.False((hearing with { Session = "toc3" }).Matches(html, sha, url, [date, label], "Camille Exemple", hearing.On));
-        Assert.False(hearing.Matches(html, sha, url, [date, label], "Autre Exemple", hearing.On));
-        Assert.False(hearing.Matches(html, sha, url, [date, label], "Camille Exemple", hearing.On.AddDays(-1)));
-        Assert.False(hearing.Matches(html[..^1], sha, url, [date, label], "Camille Exemple", hearing.On));
+        Assert.True(SenateHearingMinutes.Matches(hearing, html, sha, url, [date, label], "Camille Exemple", hearing.On));
+        Assert.False(SenateHearingMinutes.Matches(hearing, html, sha, url, [date, "M. Autre Exemple"], "Autre Exemple", hearing.On));
+        Assert.False(SenateHearingMinutes.Matches(hearing with { Session = "toc3" }, html, sha, url, [date, label], "Camille Exemple", hearing.On));
+        Assert.False(SenateHearingMinutes.Matches(hearing, html, sha, url, [date, label], "Autre Exemple", hearing.On));
+        Assert.False(SenateHearingMinutes.Matches(hearing, html, sha, url, [date, label], "Camille Exemple", hearing.On.AddDays(-1)));
+        Assert.False(SenateHearingMinutes.Matches(hearing, html[..^1], sha, url, [date, label], "Camille Exemple", hearing.On));
     }
 
     [PostgreSqlFact]
@@ -186,7 +186,7 @@ public sealed class ArchivedSenateTests
             Assert.NotNull(await reader.ReadArchivedAsync(claim, approvedSha256, token));
 
             await db.ExecuteAsync("UPDATE knowledge.enrichment_request SET lease_expires_at = now() - interval '1 second'");
-            Assert.Equal("review-pending", await ParliamentaryHearingImport.ReplayArchivedSenateAsync(dataSource, token));
+            Assert.Equal("review-pending", await reader.ReplayArchivedAsync(token));
             Assert.Equal(attemptId.ToString(), await db.ExecuteScalarAsync<string>("SELECT continuation FROM knowledge.enrichment_request"));
 
             await new SnapshotStore(dataSource).WithdrawAsync(kind, "document", cover, token);

@@ -4,11 +4,24 @@ using System.Text.Json;
 namespace Demotrack.Canonical.Ingestion;
 
 // A release is confined to the annex, its authorized passages and the listed public fields.
-internal sealed record HearingRelease(string GrantId, string GrantHash, DocumentTransfer Right, string Fields,
-    HearingAsset Edition, Func<bool> Permitted, string? ReviewedSplit = null, byte[]? ReportPdf = null)
+internal sealed class HearingRelease(HearingSource adapter, string grant, string grantSha256, DocumentTransfer right,
+    string fields, HearingAsset original, HearingAnnexProof? reviewedAnnex, string[] approvedPassages,
+    Func<bool> permitted, string? reviewedSplit, byte[]? reportPdf)
 {
     internal const string Affiliation = "holder,role,organization";
     internal const string DatedAffiliation = Affiliation + ",hearing_date";
+
+    internal string Source => adapter.Source;
+    internal HearingProofAdapter Proof => adapter.Proof;
+    internal string Fields => fields;
+    internal string? ReviewedSplit => reviewedSplit;
+    internal bool Permitted() => permitted();
+
+    // Parse the original once per release, including unselected headings between
+    // the cited lines. Each publication then checks the locked capture against it.
+    internal HearingAsset? Edition { get; } = reviewedAnnex is null
+        ? original
+        : reviewedAnnex.Verify(adapter.Proof, original, approvedPassages);
 
     internal static bool ValidFields(string? fields) => fields is Affiliation or DatedAffiliation;
 
@@ -17,33 +30,36 @@ internal sealed record HearingRelease(string GrantId, string GrantHash, Document
         string? grantId, string? grantHash, string? authorization, string? destination,
         DateTime? publishedOn, DateTime? providerUpdatedAt, string title, string producer, string license)
     {
-        if (!Right.MayPublish || !ValidFields(Fields) || !Permitted() || GrantId != grantId || GrantHash != grantHash ||
-            Right.Reference != authorization || Right.Destination != destination || Edition.Document.Sha256 != GrantHash ||
+        if (Edition is null || !right.MayPublish || !ValidFields(Fields) || !Permitted() || grant != grantId || grantSha256 != grantHash ||
+            right.Reference != authorization || right.Destination != destination || Edition.Document.Sha256 != grantSha256 ||
             Edition.Document.PublishedOn?.ToDateTime(TimeOnly.MinValue) != publishedOn ||
             Edition.Document.ProviderUpdatedAt?.UtcDateTime != providerUpdatedAt || Edition.Document.Title != title ||
             Edition.Document.Producer != producer || Edition.Document.License != license ||
-            Edition.Select(GrantId) is not { } selected || !selected.Select(p => p.Locator).SequenceEqual(locators) ||
+            Edition.Select(grant) is not { } selected || !selected.Select(p => p.Locator).SequenceEqual(locators) ||
             !selected.Select(p => p.Text).SequenceEqual(passages))
             return false;
 
-        var pieces = GrantId.Split('|');
-        var reading = "hearing-reading:" + DocumentExtraction.Digest(GrantId);
+        var pieces = grant.Split('|');
+        var reading = "hearing-reading:" + DocumentExtraction.Digest(grant);
         if (annex is not null)
-            return hearing is null && page is null && pieces.Length == 2 && version == reading &&
+            return reviewedAnnex is not null && reviewedAnnex.Locators.SequenceEqual(locators) &&
+                hearing is null && page is null && pieces.Length == 2 && version == reading &&
                 (ReviewedSplit is null || url.EndsWith(".html", StringComparison.Ordinal) && HearingSplitApproval.Parse(ReviewedSplit) is not null) &&
                 Edition.Scope == annex.Scope && Edition.Cover == annex.Cover && Edition.DepositedOn == annex.DepositedOn &&
-                annex.Url == url && Edition.Document.Url == url && hash == GrantHash && locators.SequenceEqual(annex.Locators) &&
+                annex.Url == url && Edition.Document.Url == url && hash == grantSha256 && locators.SequenceEqual(annex.Locators) &&
                 selected.All(p => p.Hearing is null);
+        if (reviewedAnnex is not null)
+            return false;
         if (hearing is not null)
             return page is null && ReviewedSplit is null && Fields == DatedAffiliation && pieces.Length == 2 && version == reading &&
-                hash == GrantHash && url == Edition.Document.Url + "#" + hearing.Paragraph && selected is [var date, var speaker] &&
+                hash == grantSha256 && url == Edition.Document.Url + "#" + hearing.Paragraph && selected is [var date, var speaker] &&
                 date.Locator == hearing.DateAnchor && speaker.Hearing == hearing && Edition.OriginalDocument is not null;
         return page is not null && ReviewedSplit is null && pieces.Length == 3 && pieces[2].StartsWith("page:", StringComparison.Ordinal) &&
             int.TryParse(pieces[2].AsSpan(5), CultureInfo.InvariantCulture, out var number) && number == page.Number &&
-            version == "assembly-page:" + GrantHash && page.HtmlSha256 == GrantHash &&
+            Proof.Report is { } report && version == report.VersionPrefix + grantSha256 && page.HtmlSha256 == grantSha256 &&
             page.HtmlUrl.StartsWith(Edition.Document.Url + "#", StringComparison.Ordinal) &&
             locators.SequenceEqual(page.Paragraphs.Select(paragraph => page.HtmlUrl[(Edition.Document.Url.Length + 1)..] + "@p" + paragraph)) &&
-            ReportPdf is not null && page.Matches(ReportPdf, hash, url, passages);
+            reportPdf is not null && report.Matches(page, reportPdf, hash, url, passages);
     }
 }
 
@@ -83,7 +99,7 @@ internal static class HearingAdmission
     internal static DocumentPublication[] Publications(Guid attempt, string fingerprint, Guid review,
         NormalizedFact[] facts, RawFact[] raw, PositionReview[] witnesses, HearingAnnexProof annex,
         string[] passages, DateOnly knownBy, string fields, string? reviewedSplit = null, HearingAsset? edition = null,
-        HearingReference? hearing = null, ReportPage? page = null)
+        HearingReference? hearing = null, ReportPage? page = null, HearingProofAdapter? adapter = null)
     {
         // Missing or repeated answers can hide a competing reading. A complete answer is required.
         if (!HearingRelease.ValidFields(fields) || witnesses.Length != facts.Length ||
@@ -142,7 +158,7 @@ internal static class HearingAdmission
             }
             if (!check.Matches(witness.Titulaire!, kind, facts, raw, passages) ||
                 (hearing is not null ? fields != HearingRelease.DatedAffiliation || row != 2 || edition is not { OriginalDocument: { } html } ||
-                    !hearing.Matches(html, edition.Document.Sha256, edition.Document.Url + "#" + hearing.Paragraph, passages, witness.Titulaire!, knownBy) :
+                    adapter?.Minutes is not { } verify || !verify(hearing, html, edition.Document.Sha256, edition.Document.Url + "#" + hearing.Paragraph, passages, witness.Titulaire!, knownBy) :
                     page is not null ? !page.Identifies(subject, raw[fact.N - 1], witness.Titulaire!, check.Title) :
                     !annex.Identifies(subject, raw[fact.N - 1], witness.Titulaire!, check.Title)))
                 continue;

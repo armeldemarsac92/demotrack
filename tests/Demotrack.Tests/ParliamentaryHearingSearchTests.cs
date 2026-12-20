@@ -18,8 +18,8 @@ public sealed class ParliamentaryHearingSearchTests
 {
     private const string Name = "Alix Personnefictive";
     private const string Term = "\"" + Name + "\"";
-    private const string AssemblyKind = ParliamentaryHearingImport.AssembleeSearch;
-    private const string SenateKind = ParliamentaryHearingImport.SenateSearch;
+    private const string AssemblyKind = AssembleeHearingReader.SearchKind;
+    private const string SenateKind = SenateHearingReader.SearchKind;
 
     [Theory]
     [InlineData("Mme ALIX PERSONNEFICTIVE, rapporteure", true)]
@@ -165,7 +165,7 @@ public sealed class ParliamentaryHearingSearchTests
         using var ai = new HttpClient(new OfficialPages(_ => throw new InvalidOperationException("Aucune transmission autorisée.")));
         var service = Service(database, pages, ai, clock, SenateKind);
         var senate = new SenatHearingObservations(pages, clock);
-        var source = ParliamentaryHearingImport.SenateSource;
+        var source = SenatHearingObservations.Source;
         Uri Official(string path) => new("https://www.senat.fr" + path);
         var asset = Assert.IsType<HearingAsset>((await senate.ReadCommissionMinutesAsync(Official(withdrawn), default)).Asset);
         Assert.True(await service.CaptureAsync(source, asset, "manual_import", default));
@@ -208,7 +208,7 @@ public sealed class ParliamentaryHearingSearchTests
         {
             [ParliamentaryHearingImport.SearchEnabled(kind)] = "true"
         }).Build();
-        return new(database, configuration, new AssembleeHearingConnector(pages, clock), new SenatHearingObservations(pages, clock),
+        return HearingReaderTests.Service(database, configuration, new AssembleeHearingConnector(pages, clock), new SenatHearingObservations(pages, clock),
             new DocumentExtraction(database, new LunaResponses(ai, "test", "qualification", false)), clock);
     }
 
