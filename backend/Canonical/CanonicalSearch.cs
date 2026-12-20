@@ -425,7 +425,8 @@ internal static class CanonicalSearch
             FROM unnest(@ids::uuid[], @matches::uuid[]) WITH ORDINALITY AS selected(id, matched, ord)
             JOIN read_model.projected_identity AS target ON target.entity_id = selected.id
         )
-        SELECT page.id, page.kind, page.name, entry.display_name AS label, entry.source, entry.revision,
+        SELECT page.id, page.kind, page.name, entry.display_name AS label,
+               entry.source, coalesce(retained.revision, proof_batch.revision) AS revision,
                proof.kind AS ProofKind, proof.id AS EvidenceId, proof.assertion_kind AS AssertionKind, proof.external_id AS ObservationKey,
                proof.locator, proof.observed_on::text AS ObservedOn, proof.document_references AS OtherReferences,
                document.producer, document.title AS Document, document.url AS DocumentUrl,

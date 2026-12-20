@@ -206,6 +206,8 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                     evidence.DeclarationRevision, evidence.OriginalPositionKey),
                 evidence.ElectedAt,
                 evidence.SourceStatus,
+                evidence.MandatePeriod,
+                evidence.FunctionPeriod,
                 publicReference = true,
                 filename = reference.Kind == "public_contract" && evidence.Title.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
                     ? evidence.Title : (evidence.ExternalId.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
@@ -312,6 +314,8 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = proof.id
         JOIN ingestion.document AS document ON (document.source, document.id) =
             (entry.source, coalesce(linked.document_id, entry.document_id))
+        JOIN ingestion.batch AS proof_batch ON proof_batch.id = proof.batch_id
+        LEFT JOIN read_model.admitted_origin AS retained ON retained.observation_id = proof.id
         """;
 
     private async Task<EntityDetail?> EntityAsync(Guid id, CancellationToken token, bool observed = false)
@@ -325,7 +329,8 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
 
     private const string EntityQuery = $$"""
             SELECT entry.entity_id AS Id, entry.kind, entry.display_name AS Name, entry.source,
-                   entry.source_entity_id AS SourceId, entry.revision, proof.assertion_kind AS AssertionKind,
+                   entry.source_entity_id AS SourceId, coalesce(retained.revision, proof_batch.revision) AS revision,
+                   proof.assertion_kind AS AssertionKind,
                    proof.external_id AS ObservationKey, proof.source_record_id AS SourceRecordId,
                    proof.locator, proof.observed_on::text AS ObservedOn,
                    document.producer, document.title AS Document, document.url AS DocumentUrl,
@@ -606,7 +611,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                    detail.declared_retained AS DeclaredRetained,
                    CASE WHEN detail.position_kind = 'parliamentary_mandate' THEN detail.source_published_on
                         ELSE coalesce(detail.source_published_on, document.published_on) END::text AS PublishedOn, office.sector,
-                   position.source, position.revision, evidence.assertion_kind AS AssertionKind,
+                   position.source, coalesce(origin.revision, position.revision) AS revision, evidence.assertion_kind AS AssertionKind,
                    position.external_id AS ObservationKey, evidence.locator,
                    document.producer, document.title AS Document, document.url AS DocumentUrl,
                    document.external_id AS DocumentKey, document.version AS DocumentVersion,
@@ -622,17 +627,21 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                    declared.revision AS DeclarationRevision, declared.declaration_key AS DeclarationKey,
                    declared.original_position_key AS OriginalPositionKey,
                    detail.municipality_code AS MunicipalityCode, detail.municipality_code_locator AS MunicipalityCodeLocator,
-                   document.collected_at AS CollectedAt
+                   document.collected_at AS CollectedAt,
+                   period.mandate_period::text AS MandatePeriodData, period.function_period::text AS FunctionPeriodData
             FROM read_model.projected_position AS position
             JOIN ingestion.position_observation AS detail ON detail.observation_id = position.observation_id
+            LEFT JOIN read_model.admitted_origin AS origin ON origin.observation_id = position.observation_id
             JOIN read_model.graph_position_time AS timing ON timing.observation_id = position.observation_id
+            LEFT JOIN read_model.position_period AS period ON period.observation_id = position.observation_id
             LEFT JOIN read_model.hearing ON hearing.observation_id = position.observation_id
             """ + "\n" + PositionEvidence + "\n" + PositionDeclarationEvidence + "\n" + """
             LEFT JOIN ingestion.organization_observation AS office ON office.observation_id = organization.observation_id
             LEFT JOIN LATERAL (
-                SELECT witness.source, witness.revision, witness.external_id
+                SELECT witness.source, coalesce(original.revision, witness.revision) AS revision, witness.external_id
                 FROM read_model.mandate_identity AS pair
                 JOIN read_model.projected_position AS witness ON witness.observation_id = pair.decision_observation_id
+                LEFT JOIN read_model.admitted_origin AS original ON original.observation_id = witness.observation_id
                 WHERE pair.claim_observation_id = position.observation_id AND pair.same_episode
                 LIMIT 1
             ) AS support ON true
@@ -929,7 +938,8 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                        (SELECT lobbying_locators FROM ingestion.organization_observation WHERE observation_id = evidence.id)
                END AS Locators, decision.context_excerpt AS ContextExcerpt,
                decision.cabinet_issuer ->> 'authorityExcerpt' AS AuthorityExcerpt,
-               coalesce(holder.signature_excerpt, decision.cabinet_issuer ->> 'signatureExcerpt') AS SignatureExcerpt
+               coalesce(holder.signature_excerpt, decision.cabinet_issuer ->> 'signatureExcerpt') AS SignatureExcerpt,
+               period.mandate_period::text AS MandatePeriodData, period.function_period::text AS FunctionPeriodData
         FROM allowed
         CROSS JOIN LATERAL (
             SELECT * FROM ingestion.public_observation WHERE id = allowed.id LIMIT 1
@@ -939,6 +949,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         LEFT JOIN ingestion.official_holder_attestation AS holder
           ON @Kind = 'official_holder_attestation' AND evidence.kind = @Kind AND holder.observation_id = evidence.id
         LEFT JOIN ingestion.position_observation AS position ON position.observation_id = evidence.id
+        LEFT JOIN read_model.position_period AS period ON period.observation_id = evidence.id
         """ + "\n" + PositionDeclarationEvidence + "\n" + """
         LEFT JOIN ingestion.observation AS declaration
           ON evidence.assertion_kind = 'declaration' AND declaration.kind = 'declaration'
@@ -1017,7 +1028,9 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             JOIN read_model.identity AS identity ON identity.entity_id = binding.entity_id
             WHERE binding.observation_id = key.id AND identity.source = key.source
               AND (identity.kind = @Kind OR @Kind = 'entity')
-              AND ((identity.observation_id, identity.revision) = (key.id, key.revision)
+              AND (identity.observation_id = key.id
+                  OR EXISTS (SELECT FROM ingestion.position_history h
+                      WHERE (h.observation_id, h.origin_id) = (identity.observation_id, key.id))
                   OR (@Kind = 'entity' AND key.publication_scope <> '' AND key.source <> 'entreprises'))
               AND (@Kind <> 'entity' OR identity.kind <> 'organization'
                   OR identity.source NOT IN ('hatvp', 'biographies', 'ecologie-biographies', 'bercy-biographies'))
@@ -1074,6 +1087,11 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                 FROM observation_key AS key
                 JOIN read_model.projected_position AS stored
                   ON (stored.observation_id, stored.source, stored.revision) = (key.id, key.source, key.revision)
+                UNION ALL
+                SELECT stored.observation_id, stored.person_id, stored.organization_id
+                FROM observation_key AS key
+                JOIN ingestion.position_history h ON h.origin_id = key.id
+                JOIN read_model.projected_position stored ON stored.observation_id = h.observation_id AND stored.source = key.source
             )
             """;
         const string legalUnitKey = ObservationKey + """
@@ -1169,7 +1187,9 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         CROSS JOIN LATERAL read_model.resolve_public_graph_node(edge.to_id) AS destination
         JOIN read_model.graph_proof_document AS evidence ON evidence.id IN (edge.observation_id, edge.unit_id)
         JOIN ingestion.document AS document ON (document.source, document.id) = (evidence.source, evidence.document_id)
-        WHERE (evidence.source, evidence.revision, evidence.external_id) = (@Source, @Revision, @ObservationKey)
+        LEFT JOIN read_model.admitted_origin admitted ON admitted.observation_id = evidence.id
+        WHERE (evidence.source, coalesce(admitted.revision, evidence.revision), evidence.external_id) =
+              (@Source, @Revision, @ObservationKey)
           AND origin.entity_id <> destination.entity_id
         """;
 
@@ -1395,8 +1415,13 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         [property: JsonIgnore] long? DeclarationRevision, [property: JsonIgnore] string? DeclarationKey,
         [property: JsonIgnore] string? OriginalPositionKey,
         [property: JsonIgnore] string? MunicipalityCode, [property: JsonIgnore] string? MunicipalityCodeLocator,
-        [property: JsonIgnore] DateTime CollectedAt)
+        [property: JsonIgnore] DateTime CollectedAt,
+        [property: JsonIgnore] string? MandatePeriodData, [property: JsonIgnore] string? FunctionPeriodData)
     {
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public AttestedPeriod? MandatePeriod => AttestedPeriod.FromJson(MandatePeriodData);
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public AttestedPeriod? FunctionPeriod => AttestedPeriod.FromJson(FunctionPeriodData);
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public Hearing? Hearing => IsHearing ? new(HearingOn) : null;
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -1434,5 +1459,10 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         string? ElectedAt, string? SourceStatus, string? DeclaredStartDateRaw, string? DeclaredEndDateRaw,
         string? DeclaredStartDatePrecision, string? DeclaredEndDatePrecision, bool? DeclaredDateConflict, string? FiledPrecision,
         bool IsDeclaredPosition, bool IsDeclarationReading, long? DeclarationRevision, string? DeclarationKey, string? OriginalPositionKey,
-        Array? Locators, string? ContextExcerpt, string? AuthorityExcerpt, string? SignatureExcerpt);
+        Array? Locators, string? ContextExcerpt, string? AuthorityExcerpt, string? SignatureExcerpt,
+        string? MandatePeriodData, string? FunctionPeriodData)
+    {
+        public AttestedPeriod? MandatePeriod => AttestedPeriod.FromJson(MandatePeriodData);
+        public AttestedPeriod? FunctionPeriod => AttestedPeriod.FromJson(FunctionPeriodData);
+    }
 }

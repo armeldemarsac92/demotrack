@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, Network } from "lucide-react";
 import { entityPath, externalLink, graphPath, isCanonicalEntityId, sourcePath, type CanonicalEntity, type Decision, type Entity, type Position, type Related } from "@/lib/api";
 import { displayStatus, formatDate } from "@/lib/format";
 import { Empty, EntityIcon, kindLabels } from "./directory";
-import { EvidenceList } from "./evidence";
+import { AttestedPeriodDetails, EvidenceList } from "./evidence";
 
 const statusLabels = {
   observed: "Fonction observée",
@@ -98,8 +98,11 @@ export function Timeline({ positions, entity }: { positions: Position[]; entity:
               <p>Organisation citée dans la pièce : <Link className="text-link" href={entityPath(position.organization)}>{position.organization.name}</Link></p>
             )}
             <dl className="position-dates">
-              <div><dt>Début</dt><dd>{formatDate(position.startDate)}</dd></div>
-              <div><dt>Fin</dt><dd>{formatDate(position.endDate)}</dd></div>
+              {position.mandatePeriod && <AttestedPeriodDetails period={position.mandatePeriod} label="du mandat" />}
+              {position.functionPeriod ? <AttestedPeriodDetails period={position.functionPeriod} label="de la fonction" /> : <>
+                <div><dt>Début</dt><dd>{formatDate(position.startDate)}</dd></div>
+                <div><dt>Fin</dt><dd>{formatDate(position.endDate)}</dd></div>
+              </>}
               <div><dt>Observation</dt><dd>{formatDate(position.observedAt)}</dd></div>
             </dl>
             {position.dateConflict && <p className="note">Les dates déclarées sont contradictoires.</p>}

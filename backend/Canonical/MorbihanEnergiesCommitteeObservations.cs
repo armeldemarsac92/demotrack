@@ -28,7 +28,7 @@ internal sealed class MorbihanEnergiesCommitteeObservations(IHttpClientFactory c
 
     private static readonly string[] DateFormats = ["dd/MM/yyyy", "yyyy-MM-dd"];
 
-    public const string MappingVersion = "csv-export-v2";
+    public const string MappingVersion = "csv-export-v3";
 
     public async Task<ObservationSnapshot> ReadAsync(CancellationToken cancellationToken)
     {
@@ -131,7 +131,10 @@ internal sealed class MorbihanEnergiesCommitteeObservations(IHttpClientFactory c
             observations.Add(new PositionObservation(Evidence(positionKey, "position"), personKey, OrganizationKey,
                 title, "documented_position", status, functionStart, functionEnd,
                 EffectiveFromPrecision: "day", EffectiveToPrecision: functionEnd.HasValue ? "day" : null,
-                EffectiveFromRaw: functionStartRaw, EffectiveToRaw: functionEnd.HasValue ? functionEndRaw : null));
+                EffectiveFromRaw: functionStartRaw, EffectiveToRaw: functionEnd.HasValue ? functionEndRaw : null,
+                MandatePeriod: new(mandateStart, mandateEnd, mandateStartRaw, mandateEnd.HasValue ? mandateEndRaw : null,
+                    "day", mandateEnd.HasValue ? "day" : null, $"{locator}:DATE_DEBUT_MANDAT", $"{locator}:DATE_FIN_MANDAT"),
+                FunctionStartLocator: $"{locator}:DATE_DEBUT_FONCTION", FunctionEndLocator: $"{locator}:DATE_FIN_FONCTION"));
 
             ObservationEvidence Evidence(string id, string kind) => new(id, locator, "official_record", observedOn,
                 [DatasetUrl], SourceRecordId: fingerprint,
@@ -150,7 +153,7 @@ internal sealed class MorbihanEnergiesCommitteeObservations(IHttpClientFactory c
             { PublicKey = $"{Source}:{digest}" },
             observations, rowCount, 0,
             new Dictionary<string, int> { ["person"] = 1, ["organization"] = 1, ["position"] = 1 })
-        { TrackDocumentCorrections = true };
+        { TrackDocumentCorrections = true, RetainPositionHistory = true };
     }
 
     private static bool ValidLabel(string text) => text.Length > 0 && !text.Any(char.IsControl);

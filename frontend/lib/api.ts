@@ -5,6 +5,22 @@ export type Career = "mixed" | "private-to-public" | "public-to-private" | "inst
 export type OrganizationSector = "public" | "associative" | "international" | "mixed";
 type DatePrecision = "year" | "month" | "day" | "second";
 
+export type AttestedPeriod = {
+  startsOn: string | null;
+  endsOn: string | null;
+  startRaw: string | null;
+  endRaw: string | null;
+  startPrecision: DatePrecision | null;
+  endPrecision: DatePrecision | null;
+  startLocator: string | null;
+  endLocator: string | null;
+};
+
+export type PositionPeriods = {
+  mandatePeriod?: AttestedPeriod | null;
+  functionPeriod?: AttestedPeriod | null;
+};
+
 export type Entity = {
   id: string;
   name: string;
@@ -12,7 +28,7 @@ export type Entity = {
   subtitle?: string | null;
 };
 
-export type Evidence = {
+export type Evidence = PositionPeriods & {
   id: string;
   sha256?: string | null;
   publicReference?: boolean;
@@ -60,7 +76,7 @@ export type Evidence = {
   sourceStatus?: string | null;
 };
 
-export type Position = {
+export type Position = PositionPeriods & {
   legalIdentity?: { siren: string; sources: Evidence[] };
   id: string;
   title: string;
@@ -176,7 +192,7 @@ export type BodaccNotice = {
   effectiveOn?: string | null;
 };
 
-type CanonicalPosition = {
+type CanonicalPosition = PositionPeriods & {
   positionKind: string;
   evidenceId: number;
   personId?: string | null;

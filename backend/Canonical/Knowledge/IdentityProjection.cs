@@ -94,6 +94,35 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
 
     public Task<bool> RebuildAsync(string source, CancellationToken token) => RebuildAsync(source, null, token);
 
+    // A withdrawn roster may have provided the shared participant of a
+    // still-licensed episode. Rebuild only a collection touched by this withdrawal.
+    internal static async Task RecheckPositionHistoryAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string source, CancellationToken token)
+    {
+        var edition = await connection.QuerySingleOrDefaultAsync<PublishedEdition>(new CommandDefinition("""
+            SELECT b.id AS "ImportId", b.source, b.revision, b.publication_scope AS "Scope", b.id AS "PreviousImport"
+            FROM knowledge.source_projection current
+            JOIN ingestion.batch b USING (source, revision)
+            JOIN ingestion.position_snapshot s ON s.batch_id = b.id
+            WHERE b.source = @source
+              AND EXISTS (SELECT FROM ingestion.position_history h WHERE h.batch_id = b.id)
+              AND EXISTS (
+                SELECT FROM ingestion.withdrawal w
+                WHERE w.source = b.source AND w.changed_in = pg_current_xact_id_if_assigned()
+                  AND (EXISTS (
+                      SELECT FROM ingestion.document d WHERE d.id = s.input_document_id
+                        AND w.scope = 'document' AND w.external_id = ANY(d.withdrawal_keys))
+                    OR EXISTS (
+                      SELECT FROM ingestion.observation o JOIN ingestion.observation_withdrawal_key k ON k.observation_id = o.id
+                      WHERE o.batch_id = b.id AND (k.scope, k.external_id) = (w.scope, w.external_id))
+                    OR EXISTS (
+                      SELECT FROM ingestion.observation o WHERE o.batch_id = b.id AND w.scope = 'observation'
+                        AND w.external_id IN (o.external_id, o.source_record_id))))
+            """, new { source }, transaction, cancellationToken: token));
+        if (edition is not null)
+            await PublishAsync(connection, transaction, edition, token);
+    }
+
     internal Task<bool> RebuildLegalUnitAsync(string siren, CancellationToken token)
     {
         if (!EntrepriseConnector.IsSiren(siren))
@@ -295,6 +324,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         """,
         """
         SELECT read_model.project_identities(@ImportId);
+        SELECT read_model.project_historical_participants(@ImportId)
+        WHERE EXISTS (SELECT FROM ingestion.position_history WHERE batch_id = @ImportId);
         SELECT read_model.project_nominal_decisions(@ImportId)
         WHERE EXISTS (SELECT FROM ingestion.nominal_decision_observation WHERE batch_id = @ImportId);
         """,

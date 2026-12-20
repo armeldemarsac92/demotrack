@@ -5,12 +5,13 @@ using Demotrack.Canonical;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Knowledge;
 using Demotrack.Canonical.Messaging;
+using Microsoft.Extensions.Configuration;
 using Xunit;
 using static Demotrack.Tests.PostgreSqlTest;
 
 namespace Demotrack.Tests;
 
-public sealed class TerritorialMandateProjectionTests
+public sealed partial class TerritorialMandateProjectionTests
 {
     [PostgreSqlFact]
     public Task StableExportsPublishMandatesOnceAtTheirEffectiveDate() => WithDatabase(async (data, db) =>
@@ -128,7 +129,7 @@ public sealed class TerritorialMandateProjectionTests
         Assert.Equal(pair.Canonical, await db.ExecuteScalarAsync<Guid>("SELECT entity_id FROM read_model.resolve_public_graph_node(@Alias)", new { pair.Alias }));
         Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.territorial_mandate_identity"));
 
-        // The same published term accepts a correction and the omitted function stays absent.
+        // The new roster no longer asserts the function. Its previous observation remains historical.
         clock.Now = now.AddDays(1);
         using var correctionResponse = new Export(directory.Replace(",\"fonction_executif\":\"Secrétaire\"", "", StringComparison.Ordinal), clock.Now);
         var correction = await new IleDeFranceCouncillorObservations(correctionResponse, clock).ReadAsync(default);
@@ -140,14 +141,39 @@ public sealed class TerritorialMandateProjectionTests
         correction = await new IleDeFranceCouncillorObservations(correctionResponse, clock).ReadAsync(default);
         await PublishAsync(correction);
         Assert.Equal("unchanged", (await store.AcceptAsync(correction, default)).Outcome);
-        Assert.Equal(3, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position WHERE source = @Source", new { correction.Source }));
+        Assert.Equal((3, 1), await db.QuerySingleAsync<(int Current, int Previous)>("""
+            SELECT count(*) FILTER (WHERE h.observation_id IS NULL)::int,
+                   count(*) FILTER (WHERE h.observation_id IS NOT NULL AND p.position_kind = 'documented_position'
+                       AND p.temporal_status = 'unknown' AND p.effective_to IS NULL)::int
+            FROM read_model.position p LEFT JOIN ingestion.position_history h USING (observation_id)
+            WHERE source = @Source
+            """, new { correction.Source }));
         clock.Now = now.AddDays(4);
         var restored = await new IleDeFranceCouncillorObservations(idfResponse, clock).ReadAsync(default);
         await PublishAsync(restored);
         Assert.Equal("unchanged", (await store.AcceptAsync(restored, default)).Outcome);
+        Assert.Equal(4, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position WHERE source = @Source", new { restored.Source }));
         using var nationalCorrection = new Export(national.Replace("Exemple;Lou;2021-07-03", "Exemple;Lou;2021-07-02", StringComparison.Ordinal), clock.Now);
         var revisedNational = await new RneRegionalCouncillorObservations(nationalCorrection, clock).ReadAsync(default);
         await PublishAsync(revisedNational);
+        // A changed key alone cannot identify a correction. Apply a cited
+        // replacement to the same bytes and check replay on that receipt.
+        var old = rne.Observations.OfType<PositionObservation>().Single(p => p.EffectiveFrom == new DateOnly(2021, 7, 3));
+        var replacement = revisedNational.Observations.OfType<PositionObservation>()
+            .Single(p => p.Evidence.Locator == old.Evidence.Locator);
+        Assert.Equal(7, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position WHERE source = @Source", new { rne.Source }));
+        const string prefix = "Canonical:PositionCorrections:0:";
+        var settings = new ConfigurationManager
+        {
+            [prefix + "Source"] = revisedNational.Source,
+            [prefix + "DocumentSha256"] = revisedNational.Document.Sha256,
+            [prefix + "ObsoleteKey"] = old.Evidence.ExternalId,
+            [prefix + "ReplacementKey"] = replacement.Evidence.ExternalId,
+            [prefix + "Reference"] = "Rectificatif public du registre, ligne 3"
+        };
+        store = new SnapshotStore(data, settings);
+        await PublishAsync(revisedNational);
+        Assert.Equal("unchanged", (await store.AcceptAsync(revisedNational, default)).Outcome);
         Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.territorial_mandate_identity"));
         var mandate = restored.Observations.OfType<PositionObservation>().First();
         await store.WithdrawAsync(idf.Source, "observation", mandate.Evidence.ExternalId, default);

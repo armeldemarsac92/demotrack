@@ -1,4 +1,4 @@
-import { getApi, type BodaccNotice, type Decision, type Entity, type Evidence, type Hearing, type Kind, withQuery } from "@/lib/api";
+import { getApi, type BodaccNotice, type Decision, type Entity, type Evidence, type Hearing, type Kind, type PositionPeriods, withQuery } from "@/lib/api";
 import { normalizeStatus } from "@/lib/format";
 import { canonicalEvidence, type CanonicalFact } from "@/lib/source-evidence";
 
@@ -26,7 +26,7 @@ type CanonicalGraph = {
   next: number | null;
 };
 
-type CanonicalGraphProof = {
+type CanonicalGraphProof = PositionPeriods & {
   source: string;
   revision: number;
   assertionKind: string;
@@ -157,6 +157,8 @@ function graphEvidence(edgeId: number, proof: CanonicalGraphProof): Evidence {
     observationKey: proof.observationKey,
     observedAt: proof.observedOn,
     locator: proof.locator,
+    mandatePeriod: proof.mandatePeriod,
+    functionPeriod: proof.functionPeriod,
     url: proof.documentUrl,
     references: proof.otherReferences,
     version: proof.documentVersion,
