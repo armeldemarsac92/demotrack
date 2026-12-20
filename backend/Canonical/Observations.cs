@@ -160,12 +160,15 @@ internal sealed record OfficialHolderAttestationObservation(
 // A document and the acts it cites share the same identifier authority.
 internal sealed record OfficialDecisionCitation(string TextId, DateOnly SignedAt, string Locator);
 
+internal enum GovernmentCapacity { Member, Head }
+
 internal sealed record NominalDecisionObservation(
     ObservationEvidence Evidence, string PersonKey, string DecisionKind, string TextId, string ArticleId,
     string Title, string Excerpt, DateOnly PublishedOn, DateOnly? SignedOn = null, DateOnly? EffectiveOn = null,
     string? ContextLocator = null, string? ContextExcerpt = null, string? Nor = null,
     string? ExtractedRoleTitle = null, string? GovernmentRole = null,
-    System.Text.Json.JsonElement? CabinetIssuer = null, string? IdentifierAuthority = null) : Observation(Evidence);
+    System.Text.Json.JsonElement? CabinetIssuer = null, string? IdentifierAuthority = null,
+    GovernmentCapacity? Capacity = null) : Observation(Evidence);
 
 // Set only by a mapping that has verified the legal unit and the issuing register.
 internal enum SirenEvidence { Register, Attestation }

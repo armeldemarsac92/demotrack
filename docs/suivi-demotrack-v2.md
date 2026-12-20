@@ -31,14 +31,14 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 
 ## Travaux ponctuels
 
-**Reprise du 20 décembre 2026.** Vérifier la réadmission des dossiers gouvernementaux historiques, leurs interactions avec les autres preuves d’identité et les retraits, puis reprendre les auditions. La [demande de #255](https://github.com/armeldemarsac92/demotrack/pull/255#issuecomment-7885551142) est qualifiée sur trois notices fictives avec réponses Luna réelles. La mesure sur corpus indépendant reste ouverte.
+**Reprise du 20 décembre 2026.** Reprendre les auditions, leurs affiliations et la découverte documentaire, en conservant les retraits et la distinction entre piste et preuve. La [demande de #255](https://github.com/armeldemarsac92/demotrack/pull/255#issuecomment-7885551142) est qualifiée sur trois notices fictives avec réponses Luna réelles. La mesure sur corpus indépendant reste ouverte.
 
 | Parcours | Preuve disponible et limite |
 |---|---|
 | 18.08-26 et 27, commune et entreprise | Sur archive, deux mandats mènent aux mêmes 20 marchés DECP et un mandat à deux avis BODACC avec justificatif du registre. Vérifier la collecte actuelle et les lectures à froid en charge. |
 | 18.08-28, registre des entreprises | L’essai réel positif INPI Connect sous licence acceptée reste requis pour 19. La qualification locale permet de poursuivre les lots. |
 | 18.08-33, nominations et dates | Le [retrait de #240](https://github.com/armeldemarsac92/demotrack/pull/240#issuecomment-7875480448) est corrigé par #241. Sur V, 529 nominations avec constat historique d’absence de date d’effet explicite. La double lecture nouvelle est vérifiée en simulation. Mesurer sa qualité indépendante. |
-| 18.08-33-03-03, identité et mandats | Reprendre les 19 liens gouvernementaux de huit identités historiques, contrôler les mandats, la signature, les ambiguïtés et les retraits. Distinguer la réadmission sur V des découvertes nouvelles. |
+| 18.08-33-03-03, identité et mandats | V, 19 liens réadmis sur huit titulaires et onze dossiers. Le retrait d’une fiche ramène le total à seize. La nomination, l’affectation, le mandat et le dépôt restent consultables. Découverte nouvelle sur données réelles encore à établir. |
 | 18.08-34 et 35, déports | 106 mesures collectées, chacune avec deux preuves, 95 dates d’effet. Sur V, 108 mesures dont 64 paires. Établir les périmètres et transferts des nouveaux textes. |
 | 18.08-36 et 37, avis et mobilité | 855 références réelles dont les 842 de V. Sur V, une citation retrouve ses deux pièces et les dix preuves du parcours de cabinet. Les 827 demandes éligibles recensées n’ont donné lieu à aucun envoi lors de cet essai. Reste à qualifier les admissions nouvelles. |
 | 18.08-38 à 40, mandats | Collecte neuve et V, 182 rapprochements datés sur 199 couples rapprochables, 17 décalages maintenus distincts. Comité, 146 fonctions dont 79 terminées. Corrections, omissions et retards de livraison contrôlés sur scénarios PostgreSQL. |

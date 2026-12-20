@@ -20,12 +20,11 @@ internal sealed class MandateSummaryRepository(NpgsqlConnection db, NpgsqlTransa
     {
         // Ordinary unrelated batches have no typed inputs and no derived
         // withdrawal. Avoid visiting the historical register in that case.
-        if (change.Batches.Length != 0 && !await db.ExecuteScalarAsync<bool>(Command("""
+        if (change.Batches.Length != 0 && change.AffectedHolders.Length == 0 && !await db.ExecuteScalarAsync<bool>(Command("""
             SELECT EXISTS (SELECT FROM ingestion.mandate_summary_input WHERE batch_id = ANY(@Batches)) OR
                    EXISTS (SELECT FROM ingestion.withdrawal WHERE changed_in = pg_current_xact_id_if_assigned()) OR
                    EXISTS (SELECT FROM knowledge.document_analysis_binding WHERE changed_in = pg_current_xact_id_if_assigned()) OR
-                   EXISTS (SELECT FROM knowledge.identity_candidate WHERE changed_in = pg_current_xact_id_if_assigned()
-                           AND method NOT IN ('mandate_summary', 'named_document_citation'))
+                   EXISTS (SELECT FROM knowledge.changed_person_link WHERE method <> 'mandate_summary')
             """, change)))
             return [];
 
@@ -61,10 +60,8 @@ internal sealed class MandateSummaryRepository(NpgsqlConnection db, NpgsqlTransa
         ),
         """ + ProjectionChange.ChangedObservations + """
         , owners AS (
-            SELECT DISTINCT endpoint.id AS entity_id FROM knowledge.identity_candidate d
-            CROSS JOIN LATERAL (VALUES (d.claimant_id), (d.subject_id)) endpoint(id)
-            WHERE d.changed_in = pg_current_xact_id_if_assigned()
-              AND d.method NOT IN ('mandate_summary', 'named_document_citation')
+            SELECT entity_id FROM knowledge.changed_person_link WHERE method <> 'mandate_summary'
+            UNION SELECT unnest(@AffectedHolders::uuid[])
         ), seeds AS (
             SELECT dependency.name FROM inputs dependency WHERE dependency.observation_id IN (SELECT id FROM changed)
             UNION

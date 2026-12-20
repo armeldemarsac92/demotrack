@@ -701,6 +701,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                 context_excerpt = decision?.ContextExcerpt,
                 extracted_role_title = decision?.ExtractedRoleTitle,
                 government_role = decision?.GovernmentRole,
+                government_capacity = decision?.Capacity?.ToString().ToLowerInvariant(),
                 cabinet_issuer = decision?.CabinetIssuer,
                 authority_role = attestation?.AuthorityRole,
                 appointment_roles = attestation?.AppointmentRoles,
@@ -821,7 +822,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                 act_id text, act_capacity text, cited_acts text[], registered_url text, needs_registration boolean,
                 document_aliases text[], carry_withdrawal text,
                 decision_kind text, text_id text, article_id text, nor text, excerpt text, signed_on date,
-                context_locator text, context_excerpt text, extracted_role_title text, government_role text, cabinet_issuer jsonb,
+                context_locator text, context_excerpt text, extracted_role_title text, government_role text,
+                government_capacity text, cabinet_issuer jsonb,
                 authority_role text, appointment_roles text[], signature_excerpt text,
                 signature_locator text, structure_locator text, citations jsonb,
                 opinion_number text, opinion_on date, opinion_category text, opinion_outcome text,
@@ -936,10 +938,10 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             INSERT INTO ingestion.nominal_decision_observation (
                 observation_id, batch_id, person_key, decision_kind, text_id, article_id, title, nor, excerpt,
                 signed_on, effective_on, published_on, context_locator, context_excerpt,
-                extracted_role_title, government_role, cabinet_issuer, identifier_authority)
+                extracted_role_title, government_role, government_capacity, cabinet_issuer, identifier_authority)
             SELECT observed.id, @BatchId, person_key, decision_kind, text_id, article_id, title, nor, excerpt,
                    signed_on, effective_from, source_published_on, context_locator, context_excerpt,
-                   extracted_role_title, government_role, cabinet_issuer, identifier_authority
+                   extracted_role_title, government_role, government_capacity, cabinet_issuer, identifier_authority
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'nominal_decision'
         ), attestations AS (

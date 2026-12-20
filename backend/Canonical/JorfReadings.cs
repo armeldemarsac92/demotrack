@@ -164,7 +164,8 @@ internal sealed partial record JorfReading(Guid Binding, JorfAct Act, JorfFact F
                 var fact = new JorfFact(proof.Key["jorf:decision:".Length..], proof.Kind, proof.Name, proof.EffectiveOn,
                     article.ArticleId, proof.Locator, excerpt, proof.ContextLocator, context, proof.GovernmentRole, role);
                 var act = new JorfAct("jorf:act:" + article.TextId, article.TextId, proof.Nor, article.Title, "",
-                    "https://www.legifrance.gouv.fr/jorf/id/" + article.TextId, article.PublishedOn, proof.SignedOn, null, null, [fact]);
+                    "https://www.legifrance.gouv.fr/jorf/id/" + article.TextId, article.PublishedOn, proof.SignedOn, null, null, [fact])
+                { GovernmentAppointment = article.Kind == "government" };
                 if (!readings.TryGetValue(fact.Id, out var previous) || previous.Fact.ExtractedRoleTitle is null && role is not null)
                     readings[fact.Id] = new(row.Binding, act, fact, proof.Issuer);
             }

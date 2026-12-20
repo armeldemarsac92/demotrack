@@ -1224,7 +1224,7 @@ public sealed class JorfStockTests
                 SELECT count(n.government_role)::int, count(n.review_binding_id)::int
                 FROM ingestion.nominal_decision_observation n
                 JOIN ingestion.public_observation p ON p.id = n.observation_id
-                WHERE n.article_id = @SecondArticle
+                WHERE n.article_id = @SecondArticle AND n.government_capacity = 'member'
                 """, new { SecondArticle });
             var known = lectures || !retard ? new[] { firstDecision, secondDecision } : [secondDecision];
             var before = (Native: retard ? 1 : 2, Reviewed: lectures ? 2 : 0);
@@ -1653,7 +1653,7 @@ public sealed class JorfStockTests
         {
             const string role = "chargée de mission";
             const string model = "gpt-6.1-terra";
-            const string archiveVersion = "rules:36:stock:1990-2026";
+            var archiveVersion = JorfStock.MappingVersion + ":1990-2026";
             const string decisions = """
                 SELECT article_id, external_id, extracted_role_title
                 FROM read_model.jorf_decision

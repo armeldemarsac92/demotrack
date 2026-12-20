@@ -30,9 +30,8 @@ internal sealed class CitationDependencies(NpgsqlConnection connection, NpgsqlTr
         ),
         """ + "\n" + ProjectionChange.ChangedObservations + "\n" + """
         , owners AS (
-            SELECT DISTINCT endpoint.id AS entity_id FROM knowledge.identity_candidate d
-            CROSS JOIN LATERAL (VALUES (d.claimant_id), (d.subject_id)) endpoint(id)
-            WHERE d.changed_in = pg_current_xact_id_if_assigned() AND d.method <> 'named_document_citation'
+            SELECT entity_id FROM knowledge.changed_person_link
+            UNION SELECT unnest(@AffectedHolders::uuid[])
         ), registrations AS MATERIALIZED (
             SELECT DISTINCT r.act_id FROM changed c JOIN ingestion.act_registration r ON r.observation_id = c.id
         ), seeds AS (
@@ -63,10 +62,8 @@ internal sealed class CitationDependencies(NpgsqlConnection connection, NpgsqlTr
                 UNION ALL
                 SELECT other.observation_id FROM (
                     SELECT holder.entity_id AS id
-                    UNION ALL SELECT claimant_id FROM knowledge.identity_candidate
-                        WHERE subject_id = holder.entity_id AND state = 'confirmed'
-                    UNION ALL SELECT subject_id FROM knowledge.identity_candidate
-                        WHERE claimant_id = holder.entity_id AND state = 'confirmed'
+                    UNION ALL SELECT canonical_id FROM knowledge.confirmed_identity_pair WHERE alias_id = holder.entity_id
+                    UNION ALL SELECT alias_id FROM knowledge.confirmed_identity_pair WHERE canonical_id = holder.entity_id
                 ) member
                 CROSS JOIN LATERAL (
                     SELECT observation_id FROM knowledge.identity_evidence WHERE entity_id = member.id OFFSET 0
