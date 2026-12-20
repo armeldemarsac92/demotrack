@@ -33,7 +33,7 @@ internal sealed record BiographyPositionEvidence(PositionRelationCandidate[] Can
                 SELECT id AS candidate_id, id AS observation_id, 0 AS depth FROM unnest(@observations) id
                 UNION ALL
                 SELECT c.candidate_id, r.previous_id, c.depth + 1
-                FROM chain c JOIN ingestion.position_revision v ON v.observation_id = c.observation_id
+                FROM chain c JOIN ingestion.active_position_revision v ON v.observation_id = c.observation_id
                 JOIN knowledge.position_relation r ON r.id = v.relation_id
                 WHERE r.previous_id < c.observation_id AND r.verdict = 'rectification' AND r.reason IS NULL
             )
@@ -42,7 +42,7 @@ internal sealed record BiographyPositionEvidence(PositionRelationCandidate[] Can
                 d.id AS DocumentId, d.sha256, d.input_sha256 AS InputSha256, d.analysis_input::text AS Input,
                 a.approved_passages AS Passages
             FROM chain c
-            LEFT JOIN ingestion.position_revision v ON v.observation_id = c.observation_id
+            LEFT JOIN ingestion.active_position_revision v ON v.observation_id = c.observation_id
             LEFT JOIN knowledge.position_relation r ON r.id = v.relation_id
             LEFT JOIN ingestion.public_observation o ON o.id = c.observation_id
             LEFT JOIN ingestion.batch b ON b.id = o.batch_id

@@ -8,10 +8,11 @@ namespace Demotrack.Canonical;
 // Resolve every batch of one notice together. A batch supplies evidence,
 // never a publication decision of its own.
 internal sealed record BiographyPositionChanges(NoticeReading Notice, BiographyFact[] Proposals,
-    PositionRelationProposal[] Offered, BiographyPositionBatch[] Batches)
+    PositionRelationProposal[] Offered, BiographyPositionBatch[] Batches, bool PendingHistory)
 {
     internal static async Task<BiographyPositionChanges?> CompareAsync(NpgsqlDataSource database, NpgsqlConnection db,
-        IConfiguration configuration, string source, NoticeReading notice, DocumentExtraction extraction, CancellationToken token)
+        IConfiguration configuration, string source, NoticeReading notice, DocumentExtraction extraction,
+        bool pendingHistory, CancellationToken token)
     {
         var input = notice.Input;
         if (input.Subject is not { } holder || !holder.Contains(' '))
@@ -37,11 +38,12 @@ internal sealed record BiographyPositionChanges(NoticeReading Notice, BiographyF
         foreach (var group in PositionAdmission.Batches(history, questions))
         {
             var batch = new BiographyPositionBatch(group, offset);
-            batches.Add(questions.Length == 0 && offered.Length != 0 ? batch with { Reason = "overflow" } :
+            batches.Add(pendingHistory && offered.Length == 0 ? batch with { Reason = "coverage-pending" } :
+                questions.Length == 0 && offered.Length != 0 ? batch with { Reason = "overflow" } :
                 await batch.ReadAsync(database, db, notice, configuration, source, extraction, questions, token));
             offset += group.Length;
         }
-        return new(notice, proposals, offered, batches.ToArray());
+        return new(notice, proposals, offered, batches.ToArray(), pendingHistory);
     }
 
     private BiographyPositionBatch[] Resolve(BiographyPositionBatch[] batches)
@@ -51,7 +53,7 @@ internal sealed record BiographyPositionChanges(NoticeReading Notice, BiographyF
             PositionAdmission.Unreviewed(b.History, b.Offset, b.Assessments)).ToArray();
         return batches.Select(batch => batch with
         {
-            Assessments = batch.Assessments.Select(item => PositionAdmission.Resolve(item, readings, unavailable, Offered)).ToArray()
+            Assessments = batch.Assessments.Select(item => PositionAdmission.Resolve(item, readings, unavailable, Offered, PendingHistory)).ToArray()
         }).ToArray();
     }
 
@@ -87,7 +89,8 @@ internal sealed record BiographyPositionChanges(NoticeReading Notice, BiographyF
         facts.RemoveAll(f => f.DocumentId == Notice.DocumentId && held.Contains(f.RoleKey));
         foreach (var batch in resolved)
             await RecordAsync(db, tx, adapter, batch, facts, corrections, corroborated, token);
-        return resolved.Any(b => b.Reason is not (null or "overflow" or "partial-review"));
+        return resolved.Any(b => b.Reason is not (null or "overflow" or "partial-review") ||
+            b.Assessments.Any(item => item.Motif == "coverage-pending"));
     }
 
     private async Task HoldProposalsAsync(NpgsqlConnection db, NpgsqlTransaction tx, BiographyPositionBatch batch,

@@ -83,7 +83,7 @@ internal static class BiographyNotices
 
     internal static Task<SnapshotResult?> ResumeAsync(NpgsqlDataSource database, IConfiguration configuration, ReadingAdapter adapter,
         DocumentExtraction extraction, CancellationToken token, IHttpClientFactory? clients = null, TimeProvider? clock = null) =>
-        BiographyReading.ResumeAsync(database, configuration, adapter, extraction, token, clients, clock);
+        new BiographyReading(database, configuration, adapter, extraction, clients, clock).ResumeAsync(token);
 
     internal sealed record ReadingAdapter(BiographyPublicationMapping Publication,
         Func<IServiceProvider, DateTimeOffset, CancellationToken, Task<BiographyNoticeCollection>> Capture,

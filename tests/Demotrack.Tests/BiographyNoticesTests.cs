@@ -848,7 +848,17 @@ public sealed partial class BiographyNoticesTests
 
         await Publish(oldUrl, Hash, "1 juin 2021", "2021-06-01", 0);
         var key = await db.ExecuteScalarAsync<string>("SELECT external_id FROM read_model.projected_position");
+        var superseded = new string('e', 64);
+        Permit(settings, id, superseded, 4);
+        var delayed = pending with { Document = Document(id, oldUrl) with { Sha256 = superseded } };
+        await BiographyCapture.StageAsync(database, settings, BiographyNotices.Bercy, [delayed], [], 1, superseded,
+            Acquired.AddSeconds(30), default);
+        var previousId = await db.QuerySingleAsync<long>("SELECT id FROM ingestion.document WHERE sha256 = @superseded", new { superseded });
+        settings[BiographyCapture.Authorizations + ":4:MayPublish"] = "false";
         await Publish(newUrl, new string('b', 64), "1 juillet 2021", "2021-07-01", 1);
+        settings[BiographyCapture.Authorizations + ":4:MayPublish"] = "true";
+        Assert.Empty(await BiographyCapture.AllowedAsync(db, settings, source, [previousId], default));
+        Assert.Null(await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Bercy, new DocumentExtraction(database, null), default));
         Assert.Equal((key, "2021-07-01"), await db.QuerySingleAsync<(string, string)>("""
             SELECT projected.external_id, p.effective_from::text FROM read_model.projected_position projected
             JOIN ingestion.position_observation p USING (observation_id)

@@ -31,11 +31,13 @@ internal static class BiographyPublication
 {
     internal static async Task<SnapshotResult> PublishAsync(NpgsqlConnection db, NpgsqlTransaction tx, BiographyPublicationMapping mapping, string fingerprint,
         int received, List<BiographyFact> facts, string[] gone, DateTimeOffset collectedAt, DateOnly currentDay, CancellationToken token,
-        BiographyCorrection[]? corrections = null, string correctionFingerprint = "")
+        BiographyCorrection[]? corrections = null, string correctionFingerprint = "", long[]? suspended = null)
     {
         var source = mapping.Source;
         var (batch, revision) = await BiographyPublicationRepository.ReadLatestBatchAsync(db, tx, source, token);
         var history = await BiographyPublicationRepository.PreviousFactsAsync(db, tx, source, batch, facts.Select(f => f.PersonKey).Distinct().ToArray(), token);
+        if (suspended is not null)
+            history = history.Where(p => p.OriginId is not { } id || !suspended.Contains(id)).ToArray();
         var repository = new PositionHistoryRepository(db, tx, token);
         var recorded = await repository.ReadCorrectionsAsync(source);
         var changes = await ConfirmCorrectionsAsync(repository, source, facts, history, recorded, corrections ?? [], correctionFingerprint);

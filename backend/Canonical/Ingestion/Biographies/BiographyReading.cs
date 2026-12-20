@@ -16,20 +16,50 @@ internal sealed record NoticeReading(BiographyReadingDocument Document, Biograph
     internal DocumentApproval Approval => new(DocumentId, Sha256, Document.InputSha256);
 }
 
-internal static class BiographyReading
+internal sealed class BiographyReading(NpgsqlDataSource database, IConfiguration configuration, ReadingAdapter adapter,
+    DocumentExtraction extraction, IHttpClientFactory? clients, TimeProvider? clock)
 {
     private static readonly JsonSerializerOptions Fields = JsonSerializerOptions.Web;
 
-    internal static async Task<SnapshotResult?> ResumeAsync(NpgsqlDataSource database, IConfiguration configuration, ReadingAdapter adapter,
-        DocumentExtraction extraction, CancellationToken token, IHttpClientFactory? clients = null, TimeProvider? clock = null)
+    internal async Task<SnapshotResult?> ResumeAsync(CancellationToken token)
     {
         var source = adapter.Source;
         var today = ParisDay((clock ?? TimeProvider.System).GetUtcNow());
         await using var db = await database.OpenConnectionAsync(token);
         var current = await BiographyCaptureRepository.ReadCaptureAsync(db, null, source, token);
-        if (current is null || !current.NeedsReading(today))
+        if (current is null)
             return null;
 
+        var work = await BiographyReadingQueue.ReadAsync(db, null, configuration, adapter.Publication, token);
+        var recovery = await BiographyCorrectionRecovery.ResumeAsync(db, configuration, adapter.Publication, work, today, token);
+        if (recovery is not null)
+            return recovery;
+        foreach (var group in work.Where(m => m.Deferred).GroupBy(m => m.Fingerprint))
+        {
+            var first = group.First();
+            var archive = new BiographyCaptureState
+            {
+                CapturedAt = first.CapturedAt,
+                Fingerprint = first.Fingerprint,
+                Members = group.Select(m => m.Id).ToArray(),
+                Ready = true,
+                Received = first.Received ?? group.Count()
+            };
+            var result = await ResumeEditionAsync(db, today, archive, work, true, token);
+            if (result?.Outcome is "accepted" or "superseded")
+                return result;
+        }
+        return current.NeedsReading(today)
+            ? await ResumeEditionAsync(db, today, current, work, false, token)
+            : null;
+    }
+
+    private async Task<SnapshotResult?> ResumeEditionAsync(NpgsqlConnection db, DateOnly today,
+        BiographyCaptureState current, BiographyReadingQueue.Member[] work, bool historical, CancellationToken token)
+    {
+        var source = adapter.Source;
+        var coverage = new PositionReviewCoverage();
+        coverage.AwaitReading(work.Where(m => m.Fingerprint != current.Fingerprint).Select(m => m.BiographyId));
         var readings = await BiographyCaptureRepository.ReadMembersAsync(db, source, current.Members, token);
         var resolved = new List<NoticeReading>();
         foreach (var notice in readings)
@@ -40,7 +70,7 @@ internal static class BiographyReading
                 if (!BiographyCapture.Permitted(configuration, source, input))
                     return false;
                 using var connection = database.OpenConnection();
-                return BiographyCaptureRepository.IsCurrentMember(connection, source, current.Fingerprint, notice.Id);
+                return BiographyCaptureRepository.IsReadingMember(connection, source, current.Fingerprint, notice.Id);
             }
             if (input.Sha256 != notice.Sha256 || input.ArchiveSha256 != current.Fingerprint || !Allowed())
                 continue;
@@ -53,7 +83,8 @@ internal static class BiographyReading
         var comparisons = new List<BiographyPositionChanges>();
         if (adapter.Publication.Anchor == BiographyEpisodeAnchor.CareerEntry)
             foreach (var notice in resolved)
-                if (await BiographyPositionChanges.CompareAsync(database, db, configuration, source, notice, extraction, token) is { } changes)
+                if (await BiographyPositionChanges.CompareAsync(database, db, configuration, source, notice, extraction,
+                        !coverage.CanCompare(notice.Input.BiographyId), token) is { } changes)
                     comparisons.Add(changes);
 
         // Include generated amendments in the same corroboration pass, before
@@ -67,9 +98,15 @@ internal static class BiographyReading
 
         await using var tx = await db.BeginTransactionAsync(token);
         var revision = await SnapshotStore.LockSourceAsync(db, tx, source, token);
-        var latest = await BiographyCaptureRepository.ReadCaptureAsync(db, tx, source, token);
-        if (latest?.Fingerprint != current.Fingerprint || !latest.Members.SequenceEqual(current.Members) || !latest.NeedsReading(today))
+        var outstanding = await BiographyReadingQueue.ReadAsync(db, tx, configuration, adapter.Publication, token);
+        if (!work.SequenceEqual(outstanding))
             return new(null, revision, "superseded", 0);
+        if (!historical)
+        {
+            var latest = await BiographyCaptureRepository.ReadCaptureAsync(db, tx, source, token);
+            if (latest?.Fingerprint != current.Fingerprint || !latest.Members.SequenceEqual(current.Members) || !latest.NeedsReading(today))
+                return new(null, revision, "superseded", 0);
+        }
 
         // The authorization and both answers of each notice are independent. Recheck them
         // under the source lock, which also guards withdrawals and edition replacement.
@@ -81,10 +118,12 @@ internal static class BiographyReading
                 permitted.Remove(notice.DocumentId);
         var withdrawn = await BiographyCaptureRepository.WithdrawnMembersAsync(db, tx, source, current.Members, token);
         permitted.ExceptWith(withdrawn);
-        var pending = current.Members.Except(permitted).Except(withdrawn).Any();
-        if (permitted.Count == 0 && withdrawn.Length == 0 && pending)
+        var pending = current.Members.Except(permitted).Except(withdrawn).ToHashSet();
+        if (permitted.Count == 0 && withdrawn.Length == 0 && pending.Count != 0)
             return null;
 
+        pending.UnionWith(resolved.Where(n => n.Facts.Length == 0 && !coverage.CanCompare(n.Input.BiographyId))
+            .Select(n => n.DocumentId));
         var factsToPublish = extracted.Where(f => permitted.Contains(f.DocumentId))
             .Select(f => corroborated[(f.DocumentId, f.RoleKey)]).ToList();
         var correctionFingerprint = BiographyCapture.CorrectionFingerprint(configuration, source);
@@ -92,17 +131,27 @@ internal static class BiographyReading
             .SelectMany(n => PositionCorrections.Read(configuration, source, n.Sha256)
                 .Select(c => new BiographyCorrection(n.DocumentId, n.Sha256, c))).ToList();
         foreach (var comparison in comparisons.Where(c => permitted.Contains(c.Notice.DocumentId)))
-            pending |= await comparison.ApplyAsync(db, tx, configuration, adapter, factsToPublish, corrections, corroborated, token);
-        var result = await BiographyPublication.PublishAsync(db, tx, adapter.Publication, current.Fingerprint, current.Received, factsToPublish, current.Gone,
-            new DateTimeOffset(current.CapturedAt, TimeSpan.Zero), today, token, corrections.ToArray(), correctionFingerprint);
+            if (await comparison.ApplyAsync(db, tx, configuration, adapter, factsToPublish, corrections, corroborated, token))
+                pending.Add(comparison.Notice.DocumentId);
+        // A held amendment does not constitute a new edition of every other
+        // exercise. In particular two stalled archives must not alternate.
+        var result = (historical || pending.Count != 0 && current.Gone.Length == 0) && factsToPublish.Count == 0 && corrections.Count == 0
+            ? new SnapshotResult(null, revision, "unchanged", 0)
+            : await BiographyPublication.PublishAsync(db, tx, adapter.Publication, current.Fingerprint, current.Received, factsToPublish,
+                current.Gone, new DateTimeOffset(current.CapturedAt, TimeSpan.Zero), today, token, corrections.ToArray(), correctionFingerprint);
         if (result.Outcome is "accepted" or "unchanged")
         {
-            var evidence = await PositionRelationRepository.PublicationFingerprintAsync(db, tx, current.Members, correctionFingerprint, token);
-            await BiographyCaptureRepository.FinishPublicationAsync(db, tx, source, result.BatchId, !pending, evidence, token);
+            if (historical)
+                await BiographyReadingQueue.CompleteAsync(db, tx, current.Members.Except(pending).ToArray(), token);
+            else
+            {
+                var evidence = await PositionRelationRepository.PublicationFingerprintAsync(db, tx, current.Members, correctionFingerprint, token);
+                await BiographyCaptureRepository.FinishPublicationAsync(db, tx, source, result.BatchId, pending.Count == 0, evidence, token);
+            }
             var receipt = result.BatchId is { } batch ? ObservationBatchAccepted.Create(batch, source, result.Revision).EventId : (Guid?)null;
             var admitted = factsToPublish.Select(f => f.DocumentId).Distinct().ToArray();
-            await DocumentAdmission.FinishAsync(db, tx, admitted, "admitted", token, eventId: receipt);
-            await DocumentAdmission.FinishAsync(db, tx, permitted.Except(admitted).ToArray(), "unverified", token);
+            await DocumentAdmission.FinishAsync(db, tx, admitted, "admitted", token, receipt, pending.ToArray());
+            await DocumentAdmission.FinishAsync(db, tx, permitted.Except(admitted).ToArray(), "unverified", token, pending: pending.ToArray());
             await DocumentAdmission.FinishAsync(db, tx, withdrawn, "withdrawn", token);
             await tx.CommitAsync(token);
         }

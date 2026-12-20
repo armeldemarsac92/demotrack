@@ -12,10 +12,16 @@ internal sealed class PositionHistoryRepository(NpgsqlConnection db, NpgsqlTrans
     internal async Task<PositionCorrection[]> ReadCorrectionsAsync(string source)
     {
         var recorded = await db.QueryAsync<string>(Command("""
-            SELECT DISTINCT correction::text
+            SELECT DISTINCT item.value::text
             FROM ingestion.position_snapshot s JOIN ingestion.batch b ON b.id = s.batch_id
-            CROSS JOIN LATERAL jsonb_array_elements(s.corrections) correction
+            CROSS JOIN LATERAL jsonb_array_elements(s.corrections) item
             WHERE b.source = @source AND s.corrections <> '[]'::jsonb
+              AND NOT coalesce((
+                  SELECT bool_and(v.suspended_at IS NOT NULL)
+                  FROM knowledge.position_correction_review review
+                  JOIN ingestion.position_revision v ON v.relation_id = review.position_relation_id
+                  WHERE review.correction = item.value AND review.state = 'confirmed'
+              ), false)
             """, new { source }));
         return recorded.Select(row => JsonSerializer.Deserialize<PositionCorrection>(row)!).ToArray();
     }

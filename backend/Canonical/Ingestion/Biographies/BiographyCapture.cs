@@ -144,6 +144,8 @@ internal static class BiographyCapture
         }
         // Missing grants are revisited on the next collection, without storing their passages.
         var ready = members.Count > 0 || active.Length == 0;
+        if (previous is not null && adapter.Publication.Anchor == BiographyEpisodeAnchor.CareerEntry)
+            await BiographyReadingQueue.PreserveAsync(db, tx, source, members.ToArray(), token);
         await BiographyCaptureRepository.StageCaptureAsync(db, tx, source, collectedAt, fingerprint, members.ToArray(), gone, received, ready, token);
         await tx.CommitAsync(token);
         return new(null, revision, ready ? "analysis-queued" : "transfer-pending", 0);
