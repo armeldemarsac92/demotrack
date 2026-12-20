@@ -185,6 +185,12 @@ internal static class DocumentNormalization
                     var parsed = ParseDateValue(literal, 10, allowLeadingText: false) ??
                         ParseDateValue(literal, 7, allowLeadingText: false) ??
                         ParseDateValue(literal, 4, allowLeadingText: false);
+                    // A malformed complete date cannot attest a shorter, valid suffix.
+                    if (parsed is null && best is not null && HasTextualDayFormat(literal))
+                    {
+                        best = null;
+                        break;
+                    }
                     if (parsed is not null && parsed.Length > (best?.Valeur?.Length ?? 0) &&
                         CheckDate([citation], new(literal, parsed)) is { } candidate)
                         best = candidate;
@@ -196,6 +202,18 @@ internal static class DocumentNormalization
             }
         }
         return null;
+    }
+
+    private static bool HasTextualDayFormat(string text)
+    {
+        // Recognize the format independently of the day number and weekday's validity.
+        // The month and year must still parse using the supported French date formats.
+        var prefix = Regex.Match(text, @"^(?:(?<weekday>\p{L}+)\s+)?\d+(?:er)?(?=\s)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (!prefix.Success || prefix.Groups["weekday"].Success &&
+            !French.DateTimeFormat.DayNames.Contains(prefix.Groups["weekday"].Value, StringComparer.OrdinalIgnoreCase))
+            return false;
+        return ParseDateValue("1" + text[prefix.Length..], 10, allowLeadingText: false) is not null;
     }
 
     private static string? ParseDateValue(string text, int length, bool allowLeadingText = true)

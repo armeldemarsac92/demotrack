@@ -83,7 +83,8 @@ internal static class BiographyCapture
             // A cited correction may arrive after the reading. Reuse its exact
             // approved inputs, including the archive hash and withdrawal keys.
             var corrections = CorrectionFingerprint(configuration, source);
-            if ((previous.CorrectionFingerprint ?? Digest(Array.Empty<string>())) != corrections ||
+            var evidence = await PositionRelationRepository.PublicationFingerprintAsync(db, tx, previous.Members, corrections, token);
+            if ((previous.CorrectionFingerprint ?? Digest(Array.Empty<string>())) != evidence ||
                 await new PositionHistoryRepository(db, tx, token).HasChangedCorrectionEvidenceAsync(previous.Members, corrections))
             {
                 await BiographyCaptureRepository.StageCaptureAsync(db, tx, source, collectedAt, fingerprint, previous.Members,
@@ -112,7 +113,7 @@ internal static class BiographyCapture
                 source + ":collection", adapter.Publication.CollectionUrl, NoticeDocumentKey(source, notice.Id, notice.Document) }
                 .Concat(history[notice.Id].SelectMany(item => new[] { item.Url, item.Key }))
                 .Concat(additionalAliases.GetValueOrDefault(notice.Id) ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),
-            ["biographies:person:" + notice.Id, .. adapter.RoleAliases(notice.Id)]), StringComparer.Ordinal);
+            [NoticePersonKey(notice.Id), .. adapter.RoleAliases(notice.Id)]), StringComparer.Ordinal);
         var active = selected.Where(n => !capturedAliases[n.Notice.Id].Documents.Any(key => withdrawn.Contains(("document", key))) &&
             !capturedAliases[n.Notice.Id].Observations.Any(key => withdrawn.Contains(("observation", key)))).ToArray();
         var members = new List<long>();

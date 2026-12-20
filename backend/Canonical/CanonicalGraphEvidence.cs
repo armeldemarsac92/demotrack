@@ -98,12 +98,15 @@ internal sealed partial class CanonicalGraph
         string? EffectiveFrom, string? EffectiveTo, string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict,
         string AssertionKind, string Locator, string ObservationKey, string Document, string DocumentKey, string DocumentVersion,
         string DocumentUrl, string DocumentSha256, string Producer, string License, Array OtherReferences,
-        [property: JsonIgnore] string? MandatePeriodData, [property: JsonIgnore] string? FunctionPeriodData)
+        [property: JsonIgnore] string? MandatePeriodData, [property: JsonIgnore] string? FunctionPeriodData,
+        [property: JsonIgnore] string? CorrectionHistoryData)
     {
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public AttestedPeriod? MandatePeriod => AttestedPeriod.FromJson(MandatePeriodData);
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public AttestedPeriod? FunctionPeriod => AttestedPeriod.FromJson(FunctionPeriodData);
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public PositionRevisionEvidence[]? CorrectionHistory => PositionRevisionEvidence.FromJson(CorrectionHistoryData);
     }
 
     private readonly record struct Cursor(bool IsNotice, long Id)
@@ -159,7 +162,9 @@ internal sealed partial class CanonicalGraph
                document.title AS Document, document.external_id AS DocumentKey, document.version AS DocumentVersion,
                document.url AS DocumentUrl, document.sha256 AS DocumentSha256, document.producer, document.license,
                read_model.position_references(proof.id, proof.document_references) AS OtherReferences,
-               period.mandate_period::text AS MandatePeriodData, period.function_period::text AS FunctionPeriodData
+               period.mandate_period::text AS MandatePeriodData, period.function_period::text AS FunctionPeriodData,
+               CASE WHEN edge.fact_kind = 'position' THEN read_model.position_revision_evidence(proof.id)::text
+               END AS CorrectionHistoryData
         FROM candidates AS candidate
         CROSS JOIN LATERAL (
             SELECT * FROM read_model.graph_proof_document WHERE id = candidate.observation_id LIMIT 1

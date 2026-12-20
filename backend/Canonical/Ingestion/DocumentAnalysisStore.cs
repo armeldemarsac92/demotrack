@@ -15,6 +15,9 @@ internal sealed record DocumentAnalysisInput(
 
 internal interface IAnalysisBinding
 {
+    // Local evidence identifiers distinguish revocable bindings, never paid content.
+    long[] ObservationIds => [];
+
     Task<bool> IsAvailableAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, EnrichmentClaim claim,
         CancellationToken token);
 

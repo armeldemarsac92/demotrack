@@ -27,6 +27,7 @@ type CanonicalGraph = {
 };
 
 type CanonicalGraphProof = PositionPeriods & {
+  correctionHistory?: Evidence["correctionHistory"];
   source: string;
   revision: number;
   assertionKind: string;
@@ -159,6 +160,7 @@ function graphEvidence(edgeId: number, proof: CanonicalGraphProof): Evidence {
     locator: proof.locator,
     mandatePeriod: proof.mandatePeriod,
     functionPeriod: proof.functionPeriod,
+    correctionHistory: proof.correctionHistory,
     url: proof.documentUrl,
     references: proof.otherReferences,
     version: proof.documentVersion,

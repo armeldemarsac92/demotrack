@@ -37,20 +37,20 @@ internal sealed class PositionHistoryRepository(NpgsqlConnection db, NpgsqlTrans
     // The source lock protects the read and append. Keep the earlier judgment
     // when an authorization, a correction or its supporting answers change.
     internal Task RecordReviewAsync(long documentId, PositionCorrection correction, string configurationFingerprint,
-        long? obsolete, string? reason) =>
+        long? obsolete, string? reason, long? relationId) =>
         db.ExecuteAsync(Command("""
             INSERT INTO knowledge.position_correction_review(document_id, correction, configuration_fingerprint,
-                obsolete_observation_id, reason, attempts, evidence_fingerprint)
-            SELECT @documentId, @correction::jsonb, @configurationFingerprint, @obsolete, @reason, evidence.attempts, evidence.fingerprint
+                obsolete_observation_id, reason, attempts, evidence_fingerprint, position_relation_id)
+            SELECT @documentId, @correction::jsonb, @configurationFingerprint, @obsolete, @reason, evidence.attempts, evidence.fingerprint, @relationId
             FROM knowledge.position_correction_evidence(@documentId) evidence
             LEFT JOIN LATERAL (
                 SELECT * FROM knowledge.position_correction_review
                 WHERE document_id = @documentId AND correction = @correction::jsonb
                 ORDER BY id DESC LIMIT 1
             ) prior ON true
-            WHERE (prior.configuration_fingerprint, prior.obsolete_observation_id, prior.reason, prior.evidence_fingerprint)
-                IS DISTINCT FROM (@configurationFingerprint, @obsolete::bigint, @reason::text, evidence.fingerprint)
-            """, new { documentId, correction = JsonSerializer.Serialize(correction), configurationFingerprint, obsolete, reason }));
+            WHERE (prior.configuration_fingerprint, prior.obsolete_observation_id, prior.reason, prior.evidence_fingerprint, prior.position_relation_id)
+                IS DISTINCT FROM (@configurationFingerprint, @obsolete::bigint, @reason::text, evidence.fingerprint, @relationId::bigint)
+            """, new { documentId, correction = JsonSerializer.Serialize(correction), configurationFingerprint, obsolete, reason, relationId }));
 
     internal async Task<ObservationSnapshot> BindWithdrawalsAsync(ObservationSnapshot input, PositionCorrection[] changes) =>
         PositionCorrections.BindWithdrawals(input, changes.Concat(await ReadCorrectionsAsync(input.Source)));

@@ -1,0 +1,148 @@
+using System.Text.Json;
+using Dapper;
+using Npgsql;
+
+namespace Demotrack.Canonical.Ingestion;
+
+internal sealed partial class DocumentExtraction
+{
+    private const string RelationContract = "position-relations-v1";
+
+    private sealed record RelationComparison(PositionRelationContext Context, DocumentApproval[] Historical, bool Independent,
+        IAnalysisBinding Binding, int[][]? HistoricalPassageCounts);
+
+    internal async Task<(string Outcome, Guid? Attempt, PositionRelationJudgment[] Judgments)> ComparePositionsAsync(
+        DocumentApproval approval, PositionRelationContext context, DocumentApproval[] historical, bool independent,
+        Func<bool> permitted, IAnalysisBinding binding, CancellationToken token, int[][]? historicalPassageCounts = null)
+    {
+        if (!permitted())
+            return ("transfer-pending", null, []);
+        var (outcome, key) = await RunStageAsync(approval, token, null, permitted, requireCurrentEdition: false,
+            comparison: new(context, historical, independent, binding, historicalPassageCounts));
+        if (outcome is not ("verified" or "no-anchored-fact") || key is null)
+            return (outcome, null, []);
+
+        await using var db = await dataSource.OpenConnectionAsync(token);
+        await using var tx = await db.BeginTransactionAsync(token);
+        // A completed request has no lease. Its exact identity still determines which
+        // current and historical permissions must be checked before an offline replay.
+        var generation = PositionRelation.Question(independent).Generation;
+        var replay = new EnrichmentClaim(Kind, key["reading:".Length..], approval.DocumentId, 0, Guid.Empty, generation);
+        if (!await binding.IsAvailableAsync(db, tx, replay, token) || !permitted())
+            return ("withdrawn", null, []);
+        var answer = await db.QuerySingleOrDefaultAsync<(Guid Id, string Facts)>(new CommandDefinition("""
+            SELECT a.id, a.anchored_facts::text FROM knowledge.document_analysis_binding b
+            JOIN knowledge.document_analysis_attempt a ON a.id = b.attempt_id
+            JOIN ingestion.available_document_reading d ON d.id = b.input_document_id
+            WHERE (d.id, d.sha256, d.input_sha256) = (@DocumentId, @Sha256, @InputSha256)
+              AND b.request_key = @key AND b.withdrawn_at IS NULL
+              AND a.contract_version = @RelationContract AND a.status = 'response_received'
+              AND a.payload_redacted_at IS NULL AND a.conversion_generation = @generation
+            """, new { approval.DocumentId, approval.Sha256, approval.InputSha256, key, RelationContract, generation },
+            tx, cancellationToken: token));
+        return answer.Facts is null || !permitted() ? ("withdrawn", null, []) :
+            (outcome, answer.Id, JsonSerializer.Deserialize<PositionRelationJudgment[]>(answer.Facts, Fields)!);
+    }
+
+    private static async Task<string?> RelationFingerprintAsync(NpgsqlConnection db, Capture current,
+        DocumentApproval approval, RelationComparison comparison, string input, CancellationToken token)
+    {
+        var context = comparison.Context;
+        var counts = comparison.HistoricalPassageCounts ?? context.Candidats.Select(c => new[] { c.Passages.Length }).ToArray();
+        if (context.Candidats.Length == 0 || context.Candidats.Length != counts.Length ||
+            counts.Sum(c => c.Length) != comparison.Historical.Length ||
+            !MatchesPassages(context.Passages, current.Passages))
+            return null;
+
+        var captures = (await db.QueryAsync<(long Id, string Sha256, string InputSha256, string Json)>(new CommandDefinition("""
+            SELECT d.id, d.sha256, d.input_sha256,
+                (d.analysis_input || jsonb_build_object('ContentKey', ingestion.reading_content_key(d.source, d.analysis_input)))::text
+            FROM ingestion.available_document_reading d
+            WHERE d.id = ANY(@ids)
+            """, new { ids = comparison.Historical.Select(h => h.DocumentId).Distinct().ToArray() }, cancellationToken: token)))
+            .ToDictionary(d => d.Id);
+
+        var pieces = new List<string> { PieceFingerprint(approval.Sha256, current) };
+        var historyIndex = 0;
+        for (var i = 0; i < context.Candidats.Length; i++)
+        {
+            var passages = context.Candidats[i].Passages;
+            var offset = 0;
+            if (counts[i].Length == 0)
+                return null;
+            foreach (var count in counts[i])
+            {
+                if (count < 1 || count > passages.Length - offset)
+                    return null;
+                var history = comparison.Historical[historyIndex++];
+                if (!captures.TryGetValue(history.DocumentId, out var document) || document.Sha256 != history.Sha256 ||
+                    document.InputSha256 != history.InputSha256 || JsonSerializer.Deserialize<Capture>(document.Json, Strict) is not { } capture ||
+                    capture.Destination != current.Destination || string.IsNullOrWhiteSpace(capture.Authorization) ||
+                    capture.Notice is { } notice && (string.IsNullOrWhiteSpace(notice.Source) || string.IsNullOrWhiteSpace(notice.Reproduction)) ||
+                    !MatchesPassages(passages[offset..(offset + count)], capture.Passages))
+                    return null;
+                pieces.Add(PieceFingerprint(history.Sha256, capture));
+                offset += count;
+            }
+            if (offset != passages.Length)
+                return null;
+        }
+        return Digest(JsonSerializer.Serialize(new { Context = Digest(input), Pieces = pieces }));
+
+        static string PieceFingerprint(string sha256, Capture capture) =>
+            Digest(JsonSerializer.Serialize(new { Sha256 = sha256, capture.ContentKey, capture.Notice }));
+
+        // The title remains passage 1. Restrict any selection to the exact approved
+        // passages in their original order, without consulting the unapproved body.
+        static bool MatchesPassages(string[] selected, string[] approved)
+        {
+            if (selected.Length == 0 || approved.Length == 0 || selected[0] != approved[0] || selected.Any(string.IsNullOrWhiteSpace))
+                return false;
+            var index = 1;
+            foreach (var passage in approved.Skip(1))
+                if (index < selected.Length && passage == selected[index])
+                    index++;
+            return index == selected.Length;
+        }
+    }
+
+    private async Task<string?> SubmitRelationAsync(IAnalysisBinding binding, Func<bool> permitted, EnrichmentClaim claim,
+        DocumentAnalysisAttempt attempt, DocumentAnalysisStore store, DocumentApproval approval, CancellationToken token)
+    {
+        Task<string?>? submission = null;
+        await using (var db = await dataSource.OpenConnectionAsync(token))
+        await using (var tx = await db.BeginTransactionAsync(token))
+        {
+            // Hold the source and binding locks until dispatch starts, as a withdrawal
+            // between reservation and transfer must prevent sending historical passages.
+            if (await binding.IsAvailableAsync(db, tx, claim, token) &&
+                await EnrichmentQueue.LockCurrentAsync(db, tx, claim with { Continuation = attempt.Id.ToString() }, token) &&
+                await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+                    SELECT true FROM knowledge.document_analysis_binding b
+                    JOIN knowledge.document_analysis_attempt a ON a.id = b.attempt_id
+                    JOIN ingestion.available_document_reading d ON d.id = b.input_document_id
+                    WHERE (d.id, d.sha256, d.input_sha256) = (@DocumentId, @Sha256, @InputSha256)
+                      AND b.request_key = 'reading:' || @RequestKey AND b.withdrawn_at IS NULL
+                      AND a.id = @Id AND a.payload_redacted_at IS NULL AND a.request_json = @RequestJson
+                      AND a.status = 'submission_started' AND a.origin_lease_token = @LeaseToken
+                    FOR SHARE OF b, a
+                    """, new
+                {
+                    approval.DocumentId,
+                    approval.Sha256,
+                    approval.InputSha256,
+                    claim.RequestKey,
+                    claim.LeaseToken,
+                    attempt.Id,
+                    attempt.RequestJson
+                }, tx, cancellationToken: token)) && permitted())
+            {
+                submission = luna!.SubmitAsync(claim, attempt, store, token);
+            }
+        }
+        if (submission is not null)
+            return await submission;
+        await store.RejectAsync(claim, attempt.Id, "transfer-pending", DateTimeOffset.UtcNow, token);
+        return "transfer-pending";
+    }
+}

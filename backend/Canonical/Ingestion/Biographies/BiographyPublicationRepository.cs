@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Dapper;
+using Demotrack.Canonical.Ingestion;
 using Demotrack.Ingestion;
 using Npgsql;
 using static Demotrack.Canonical.BiographyValues;
@@ -8,6 +9,40 @@ namespace Demotrack.Canonical;
 
 internal static class BiographyPublicationRepository
 {
+    // Start just before this collection, even when the edition itself has
+    // already published independent exercises or some of its corrections.
+    // Every replay must compare the same episodes, regardless of delivery.
+    internal static async Task<PriorPosition[]> PriorPositionsAsync(NpgsqlConnection db, string source, string personKey,
+        string holder, DocumentApproval current, CancellationToken token) =>
+        (await db.QueryAsync<PriorPosition>(new CommandDefinition("""
+            WITH latest AS (
+                SELECT b.id FROM ingestion.batch b
+                JOIN ingestion.document collection ON collection.id = b.document_id
+                JOIN ingestion.available_document_reading current ON current.id = @DocumentId
+                WHERE b.source = @source AND b.publication_scope = ''
+                  AND collection.sha256 <> current.analysis_input->>'ArchiveSha256'
+                ORDER BY b.revision DESC LIMIT 1
+            )
+            SELECT original.id AS ObservationId, original.external_id AS RoleKey, p.title, org.display_name AS Organization,
+                   p.effective_from_raw AS "Start", p.effective_to_raw AS "End",
+                   d.id AS DocumentId, d.sha256, reading.input_sha256 AS InputSha256
+            FROM latest
+            JOIN ingestion.position_observation p ON p.batch_id = latest.id AND p.person_key = @personKey
+            JOIN ingestion.public_observation visible ON visible.id = p.observation_id
+            LEFT JOIN ingestion.position_history h ON h.observation_id = p.observation_id
+            JOIN ingestion.public_observation original ON original.id = coalesce(h.origin_id, p.observation_id)
+            JOIN ingestion.person_observation name ON (name.batch_id, name.source_entity_id) = (original.batch_id, p.person_key)
+            JOIN ingestion.organization_observation org ON (org.batch_id, org.source_entity_id) = (original.batch_id, p.organization_key)
+            JOIN ingestion.observation_document l ON l.observation_id = original.id
+            JOIN ingestion.document d ON d.id = l.document_id AND d.source = @source
+            LEFT JOIN ingestion.available_document_reading reading ON reading.id = d.id
+            WHERE (name.given_name || ' ' || name.family_name) = @holder
+              AND d.sha256 <> @Sha256 AND p.temporal_status <> 'planned' AND NOT p.temporal_conflict
+              AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = name.observation_id)
+              AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = org.observation_id)
+            ORDER BY p.effective_from, p.effective_to, original.external_id COLLATE "C"
+            """, new { source, personKey, holder, current.DocumentId, current.Sha256 }, cancellationToken: token))).ToArray();
+
     internal static Task<(Guid? Batch, long Revision)> ReadLatestBatchAsync(NpgsqlConnection db, NpgsqlTransaction tx, string source, CancellationToken token) =>
         db.QuerySingleOrDefaultAsync<(Guid? Batch, long Revision)>(new CommandDefinition("""
             SELECT id, revision FROM ingestion.batch WHERE source = @source AND publication_scope = ''
@@ -30,6 +65,9 @@ internal static class BiographyPublicationRepository
                 proof.observed_on::text AS Observed, p.source_published_on::text AS Published,
                 proof.locator, person.locator AS PersonLocator, org.locator AS OrganizationLocator,
                 d.url, d.sha256, d.id AS DocumentId,
+                org_link.document_id AS OrganizationDocumentId,
+                ARRAY(SELECT DISTINCT k.external_id FROM ingestion.observation_withdrawal_key k WHERE k.observation_id = org.id AND scope = 'document')
+                    AS OrganizationDocumentAliases,
                 attestation.fingerprint AS PriorAttestationDigest,
                 ARRAY(SELECT DISTINCT k.external_id FROM ingestion.observation_withdrawal_key k WHERE k.observation_id = proof.id AND scope = 'observation') AS RoleAliases,
                 ARRAY(SELECT DISTINCT k.external_id FROM ingestion.observation_withdrawal_key k WHERE k.observation_id = person.id AND scope = 'observation') AS PersonAliases,
@@ -45,6 +83,7 @@ internal static class BiographyPublicationRepository
             JOIN ingestion.observation person ON person.id = holder.observation_id
             JOIN ingestion.organization_observation employer ON (employer.batch_id, employer.source_entity_id) = (coalesce(h.origin_batch, p.batch_id), p.organization_key)
             JOIN ingestion.observation org ON org.id = employer.observation_id
+            LEFT JOIN ingestion.observation_document org_link ON org_link.observation_id = org.id
             JOIN ingestion.batch b ON b.id = p.batch_id
             LEFT JOIN ingestion.observation_document link ON link.observation_id = proof.id
             JOIN ingestion.document d ON d.id = coalesce(link.document_id, b.document_id)

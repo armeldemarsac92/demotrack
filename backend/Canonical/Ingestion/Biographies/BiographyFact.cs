@@ -28,6 +28,8 @@ internal sealed record BiographyFact
     public string Sha256 { get; init; } = "";
     public long DocumentId { get; init; }
     public string[] DocumentAliases { get; init; } = [];
+    public long? OrganizationDocumentId { get; init; }
+    public string[] OrganizationDocumentAliases { get; init; } = [];
     public string[] RoleAliases { get; init; } = [];
     public string[] PersonAliases { get; init; } = [];
     public string[] OrganizationAliases { get; init; } = [];
@@ -49,6 +51,8 @@ internal sealed record BiographyFact
 
 internal static class BiographyValues
 {
+    internal static string NoticePersonKey(string id) => "biographies:person:" + id;
+
     internal static string NoticeDocumentKey(string source, string id, SourceDocument document) =>
         source + ":" + Digest(new { id, document.Sha256, document.Url });
 

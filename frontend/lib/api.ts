@@ -28,7 +28,21 @@ export type Entity = {
   subtitle?: string | null;
 };
 
+export type PositionRevisionEvidence = {
+  title: string;
+  producer: string;
+  url: string;
+  license: string;
+  sha256: string;
+  locator: string;
+  version: string;
+  collectedAt: string;
+  publishedAt: string | null;
+  correctedFields: ("debut" | "fin" | "fonction" | "organisme")[];
+};
+
 export type Evidence = PositionPeriods & {
+  correctionHistory?: PositionRevisionEvidence[] | null;
   id: string;
   sha256?: string | null;
   publicReference?: boolean;

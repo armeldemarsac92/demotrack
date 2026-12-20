@@ -25,7 +25,7 @@ internal sealed record BiographyPublicationMapping(string Source, string Collect
         fact.Start is { Length: 10 } ? Day(fact.Start) : null;
 }
 
-internal sealed record BiographyCorrection(long DocumentId, string Sha256, PositionCorrection Correction);
+internal sealed record BiographyCorrection(long DocumentId, string Sha256, PositionCorrection Correction, long? RelationId = null);
 
 internal static class BiographyPublication
 {
@@ -87,7 +87,7 @@ internal static class BiographyPublication
                 .ToArray();
             if (matching.Length == 0 && !mapping.HolderMayChange &&
                 sameNotice.Any(p => p.SameFunction(fact) && mapping.IdentifiesPosition(p, fact) &&
-                    Covers(p.Start, fact.Start) && Covers(p.End, fact.End)))
+                    PositionAdmission.Covers(p.Start, fact.Start) && PositionAdmission.Covers(p.End, fact.End)))
             {
                 // Keep the earlier proof alongside the precise date that it attests.
                 merged.RemoveAt(i--);
@@ -134,16 +134,21 @@ internal static class BiographyPublication
             new(key, locator, "official_record", Day(f.Observed), [],
                 Capture: f.Capture, WithdrawalAliases: aliases.Distinct(StringComparer.Ordinal).ToArray(),
                 DocumentAliases: f.DocumentAliases.Distinct(StringComparer.Ordinal).ToArray());
+        // Retained exercises can restore their original participants through position_history.
+        // A new exercise needs its own participant proofs in this batch, including when
+        // an elliptical correction inherits the employer from an earlier edition.
         foreach (var group in rows.GroupBy(f => f.PersonKey))
         {
-            var person = group.OrderByDescending(f => f.DocumentId).First();
+            var person = group.OrderBy(f => f.OriginId is not null).ThenByDescending(f => f.DocumentId).First();
             observations.Add(new PersonObservation(Evidence(person, person.PersonKey, person.PersonLocator, person.PersonAliases),
                 person.PersonKey, person.GivenName, person.FamilyName));
             links.Add(person.PersonKey, person.DocumentId);
         }
         foreach (var group in rows.GroupBy(f => f.OrganizationKey))
         {
-            var employer = group.OrderByDescending(f => f.DocumentId).First();
+            var employer = group.OrderBy(f => f.OriginId is not null).ThenByDescending(f => f.OrganizationDocumentId ?? f.DocumentId).First();
+            if (employer.OrganizationDocumentId is { } original && original != employer.DocumentId)
+                employer = employer with { DocumentId = original, DocumentAliases = employer.OrganizationDocumentAliases, Capture = null };
             observations.Add(new OrganizationObservation(Evidence(employer, employer.OrganizationKey, employer.OrganizationLocator, employer.OrganizationAliases),
                 employer.OrganizationKey, employer.Organization, "documented_organization", employer.Sector, employer.OrganizationType, [], []));
             links.Add(employer.OrganizationKey, employer.DocumentId);
@@ -184,8 +189,10 @@ internal static class BiographyPublication
             }),
             Status = observations.OfType<PositionObservation>().Select(p => p.TemporalStatus)
         });
-        if (changes.Length != 0)
-            version += ":" + Digest(changes);
+        var active = allChanges.Distinct().Where(c => rows.Any(r => r.RoleKey == c.ReplacementKey && r.Sha256 == c.DocumentSha256))
+            .OrderBy(c => c.ReplacementKey, StringComparer.Ordinal).ThenBy(c => c.Reference, StringComparer.Ordinal).ToArray();
+        if (active.Length != 0)
+            version += ":" + Digest(active);
         var manifest = new ObservationDocument(source + ":collection", version, "Demotrack", "Collection de notices biographiques",
             mapping.CollectionUrl,
             "Attribution selon chaque notice", collectedAt, null, fingerprint);
@@ -198,11 +205,11 @@ internal static class BiographyPublication
 
         await BiographyPublicationRepository.SaveEvidenceAsync(db, tx, accepted, rows, links, token);
         await repository.SaveAsync(accepted, null, changes, rows.Select(r => r.OriginId).OfType<long>().ToArray());
+        foreach (var correction in corrections ?? [])
+            if (correction.RelationId is { } relation && changes.Contains(correction.Correction))
+                await PositionRelationRepository.LinkAsync(db, tx, accepted, correction.Correction.ReplacementKey, relation, token);
         return result;
     }
-
-    private static bool Covers(string? prior, string? incoming) =>
-        incoming is null || prior == incoming || prior?.StartsWith(incoming + "-", StringComparison.Ordinal) == true;
 
     private static async Task<PositionCorrection[]> ConfirmCorrectionsAsync(PositionHistoryRepository repository, string source,
         List<BiographyFact> facts, BiographyFact[] history, PositionCorrection[] recorded, BiographyCorrection[] corrections,
@@ -232,9 +239,19 @@ internal static class BiographyPublication
                 else if (recorded.Any(c => c.ObsoleteKey == correction.ReplacementKey ||
                     c.ObsoleteKey == correction.ObsoleteKey && c.ReplacementKey != correction.ReplacementKey))
                     reason = "superseded-correction";
+                else if (candidate.RelationId is not null && former.Organization == current.Organization)
+                {
+                    // A correction limited to the exercise does not attest its employer again.
+                    facts[facts.IndexOf(current)] = current with
+                    {
+                        OrganizationLocator = former.OrganizationLocator,
+                        OrganizationDocumentId = former.OrganizationDocumentId ?? former.DocumentId,
+                        OrganizationDocumentAliases = former.OrganizationDocumentAliases
+                    };
+                }
             }
             await repository.RecordReviewAsync(candidate.DocumentId, correction, configurationFingerprint,
-                former?.OriginId ?? former?.PriorObservationId, reason);
+                former?.OriginId ?? former?.PriorObservationId, reason, candidate.RelationId);
             if (reason is null)
                 changes.Add(correction);
             else

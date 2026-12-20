@@ -44,7 +44,7 @@ internal sealed record RawCitation([property: JsonPropertyName("passage")] int P
 internal sealed record RawFact([property: JsonPropertyName("fait")] string Statement,
     [property: JsonPropertyName("preuves")] RawCitation[] Citations);
 
-internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaResponses? luna)
+internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, LunaResponses? luna)
 {
     internal async Task<IReadOnlyList<SnapshotResult>> FollowAsync(IEnumerable<DocumentBatchSource> sources,
         CancellationToken token, ILogger? logger = null)
@@ -157,7 +157,8 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
     private async Task<(string Outcome, string? Request)> RunStageAsync(DocumentApproval approval, CancellationToken token,
         Guid? rawAttemptId, Func<bool>? permitted = null, string? verification = null, bool repeated = false,
         bool requireCurrentEdition = true, bool batch = false, string[]? preferredRequests = null,
-        DecisionProposal? decision = null, bool documentPositions = false, bool documentRelations = false)
+        DecisionProposal? decision = null, bool documentPositions = false, bool documentRelations = false,
+        RelationComparison? comparison = null)
     {
         await using var db = dataSource.CreateConnection();
         var capture = await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition("""
@@ -199,7 +200,18 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         var generation = raw is null ? 0 : DocumentNormalization.Generation;
         var legacyPositionDates = false;
         var timing = DecisionReview.IsTiming(decision?.Nature);
-        if (decision is not null)
+        string? relationInput = null;
+        if (comparison is not null)
+        {
+            relationInput = JsonSerializer.Serialize(comparison.Context, Fields);
+            var fingerprint = await RelationFingerprintAsync(db, scope, approval, comparison, relationInput, token);
+            if (fingerprint is null || permitted?.Invoke() is not true)
+                return ("transfer-pending", null);
+            contract = RelationContract;
+            (instructions, generation) = PositionRelation.Question(comparison.Independent);
+            version = ":" + fingerprint;
+        }
+        else if (decision is not null)
         {
             if (!timing && (decision.Titulaire is not { } holder || decision.Passage is not { } passage ||
                 !DecisionReview.HasHolder(scope.Passages, holder, passage)))
@@ -210,7 +222,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         }
         else if (verification is not null)
         {
-            generation = documentRelations ? 1 : documentPositions ? 7 : 4;
+            generation = documentRelations ? 1 : documentPositions ? 8 : 4;
             contract = "verified-positions-v1";
             instructions = documentRelations ? PositionReview.RelationInstructions : documentPositions ? PositionReview.DocumentInstructions : PositionReview.Instructions + (repeated ? PositionReview.Occurrences : "");
             version = ":" + Digest(verification);
@@ -250,8 +262,12 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         }
         var compatible = raw is null || documentRelations ? instructions : DocumentNormalization.CompatibleQuestion;
         var operation = Operation(contract, compatible, scope.Notice);
-        var key = StageKey(approval, operation, version);
-        var isVerification = verification is not null || decision is not null;
+        // A paid question is compatible across artificial document identifiers, while
+        // each exact set of approved captures owns its own revocable binding.
+        var bindingVersion = comparison is null ? version : version + ":" +
+            Digest(JsonSerializer.Serialize(new { comparison.Historical, comparison.Binding.ObservationIds }));
+        var key = StageKey(approval, operation, bindingVersion);
+        var isVerification = verification is not null || decision is not null || comparison is not null;
         var reuseKey = Digest($"{operation}:{scope.ContentKey}{version}");
         var parameters = new { Kind, key, approval.DocumentId, generation, priority = batch ? 0 : 1, review = decision is not null };
         // A new decision review can follow an admission already closed for the same capture.
@@ -300,18 +316,20 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             return (previous == "normalized" && permitted is null ? await ReconcileAsync(db, approval, "reading:" + key, token) : previous, "reading:" + key);
         }
 
-        var promptVersion = documentRelations ? (isVerification ? "4" : "5") :
+        var promptVersion = comparison is not null ? (comparison.Independent ? "2" : "1") :
+            documentRelations ? (isVerification ? "4" : "5") :
             documentPositions ? (legacyPositionDates ? "3" : "5") : isVerification ? (repeated ? "2" : "1") : raw is null ? "2" : "4";
-        var input = new DocumentAnalysisInput(reuseKey, LunaResponses.Model, contract, promptVersion, "1", approval, rawAttemptId, rawFactsSha256);
+        var input = new DocumentAnalysisInput(reuseKey, LunaResponses.Model, contract, promptVersion, "1", approval, rawAttemptId, rawFactsSha256,
+            comparison?.Binding);
         var request = !legacyPositionDates && luna?.Destination == scope.Destination && (raw is not null || isVerification || instructions == Instructions)
             && permitted?.Invoke() is not false
-            ? luna.Prepare(instructions, decision is not null
+            ? luna.Prepare(instructions, relationInput ?? (decision is not null
                 ? JsonSerializer.Serialize(new { passages = scope.Passages, proposition = decision }, Fields)
                 : verification is not null
                 ? JsonSerializer.Serialize(new { passages = scope.Passages, fonctions = JsonElement.Parse(verification) })
                 : raw is null
                 ? JsonSerializer.Serialize(scope.Passages.Select((texte, i) => new { passage = i + 1, texte }))
-                : JsonSerializer.Serialize(raw.Select((f, i) => new { n = i + 1, citations = f.Citations.Select(c => c.Quote) })),
+                : JsonSerializer.Serialize(raw.Select((f, i) => new { n = i + 1, citations = f.Citations.Select(c => c.Quote) }))),
                 scope.Notice, batch)
             : null;
         var store = new DocumentAnalysisStore(dataSource);
@@ -342,9 +360,13 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             await store.RejectAsync(claim, attempt.Id, "transfer-pending", DateTimeOffset.UtcNow, token);
             return ("transfer-pending", null);
         }
-        if (started.Kind == DocumentAnalysisStartKind.Submit &&
-            await luna!.SubmitAsync(claim, attempt, store, token) is { } refusal)
-            return (refusal, refusal == "openai-rejected" ? "reading:" + key : null);
+        if (started.Kind == DocumentAnalysisStartKind.Submit)
+        {
+            var refusal = comparison is null ? await luna!.SubmitAsync(claim, attempt, store, token) :
+                await SubmitRelationAsync(comparison.Binding, permitted!, claim, attempt, store, approval, token);
+            if (refusal is not null)
+                return (refusal, refusal == "openai-rejected" ? "reading:" + key : null);
+        }
         if (attempt.FailureOutcome is { } outcomeOfFailure)
         {
             await queue.FinishAsync(claim, outcomeOfFailure, token);
@@ -360,7 +382,8 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             """, new { attempt.Id, approval.DocumentId }, cancellationToken: token));
         if (body is null)
             return ("withdrawn", null);
-        var facts = timing ? JsonSerializer.Serialize(ReadTiming(body, scope.Passages), Fields)
+        var facts = comparison is not null ? JsonSerializer.Serialize(ReadLines<PositionRelationJudgment>(body, TimingFields), Fields)
+            : timing ? JsonSerializer.Serialize(ReadTiming(body, scope.Passages), Fields)
             : decision is not null
             ? JsonSerializer.Serialize(ReadDecisions(body, scope.Passages, decision.Titulaire!, decision.Passage!.Value,
                 decision.Nature == "nomination"), Fields)
@@ -371,6 +394,12 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         var outcome = facts == "[]" ? "no-anchored-fact" : isVerification ? "verified" : raw is null ? "documented" : "normalized";
         await db.OpenAsync(token);
         await using var transaction = await db.BeginTransactionAsync(token);
+        if (comparison is not null && (!await comparison.Binding.IsAvailableAsync(db, transaction, claim, token) || !permitted!()))
+        {
+            await EnrichmentQueue.FinishAsync(db, transaction, claim, "transfer-pending", DateTimeOffset.UtcNow, false, token);
+            await transaction.CommitAsync(token);
+            return ("transfer-pending", null);
+        }
         if (!await EnrichmentQueue.FinishAsync(db, transaction, claim, outcome, null, false, token))
             return ("superseded", null);
         // A conversion may invalidate candidates shared by several editions. Lock bindings before
@@ -541,7 +570,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
                     return DocumentNormalization.DocumentDate(citations, field.Deserialize<string>(Fields)!);
                 if (field.ValueKind == JsonValueKind.Object &&
                     DocumentNormalization.CheckDate(citations, field.Deserialize<CitedDate>(Fields)) is { } date &&
-                    (date.Valeur!.Length == 10 || DocumentNormalization.DocumentDate(citations, date.Texte!)?.Valeur == date.Valeur))
+                    DocumentNormalization.DocumentDate(citations, date.Texte!)?.Valeur == date.Valeur)
                     return date;
             }
             catch (JsonException)

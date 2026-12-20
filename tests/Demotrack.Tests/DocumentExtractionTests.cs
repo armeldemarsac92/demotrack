@@ -73,6 +73,41 @@ public sealed class DocumentExtractionTests
         Assert.Equal([2, 3], DocumentExtraction.ReadPositionReviews(body, passages, documentPositions: true).Select(r => r.N));
     }
 
+    [Theory]
+    [InlineData("31 février 2020", "février 2020", "2020-02", false)]
+    [InlineData("29 février 2019", "février 2019", "2019-02", false)]
+    [InlineData("29 février 2019", "2019", "2019", false)]
+    [InlineData("lundi 1er février 2020", "1er février 2020", "2020-02-01", false)]
+    [InlineData("samedi 29 février 2020", "29 février 2020", "2020-02-29", true)]
+    [InlineData("février 2020", "février 2020", "2020-02", true)]
+    [InlineData("2020", "2020", "2020", true)]
+    public void DocumentPositionDatesCannotRecoverAPartOfAnInvalidCalendarDate(string written, string literal,
+        string value, bool valid)
+    {
+        string[] passages = ["Camille Témoin", $"Présidente du Conseil depuis {written}."];
+        string Row(int n, object date) => JsonSerializer.Serialize(new
+        {
+            n,
+            titulaire = passages[0],
+            nature = "exercice",
+            fonction = "Présidente",
+            organisme = "Conseil",
+            debut = date,
+            fin = (CitedDate?)null,
+            affirmee = true,
+            seule = true,
+            preuves = new[] { new RawCitation(1, passages[0]), new RawCitation(2, passages[1]) }
+        }, JsonSerializerOptions.Web);
+        var body = Response(string.Join('\n', Row(1, value), Row(2, literal), Row(3, new CitedDate(literal, value))));
+
+        var legacy = DocumentExtraction.ReadPositionReviews(body, passages, documentPositions: true, legacyPositionDates: true);
+        var current = DocumentExtraction.ReadPositionReviews(body, passages, documentPositions: true);
+        Assert.Equal(valid ? [1, 2, 3] : Array.Empty<int>(), legacy.Select(r => r.N!.Value));
+        Assert.Equal(valid ? [3] : Array.Empty<int>(), current.Select(r => r.N!.Value));
+        Assert.All(legacy, review => Assert.Equal(value, review.Debut?.Valeur));
+        Assert.All(current, review => Assert.Equal(value, review.Debut?.Valeur));
+    }
+
     [Fact]
     public void DocumentPositionInvalidDatesKeepAnOpposingReadingFromConfirmingTheOccurrence()
     {
@@ -179,7 +214,7 @@ public sealed class DocumentExtractionTests
             Assert.Equal(attempt.Id, offline.Attempt);
             Assert.Equal(date, Assert.Single(offline.Witnesses).Debut);
             Assert.Equal(1, reply.Calls);
-            Assert.Equal(7, await db.ExecuteScalarAsync<int>("""
+            Assert.Equal(8, await db.ExecuteScalarAsync<int>("""
                 SELECT conversion_generation FROM knowledge.document_analysis_attempt WHERE id = @Id AND prompt_version = '3'
                 """, new { attempt.Id }));
 
@@ -193,6 +228,250 @@ public sealed class DocumentExtractionTests
                 SELECT prompt_version FROM knowledge.document_analysis_attempt WHERE id = @Attempt
                 """, new { fresh.Attempt }));
         });
+
+    [PostgreSqlFact]
+    public Task PositionRelationReadingsKeepRawJudgmentsAndReuseCompatibleCaptures() =>
+        WithDatabase(async (source, db) =>
+        {
+            const string holder = "Camille Témoin";
+            string[] oldPassages = [holder, "Présidente du Conseil de 2018 à 2020."];
+            string[] newPassages = [holder, "Le Conseil corrige la date de fin de la présidence."];
+            var context = new PositionRelationContext(holder, newPassages,
+                [new(1, "Présidente", "Conseil", "2018", "2020", oldPassages)], []);
+            var uncertain = new PositionRelationJudgment(1, null, holder, false, "incertitude", [], null, null,
+                null, null, null, null, null, null, [], []);
+            var invalid = uncertain with { Preuves = [new(2, "Citation inventée")] };
+            var reply = new Reply
+            {
+                Text = string.Join('\n', JsonSerializer.Serialize(uncertain, JsonSerializerOptions.Web),
+                JsonSerializer.Serialize(invalid, JsonSerializerOptions.Web), "{\"candidat\":")
+            };
+            using var http = new HttpClient(reply);
+            var luna = new LunaResponses(http, "test", "qualification", false);
+            var approval = await Capture(db, luna, "current", newPassages);
+            var historical = await Capture(db, luna, "historical", oldPassages);
+            var binding = new RelationBinding();
+            var extraction = new DocumentExtraction(source, luna);
+            var first = await extraction.ComparePositionsAsync(approval, context, [historical], false, () => true, binding, default);
+            var second = await extraction.ComparePositionsAsync(approval, context, [historical], true, () => true, binding, default);
+            Assert.Equal("verified", first.Outcome);
+            Assert.Equal("verified", second.Outcome);
+            Assert.NotNull(first.Attempt);
+            Assert.NotNull(second.Attempt);
+            Assert.NotEqual(first.Attempt, second.Attempt);
+            Assert.Equal(2, reply.Calls);
+            Assert.Equal(2, binding.Bound);
+            Assert.Equal(["incertitude", "incertitude"], first.Judgments.Select(j => j.Verdict));
+            Assert.Equal(invalid.Preuves, first.Judgments[1].Preuves);
+
+            var requests = (await db.QueryAsync<(string Prompt, string Json)>("""
+                SELECT prompt_version, request_json FROM knowledge.document_analysis_attempt
+                WHERE contract_version = 'position-relations-v1' ORDER BY prompt_version
+                """)).ToArray();
+            Assert.Equal(["1", "2"], requests.Select(r => r.Prompt));
+            foreach (var request in requests)
+            {
+                using var envelope = JsonDocument.Parse(request.Json);
+                Assert.Equal(JsonSerializer.Serialize(context, JsonSerializerOptions.Web), envelope.RootElement.GetProperty("input").GetString());
+                Assert.Equal(PositionRelation.Question(request.Prompt == "2").Text, envelope.RootElement.GetProperty("instructions").GetString());
+            }
+
+            var offline = new DocumentExtraction(source, null);
+            var replay = await offline.ComparePositionsAsync(approval, context, [historical], false, () => true, binding, default);
+            Assert.Equal(first.Attempt, replay.Attempt);
+            var anotherApproval = await Capture(db, luna, "current-copy", newPassages);
+            var anotherHistory = await Capture(db, luna, "historical-copy", oldPassages);
+            var reused = await offline.ComparePositionsAsync(anotherApproval, context, [anotherHistory], false, () => true, binding, default);
+            Assert.Equal(first.Attempt, reused.Attempt);
+            Assert.Equal(3, binding.Bound);
+            Assert.Equal(2, reply.Calls);
+
+            var denied = await extraction.ComparePositionsAsync(approval, context with { Passages = [holder, "Passage interdit."] },
+                [historical], false, () => true, binding, default);
+            Assert.Equal("transfer-pending", denied.Outcome);
+            var incorrectHistory = await extraction.ComparePositionsAsync(approval, context, [approval], false, () => true, binding, default);
+            Assert.Equal("transfer-pending", incorrectHistory.Outcome);
+            binding.Available = false;
+            var revoked = await offline.ComparePositionsAsync(approval, context, [historical], false, () => true, binding, default);
+            Assert.Equal("withdrawn", revoked.Outcome);
+            Assert.Empty(revoked.Judgments);
+            Assert.Equal(2, reply.Calls);
+        });
+
+    [PostgreSqlFact]
+    public Task PositionRelationDispatchRechecksPermissionAfterReservation() =>
+        WithDatabase(async (source, db) =>
+        {
+            string[] past = ["Camille Témoin", "Présidente du Conseil de 2018 à 2020."];
+            string[] current = ["Camille Témoin", "Rectification de la fin de la présidence."];
+            var context = new PositionRelationContext(current[0], current,
+                [new(1, "Présidente", "Conseil", "2018", "2020", past)], []);
+            var reply = new Reply();
+            using var http = new HttpClient(reply);
+            var luna = new LunaResponses(http, "test", "qualification", false);
+            var historical = await Capture(db, luna, "historical", past);
+            var approval = await Capture(db, luna, "current", current);
+            var binding = new RelationBinding { RevokeOnBind = true };
+            var result = await new DocumentExtraction(source, luna).ComparePositionsAsync(approval, context, [historical],
+                false, () => true, binding, default);
+            Assert.Equal("transfer-pending", result.Outcome);
+            Assert.Equal(1, binding.Bound);
+            Assert.Equal(0, reply.Calls);
+            Assert.Equal(0m, await db.ExecuteScalarAsync<decimal>("SELECT sum(reserved_usd) FROM knowledge.document_analysis_daily_budget"));
+        });
+
+    private sealed class RelationBinding : IAnalysisBinding
+    {
+        public bool Available { get; set; } = true;
+        public bool RevokeOnBind { get; init; }
+        public int Bound { get; private set; }
+
+        public Task<bool> IsAvailableAsync(Npgsql.NpgsqlConnection connection, Npgsql.NpgsqlTransaction transaction,
+            EnrichmentClaim claim, CancellationToken token) => Task.FromResult(Available);
+
+        public Task<bool> BindAsync(Npgsql.NpgsqlConnection connection, Npgsql.NpgsqlTransaction transaction,
+            EnrichmentClaim claim, Guid attemptId, CancellationToken token)
+        {
+            Bound++;
+            if (RevokeOnBind)
+                Available = false;
+            return Task.FromResult(true);
+        }
+    }
+
+    [PostgreSqlFact]
+    public Task JointDocumentBindingWithdrawsSharedAnalysisWithoutRetiringIndependentReading() =>
+        WithDatabase(async (source, db) =>
+        {
+            const string holder = "Camille Témoin";
+            string[] oldPassages = [holder, "Présidente du Conseil de 2018 à 2020."];
+            string[] newPassages = [holder, "Le Conseil corrige la date de fin de la présidence."];
+            var context = new PositionRelationContext(holder, newPassages,
+                [new(1, "Présidente", "Conseil", "2018", "2020", oldPassages),
+                 new(2, "Secrétaire", "Conseil", null, null, oldPassages)], []);
+            var judgment = new PositionRelationJudgment(1, null, holder, false, "incertitude", [], null, null,
+                null, null, null, null, null, null, [], []);
+            var reply = new Reply { Text = JsonSerializer.Serialize(judgment, JsonSerializerOptions.Web) };
+            using var http = new HttpClient(reply);
+            var luna = new LunaResponses(http, "test", "qualification", false);
+
+            var current = await Capture(db, luna, "current", newPassages);
+            var historical = await Capture(db, luna, "historical", oldPassages);
+            var firstProof = await JointObservation(db, historical, "first-proof");
+            var secondProof = await JointObservation(db, historical, "second-proof");
+            var binding = new JointDocumentBinding("minutes", current, [historical, historical], [firstProof, secondProof]);
+            var extraction = new DocumentExtraction(source, luna);
+            var first = await extraction.ComparePositionsAsync(current, context, [historical, historical], false, () => true,
+                binding, default);
+            Assert.Equal("verified", first.Outcome);
+
+            var currentCopy = await Capture(db, luna, "current-copy", newPassages);
+            var historyCopy = await Capture(db, luna, "historical-copy", oldPassages);
+            var copyProof = await JointObservation(db, historyCopy, "copy-proof");
+            var copy = new JointDocumentBinding("minutes", currentCopy, [historyCopy, historyCopy], [copyProof, copyProof]);
+            var replay = await new DocumentExtraction(source, null).ComparePositionsAsync(currentCopy, context,
+                [historyCopy, historyCopy], false, () => true, copy, default);
+            Assert.Equal(first.Attempt, replay.Attempt);
+            Assert.Equal(1, reply.Calls);
+            Assert.Equal(5, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_dependency"));
+            var separate = await extraction.ComparePositionsAsync(currentCopy, context, [historyCopy, historyCopy], true,
+                () => true, copy, default);
+            Assert.Equal("verified", separate.Outcome);
+            Assert.NotEqual(first.Attempt, separate.Attempt);
+
+            await using (var tx = await db.BeginTransactionAsync())
+            {
+                var invalid = new JointDocumentBinding("minutes", current, [historical, historical], [firstProof, copyProof]);
+                Assert.False(await invalid.IsAvailableAsync(db, tx, default));
+            }
+            reply.Text = JsonSerializer.Serialize(new { fait = "Rectification", preuves = new[] { new RawCitation(2, newPassages[1]) } }, JsonSerializerOptions.Web);
+            Assert.Equal("documented", await extraction.RunAsync(current, default));
+
+            await new SnapshotStore(source).WithdrawAsync("minutes", "observation", "second-proof-alias", default);
+            Assert.True(await db.ExecuteScalarAsync<bool>("""
+                SELECT payload_redacted_at IS NOT NULL AND request_json IS NULL AND response_json IS NULL AND anchored_facts IS NULL
+                FROM knowledge.document_analysis_attempt WHERE id = @Attempt
+                """, new { first.Attempt }));
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM knowledge.document_analysis_binding
+                WHERE attempt_id = @Attempt AND withdrawn_at IS NOT NULL
+                """, new { first.Attempt }));
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM knowledge.document_analysis_attempt
+                WHERE contract_version = 'raw-facts-v1' AND payload_redacted_at IS NULL AND anchored_facts IS NOT NULL
+                """));
+            Assert.Equal(4, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.available_document_reading"));
+            Assert.Equal("withdrawn", (await extraction.ComparePositionsAsync(currentCopy, context, [historyCopy, historyCopy],
+                false, () => true, copy, default)).Outcome);
+            Assert.True(await db.ExecuteScalarAsync<bool>("""
+                SELECT payload_redacted_at IS NULL AND anchored_facts IS NOT NULL
+                FROM knowledge.document_analysis_attempt WHERE id = @Attempt
+                """, new { separate.Attempt }));
+
+            await new SnapshotStore(source).WithdrawAsync("minutes", "document", "current-copy", default);
+            Assert.True(await db.ExecuteScalarAsync<bool>("""
+                SELECT payload_redacted_at IS NOT NULL AND request_json IS NULL AND response_json IS NULL AND anchored_facts IS NULL
+                FROM knowledge.document_analysis_attempt WHERE id = @Attempt
+                """, new { separate.Attempt }));
+        });
+
+    [PostgreSqlFact]
+    public Task JointDocumentBindingKeepsUncertainReservationAfterHistoricalDocumentWithdrawal() =>
+        WithDatabase(async (source, db) =>
+        {
+            const string holder = "Camille Témoin";
+            string[] oldPassages = [holder, "Présidente du Conseil de 2018 à 2020."];
+            string[] newPassages = [holder, "Le Conseil corrige la date de fin de la présidence."];
+            var context = new PositionRelationContext(holder, newPassages,
+                [new(1, "Présidente", "Conseil", "2018", "2020", oldPassages)], []);
+            var reply = new Reply { BeforeReply = () => throw new HttpRequestException("test") };
+            using var http = new HttpClient(reply);
+            var luna = new LunaResponses(http, "test", "qualification", false);
+            var current = await Capture(db, luna, "current", newPassages);
+            var historical = await Capture(db, luna, "historical", oldPassages);
+            var proof = await JointObservation(db, historical, "proof");
+            var extraction = new DocumentExtraction(source, luna);
+            var binding = new JointDocumentBinding("minutes", current, [historical], [proof]);
+            await Assert.ThrowsAsync<HttpRequestException>(() => extraction.ComparePositionsAsync(current, context, [historical],
+                false, () => true, binding, default));
+            await new SnapshotStore(source).WithdrawAsync("minutes", "document", "historical", default);
+            Assert.True(await db.ExecuteScalarAsync<bool>("""
+                SELECT status = 'submission_started' AND payload_redacted_at IS NOT NULL AND request_json IS NULL
+                FROM knowledge.document_analysis_attempt
+                """));
+            var copy = await Capture(db, luna, "current-copy", newPassages);
+            var historyCopy = await Capture(db, luna, "historical-copy", oldPassages);
+            var copyProof = await JointObservation(db, historyCopy, "copy-proof");
+            var blocked = await extraction.ComparePositionsAsync(copy, context, [historyCopy], false, () => true,
+                new JointDocumentBinding("minutes", copy, [historyCopy], [copyProof]), default);
+            Assert.Equal("Unknown", blocked.Outcome);
+            Assert.Equal(1, reply.Calls);
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+            Assert.True(await db.ExecuteScalarAsync<bool>("SELECT reserved_usd > 0 FROM knowledge.document_analysis_daily_budget"));
+        });
+
+    private static async Task<long> JointObservation(Npgsql.NpgsqlConnection db, DocumentApproval capture, string key)
+    {
+        await db.ExecuteAsync("""
+            WITH revision AS (UPDATE ingestion.source SET revision = revision + 1 WHERE key = 'minutes' RETURNING revision)
+            INSERT INTO ingestion.batch (id, source, revision, document_id, contract_version, received, rejected)
+            SELECT gen_random_uuid(), 'minutes', revision, @DocumentId, 1, 1, 0 FROM revision
+            ON CONFLICT (document_id, contract_version) DO NOTHING
+            """, capture);
+        var id = await db.ExecuteScalarAsync<long>("""
+            INSERT INTO ingestion.observation (batch_id, external_id, source_record_id, kind, locator,
+                assertion_kind, visibility, document_references)
+            SELECT id, @key, @key, 'position', @key, 'official_record', 'public', '{}'
+            FROM ingestion.batch WHERE document_id = @DocumentId
+            RETURNING id
+            """, new { capture.DocumentId, key });
+        await db.ExecuteAsync("""
+            INSERT INTO ingestion.observation_document (observation_id, document_id) VALUES (@id, @DocumentId);
+            INSERT INTO ingestion.observation_withdrawal_key (observation_id, scope, external_id)
+            VALUES (@id, 'observation', @key || '-alias')
+            """, new { id, capture.DocumentId, key });
+        return id;
+    }
 
     [Fact]
     public void AppointmentUsesOnlyTheUniqueExplicitSupportForAllItsComponents()
