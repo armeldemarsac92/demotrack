@@ -32,6 +32,16 @@ internal static class PositionRelationRepository
         return inputs is null ? configurationFingerprint : DocumentExtraction.Digest(configurationFingerprint + ":" + inputs);
     }
 
+    internal static Task<bool> AnswersAvailableAsync(NpgsqlConnection db, NpgsqlTransaction tx, long documentId, Guid? readingAttempt,
+        Guid? reviewAttempt, CancellationToken token) =>
+        db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT count(DISTINCT b.attempt_id) = 2 FROM knowledge.document_analysis_binding b
+            JOIN knowledge.document_analysis_attempt a ON a.id = b.attempt_id
+            JOIN ingestion.available_document_reading d ON d.id = b.input_document_id
+            WHERE d.id = @DocumentId AND b.withdrawn_at IS NULL AND a.payload_redacted_at IS NULL
+              AND a.status = 'response_received' AND b.attempt_id IN (@ReadingAttempt, @ReviewAttempt)
+            """, new { documentId, readingAttempt, reviewAttempt }, tx, cancellationToken: token));
+
     internal static Task<long> RecordAsync(NpgsqlConnection db, NpgsqlTransaction tx, PositionRelationDecision decision,
         CancellationToken token)
     {
@@ -51,7 +61,7 @@ internal static class PositionRelationRepository
     }
 
     internal static Task LinkAsync(NpgsqlConnection db, NpgsqlTransaction tx, Guid accepted, string replacement,
-        long relationId, CancellationToken token) =>
+        long relationId, CancellationToken token, bool independent = false) =>
         db.ExecuteAsync(new CommandDefinition("""
             WITH linked AS (
                 INSERT INTO ingestion.position_revision (observation_id, relation_id)
@@ -69,6 +79,6 @@ internal static class PositionRelationRepository
                 UNION SELECT k.external_id FROM ingestion.observation_withdrawal_key k
                       WHERE k.observation_id = r.previous_id AND k.scope = 'document'
             ) keys
-            WHERE nullif(keys.key, '') IS NOT NULL ON CONFLICT DO NOTHING
-            """, new { accepted, replacement, relationId }, tx, cancellationToken: token));
+            WHERE NOT @independent AND nullif(keys.key, '') IS NOT NULL ON CONFLICT DO NOTHING
+            """, new { accepted, replacement, relationId, independent }, tx, cancellationToken: token));
 }

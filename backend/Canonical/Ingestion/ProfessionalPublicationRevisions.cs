@@ -1,0 +1,140 @@
+using System.Text.Json;
+using Npgsql;
+using static Demotrack.Canonical.Ingestion.ProfessionalRevisionRepository;
+
+namespace Demotrack.Canonical.Ingestion;
+
+// A publication attests a role at a point in time. Its delivery date cannot tell us
+// which edition corrects the other. Compare both directions before changing a role.
+internal static class ProfessionalPublicationRevisions
+{
+    private sealed record Comparison(Statement[] Current, Statement[] History, JointDocumentBinding Binding,
+        DocumentExtraction.PositionComparison Result);
+
+    private sealed record Correction(Statement Prior, Statement Replacement, long RelationId);
+
+    internal static async Task<bool> ReviewAsync(NpgsqlConnection db, IConfiguration configuration, DocumentExtraction extraction,
+        string source, long documentId, CancellationToken token)
+    {
+        var statements = await StatementsAsync(db, null, source, documentId, token);
+        if (statements.Length < 2)
+            return true;
+        var captures = statements.DistinctBy(s => s.DocumentId).ToDictionary(s => s.DocumentId,
+            s => JsonSerializer.Deserialize<ProfessionalPublication.Stored>(s.Json)!);
+        bool Permitted(Statement statement)
+        {
+            var input = captures[statement.DocumentId];
+            var permission = DocumentTransfer.Find(configuration, ProfessionalPublication.Authorizations,
+                input.GrantId, input.ArchiveSha256, publication: true);
+            return permission is { MayPublish: true } && permission.Reference == input.Authorization &&
+                permission.Destination == input.Destination;
+        }
+
+        var comparisons = await CompareAsync(statements, source, captures, extraction, Permitted, token);
+        if (comparisons is null)
+            return false;
+        if (comparisons.Count == 0)
+            return true;
+        await using var tx = await db.BeginTransactionAsync(token);
+        await SnapshotStore.LockSourceAsync(db, tx, source, token);
+        var currentStatements = await StatementsAsync(db, tx, source, documentId, token);
+        if (!statements.SequenceEqual(currentStatements) || !statements.All(Permitted))
+            return false;
+        foreach (var pair in comparisons)
+            if (!await pair.Binding.IsAvailableAsync(db, tx, token) ||
+                !await PositionRelationRepository.AnswersAvailableAsync(db, tx, pair.Current[0].DocumentId,
+                    pair.Result.First, pair.Result.Second, token))
+                return false;
+
+        var corrections = await ResolveAsync(db, tx, comparisons, token);
+        // Competing corrections, cycles or an already linked replacement require re-examination.
+        var unique = corrections.Where(c => !c.Replacement.HasPredecessor &&
+            corrections.All(other => other == c || other.Prior != c.Prior && other.Replacement != c.Replacement &&
+                other.Prior != c.Replacement && other.Replacement != c.Prior)).ToArray();
+        foreach (var change in unique)
+            await PositionRelationRepository.LinkAsync(db, tx, change.Replacement.BatchId, change.Replacement.RoleKey,
+                change.RelationId, token, independent: true);
+        if (unique.Length != 0)
+            await RetireAsync(db, tx, unique.Select(c => c.Prior.ObservationId).ToArray(),
+                unique.Select(c => c.Prior.BatchId).Distinct().ToArray(), token);
+        await tx.CommitAsync(token);
+        return true;
+    }
+
+    private static PositionRelationProposal[] Proposals(IEnumerable<Statement> statements) =>
+        statements.Select((s, i) => new PositionRelationProposal(i + 1, s.Title, s.Organization, null, null)).ToArray();
+
+    private static async Task<List<Comparison>?> CompareAsync(Statement[] statements, string source,
+        Dictionary<long, ProfessionalPublication.Stored> captures, DocumentExtraction extraction,
+        Func<Statement, bool> permitted, CancellationToken token)
+    {
+        List<Comparison> comparisons = [];
+        foreach (var holder in statements.GroupBy(s => s.Holder, StringComparer.OrdinalIgnoreCase))
+        {
+            var pieces = holder.GroupBy(s => s.DocumentId).ToArray();
+            if (pieces.Length < 2 || pieces.Any(p => p.Select(s => s.PersonKey).Distinct().Skip(1).Any()))
+                continue;
+            foreach (var piece in pieces)
+            {
+                var current = piece.First();
+                var history = holder.Where(s => s.Sha256 != current.Sha256).ToArray();
+                if (history.Length == 0)
+                    continue;
+                var proposed = Proposals(piece);
+                var byId = history.ToDictionary(s => s.ObservationId);
+                var all = history.Select(s => s.Role).ToArray();
+                var questions = PositionAdmission.Questions(all, proposed);
+                if (questions.Length == 0)
+                    continue;
+                var offset = 0;
+                foreach (var batch in PositionAdmission.Batches(all, questions))
+                {
+                    var previous = batch.Select(p => byId[p.ObservationId]).ToArray();
+                    var approvals = previous.Select(p => p.Approval).ToArray();
+                    var binding = new JointDocumentBinding(source, current.Approval, approvals, previous.Select(p => p.ObservationId).ToArray());
+                    var candidates = previous.Select((s, i) => new PositionRelationCandidate(offset + i + 1,
+                        s.Title, s.Organization, null, null, captures[s.DocumentId].Passages)
+                    { Titles = [] }).ToArray();
+                    var context = new PositionRelationContext(current.Holder, captures[current.DocumentId].Passages,
+                        candidates, questions)
+                    { SamePublication = true };
+                    bool Allowed() => permitted(current) && previous.All(permitted);
+                    var result = await extraction.ReviewPositionsAsync(current.Approval, context, approvals, Allowed, binding, token);
+                    if (result.Reason is not null)
+                        return null;
+                    comparisons.Add(new(piece.ToArray(), previous, binding, result));
+                    offset += batch.Length;
+                }
+            }
+        }
+        return comparisons;
+    }
+
+    private static async Task<List<Correction>> ResolveAsync(NpgsqlConnection db, NpgsqlTransaction tx,
+        List<Comparison> comparisons, CancellationToken token)
+    {
+        var corrections = new List<Correction>();
+        foreach (var group in comparisons.GroupBy(c => (c.Current[0].DocumentId, c.Current[0].PersonKey)))
+        {
+            var history = group.SelectMany(c => c.History).ToArray();
+            var assessments = group.SelectMany(c => c.Result.Assessments).ToArray();
+            foreach (var pair in group)
+            {
+                var current = pair.Current;
+                var proposals = Proposals(current);
+                foreach (var assessment in pair.Result.Assessments)
+                {
+                    var item = PositionAdmission.Resolve(assessment, assessments, [], proposals);
+                    var previous = item.Candidat > 0 && item.Candidat <= history.Length ? history[item.Candidat - 1] : null;
+                    var changed = item.Rectification is null ? [] : item.Premiere.Single().Jugement.Portee.Order(StringComparer.Ordinal).ToArray();
+                    var id = await PositionRelationRepository.RecordAsync(db, tx, new(current[0].DocumentId, previous?.ObservationId,
+                        item.Candidat, item.Proposition, pair.Result.First, pair.Result.Second, item.Verdict, item.Motif, changed), token);
+                    if (previous is not null && item.Rectification is not null && item.Proposition is { } n && n > 0 && n <= current.Length)
+                        corrections.Add(new(previous, current[n - 1], id));
+                }
+            }
+        }
+
+        return corrections;
+    }
+}

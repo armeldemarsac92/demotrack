@@ -372,7 +372,7 @@ h3, h4 { line-height: 1.28; }
 .position-dates dd { font-size: .9rem; }
 .metadata { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 14px; }
 .metadata dd { overflow-wrap: anywhere; font-size: .91rem; }
-.metadata-full { grid-column: 1 / -1; }
+.metadata-full { grid-column: 1 / -1; overflow-wrap: anywhere; }
 .evidence { min-width: 0; border: 1px solid var(--line); border-radius: 7px; background: #f1f5ee; }
 .evidence summary {
   display: flex;

@@ -90,7 +90,7 @@ internal static class CanonicalHost
             || args.Any(string.IsNullOrWhiteSpace)))
         {
 
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import dila [AAAA-MM-JJ]|import <hatvp|ethics|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import jorf [auto|stock|stock:AAAA[-AAAA]|stock:articles:JORFARTI…|JORF_aaaaMMdd-HHmmss.tar.gz]|import jorf-attributions [stock]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|import recusals|import recusals-stock|import biographies [manifeste]|import <ecologie-biographies|bercy-biographies>|import <assemblee-hearings|senat-hearings> [sélecteur]|verify recusals-archives|verify senat-agas|enrich <hatvp|bodacc|entreprises|hatvp-mobility-opinions|ecologie-biographies|bercy-biographies|assemblee-hearings|senat-hearings|assemblee-affiliation-search|senate-affiliation-search>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import dila [AAAA-MM-JJ]|import <hatvp|ethics|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import jorf [auto|stock|stock:AAAA[-AAAA]|stock:articles:JORFARTI…|JORF_aaaaMMdd-HHmmss.tar.gz]|import jorf-attributions [stock]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|import recusals|import recusals-stock|import biographies [manifeste]|import <ecologie-biographies|bercy-biographies>|import <assemblee-hearings|senat-hearings|groupe-sos-news|france-invest-studies> [sélecteur]|verify recusals-archives|verify senat-agas|enrich <hatvp|bodacc|entreprises|hatvp-mobility-opinions|ecologie-biographies|bercy-biographies|assemblee-hearings|senat-hearings|assemblee-affiliation-search|senate-affiliation-search|employer-affiliation|groupe-sos-news|france-invest-studies>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
 
             return 2;
         }
@@ -303,7 +303,8 @@ internal static class CanonicalHost
                 return 1;
 
             Console.WriteLine($"Demotrack canonical {source} {result.Outcome}, revision {result.Revision}");
-            return result.Outcome is "accepted" or "unchanged" or "preserved-current-edition" or "catch-up" or "analysis-queued" or "transfer-pending" ? 0 : 1;
+            return result.Outcome is "accepted" or "unchanged" or "preserved-current-edition" or "catch-up" or "analysis-queued" or "transfer-pending" ||
+                SourceCatalog.Find(source)?.ImportSucceeded?.Invoke(result.Outcome) == true ? 0 : 1;
         }
         catch (Exception error) when (!token.IsCancellationRequested)
         {

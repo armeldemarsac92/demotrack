@@ -36,28 +36,16 @@ internal sealed record BiographyPositionBatch(PriorPosition[] History, int Offse
         var context = new PositionRelationContext(input.Subject!, input.Passages, candidates, questions);
         var approvals = evidence.Approvals;
         var binding = new JointDocumentBinding(source, notice.Approval, approvals, evidence.Observations);
-        var evaluation = this with { Binding = binding, Evidence = evidence };
-        try
+        var result = await extraction.ReviewPositionsAsync(notice.Approval, context, approvals, Allowed, binding, token, evidence.PassageCounts);
+        return this with
         {
-            var first = await extraction.ComparePositionsAsync(notice.Approval, context, approvals, false, Allowed, binding, token, evidence.PassageCounts);
-            if (first.Attempt is null)
-                return evaluation with { Reason = first.Outcome };
-            // An interruption must not turn a contested amendment into an independent exercise.
-            evaluation = evaluation with { First = first.Attempt, Assessments = PositionRelation.Check(context, first.Judgments, []) };
-            var second = await extraction.ComparePositionsAsync(notice.Approval, context, approvals, true, Allowed, binding, token, evidence.PassageCounts);
-            if (second.Attempt is null)
-                return evaluation with { Reason = second.Outcome };
-            return evaluation with
-            {
-                Second = second.Attempt,
-                Reason = first.Complete && second.Complete ? null : "partial-review",
-                Assessments = PositionRelation.Check(context, first.Judgments, second.Judgments)
-            };
-        }
-        catch (HttpRequestException) when (!token.IsCancellationRequested)
-        {
-            return evaluation with { Reason = "submission-unresolved" };
-        }
+            Binding = binding,
+            Evidence = evidence,
+            First = result.First,
+            Second = result.Second,
+            Reason = result.Reason,
+            Assessments = result.Assessments
+        };
     }
 
     internal async Task<BiographyPositionBatch> RecheckAsync(NpgsqlConnection db, NpgsqlTransaction tx,
@@ -66,7 +54,7 @@ internal sealed record BiographyPositionBatch(PriorPosition[] History, int Offse
         if (Reason is not null)
             return this;
         return Evidence?.Permitted(configuration, source) is true && await Binding!.IsAvailableAsync(db, tx, token) &&
-            await BiographyCaptureRepository.AnswersAvailableAsync(db, tx, documentId, First, Second, token)
+            await PositionRelationRepository.AnswersAvailableAsync(db, tx, documentId, First, Second, token)
             ? this : this with { Reason = "evidence-unavailable" };
     }
 }
