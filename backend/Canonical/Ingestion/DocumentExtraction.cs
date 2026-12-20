@@ -197,6 +197,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         }
 
         var generation = raw is null ? 0 : DocumentNormalization.Generation;
+        var legacyPositionDates = false;
         var timing = DecisionReview.IsTiming(decision?.Nature);
         if (decision is not null)
         {
@@ -209,10 +210,26 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         }
         else if (verification is not null)
         {
-            generation = documentRelations ? 1 : documentPositions ? 6 : 4;
+            generation = documentRelations ? 1 : documentPositions ? 7 : 4;
             contract = "verified-positions-v1";
             instructions = documentRelations ? PositionReview.RelationInstructions : documentPositions ? PositionReview.DocumentInstructions : PositionReview.Instructions + (repeated ? PositionReview.Occurrences : "");
             version = ":" + Digest(verification);
+            if (documentPositions && !documentRelations)
+            {
+                var legacyOperation = Operation(contract, PositionReview.CompatibleDocumentInstructions, scope.Notice);
+                var legacyReuseKey = Digest($"{legacyOperation}:{scope.ContentKey}{version}");
+                // Replay the exact paid question with the new local conversion. Its prompt and
+                // reuse key remain distinct from the question for new requests.
+                legacyPositionDates = await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+                    SELECT EXISTS (SELECT FROM knowledge.document_analysis_attempt
+                        WHERE reuse_key = @legacyReuseKey AND model = @Model
+                          AND contract_version = @contract AND prompt_version = '3' AND schema_version = '1'
+                          AND (status IN ('submission_started', 'outcome_unknown')
+                            OR status = 'response_received' AND request_json IS NOT NULL AND payload_redacted_at IS NULL))
+                    """, new { legacyReuseKey, LunaResponses.Model, contract }, cancellationToken: token));
+                if (legacyPositionDates)
+                    instructions = PositionReview.CompatibleDocumentInstructions;
+            }
         }
         else if (raw is null && permitted is not null && scope.Notice is null)
         {
@@ -284,9 +301,9 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         }
 
         var promptVersion = documentRelations ? (isVerification ? "4" : "5") :
-            documentPositions ? "3" : isVerification ? (repeated ? "2" : "1") : raw is null ? "2" : "4";
+            documentPositions ? (legacyPositionDates ? "3" : "5") : isVerification ? (repeated ? "2" : "1") : raw is null ? "2" : "4";
         var input = new DocumentAnalysisInput(reuseKey, LunaResponses.Model, contract, promptVersion, "1", approval, rawAttemptId, rawFactsSha256);
-        var request = luna?.Destination == scope.Destination && (raw is not null || isVerification || instructions == Instructions)
+        var request = !legacyPositionDates && luna?.Destination == scope.Destination && (raw is not null || isVerification || instructions == Instructions)
             && permitted?.Invoke() is not false
             ? luna.Prepare(instructions, decision is not null
                 ? JsonSerializer.Serialize(new { passages = scope.Passages, proposition = decision }, Fields)
@@ -348,14 +365,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             ? JsonSerializer.Serialize(ReadDecisions(body, scope.Passages, decision.Titulaire!, decision.Passage!.Value,
                 decision.Nature == "nomination"), Fields)
             : verification is not null
-            ? JsonSerializer.Serialize(ReadLines<PositionReview>(body, Fields).Where(v => documentRelations ? v.AnchoredRelation(scope.Passages) : documentPositions ? v.AnchoredDocument(scope.Passages) : v.Anchored(scope.Passages))
-                .Select(v => v with
-                {
-                    Debut = DocumentNormalization.CheckDate(documentPositions ? v.Preuves.Where(c => c.Passage > 1).ToArray() : v.Preuves, v.Debut),
-                    Fin = DocumentNormalization.CheckDate(documentPositions ? v.Preuves.Where(c => c.Passage > 1).ToArray() : v.Preuves, v.Fin),
-                    Date = documentRelations ? DocumentNormalization.CheckDate(v.Preuves, v.Date) : null,
-                    Modification = documentRelations ? DocumentNormalization.CheckDate(v.Preuves, v.Modification) : null
-                }), Fields)
+            ? JsonSerializer.Serialize(ReadPositionReviews(body, scope.Passages, documentPositions, documentRelations, legacyPositionDates), Fields)
             : raw is null ? JsonSerializer.Serialize(Read(body, scope.Passages))
             : JsonSerializer.Serialize(DocumentNormalization.Check(Proposals(body, raw), raw), Fields);
         var outcome = facts == "[]" ? "no-anchored-fact" : isVerification ? "verified" : raw is null ? "documented" : "normalized";
@@ -478,6 +488,69 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         ReadLines<DecisionReview>(body, Fields).Select(v => v.Check(passages, holder, passage, appointment))
             .OfType<DecisionReview>()
             .DistinctBy(v => JsonSerializer.Serialize(v, Fields)).ToArray();
+
+    internal static PositionReview[] ReadPositionReviews(string body, string[] passages,
+        bool documentPositions = false, bool documentRelations = false, bool legacyPositionDates = false)
+    {
+        if (documentPositions && !documentRelations)
+            return ReadDocumentPositions(body, passages, legacyPositionDates);
+
+        return ReadLines<PositionReview>(body, Fields).Where(v => documentRelations ? v.AnchoredRelation(passages) : v.Anchored(passages))
+            .Select(v => v with
+            {
+                Debut = DocumentNormalization.CheckDate(v.Preuves, v.Debut),
+                Fin = DocumentNormalization.CheckDate(v.Preuves, v.Fin),
+                Date = documentRelations ? DocumentNormalization.CheckDate(v.Preuves, v.Date) : null,
+                Modification = documentRelations ? DocumentNormalization.CheckDate(v.Preuves, v.Modification) : null
+            }).ToArray();
+    }
+
+    // The old wire format allowed strings, whereas new readings must provide
+    // both the literal and the value. Keep the occurrence even if a date fails.
+    private sealed record DocumentPositionLine(string Fonction, string? Organisme, JsonElement Debut, JsonElement Fin,
+        bool Affirmee, bool Seule, RawCitation[] Preuves, int N, string Titulaire, string Nature);
+
+    private static PositionReview[] ReadDocumentPositions(string body, string[] passages, bool legacyDates)
+    {
+        var reviews = new List<PositionReview>();
+        var disputed = new HashSet<int>();
+        foreach (var line in ReadLines<DocumentPositionLine>(body, Fields))
+        {
+            var review = new PositionReview(line.Fonction, line.Organisme, null, null, line.Affirmee, line.Seule,
+                line.Preuves, line.N, line.Titulaire, line.Nature);
+            if (!review.AnchoredDocument(passages))
+                continue;
+            var citations = line.Preuves.Where(c => c.Passage > 1).ToArray();
+            var start = ReadDate(line.Debut, citations);
+            var end = ReadDate(line.Fin, citations);
+            // Discarding just this line could turn two opposing judgments into
+            // a single affirmative witness. Only this occurrence must abstain.
+            if (start is null && line.Debut.ValueKind != JsonValueKind.Null ||
+                end is null && line.Fin.ValueKind != JsonValueKind.Null)
+                disputed.Add(line.N);
+            else
+                reviews.Add(review with { Debut = start, Fin = end });
+        }
+        return reviews.Where(r => !disputed.Contains(r.N!.Value)).ToArray();
+
+        CitedDate? ReadDate(JsonElement field, RawCitation[] citations)
+        {
+            try
+            {
+                if (legacyDates && field.ValueKind == JsonValueKind.String)
+                    return DocumentNormalization.DocumentDate(citations, field.Deserialize<string>(Fields)!);
+                if (field.ValueKind == JsonValueKind.Object &&
+                    DocumentNormalization.CheckDate(citations, field.Deserialize<CitedDate>(Fields)) is { } date &&
+                    (date.Valeur!.Length == 10 || DocumentNormalization.DocumentDate(citations, date.Texte!)?.Valeur == date.Valeur))
+                    return date;
+            }
+            catch (JsonException)
+            {
+                // A malformed date cannot invalidate other occurrences.
+            }
+            return null;
+        }
+    }
 
     internal static TimingReview[] ReadTiming(string body, string[] passages)
     {

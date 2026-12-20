@@ -156,7 +156,51 @@ internal static class DocumentNormalization
         if (date is null || Literal(citations, date.Texte) is not { } text)
             return null;
 
-        (string? valueFormat, string[]? textFormats) = date.Valeur?.Length switch
+        return ParseDateValue(text, date.Valeur?.Length ?? 0) is { } value && value == date.Valeur ? date : null;
+    }
+
+    // Historical document reviews can give the same date as a literal or in ISO form.
+    // Recover a span only from the review's own citations and at the precision written there.
+    internal static CitedDate? DocumentDate(RawCitation[] citations, string text)
+    {
+        var value = ParseDateValue(text, 10) ?? ParseDateValue(text, 7) ?? ParseDateValue(text, 4);
+        if (value is null || text != value && Literal(citations, text) is null)
+            return null;
+
+        foreach (var citation in citations)
+        {
+            // The longest supported date format occupies four tokens: weekday, day, month, year.
+            // Keep punctuation inside a numeric date and test the original spans using the same formats.
+            var words = Regex.Matches(citation.Quote, @"[\p{L}\d]+(?:[./-][\p{L}\d]+)*");
+            for (var end = 0; end < words.Count; end++)
+            {
+                if (!char.IsAsciiDigit(words[end].Value[^1]))
+                    continue;
+
+                CitedDate? best = null;
+                var limit = words[end].Index + words[end].Length;
+                for (var start = end; start >= Math.Max(0, end - 3); start--)
+                {
+                    var literal = citation.Quote[words[start].Index..limit];
+                    var parsed = ParseDateValue(literal, 10, allowLeadingText: false) ??
+                        ParseDateValue(literal, 7, allowLeadingText: false) ??
+                        ParseDateValue(literal, 4, allowLeadingText: false);
+                    if (parsed is not null && parsed.Length > (best?.Valeur?.Length ?? 0) &&
+                        CheckDate([citation], new(literal, parsed)) is { } candidate)
+                        best = candidate;
+                }
+
+                // A year or month inside a more precise date is not a date at the written precision.
+                if (best?.Valeur == value)
+                    return best;
+            }
+        }
+        return null;
+    }
+
+    private static string? ParseDateValue(string text, int length, bool allowLeadingText = true)
+    {
+        (string? valueFormat, string[]? textFormats) = length switch
         {
             4 => ("yyyy", YearFormats),
             7 => ("yyyy-MM", MonthFormats),
@@ -170,11 +214,11 @@ internal static class DocumentNormalization
         // A quotation may include the words introducing a date. Keep any weekday for validation,
         // never skip another number and never infer a day from a partial date.
         text = Regex.Replace(text, @"^(?:depuis|de|à) ", "", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        if (valueFormat == "yyyy-MM-dd" && text.AsSpan().IndexOfAnyInRange('0', '9') is > 0 and var first &&
+        if (allowLeadingText && valueFormat == "yyyy-MM-dd" && text.AsSpan().IndexOfAnyInRange('0', '9') is > 0 and var first &&
             !French.DateTimeFormat.DayNames.Concat(French.DateTimeFormat.AbbreviatedDayNames)
                 .Any(day => text[..first].Contains(day, StringComparison.OrdinalIgnoreCase)))
             text = text[first..];
-        return DateOnly.TryParseExact(text, textFormats, French, DateTimeStyles.AllowWhiteSpaces, out var parsed) &&
-            parsed.ToString(valueFormat, CultureInfo.InvariantCulture) == date.Valeur ? date : null;
+        return DateOnly.TryParseExact(text, textFormats, French, DateTimeStyles.AllowWhiteSpaces, out var parsed)
+            ? parsed.ToString(valueFormat, CultureInfo.InvariantCulture) : null;
     }
 }
