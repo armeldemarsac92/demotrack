@@ -73,7 +73,7 @@ public sealed class BiographyReadingSafeguardsTests
 
         Assert.Equal(2, await db.ExecuteScalarAsync<int>("""
             SELECT count(*) FROM knowledge.document_analysis_attempt WHERE contract_version = 'verified-positions-v1'
-              AND prompt_version = '3' AND conversion_generation = 6
+              AND prompt_version = '5' AND conversion_generation = 7
             """));
         foreach (var request in await db.QueryAsync<string>("SELECT request_json FROM knowledge.document_analysis_attempt WHERE contract_version = 'verified-positions-v1'"))
         {

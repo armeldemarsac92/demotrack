@@ -35,6 +35,166 @@ public sealed class DocumentExtractionTests
     }
 
     [Fact]
+    public void DocumentPositionDatesRecoverLegacyWireValuesOnlyAtTheirCitedPrecision()
+    {
+        string[] passages = ["Camille Témoin – notice 2022",
+            "Présidente du Conseil du 1er mai 2018 à septembre 2020.", "En 2019, autre information."];
+        RawCitation[] proof = [new(1, passages[0]), new(2, passages[1])];
+        string Row(int n, object? start, object? end = null) => JsonSerializer.Serialize(new
+        {
+            n,
+            titulaire = "Camille Témoin",
+            nature = "exercice",
+            fonction = "Présidente",
+            organisme = "Conseil",
+            debut = start,
+            fin = end,
+            affirmee = true,
+            seule = true,
+            preuves = proof
+        }, JsonSerializerOptions.Web);
+
+        var legacy = Row(1, "2018-05-01", "septembre 2020");
+        var typed = Row(2, new CitedDate("1er mai 2018", "2018-05-01"));
+        var undated = Row(3, null);
+        var body = Response(string.Join('\n', legacy, typed, undated,
+            Row(4, "2018-05"), Row(5, "2020-09-01"), Row(6, "2022"), Row(7, "2019"),
+            Row(8, "2018-02-30"), Row(9, new CitedDate("1er mai 2018", "2018-05-02")),
+            Row(10, "2018-05-01").Replace("\"fin\":null", "\"debut\":null,\"fin\":null"),
+            Row(11, new CitedDate("mai 2018", "2018-05"))));
+
+        var reviews = DocumentExtraction.ReadPositionReviews(body, passages, documentPositions: true, legacyPositionDates: true);
+        Assert.Equal([1, 2, 3], reviews.Select(r => r.N));
+        Assert.Equal(new CitedDate("1er mai 2018", "2018-05-01"), reviews[0].Debut);
+        Assert.Equal(new CitedDate("septembre 2020", "2020-09"), reviews[0].Fin);
+        Assert.Equal(reviews[0].Debut, reviews[1].Debut);
+        Assert.Null(reviews[2].Debut);
+        Assert.Equal(proof, reviews[0].Preuves);
+        Assert.Equal([2, 3], DocumentExtraction.ReadPositionReviews(body, passages, documentPositions: true).Select(r => r.N));
+    }
+
+    [Fact]
+    public void DocumentPositionInvalidDatesKeepAnOpposingReadingFromConfirmingTheOccurrence()
+    {
+        string[] passages = ["Camille Témoin", "Présidente du Conseil depuis le 14 mars 2024."];
+        var date = new CitedDate("14 mars 2024", "2024-03-14");
+        var review = new PositionReview("Présidente", "Conseil", date, null, true, true,
+            [new(1, passages[0]), new(2, passages[1])], 1, passages[0], "exercice");
+        var opposed = review with { Affirmee = false, Debut = date with { Valeur = "2024-03-15" } };
+        var body = Response(string.Join('\n', new[] { review, opposed, review with { N = 2 } }
+            .Select(r => JsonSerializer.Serialize(r, JsonSerializerOptions.Web))));
+        Assert.Equal(2, Assert.Single(DocumentExtraction.ReadPositionReviews(body, passages, documentPositions: true)).N);
+    }
+
+    [Fact]
+    public void DocumentPositionInvalidUnicodeIsLocalToOneReading()
+    {
+        string[] passages = ["Camille Témoin", "Présidente du Conseil."];
+        var review = new PositionReview("Présidente", "Conseil", null, null, true, true,
+            [new(1, passages[0]), new(2, passages[1])], 1, passages[0], "exercice");
+        var json = JsonSerializer.Serialize(review, JsonSerializerOptions.Web);
+        var invalid = json.Replace("\"debut\":null", "\"debut\":\"\\uD800\"");
+        var sibling = JsonSerializer.Serialize(review with { N = 2 }, JsonSerializerOptions.Web);
+        var body = Response(invalid + "\n" + sibling);
+        Assert.Equal(2, Assert.Single(DocumentExtraction.ReadPositionReviews(body, passages,
+            documentPositions: true, legacyPositionDates: true)).N);
+    }
+
+    [PostgreSqlFact]
+    public Task DocumentPositionConversionReplaysTheExactPaidPromptAndUsesANewPromptForNewQuestions() =>
+        CheckLegacyReviewAsync(unknown: false);
+
+    [PostgreSqlFact]
+    public Task DocumentPositionUnknownChargeBlocksAnotherQuestionEvenAfterWithdrawal() =>
+        CheckLegacyReviewAsync(unknown: true);
+
+    private static Task CheckLegacyReviewAsync(bool unknown) =>
+        WithDatabase(async (source, db) =>
+        {
+            var token = CancellationToken.None;
+            string[] passages = ["Camille Témoin", "Présidente du Conseil depuis le 14 mars 2024."];
+            const string question = """[{"n":1,"fonction":"Présidente","citations":[{"passage":2,"citation":"Présidente du Conseil depuis le 14 mars 2024."}]}]""";
+            string Row(object start) => JsonSerializer.Serialize(new
+            {
+                n = 1,
+                titulaire = "Camille Témoin",
+                nature = "exercice",
+                fonction = "Présidente",
+                organisme = "Conseil",
+                debut = start,
+                fin = (CitedDate?)null,
+                affirmee = true,
+                seule = true,
+                preuves = new[] { new RawCitation(1, passages[0]), new RawCitation(2, passages[1]) }
+            }, JsonSerializerOptions.Web);
+            var reply = new Reply { Text = Row("2024-03-14") };
+            using var http = new HttpClient(reply);
+            var luna = new LunaResponses(http, "test", "qualification", false);
+            var approval = await Capture(db, luna, "legacy-position", passages);
+            var contentKey = await db.ExecuteScalarAsync<string>("""
+                SELECT ingestion.reading_content_key(source, analysis_input)
+                FROM ingestion.available_document_reading WHERE id = @DocumentId
+                """, approval);
+
+            const string contract = "verified-positions-v1";
+            var operation = $"{contract}:{LunaResponses.Model}:{PositionReview.CompatibleDocumentInstructions}";
+            var version = ":" + DocumentExtraction.Digest(question);
+            var reuseKey = DocumentExtraction.Digest($"{operation}:{contentKey}{version}");
+            var key = DocumentExtraction.Digest($"{operation}:{approval.DocumentId}:{approval.Sha256}:{approval.InputSha256}{version}");
+            await db.ExecuteAsync("""
+                INSERT INTO knowledge.enrichment_request (kind, request_key, input_revision, priority, documentary_generation)
+                VALUES ('document-facts', @key, @DocumentId, 1, 6)
+                """, new { key, approval.DocumentId });
+            var queue = new EnrichmentQueue(source);
+            var claim = (await queue.ClaimAsync(DocumentExtraction.Kind, token, key, archivedOnly: false))!;
+            var store = new DocumentAnalysisStore(source);
+            var payment = await store.BeginAsync(claim,
+                new(reuseKey, LunaResponses.Model, contract, "3", "1", approval),
+                luna.Prepare(PositionReview.CompatibleDocumentInstructions,
+                    JsonSerializer.Serialize(new { passages, fonctions = JsonElement.Parse(question) })), token);
+            Assert.Equal(DocumentAnalysisStartKind.Submit, payment.Kind);
+            var attempt = payment.Attempt!;
+            if (unknown)
+            {
+                await db.ExecuteAsync("UPDATE knowledge.document_analysis_attempt SET status = 'outcome_unknown' WHERE id = @Id", new { attempt.Id });
+                await new SnapshotStore(source).WithdrawAsync("minutes", "observation", "legacy-position", token);
+                Assert.True(await db.ExecuteScalarAsync<bool>("SELECT payload_redacted_at IS NOT NULL FROM knowledge.document_analysis_attempt"));
+                var compatible = await Capture(db, luna, "another-edition", passages);
+                var check = await new DocumentExtraction(source, luna).VerifyAsync(compatible, question, true, () => true, token, documentPositions: true);
+                Assert.Equal(0, reply.Calls);
+                Assert.Equal("Unknown", check.Outcome);
+                Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+                return;
+            }
+            Assert.Null(await luna.SubmitAsync(claim, attempt, store, token));
+            Assert.True(await queue.FinishAsync(claim, "no-anchored-fact", token));
+            await db.ExecuteAsync("""
+                UPDATE knowledge.document_analysis_attempt
+                SET anchored_facts = '[]', conversion_generation = 6 WHERE id = @Id
+                """, new { attempt.Id });
+
+            var date = new CitedDate("14 mars 2024", "2024-03-14");
+            var offline = await new DocumentExtraction(source, null).VerifyAsync(approval, question, true, () => true, token, documentPositions: true);
+            Assert.Equal("verified", offline.Outcome);
+            Assert.Equal(attempt.Id, offline.Attempt);
+            Assert.Equal(date, Assert.Single(offline.Witnesses).Debut);
+            Assert.Equal(1, reply.Calls);
+            Assert.Equal(7, await db.ExecuteScalarAsync<int>("""
+                SELECT conversion_generation FROM knowledge.document_analysis_attempt WHERE id = @Id AND prompt_version = '3'
+                """, new { attempt.Id }));
+
+            var next = await Capture(db, luna, "new-position", [.. passages, "Autre texte."]);
+            reply.Text = Row(date);
+            var fresh = await new DocumentExtraction(source, luna).VerifyAsync(next, question, true, () => true, token, documentPositions: true);
+            Assert.Equal("verified", fresh.Outcome);
+            Assert.Equal(date, Assert.Single(fresh.Witnesses).Debut);
+            Assert.Equal(2, reply.Calls);
+            Assert.Equal("5", await db.ExecuteScalarAsync<string>("""
+                SELECT prompt_version FROM knowledge.document_analysis_attempt WHERE id = @Attempt
+                """, new { fresh.Attempt }));
+        });
+
+    [Fact]
     public void AppointmentUsesOnlyTheUniqueExplicitSupportForAllItsComponents()
     {
         RawCitation[] complete = [new(2, "Sont nommés membres :"), new(3, "auprès du bureau :"),
