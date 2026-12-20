@@ -41,7 +41,11 @@ public sealed class OfficialAffiliationTests
     }
 
     [PostgreSqlFact]
-    public Task VerifiedHearingAndCurrentDirectoryCorroborateInEitherArrivalOrder() => CheckAffiliationAsync(concurrent: false);
+    public Task HearingBeforeDirectoryReplacementPreservesItsHistoricalProofs() => CheckAffiliationAsync(concurrent: false);
+
+    [PostgreSqlFact]
+    public Task HearingAfterUnprojectedDirectoryEditionWasOmittedRecoversItsHistoricalProofs() =>
+        CheckAffiliationAsync(concurrent: false, hearingAfterOmission: true, reference: "reference-second-fixture");
 
     [PostgreSqlFact]
     public Task ConcurrentFirstPublicationsMeetAndRecoverWithoutNewDecisions() => CheckAffiliationAsync(concurrent: true);
@@ -52,9 +56,9 @@ public sealed class OfficialAffiliationTests
     [PostgreSqlFact]
     public Task DatedReadingBeforeUndatedReadingKeepsTheExactDatedProof() => CheckAffiliationAsync(concurrent: false, undatedFirst: false);
 
-    private static Task CheckAffiliationAsync(bool concurrent, bool? undatedFirst = null) => WithDatabase(async (database, db) =>
+    private static Task CheckAffiliationAsync(bool concurrent, bool? undatedFirst = null,
+        bool hearingAfterOmission = false, string reference = "reference-fixture") => WithDatabase(async (database, db) =>
     {
-        const string reference = "reference-fixture";
         const string source = ParliamentaryHearingImport.SenateSource;
         const string coverUrl = "https://www.senat.fr/rap/r24-999/r24-999.html";
         const string path = "/rap/r24-999/r24-9991.html";
@@ -69,20 +73,29 @@ public sealed class OfficialAffiliationTests
         var store = new SnapshotStore(database);
         var projection = new IdentityProjection(database);
 
-        ObservationSnapshot Register(char version, DateOnly on, string title = role, bool competitor = false)
+        ObservationSnapshot Register(char version, DateOnly on, string title = role, string roleKey = "role",
+            string status = "observed_current", bool omitHolder = false, string? competitor = null,
+            bool reassigned = false)
         {
             ObservationEvidence Evidence(string key) => new(key, "/" + key, "official_record", on, []);
+            var holder = omitHolder ? "successor" : "holder";
             List<Observation> rows = [
-                new PersonObservation(Evidence("holder"), "holder", "Alix", "Personnefictive"),
+                new PersonObservation(Evidence(holder), holder, omitHolder || reassigned ? "Camille" : "Alix", "Personnefictive"),
                 new OrganizationObservation(Evidence("org"), "org", organization, "administrative_service", "public", null, [], []),
-                new PositionObservation(Evidence("role"), "holder", "org", title, "administrative_assignment", "observed_current", AffiliationReference: true)
+                new PositionObservation(Evidence(omitHolder ? "successor-role" : roleKey), holder, "org", title,
+                    "administrative_assignment", status, EffectiveTo: status == "ended" ? on : null,
+                    AffiliationReference: status == "observed_current"),
+                new PersonObservation(Evidence("other"), "other", "Lou", "Personnefictive"),
+                new OrganizationObservation(Evidence("other-org"), "other-org", "Office fictif", "administrative_service", "public", null, [], []),
+                new PositionObservation(Evidence("other-role"), "other", "other-org", "responsable", "administrative_assignment", "observed_current", AffiliationReference: true)
             ];
-            if (competitor)
+            if (competitor is not null)
             {
-                rows.Add(new PersonObservation(Evidence("homonym"), "homonym", "Alix", "Personnefictive"));
-                rows.Add(new PositionObservation(Evidence("homonym-role"), "homonym", "org", title, "administrative_assignment", "observed_current", AffiliationReference: true));
+                rows.Add(new PersonObservation(Evidence(competitor), competitor, "Alix", "Personnefictive"));
+                rows.Add(new PositionObservation(Evidence(competitor + "-role"), competitor, "org", role, "administrative_assignment", "observed_current", AffiliationReference: true));
             }
-            return new ObservationSnapshot(reference, new("directory", version.ToString(), "Annuaire fictif", "Annuaire", "https://reference.example.test/directory", "Licence ouverte", now.AddSeconds(version), null, new string(version, 64), now.AddSeconds(version)), rows, rows.Count, 0, new Dictionary<string, int>());
+            var sha256 = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(reference + version)));
+            return new ObservationSnapshot(reference, new("directory", version.ToString(), "Annuaire fictif " + reference, "Annuaire", $"https://reference.example.test/{reference}/directory", "Licence ouverte", now.AddSeconds(version), null, sha256, now.AddSeconds(version)), rows, rows.Count, 0, new Dictionary<string, int>());
         }
         async Task<ObservationBatchAccepted> AcceptRegister(ObservationSnapshot snapshot)
         {
@@ -94,8 +107,20 @@ public sealed class OfficialAffiliationTests
         Task<int> Links() => db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.official_affiliation_identity");
         Task<int> Decisions(string state) => db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.identity_candidate WHERE method = 'official_position_affiliation' AND state = @state", new { state });
 
+        var firstEdition = Register('a', date);
+        var omission = Register('b', date.AddDays(1), omitHolder: true);
+        ObservationBatchAccepted? firstDirectory = null;
         if (!concurrent)
-            await PublishRegister(Register('a', date));
+        {
+            firstDirectory = await AcceptRegister(firstEdition);
+            if (hearingAfterOmission)
+            {
+                await PublishRegister(omission);
+                await projection.ProjectAsync(firstDirectory, default);
+            }
+            else
+                await projection.ProjectAsync(firstDirectory, default);
+        }
         Assert.Equal(0, await Links());
 
         string Document(string body) => $"""
@@ -121,7 +146,7 @@ public sealed class OfficialAffiliationTests
                     passageTitulaire = dated ? 2 : 1, audition = dated ? new { texte = hearingDate, valeur = "2025-03-26" } : null,
                     passageAudition = dated ? (int?)1 : null, preuves = proofs })];
         }
-        bool[] readings = undatedFirst is { } first ? [!first, first] : [true];
+        bool[] readings = undatedFirst is { } firstUndated ? [!firstUndated, firstUndated] : [true];
         var answers = new Queue<string>(readings.SelectMany(Answers));
         using var responses = new HttpClient(new Replies(answers));
         var luna = new LunaResponses(responses, "test", "qualification", false);
@@ -155,7 +180,7 @@ public sealed class OfficialAffiliationTests
         var hearingMessage = ObservationBatchAccepted.Create(batch, source, revision);
         if (concurrent)
         {
-            var directory = await AcceptRegister(Register('a', date));
+            var directory = await AcceptRegister(firstEdition);
             await Task.WhenAll(projection.ProjectAsync(hearingMessage, default), projection.ProjectAsync(directory, default));
         }
         else
@@ -237,25 +262,153 @@ public sealed class OfficialAffiliationTests
         await projection.ProjectAsync(hearingMessage, default);
         Assert.True(await projection.RebuildAsync(reference, default));
         Assert.Equal(journal, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.identity_resolution_transition WHERE method = 'official_position_affiliation'"));
-        await PublishRegister(Register('b', date.AddDays(40)));
-        Assert.Equal(0, await Links());
-        Assert.Equal(0, await Decisions("confirmed"));
-        await PublishRegister(Register('c', date, "autre fonction"));
-        Assert.Equal(0, await Links());
-        await PublishRegister(Register('d', date));
-        Assert.Equal(1, await Links());
-        var competing = await store.AcceptAsync(Register('e', date, competitor: true), default);
-        Assert.Equal("accepted", competing.Outcome);
+        if (!hearingAfterOmission)
+            await PublishRegister(omission);
+
+        await using var historicalApi = await StartApiAsync(database);
+        using var historicalHttp = new HttpClient { BaseAddress = new Uri(historicalApi.Urls.Single()) };
+
+        async Task AssertLinks(int expected)
+        {
+            Assert.Equal(expected, await Links());
+            Assert.Equal(expected, await Decisions("confirmed"));
+            Assert.Equal(expected == 0 ? 0 : 1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.current_person_link"));
+            Assert.Equal(4 * expected, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.official_affiliation_pieces(@canonical, @alias)", new { canonical, alias }));
+        }
+
+        async Task AssertProfiles(params (ObservationSnapshot Edition, string RoleKey)[] expected)
+        {
+            await AssertLinks(expected.Length);
+            foreach (var route in new[] { $"/api/canonical/entities/{canonical}/identity", $"/api/persons/{canonical}/verified-identity" })
+            {
+                var profile = await historicalHttp.GetFromJsonAsync<JsonElement>(route);
+                Assert.Equal(2, profile.GetProperty("identities").GetArrayLength());
+                var links = profile.GetProperty("links").EnumerateArray().ToArray();
+                Assert.Equal(expected.Length, links.Length);
+                foreach (var (edition, roleKey) in expected)
+                {
+                    var link = Assert.Single(links, link => link.GetProperty("sources")[0].GetProperty("sha256").GetString() == edition.Document.Sha256);
+                    Assert.Equal("official_position_affiliation", link.GetProperty("method").GetString());
+                    Assert.Equal(new[] { "reference_affiliation", "reference_organization", "hearing_affiliation", "hearing_organization" },
+                        link.GetProperty("documentaryProofs").EnumerateArray().Select(piece => piece.GetProperty("kind").GetString()));
+                    var pieces = link.GetProperty("sources").EnumerateArray().ToArray();
+                    Assert.Equal(new[] { edition.Document.Sha256, edition.Document.Sha256, asset.Document.Sha256, asset.Document.Sha256 },
+                        pieces.Select(piece => piece.GetProperty("sha256").GetString()));
+                    Assert.Equal("/" + roleKey, pieces[0].GetProperty("locator").GetString());
+                    Assert.Equal("/org", pieces[1].GetProperty("locator").GetString());
+                    if (route.StartsWith("/api/canonical/", StringComparison.Ordinal))
+                        foreach (var piece in pieces)
+                            await AssertPublishedProofAsync(historicalHttp, piece.GetProperty("id").GetString(), piece.GetProperty("sha256").GetString()!, piece.GetProperty("locator").GetString()!);
+                }
+            }
+        }
+
+        async Task AssertHidden(string kind, long revision, string key)
+        {
+            var id = CanonicalReads.Reference(kind, reference, revision, key);
+            Assert.NotNull(id);
+            Assert.Equal(HttpStatusCode.NotFound, (await historicalHttp.GetAsync("/api/canonical/sources/" + id)).StatusCode);
+        }
+
+        // Only the corroborated historical pieces of an omitted holder stay visible.
+        var first = (firstEdition, "role");
+        var firstRevision = firstDirectory!.Revision;
+        await AssertProfiles(first);
+        Assert.Equal(HttpStatusCode.OK, (await historicalHttp.GetAsync($"/api/persons/{canonical}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await historicalHttp.GetAsync($"/api/canonical/entities/{canonical}")).StatusCode);
+        await AssertHidden("position", firstRevision, "other-role");
+
+        var second = (Register('c', date.AddDays(2), roleKey: "nearby-role", competitor: "homonym"), "nearby-role");
+        var competing = await AcceptRegister(second.Item1);
         Assert.Equal(0, await Links());
         Assert.Equal(1, await Decisions("confirmed")); // Await the actual projection before reassessment.
-        await projection.ProjectAsync(ObservationBatchAccepted.Create(competing.BatchId!.Value, reference, competing.Revision), default);
+        await projection.ProjectAsync(competing, default);
         Assert.Equal(0, await Links());
-        Assert.Equal(2, await Decisions("ambiguous"));
+        Assert.Equal(3, await Decisions("ambiguous"));
         await store.WithdrawAsync(reference, "observation", "homonym", default);
-        Assert.Equal(1, await Links());
+        await AssertLinks(2);
+
+        var third = (Register('d', date.AddDays(3), roleKey: "corrected-role"), "corrected-role");
+        var corrected = await AcceptRegister(third.Item1);
+        await projection.ProjectAsync(corrected, default);
+        await AssertLinks(3);
+
+        // Later observations outside the date window never add a new corroboration.
+        await PublishRegister(Register('e', date.AddDays(40), roleKey: "corrected-role", competitor: "late-homonym"));
+        await AssertLinks(3);
+        await PublishRegister(Register('f', date.AddDays(41), "autre fonction", "new-role"));
+        await AssertLinks(3);
+        await PublishRegister(Register('g', date.AddDays(42), "autre fonction", "new-role", status: "ended"));
+        await AssertLinks(3);
+        await PublishRegister(Register('h', date.AddDays(43), omitHolder: true));
+        await AssertProfiles(first, second, third);
+
+        // A contradictory correction explicitly invalidates its old role while preserving the independent observations.
+        var correction = Register('i', date.AddDays(44), "fonction rectifiée", "replacement-role", status: "ended");
+        if (hearingAfterOmission)
+            correction = correction with { Observations = correction.Observations.Take(3).ToArray(), Received = 3 };
+        var instruction = new PositionCorrection(reference, correction.Document.Sha256, "corrected-role", "replacement-role", "rectification officielle fictive");
+        var replaced = Register('i', date.AddDays(44), roleKey: instruction.ObsoleteKey, status: "ended").Observations[2];
+        Assert.Throws<InvalidDataException>(() => PositionHistory.Validate(correction with
+        {
+            Corrections = [instruction],
+            Observations = [.. correction.Observations, replaced]
+        }, "", streamed: false));
+        if (hearingAfterOmission)
+        {
+            await PublishRegister(correction);
+            await AssertLinks(3);
+            var configKey = "Canonical:PositionCorrections:0:";
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [configKey + "Source"] = reference,
+                [configKey + "DocumentSha256"] = correction.Document.Sha256,
+                [configKey + "ObsoleteKey"] = instruction.ObsoleteKey,
+                [configKey + "ReplacementKey"] = instruction.ReplacementKey,
+                [configKey + "Reference"] = instruction.Reference
+            }).Build();
+            store = new SnapshotStore(database, configuration);
+        }
+        var correctedEdition = hearingAfterOmission ? correction : correction with { Corrections = [instruction] };
+        await PublishRegister(correctedEdition);
+        Assert.Equal("unchanged", (await store.AcceptAsync(correctedEdition, default)).Outcome);
+        await PublishRegister(Register('j', date.AddDays(45), omitHolder: true));
+        await AssertProfiles(first, second);
+        await AssertHidden("position", corrected.Revision, "corrected-role");
+        await AssertHidden("organization", corrected.Revision, "org");
+
+        await store.WithdrawAsync(reference, "observation", "role", default);
+        await AssertProfiles(second);
+        if (!hearingAfterOmission)
+        {
+            var reassignment = Register('k', date.AddDays(47), roleKey: "reassigned", reassigned: true);
+            await PublishRegister(reassignment with
+            {
+                Document = reassignment.Document with { WithdrawalAliases = ["conflicting-holder"] }
+            });
+            await AssertLinks(0);
+            await PublishRegister(Register('l', date.AddDays(48), omitHolder: true));
+            await AssertLinks(0);
+            await store.WithdrawAsync(reference, "document", "conflicting-holder", default);
+            await AssertLinks(1);
+        }
+        await AssertHidden("position", firstRevision, "role");
+        await AssertHidden("organization", firstRevision, "org");
+
+        Assert.True(await projection.RebuildAsync(reference, default));
+        Assert.True(await projection.RebuildAsync(source, default));
+        await AssertProfiles(second);
+        await store.WithdrawAsync(reference, "observation", "nearby-role", default);
+        await AssertLinks(0);
+        await AssertHidden("position", competing.Revision, "nearby-role");
+        await AssertHidden("organization", competing.Revision, "org");
+        Assert.Equal(HttpStatusCode.NotFound, (await historicalHttp.GetAsync($"/api/canonical/entities/{canonical}/identity")).StatusCode);
+        foreach (var member in new[] { canonical, alias })
+            Assert.Equal(HttpStatusCode.NotFound, (await historicalHttp.GetAsync($"/api/persons/{member}/verified-identity")).StatusCode);
+
         await store.WithdrawAsync(source, "document", coverUrl, default);
-        Assert.Equal(0, await Links());
-        Assert.Equal(0, await Decisions("confirmed"));
+        Assert.True(await projection.RebuildAsync(reference, default));
+        await AssertLinks(0);
     }, qualification: false);
 
     private sealed class Pages(string cover, string annex, string coverUrl) : HttpMessageHandler, IHttpClientFactory

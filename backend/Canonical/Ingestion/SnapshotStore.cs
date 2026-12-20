@@ -19,11 +19,13 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
         IAsyncEnumerator<ParliamentaryBallot>? ballots = null, IAsyncEnumerator<ParliamentaryAmendment>? amendments = null,
         string scope = "", PublicContracts? contracts = null)
     {
-        if (snapshot.RetainPositionHistory && configuration is not null)
+        if (configuration is not null && scope.Length == 0)
             snapshot = snapshot with
             {
                 Corrections = [.. snapshot.Corrections.Concat(PositionCorrections.Read(configuration, snapshot.Source, snapshot.Document.Sha256)).Distinct()]
             };
+        if (snapshot.Corrections.Length > 0)
+            snapshot = snapshot with { TrackDocumentCorrections = true };
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
@@ -329,9 +331,9 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             ProviderUpdatedAt = document.ProviderUpdatedAt?.ToUniversalTime()
         }));
 
-        var history = snapshot.RetainPositionHistory
+        var history = snapshot.RetainPositionHistory || !streamed && PositionHistory.TracksDirectoryEvidence(snapshot, scope)
             ? new PositionHistoryRepository(connection, transaction, cancellationToken) : null;
-        var admitted = history is null || previous.Count == 0 ? [] : await history.ReadAsync(snapshot, previous[0].BatchId, keys);
+        var admitted = !snapshot.RetainPositionHistory || previous.Count == 0 ? [] : await history!.ReadAsync(snapshot, previous[0].BatchId, keys);
         if (admitted.Count > 0)
         {
             var retained = await history!.RestoreAsync(admitted);

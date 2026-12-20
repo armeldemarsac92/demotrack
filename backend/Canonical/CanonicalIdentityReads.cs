@@ -113,7 +113,7 @@ internal static class CanonicalIdentityReads
                                   AND person.entity_id IN (g.canonical_id, g.appointed_id, g.declarant_id))
                        OR EXISTS (SELECT FROM read_model.disputed_filing AS disputed
                                   WHERE disputed.entity_id = person.entity_id) AS ambiguous
-                FROM read_model.published_identity AS person WHERE person.entity_id = @id AND person.kind = 'person'
+                FROM read_model.detailed_identity(@id) AS person WHERE person.kind = 'person'
             ), root AS MATERIALIZED (
                 SELECT requested.*, coalesce(anchor.unique_id, requested.entity_id) AS canonical_id, anchor.conflict
                 FROM requested CROSS JOIN LATERAL (
@@ -186,9 +186,16 @@ internal static class CanonicalIdentityReads
                        roster.profile_url AS profile_url
                 FROM links AS link
                 CROSS JOIN LATERAL (
-                    SELECT * FROM read_model.projected_identity
-                    WHERE entity_id = link.canonical_id
-                      AND (link.method IN ('official_holder_attestation', 'named_document_citation', 'mandate_summary') OR observation_id = link.canonical_observation_id) LIMIT 1
+                    SELECT source_entity_id, source, display_name, document_id, revision, observation_id
+                    FROM read_model.projected_identity
+                    WHERE entity_id = link.canonical_id AND link.method <> 'official_position_affiliation'
+                      AND (link.method IN ('official_holder_attestation', 'named_document_citation', 'mandate_summary') OR observation_id = link.canonical_observation_id)
+                    UNION ALL
+                    SELECT source_entity_id, source, display_name, document_id, revision, observation_id
+                    FROM read_model.directory_actor
+                    WHERE link.method = 'official_position_affiliation'
+                      AND (entity_id, observation_id) = (link.canonical_id, link.canonical_observation_id)
+                    LIMIT 1
                 ) AS actor
                 CROSS JOIN LATERAL (
                     SELECT * FROM read_model.projected_identity
