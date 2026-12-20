@@ -1,7 +1,12 @@
 namespace Demotrack.Canonical.Ingestion;
 
 internal sealed record PositionRelationContext(string Titulaire, string[] Passages, PositionRelationCandidate[] Candidats,
-    PositionRelationProposal[] Propositions);
+    PositionRelationProposal[] Propositions)
+{
+    // An editorial comparison has no biographical title or employment dates.
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool SamePublication { get; init; }
+}
 
 internal sealed record PositionRelationCandidate(int N, string Fonction, string Organisme, string? Debut, string? Fin,
     string[] Passages)
@@ -17,7 +22,11 @@ internal sealed record PositionRelationProposal(int N, string Fonction, string O
 internal sealed record PositionRelationJudgment(int Candidat, int? Proposition, string Titulaire, bool MemeTitulaire,
     string Verdict, string[] Portee, string? Lien, string? Renvoi, string? Fonction, string? Organisme,
     CitedDate? Debut, CitedDate? Fin, CitedDate? AncienDebut, CitedDate? AncienneFin,
-    RawCitation[] Preuves, RawCitation[] PreuvesHistoriques);
+    RawCitation[] Preuves, RawCitation[] PreuvesHistoriques)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal int FirstBodyPassage { get; init; } = 2;
+}
 
 internal sealed record PositionRelationReading(PositionRelationJudgment Jugement, string? Motif)
 {
@@ -56,8 +65,16 @@ internal static class PositionRelation
         Repars exclusivement des textes fournis. Pour chaque exercice historique, cherche s’il subsiste dans le texte courant, s’il est distingué d’un autre exercice, s’il est expressément corrigé ou contredit. Vérifie en particulier les références à un exercice antérieur et à ses bornes : identifie lequel elles désignent parmi les candidats et exactement ce qui change. Si plusieurs interprétations restent possibles, conserve l’incertitude. Formule tes propres jugements et retrouve toutes tes citations dans les pièces.
         """ + Contract;
 
-    internal static (string Text, int Generation) Question(bool seconde) =>
-        seconde ? (IndependentInstructions, 2) : (Instructions, 1);
+    internal static (string Text, int Generation) Question(bool seconde, bool samePublication = false)
+    {
+        var question = seconde ? IndependentInstructions : Instructions;
+        if (!samePublication)
+            return (question, seconde ? 2 : 1);
+        const string editorial = """
+            Les deux pièces sont des éditions de la même publication. L’ordre de livraison et les dates de collecte ne prouvent rien. Ne propose une rectification que si la pièce courante désigne explicitement la mention erronée de la pièce comparée et publie elle-même son remplacement pour le même titulaire. Cite dans renvoi la valeur antérieure explicitement visée. Indique la proposition courante correspondante. Aucun passage n’est un titre. Ne date pas l’emploi.
+            """;
+        return (editorial + "\n" + question.Replace(" (titre en 1)", "", StringComparison.Ordinal), seconde ? 4 : 3);
+    }
 
     internal static PositionRelationAssessment[] Check(PositionRelationContext context,
         IReadOnlyList<PositionRelationJudgment> premiere, IReadOnlyList<PositionRelationJudgment> seconde)
@@ -89,12 +106,14 @@ internal static class PositionRelation
         var secondJudgments = second.ToArray();
         PositionRelationReading Read(PositionRelationJudgment j, PositionRelationJudgment[] other)
         {
+            if (context.SamePublication)
+                j = j with { FirstBodyPassage = 1 };
             var reason = Validate(context, candidate, proposal, j, other is [var corroborating] ? corroborating : null);
             return new(j, reason)
             {
                 Proposed = reason is null && j.Verdict == "rectification" ? Replace(candidate!, j) : null,
                 Designation = reason is null && j.Renvoi is { } text
-                    ? DocumentNormalization.Locate(context.Passages, j.Preuves, text).ToArray() : []
+                    ? DocumentNormalization.Locate(context.Passages, j.Preuves, text, j.FirstBodyPassage).ToArray() : []
             };
         }
 
@@ -172,7 +191,7 @@ internal static class PositionRelation
             !Coherent(candidate.Debut, candidate.Fin))
             return "dates historiques non vérifiées";
         if (j.Verdict == "rectification")
-            return ValidateReplacement(candidate, proposal, j);
+            return ValidateReplacement(candidate, proposal, j, context.SamePublication);
         if (j.Portee.Length != 0 || j.Renvoi is not null)
             return "portée incompatible";
         if (j.Verdict == "contradiction")
@@ -201,10 +220,14 @@ internal static class PositionRelation
     }
 
     private static string? ValidateReplacement(PositionRelationCandidate candidate, PositionRelationProposal? proposal,
-        PositionRelationJudgment j)
+        PositionRelationJudgment j, bool samePublication)
     {
+        if (samePublication && (proposal is null || j.Renvoi is null || j.Portee.Any(f => f is not ("fonction" or "organisme")) ||
+            !j.Portee.Any(f => DocumentNormalization.Literal([new RawCitation(1, j.Renvoi)],
+                f == "fonction" ? candidate.Fonction : candidate.Organisme) is not null)))
+            return "mention antérieure non désignée";
         if (!CurrentLiteral(j, j.Renvoi) || IsDateLiteral(j.Renvoi) || IsDateLiteral(j.Lien) ||
-            candidate.Debut is null && candidate.Fin is null ||
+            !samePublication && candidate.Debut is null && candidate.Fin is null ||
             j.Lien == j.Fonction || j.Lien == j.Organisme || j.Lien == j.Debut?.Texte || j.Lien == j.Fin?.Texte ||
             j.Lien == j.AncienDebut?.Texte || j.Lien == j.AncienneFin?.Texte ||
             j.Renvoi == j.Debut?.Texte || j.Renvoi == j.Fin?.Texte ||
@@ -238,10 +261,8 @@ internal static class PositionRelation
         c is { Passage: > 0 } && c.Passage <= passages.Length && !string.IsNullOrWhiteSpace(c.Quote) &&
         passages[c.Passage - 1].Contains(c.Quote, StringComparison.Ordinal));
 
-    private static bool CurrentLiteral(PositionRelationJudgment j, string? text) => InBody(j.Preuves, text);
-
-    private static bool InBody(RawCitation[] proofs, string? text) =>
-        DocumentNormalization.Literal(proofs.Where(c => c.Passage > 1).ToArray(), text) is not null;
+    private static bool CurrentLiteral(PositionRelationJudgment j, string? text) =>
+        DocumentNormalization.Literal(j.Preuves.Where(c => c.Passage >= j.FirstBodyPassage).ToArray(), text) is not null;
 
     private static bool IsDateLiteral(string? text)
     {

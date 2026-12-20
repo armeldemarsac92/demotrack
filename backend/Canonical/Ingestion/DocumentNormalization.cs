@@ -159,14 +159,14 @@ internal static class DocumentNormalization
 
     // Offsets are comparable within the same passage after the whitespace
     // normalization used by Literal. The original quotation stays unchanged.
-    internal static IEnumerable<CitedSpan> Locate(string[] passages, RawCitation[] proofs, string text)
+    internal static IEnumerable<CitedSpan> Locate(string[] passages, RawCitation[] proofs, string text, int firstBodyPassage = 2)
     {
         var value = Regex.Replace(text, @"\s+", " ");
         if (string.IsNullOrWhiteSpace(value))
             yield break;
         foreach (var proof in proofs)
         {
-            if (proof.Passage <= 1 || proof.Passage > passages.Length || string.IsNullOrEmpty(proof.Quote))
+            if (proof.Passage < firstBodyPassage || proof.Passage > passages.Length || string.IsNullOrEmpty(proof.Quote))
                 continue;
             var quote = Regex.Replace(proof.Quote, @"\s+", " ");
             var passage = Regex.Replace(passages[proof.Passage - 1], @"\s+", " ");

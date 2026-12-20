@@ -371,6 +371,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         JOIN ingestion.batch AS batch ON batch.id = detail.batch_id
         JOIN ingestion.document AS document ON document.id = batch.document_id
         WHERE detail.batch_id = @ImportId
+          AND NOT EXISTS (SELECT FROM ingestion.revised_position WHERE observation_id = detail.observation_id)
           AND (detail.organization_key IS NULL OR organization.entity_id IS NOT NULL);
         """,
         """

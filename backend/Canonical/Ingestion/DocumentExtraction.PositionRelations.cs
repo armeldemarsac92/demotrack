@@ -11,6 +11,36 @@ internal sealed partial class DocumentExtraction
     private sealed record RelationComparison(PositionRelationContext Context, DocumentApproval[] Historical, bool Independent,
         IAnalysisBinding Binding, int[][]? HistoricalPassageCounts);
 
+    internal sealed record PositionComparison(Guid? First, Guid? Second, string? Reason, PositionRelationAssessment[] Assessments);
+
+    internal async Task<PositionComparison> ReviewPositionsAsync(DocumentApproval approval, PositionRelationContext context,
+        DocumentApproval[] historical, Func<bool> permitted, JointDocumentBinding binding, CancellationToken token,
+        int[][]? passageCounts = null)
+    {
+        PositionComparison result = new(null, null, null, []);
+        try
+        {
+            var first = await ComparePositionsAsync(approval, context, historical, false, permitted, binding, token, passageCounts);
+            if (first.Attempt is null)
+                return result with { Reason = first.Outcome };
+            // An interruption must not turn a contested amendment into an independent exercise.
+            result = result with { First = first.Attempt, Assessments = PositionRelation.Check(context, first.Judgments, []) };
+            var second = await ComparePositionsAsync(approval, context, historical, true, permitted, binding, token, passageCounts);
+            if (second.Attempt is null)
+                return result with { Reason = second.Outcome };
+            return result with
+            {
+                Second = second.Attempt,
+                Reason = first.Complete && second.Complete ? null : "partial-review",
+                Assessments = PositionRelation.Check(context, first.Judgments, second.Judgments)
+            };
+        }
+        catch (HttpRequestException) when (!token.IsCancellationRequested)
+        {
+            return result with { Reason = "submission-unresolved" };
+        }
+    }
+
     internal async Task<(string Outcome, Guid? Attempt, PositionRelationJudgment[] Judgments, bool Complete)> ComparePositionsAsync(
         DocumentApproval approval, PositionRelationContext context, DocumentApproval[] historical, bool independent,
         Func<bool> permitted, IAnalysisBinding binding, CancellationToken token, int[][]? historicalPassageCounts = null)
@@ -26,7 +56,7 @@ internal sealed partial class DocumentExtraction
         await using var tx = await db.BeginTransactionAsync(token);
         // A completed request has no lease. Its exact identity still determines which
         // current and historical permissions must be checked before an offline replay.
-        var generation = PositionRelation.Question(independent).Generation;
+        var generation = PositionRelation.Question(independent, context.SamePublication).Generation;
         var replay = new EnrichmentClaim(Kind, key["reading:".Length..], approval.DocumentId, 0, Guid.Empty, generation);
         if (!await binding.IsAvailableAsync(db, tx, replay, token) || !permitted())
             return ("withdrawn", null, [], false);

@@ -29,7 +29,7 @@ internal sealed record SourceAdapter(string Source, string MappingVersion, TimeS
 
     internal bool RecheckProviderLinks { get; init; }
     internal Func<string, bool>? ValidArchive { get; init; }
-
+    internal Func<string, bool>? ImportSucceeded { get; init; }
 
     internal bool IsEnabled(IConfiguration config) =>
         Enabled?.Invoke(config) ?? config.GetValue($"Sync:Sources:{Source}", true);
@@ -169,7 +169,8 @@ internal static class SourceCatalog
         },
         .. HearingSource.BuiltIn.Select(Hearings),
         Amendments(AmendmentsConnector.AssembleeSource, AmendmentsConnector.AssembleeUrl),
-        Amendments(AmendmentsConnector.SenatSource, AmendmentsConnector.SenatUrl)
+        Amendments(AmendmentsConnector.SenatSource, AmendmentsConnector.SenatUrl),
+        .. ProfessionalPublisher.BuiltIn.Select(Publication)
     ];
 
     private static readonly Dictionary<string, SourceAdapter> BySource = Adapters.ToDictionary(a => a.Source, StringComparer.Ordinal);
@@ -254,4 +255,25 @@ internal static class SourceCatalog
             async (services, selection, token) => await ParliamentAmendments.ImportAsync(
                 services.GetRequiredService<SnapshotStore>(), services.GetRequiredService<AmendmentsConnector>(), source,
                 selection.Year ?? services.GetRequiredService<TimeProvider>().GetUtcNow().Year, token));
+
+    internal static SourceAdapter Publication(ProfessionalPublisher publisher)
+    {
+        void Register(IServiceCollection services)
+        {
+            services.AddSingleton(publisher);
+            publisher.Register(services);
+        }
+
+        if (publisher.Import is not { } import)
+            return new(publisher.Source, ProfessionalPublication.MappingVersion, null, Register);
+        return new(publisher.Source, ProfessionalPublication.MappingVersion, Daily, Register,
+            (services, selection, token) => import(services, selection.Archive, token))
+        {
+            AcceptsArchive = true,
+            ValidArchive = ProfessionalPublicationWindows.ValidSelector,
+            ImportSucceeded = outcome => outcome is "catalogue-collected" or "catalogue-current" or "archive-complete" or "no-eligible-leads" or
+                "publication-pending" or "evidence-pending" or "transfer-pending" or "unverified" or "no-anchored-fact",
+            Collect = (services, _, now, token) => ProfessionalPublicationWindows.CollectAsync(services, publisher.Source, import, now, token)
+        };
+    }
 }

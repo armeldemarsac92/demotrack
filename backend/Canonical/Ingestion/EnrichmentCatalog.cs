@@ -16,12 +16,11 @@ internal static class EnrichmentCatalog
         new(BodaccMandates.Source, BodaccMandates.Source,
             (services, token) => services.GetRequiredService<BodaccMandates>().RunAsync(1, token),
             outcome => outcome is not ("retry" or "rate-limited" or "history-incomplete" or "rejected" or "refused")),
-
         Biography(BiographyNotices.Ecologie),
         Biography(BiographyNotices.Bercy),
         .. HearingSource.BuiltIn.Select(Hearing),
         .. HearingSource.BuiltIn.Select(HearingSearch),
-
+        .. ProfessionalPublisher.BuiltIn.Select(Publication),
         new(HatvpMobilityOpinionEnrichment.Kind, EthicsConnector.Source,
             (services, token) => services.GetRequiredService<MobilityOpinionReading>().RunAsync(token),
             outcome => outcome is "accepted" or "unchanged" or "read-only" or "idle" or "unverified",
@@ -29,6 +28,15 @@ internal static class EnrichmentCatalog
             config => config.GetSection(MobilityOpinionReading.Readings).Exists())
     ];
 
+    internal static EnrichmentJob Publication(ProfessionalPublisher publisher) => new(publisher.Source, publisher.Source,
+        publisher.Search ?? (async (services, token) =>
+            (await ProfessionalPublication.ResumeAsync(services, publisher.Source, token))?.Outcome ?? "waiting"),
+        PublicationSearchSucceeded, Scheduled: config => publisher.Search is not null ||
+            config.GetSection(ProfessionalPublication.Authorizations).Exists());
+
+    private static bool PublicationSearchSucceeded(string outcome) => outcome is "accepted" or "unchanged" or "waiting" or
+        "documented" or "publication-pending" or "evidence-pending" or "lead-unavailable" or "publisher-unverified" or
+        "no-documentary-claim" or "search-window-pending" or "transfer-pending" or "superseded" or "unverified" or "lead-ambiguous" or "no-anchored-fact";
 
     private static EnrichmentJob Biography(BiographyNotices.ReadingAdapter adapter) => new(adapter.Source, adapter.Source,
         async (services, token) => (await BiographyNotices.ResumeAsync(services.GetRequiredService<NpgsqlDataSource>(),

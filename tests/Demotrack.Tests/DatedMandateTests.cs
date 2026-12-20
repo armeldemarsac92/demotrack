@@ -123,58 +123,67 @@ public sealed class DatedMandateTests
             Assert.Equal("opinion", await db.QuerySingleAsync<string>("SELECT source FROM read_model.position"));
         });
 
+    internal static async Task PublishCareerPlanAsync(NpgsqlDataSource dataSource, NpgsqlConnection db)
+    {
+        const string cabinet = "Cabinet de Madame Alix Blanc, alors ministre déléguée chargée de la formation";
+        const string employer = "Atelier des Rivages";
+        const string title = "Chargée des relations institutionnelles";
+        const string siren = "123456782";
+        var opinionDate = End.AddDays(1);
+
+        await Publish(dataSource, "act", CabinetMandates.Appointment(JorfCabinetAppointmentTests.Appointment()));
+        var exercise = Assert.IsType<MandateEvidence>(CabinetMandates.Exercise("conseillère sociale", cabinet));
+        await Publish(dataSource, "opinion",
+        [
+            .. Record(exercise, cabinet, End),
+            new OrganizationObservation(new("planned-employer", "page 2", "official_record", opinionDate, []),
+                "employer", employer, "documented_organization", "private", null, [], []),
+            new PositionObservation(new("planned-role", "page 2", "official_record", opinionDate, []),
+                "p", "employer", title, "professional_affiliation", "planned", SourcePublishedOn: opinionDate)
+        ]);
+        Assert.True(await db.QuerySingleAsync<bool>("SELECT same_episode FROM read_model.mandate_identity"));
+
+        using var register = new JsonProvider($$"""
+            {"publications":[{"typeIdentifiantNational":"SIREN","identifiantNational":"{{siren}}",
+              "denomination":"{{employer}}","lienSiteWeb":"https://atelier.example.test/","collaborateurs":[{"prenom":"Camille","nom":"Robin","fonction":"{{title}}"}]},
+              {"typeIdentifiantNational":"SIREN","identifiantNational":"987654324","denomination":"{{employer}}",
+               "collaborateurs":[{"prenom":"Camille","nom":"Robin","fonction":"{{title}}"}]}]}
+            """);
+        var directory = await new LobbyingPeopleObservations(new LobbyingConnector(register, TimeProvider.System))
+            .ReadAsync(default);
+        await Publish(dataSource, directory with
+        {
+            MinimumCoverage = new Dictionary<string, int> { ["organization"] = 1, ["position"] = 1 }
+        });
+
+        using var companies = new JsonProvider($$"""
+            {"total_results":1,"results":[{"siren":"{{siren}}","nom_raison_sociale":"{{employer}}",
+              "statut_diffusion":"O","nature_juridique":"5710","etat_administratif":"A"}]}
+            """);
+        using var enrichment = new LegalUnitEnrichment(dataSource, new EntrepriseConnector(companies, TimeProvider.System),
+            TimeProvider.System);
+        Assert.Equal("checked", await enrichment.ImportAsync(siren, default));
+        await new IdentityProjection(dataSource).ProjectAsync(await db.QuerySingleAsync<ObservationBatchAccepted>("""
+            SELECT event_id AS "EventId", import_id AS "ImportId", source AS "Source", revision AS "Revision",
+                   contract_version AS "ContractVersion"
+            FROM events.event_journal WHERE source = 'entreprises'
+            """), default);
+        Assert.Equal(siren, await db.QuerySingleAsync<string>("""
+            SELECT siren FROM read_model.verified_legal_unit_registration WHERE source = 'entreprises'
+            """));
+    }
+
     [PostgreSqlFact]
     public Task LaRepriseAttesteeRelieLaCarriereEtSonRetraitConserveLaMentionDuRegistre() =>
         WithDatabase(async (dataSource, db) =>
         {
-            const string cabinet = "Cabinet de Madame Alix Blanc, alors ministre déléguée chargée de la formation";
             const string employer = "Atelier des Rivages";
             const string title = "Chargée des relations institutionnelles";
-            const string siren = "123456782";
             var opinionDate = End.AddDays(1);
             var employmentStart = opinionDate.AddMonths(1);
             var employmentPublication = employmentStart.AddDays(1);
 
-            await Publish(dataSource, "act", CabinetMandates.Appointment(JorfCabinetAppointmentTests.Appointment()));
-            var exercise = Assert.IsType<MandateEvidence>(CabinetMandates.Exercise("conseillère sociale", cabinet));
-            await Publish(dataSource, "opinion",
-            [
-                .. Record(exercise, cabinet, End),
-                new OrganizationObservation(new("planned-employer", "page 2", "official_record", opinionDate, []),
-                    "employer", employer, "documented_organization", "private", null, [], []),
-                new PositionObservation(new("planned-role", "page 2", "official_record", opinionDate, []),
-                    "p", "employer", title, "professional_affiliation", "planned", SourcePublishedOn: opinionDate)
-            ]);
-            Assert.True(await db.QuerySingleAsync<bool>("SELECT same_episode FROM read_model.mandate_identity"));
-
-            using var register = new JsonProvider($$"""
-                {"publications":[{"typeIdentifiantNational":"SIREN","identifiantNational":"{{siren}}",
-                  "denomination":"{{employer}}","collaborateurs":[{"prenom":"Camille","nom":"Robin","fonction":"{{title}}"}]},
-                  {"typeIdentifiantNational":"SIREN","identifiantNational":"987654324","denomination":"{{employer}}",
-                   "collaborateurs":[{"prenom":"Camille","nom":"Robin","fonction":"{{title}}"}]}]}
-                """);
-            var directory = await new LobbyingPeopleObservations(new LobbyingConnector(register, TimeProvider.System))
-                .ReadAsync(default);
-            await Publish(dataSource, directory with
-            {
-                MinimumCoverage = new Dictionary<string, int> { ["organization"] = 1, ["position"] = 1 }
-            });
-
-            using var companies = new JsonProvider($$"""
-                {"total_results":1,"results":[{"siren":"{{siren}}","nom_raison_sociale":"{{employer}}",
-                  "statut_diffusion":"O","nature_juridique":"5710","etat_administratif":"A"}]}
-                """);
-            using var enrichment = new LegalUnitEnrichment(dataSource, new EntrepriseConnector(companies, TimeProvider.System),
-                TimeProvider.System);
-            Assert.Equal("checked", await enrichment.ImportAsync(siren, default));
-            await new IdentityProjection(dataSource).ProjectAsync(await db.QuerySingleAsync<ObservationBatchAccepted>("""
-                SELECT event_id AS "EventId", import_id AS "ImportId", source AS "Source", revision AS "Revision",
-                       contract_version AS "ContractVersion"
-                FROM events.event_journal WHERE source = 'entreprises'
-                """), default);
-            Assert.Equal(siren, await db.QuerySingleAsync<string>("""
-                SELECT siren FROM read_model.verified_legal_unit_registration WHERE source = 'entreprises'
-                """));
+            await PublishCareerPlanAsync(dataSource, db);
             const string career = """
                 SELECT anchor.source, linked.source, link.method, link.rule_version
                 FROM read_model.career_identity AS link
@@ -203,6 +212,7 @@ public sealed class DatedMandateTests
                  ("opinion", "lobbying", "lobbying_documented_cabinet", 2)],
                 (await db.QueryAsync<(string, string, string, int)>(career)).ToArray());
 
+            Assert.Single(await db.QueryAsync("SELECT request_key FROM knowledge.professional_publication_stock"));
             const string publishedEmployment = """
                 SELECT title FROM read_model.position
                 WHERE source = 'employment' AND read_model.observation_is_published(observation_id)

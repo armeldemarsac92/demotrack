@@ -81,7 +81,7 @@ internal static class BiographyReading
         var permitted = await BiographyCapture.AllowedAsync(db, configuration, source, resolved.Select(n => n.DocumentId).ToArray(), token, tx);
         foreach (var notice in resolved)
             if (permitted.Contains(notice.DocumentId) && notice.Facts.Length != 0 &&
-                !await BiographyCaptureRepository.AnswersAvailableAsync(db, tx, notice.DocumentId, notice.Facts[0].ReadingAttempt,
+                !await PositionRelationRepository.AnswersAvailableAsync(db, tx, notice.DocumentId, notice.Facts[0].ReadingAttempt,
                     notice.Facts[0].ReviewAttempt, token))
                 permitted.Remove(notice.DocumentId);
         var withdrawn = await BiographyCaptureRepository.WithdrawnMembersAsync(db, tx, source, current.Members, token);
