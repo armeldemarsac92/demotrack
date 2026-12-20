@@ -85,11 +85,29 @@ internal sealed record ObservationEvidence(
     string? WithdrawalMember = null, string[]? MemberAliases = null,
     string[]? DocumentAliases = null, string? CarryWithdrawal = null);
 
-internal abstract record Observation(ObservationEvidence Evidence);
+// The authority qualifies the act, independently of who publishes its proof.
+internal sealed record ActIdentifier(string Authority, string Number, DateOnly IssuedOn)
+{
+    internal string Key => !string.IsNullOrWhiteSpace(Authority) && !Authority.Contains(':') &&
+        !string.IsNullOrWhiteSpace(Number) && IssuedOn != default
+        ? FormattableString.Invariant($"{Authority}:{Number}:{IssuedOn:yyyy-MM-dd}")
+        : throw new InvalidDataException("Un acte exige une autorité, un identifiant et une date.");
+}
+
+internal sealed record NamedAct(ActIdentifier Act, string Capacity, IReadOnlyList<ActIdentifier> Citations,
+    bool RequiresRegistration = false);
+
+internal sealed record ActRegistration(ActIdentifier Act, string Url);
+
+internal abstract record Observation(ObservationEvidence Evidence)
+{
+    internal ActRegistration? Registration { get; init; }
+}
 
 internal sealed record PersonObservation(
     ObservationEvidence Evidence, string SourceEntityId, string GivenName, string FamilyName,
-    string? CoverageKind = null, string? IdentifierAuthority = null, string? ProfileUrl = null) : Observation(Evidence);
+    string? CoverageKind = null, string? IdentifierAuthority = null, string? ProfileUrl = null,
+    NamedAct? NamedAct = null) : Observation(Evidence);
 
 internal sealed record EthicsOpinionObservation(
     ObservationEvidence Evidence, string Number, DateOnly OpinionOn, string Category,

@@ -4,8 +4,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace Demotrack.Canonical.Ingestion;
 
 internal sealed record EnrichmentJob(string Kind, string? Source, Func<IServiceProvider, CancellationToken, Task<string>> Run,
-    Func<string, bool> Succeeded, Action<IServiceCollection>? Register = null, Func<IConfiguration, bool>? Scheduled = null,
-    bool NamedCitations = false);
+    Func<string, bool> Succeeded, Action<IServiceCollection>? Register = null, Func<IConfiguration, bool>? Scheduled = null);
 
 internal static class EnrichmentCatalog
 {
@@ -20,13 +19,10 @@ internal static class EnrichmentCatalog
             (services, token) => services.GetRequiredService<MobilityOpinionReading>().RunAsync(token),
             outcome => outcome is "accepted" or "unchanged" or "read-only" or "idle" or "unverified",
             services => services.TryAddSingleton<MobilityOpinionReading>(),
-            config => config.GetSection(MobilityOpinionReading.Readings).Exists(), NamedCitations: true)
+            config => config.GetSection(MobilityOpinionReading.Readings).Exists())
     ];
 
     internal static EnrichmentJob? Find(string kind) => Jobs.SingleOrDefault(job => job.Kind == kind);
-
-    internal static bool HasNamedCitations(string source) =>
-        Jobs.Any(job => job.NamedCitations && (job.Kind == source || job.Source == source));
 
     // Some jobs follow a source's own polling cycle. Only independent work is scheduled here.
     internal static EnrichmentJob[] Scheduled(IConfiguration config) =>

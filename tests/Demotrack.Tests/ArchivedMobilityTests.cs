@@ -220,7 +220,8 @@ public sealed class ArchivedMobilityTests
             bool twoJobs = false, byte[]? originalPdf = null, bool dated = false, bool omitProject = false,
             string number = "2024-9999", string opinionOn = "2024-01-15",
             string officialUrl = "https://www.hatvp.fr/wordpress/wp-content/uploads/2024/01/qualification.pdf",
-            string? earlierCitation = null, bool seedResponse = true, bool alternateCitations = false)
+            string? earlierCitation = null, bool seedResponse = true, bool alternateCitations = false,
+            string? changedPeriod = null, bool changedClassification = false)
     {
         const string producer = "HATVP";
         const string category = "Reconversion professionnelle (agent)";
@@ -267,6 +268,14 @@ public sealed class ArchivedMobilityTests
         }
         var request = JsonSerializer.Serialize(new { model, input, generation });
         var observations = output["observations"]!.AsArray();
+        if (changedPeriod is not null || changedClassification)
+        {
+            var job = observations.Single(item => item!["id"]!.GetValue<string>() == "job")!;
+            if (changedPeriod is not null)
+                job["exercise_period"] = changedPeriod;
+            if (changedClassification)
+                job["classification"] = JsonSerializer.SerializeToNode(new { label = "Fonction déclarée" });
+        }
         if (earlierCitation is not null && (!alternateCitations || generation == 2))
             observations[0]!["prior_opinions"] = JsonSerializer.SerializeToNode(new[]
             {
@@ -431,6 +440,8 @@ public sealed class ArchivedMobilityTests
                 EthicsConnector.TermsUrl
             });
         var approval = Approval(approvedSha256, input, title);
+        if (changedPeriod is not null)
+            approval = approval with { Exercises = [approval.Exercises[0] with { Period = changedPeriod }] };
         if (alternateCitations)
             approval = approval with
             {
@@ -502,6 +513,37 @@ public sealed class ArchivedMobilityTests
             Assert.Equal("document-unavailable", await worker.RunAsync(default));
             Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
             Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+
+            provider.Available = true;
+            config[MobilityOpinionReading.Readings + ":0:Approval"] = JsonSerializer.Serialize(approval with { PublicLines = [1] });
+            await db.ExecuteAsync("UPDATE knowledge.document_availability SET checked_at = now() - interval '2 days'");
+            Assert.Equal("idle", await worker.RunAsync(default));
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
+        });
+
+    [PostgreSqlFact]
+    public Task ASecondReadingCannotChangeTheStatusOrClassificationOfTheSameExercise() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var reader = new HatvpMobilityOpinionEnrichment(dataSource);
+            byte[]? pdf = null;
+            for (var generation = 1; generation <= 3; generation++)
+            {
+                var (key, _, _, bytes, approval) = await ArchiveAsync(db, generation, "Directrice", originalPdf: pdf,
+                    changedPeriod: generation == 2 ? "current" : null, changedClassification: generation == 3);
+                pdf = bytes;
+                var claim = Assert.IsType<EnrichmentClaim>(await new EnrichmentQueue(dataSource).ClaimAsync(Kind, default, key));
+                var capture = Assert.IsType<HatvpMobilityOpinionEnrichment.Capture>(
+                    await reader.ReadArchivedAsync(claim, approval.DocumentSha256, default));
+                var accepted = await reader.AcceptAsync(claim, approval, capture, bytes, default);
+                if (generation == 1)
+                    await new IdentityProjection(dataSource).ProjectAsync(
+                        ObservationBatchAccepted.Create(accepted!.BatchId!.Value, Kind, accepted.Revision), default);
+                else
+                    Assert.Null(accepted);
+            }
+            Assert.Equal(("ended", "direction"), await db.QuerySingleAsync<(string, string)>(
+                "SELECT temporal_status, position_kind FROM read_model.position"));
         });
 
     [PostgreSqlFact]
@@ -579,6 +621,108 @@ public sealed class ArchivedMobilityTests
                 """));
         });
 
+    [PostgreSqlFact]
+    public Task BlindAuthorizedReadingsAdmitOnlyAnAgreedExerciseAndShareCompatibleCache() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var token = CancellationToken.None;
+            var (key, _, _, pdf, approval) = await ArchiveAsync(db, 1, "Directrice", twoJobs: true, seedResponse: false);
+            var input = WithHeader(Input).Replace("envisage de devenir", "a exerce le poste de", StringComparison.Ordinal);
+            var settings = RuntimeSettings(key, approval, DocumentExtraction.Digest("Europe:qualification-project"));
+            var reading = MobilityOpinionReading.Readings + ":0:";
+            var transfer = MobilityOpinionReading.Transfers + ":0:";
+            settings.Remove(reading + "Approval");
+            var permission = new MobilityAttestationPermission([1, 2, 3], ["holder", "role", "organization", "modality", "classification"]);
+            settings[reading + "Attestation"] = JsonSerializer.Serialize(permission);
+            settings[reading + "Input"] = input;
+            settings["Canonical:DocumentAnalysis:Region"] = "Europe";
+            settings["Canonical:DocumentAnalysis:ProjectId"] = "qualification-project";
+            settings["OPENAI_API_KEY"] = "fixture";
+            using var provider = new OpinionDocument(pdf, simulateLuna: true, responses: read =>
+            {
+                var result = WithHeader(JsonNode.Parse(Output)!);
+                var second = result["observations"]!.AsArray().Single(item => item!["id"]!.GetValue<string>() == "plan")!;
+                second["state"] = "exercised";
+                second["exercise_period"] = read == 1 ? "ended" : "current";
+                return result;
+            });
+            var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+            var worker = new MobilityOpinionReading(dataSource, provider, config);
+            config[transfer + "Reference"] = null;
+            Assert.Equal("idle", await worker.RunAsync(token));
+            Assert.Empty(provider.AnalysisBodies);
+            Assert.Equal(0, provider.Requests);
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.event_journal"));
+            config[transfer + "Reference"] = "qualification";
+            config[transfer + "MayPublish"] = "false";
+            Assert.Equal("read-only", await worker.RunAsync(token));
+            Assert.Empty(provider.AnalysisBodies);
+            config[transfer + "MayPublish"] = "true";
+            Assert.Equal("accepted", await worker.RunAsync(token));
+            Assert.Equal(2, provider.AnalysisRequests);
+            Assert.All(provider.AnalysisBodies, body => Assert.Equal(input, body["input"]!.GetValue<string>()));
+            Assert.Equal(2, provider.AnalysisBodies.Select(body => body["instructions"]!.GetValue<string>()).Distinct().Count());
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM knowledge.document_analysis_attempt
+                WHERE model = 'gpt-6-luna' AND settled_cost_usd IS NOT NULL AND status = 'response_received'
+                """));
+            await Project();
+            Assert.Equal("Directrice", await db.QuerySingleAsync<string>("SELECT title FROM read_model.position"));
+
+            // Reissue the exact rights in a different order with no provider credentials.
+            config[reading + "Attestation"] = JsonSerializer.Serialize(permission with { PublicLines = [3, 2, 1] });
+            config["Canonical:DocumentAnalysis:Region"] = null;
+            config["Canonical:DocumentAnalysis:ProjectId"] = null;
+            config["OPENAI_API_KEY"] = null;
+            Assert.Equal("accepted", await worker.RunAsync(token));
+            await Project();
+            Assert.Equal(2, provider.AnalysisRequests);
+            Assert.Equal("Directrice", await db.QuerySingleAsync<string>("SELECT title FROM read_model.position"));
+
+            var first = await db.QuerySingleAsync<Guid>("""
+                SELECT id FROM knowledge.document_analysis_attempt WHERE contract_version = @FirstContract
+                """, new { MobilityReadingInstructions.FirstContract });
+            await new SnapshotStore(dataSource).WithdrawAsync(Kind, "document", $"{key}:responses:{first:N}", token);
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM knowledge.document_analysis_attempt WHERE payload_redacted_at IS NOT NULL
+                """));
+
+            async Task Project()
+            {
+                var (batch, revision) = await db.QuerySingleAsync<(Guid, long)>("""
+                    SELECT b.id, b.revision FROM ingestion.batch b
+                    JOIN ingestion.source_scope s ON (s.source, s.scope, s.revision) = (b.source, b.publication_scope, b.revision)
+                    JOIN knowledge.document_analysis_binding d ON d.admitted_batch_id = b.id
+                    WHERE d.mobility_release AND d.mobility_attestation_binding_id IS NOT NULL
+                    """);
+                await new IdentityProjection(dataSource).ProjectAsync(ObservationBatchAccepted.Create(batch, Kind, revision), token);
+            }
+        });
+
+    [Fact]
+    public void AmbiguousAttestationDoesNotInvalidateAnIndependentExercise()
+    {
+        var input = JsonElement.Parse(WithHeader(Input).Replace("envisage de devenir", "a exerce le poste de", StringComparison.Ordinal));
+        var first = WithHeader(JsonNode.Parse(Output)!);
+        var second = first["observations"]!.AsArray().Single(item => item!["id"]!.GetValue<string>() == "plan")!;
+        second["state"] = "exercised";
+        second["exercise_period"] = "ended";
+        var witness = first.DeepClone();
+        var ambiguous = second.DeepClone();
+        ambiguous["id"] = "uncertain-exercise";
+        ambiguous["exercise_period"] = "current";
+        ambiguous["uncertainty"] = "Épisode incertain";
+        witness["observations"]!.AsArray().Add(ambiguous);
+        var reading = new ArchivedDocumentAnalysis(Guid.NewGuid(), input, JsonSerializer.SerializeToElement(first));
+        var attestation = new ArchivedDocumentAnalysis(Guid.NewGuid(), input, JsonSerializer.SerializeToElement(witness));
+        var rights = new MobilityAttestationPermission([1, 2, 3], ["holder", "role", "organization", "modality", "classification"]);
+        var result = MobilityAdmission.Attest(reading, attestation, "fixture", "fixture", rights);
+        Assert.Equal("Directrice", Assert.Single(result!.Observations.OfType<PositionObservation>()).Title);
+        Assert.Null(MobilityAdmission.Attest(reading, attestation, "fixture", "fixture", rights with { PublicLines = [1] }));
+        Assert.Null(MobilityAdmission.Attest(reading, reading, "fixture", "fixture", rights));
+    }
+
     private static Dictionary<string, string?> RuntimeSettings(string key, MobilityApproval approval, string destination) => new()
     {
         [MobilityOpinionReading.Readings + ":0:Id"] = key,
@@ -592,10 +736,11 @@ public sealed class ArchivedMobilityTests
         [MobilityOpinionReading.Transfers + ":0:MayPublish"] = "true"
     };
 
-    private sealed class OpinionDocument(byte[] bytes, bool simulateLuna = false) : HttpMessageHandler, IHttpClientFactory
+    private sealed class OpinionDocument(byte[] bytes, bool simulateLuna = false, Func<int, JsonNode>? responses = null) : HttpMessageHandler, IHttpClientFactory
     {
         public int Requests { get; private set; }
         public int AnalysisRequests { get; private set; }
+        public List<JsonNode> AnalysisBodies { get; } = [];
         public bool Available { get; set; } = true;
         public HttpClient CreateClient(string name)
         {
@@ -603,38 +748,39 @@ public sealed class ArchivedMobilityTests
             return new HttpClient(this, disposeHandler: false);
         }
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             if (request.RequestUri!.Host == "eu.api.openai.com")
             {
                 Assert.True(simulateLuna);
                 AnalysisRequests++;
+                AnalysisBodies.Add(JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancellationToken))!);
                 var result = JsonSerializer.Serialize(new
                 {
                     status = "completed",
                     output = new[] { new
                     {
                         type = "message", role = "assistant", status = "completed",
-                        content = new[] { new { type = "output_text", text = WithHeader(JsonNode.Parse(Output)!).ToJsonString() } }
+                        content = new[] { new { type = "output_text", text = (responses?.Invoke(AnalysisRequests) ?? WithHeader(JsonNode.Parse(Output)!)).ToJsonString() } }
                     } },
                     usage = new { input_tokens = 200, output_tokens = 300, input_tokens_details = new { cached_tokens = 0 } }
                 });
-                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
                 {
                     RequestMessage = request,
                     Content = new StringContent(result, Encoding.UTF8, "application/json")
-                });
+                };
             }
             Requests++;
             if (!Available)
-                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound) { RequestMessage = request });
+                return new HttpResponseMessage(System.Net.HttpStatusCode.NotFound) { RequestMessage = request };
             var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
             {
                 RequestMessage = request,
                 Content = new ByteArrayContent(bytes)
             };
             response.Content.Headers.ContentType = new("application/pdf");
-            return Task.FromResult(response);
+            return response;
         }
     }
 
@@ -675,6 +821,25 @@ public sealed class ArchivedMobilityTests
             ], token);
             await projection.ProjectAsync(ObservationBatchAccepted.Create(edition.BatchId!.Value, EthicsConnector.Source, edition.Revision), token);
             Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
+
+            // A separate publication can cite the same admitted opinion without
+            // importing any catalogue- or PDF-specific identifier for the person.
+            var cited = new ActIdentifier("hatvp-mobility-opinion", "2024-9999", new DateOnly(2024, 1, 15));
+            var report = new ActIdentifier("commission", "7", new DateOnly(2024, 2, 1));
+            var source = new ObservationDocument("rapport", "1", "Commission", "Rapport",
+                "https://example.test/rapport", "Test", DateTimeOffset.UtcNow, report.IssuedOn, new string('c', 64));
+            var holder = new PersonObservation(new("avis", "page 4", "official_record", report.IssuedOn, [cited.Key]),
+                "titulaire", "Camille", "Exemple", NamedAct: new(report, "subject", [cited]));
+            var store = new SnapshotStore(dataSource);
+            var accepted = await store.AcceptAsync(new("commission", source, [holder], 1, 0, new Dictionary<string, int>()), token);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(accepted.BatchId!.Value, "commission", accepted.Revision), token);
+            Assert.Equal((Kind, "commission", cited.Key), await db.QuerySingleAsync<(string, string, string)>("""
+                SELECT a.source, b.source, c.reference_id FROM read_model.cited_identity c
+                JOIN knowledge.identity a ON a.id = c.canonical_id
+                JOIN knowledge.identity b ON b.id = c.alias_id
+                WHERE c.method = 'named_document_citation'
+                """));
+            await store.WithdrawAsync("commission", "observation", "avis", token);
 
             var later = await ArchiveAsync(db, 2, "Directrice", number: laterNumber, opinionOn: laterDate, officialUrl: laterUrl,
                 earlierCitation: "Vu l'avis nº 2024-9999 du 15 janvier 2024 relatif au projet de reconversion professionnelle de Madame Camille Exemple ;");

@@ -21,6 +21,24 @@ internal sealed record MobilityExercise(string Title, string HolderMention, stri
     public override string ToString() => nameof(MobilityExercise);
 }
 
+// A release grant declares which exact input lines and semantic fields may be disclosed.
+// It contains no interpretation of the document and does not confer any transfer right.
+internal sealed record MobilityAttestationPermission(int[] PublicLines, string[] PublicFields)
+{
+    private static readonly string[] Required = ["holder", "role", "organization", "modality", "classification"];
+    private static readonly string[] Optional = ["start", "end", "appointment", "prior_opinions"];
+
+    internal bool Valid => PublicLines.Length > 0 && PublicLines.All(id => id > 0) &&
+        PublicLines.Distinct().Count() == PublicLines.Length &&
+        PublicFields.Distinct().Count() == PublicFields.Length && Required.All(PublicFields.Contains) &&
+        PublicFields.All(name => Required.Contains(name) || Optional.Contains(name));
+
+    internal bool Allows(string field) => PublicFields.Contains(field);
+    public override string ToString() => nameof(MobilityAttestationPermission);
+}
+
+internal sealed record AttestedMobility(MobilityApproval Approval, IReadOnlyList<Observation> Observations);
+
 internal static partial class MobilityAdmission
 {
     internal static bool MatchesInput(JsonElement input, string producer, string number, DateOnly day, string category)
@@ -90,8 +108,100 @@ internal static partial class MobilityAdmission
         }
     }
 
+    internal static bool MatchesPermission(JsonElement input, MobilityAttestationPermission permission) =>
+        permission.Valid && ReadLines(input.Deserialize<Input>(Wire)!.Excerpts) is { } lines &&
+        permission.PublicLines.All(lines.ContainsKey);
+
+    // Independently read the same authorized numbered input. Model-local identifiers
+    // do not constitute evidence of agreement; the literals, fields and lines do.
+    internal static AttestedMobility? Attest(ArchivedDocumentAnalysis reading, ArchivedDocumentAnalysis witness,
+        string documentKey, string sha256, MobilityAttestationPermission permission)
+    {
+        if (!permission.Valid || reading.AttemptId == witness.AttemptId ||
+            reading.Input.GetRawText() != witness.Input.GetRawText() ||
+            !MatchesHeader(reading) || !MatchesHeader(witness))
+            return null;
+        try
+        {
+            var input = reading.Input.Deserialize<Input>(Wire)!;
+            if (ReadLines(input.Excerpts) is not { } lines || !permission.PublicLines.All(lines.ContainsKey))
+                return null;
+            var first = ReadResult(reading);
+            var second = ReadResult(witness);
+            if (first is null || second is null || first.Values.OfType<Person>().ToArray() is not [var person] ||
+                second.Values.OfType<Person>().ToArray() is not [var other] ||
+                person.Uncertainty is not null || other.Uncertainty is not null ||
+                !Same(person.GivenName, other.GivenName) || !Same(person.FamilyName, other.FamilyName) ||
+                !Supports(person).SequenceEqual(Supports(other)))
+                return null;
+
+            var references = permission.Allows("prior_opinions")
+                ? (person.PriorOpinions ?? []).Intersect(other.PriorOpinions ?? []).ToArray() : [];
+            first[person.Id] = person with { PriorOpinions = references };
+            second[other.Id] = other with { PriorOpinions = references };
+            var admitted = new Dictionary<string, Item> { [person.Id] = first[person.Id] };
+            var exercises = new List<MobilityExercise>();
+            var posts = first.Values.OfType<Post>().Where(post => post.PersonRef == person.Id).ToArray();
+            var attestations = second.Values.OfType<Post>().Where(post => post.PersonRef == other.Id).ToArray();
+            foreach (var post in posts)
+            {
+                if (post.Uncertainty is not null || post.State != "exercised" || post.OrganizationRef is null ||
+                    first.GetValueOrDefault(post.OrganizationRef) is not Organization { Uncertainty: null } org ||
+                    post.StartsOn is not null && !permission.Allows("start") ||
+                    post.EndsOn is not null && !permission.Allows("end") ||
+                    post.AppointmentId is not null && !permission.Allows("appointment"))
+                    continue;
+                // A competing account of the same exercise makes the entire episode uncertain.
+                bool SameEpisode(Post candidate) => Same(candidate.Title, post.Title) &&
+                    Supports(candidate, "role").Intersect(Supports(post, "role")).Any();
+                if (posts.Count(SameEpisode) != 1 || attestations.Where(SameEpisode).ToArray() is not [var confirmation] ||
+                    confirmation.Uncertainty is not null || confirmation.OrganizationRef is null ||
+                    second.GetValueOrDefault(confirmation.OrganizationRef) is not Organization { Uncertainty: null } employer ||
+                    !Same(org.Name, employer.Name) ||
+                    !Supports(org).SequenceEqual(Supports(employer)) ||
+                    !Same(post.HolderMention, confirmation.HolderMention) || post.Attribution != confirmation.Attribution ||
+                    post.State != confirmation.State || post.ExercisePeriod != confirmation.ExercisePeriod ||
+                    post.NormalizedTitle != confirmation.NormalizedTitle || post.StartsOn != confirmation.StartsOn ||
+                    post.EndsOn != confirmation.EndsOn || post.Classification != confirmation.Classification ||
+                    post.AppointmentId != confirmation.AppointmentId ||
+                    !new[] { "holder", "role", "organization", "modality", "classification", "start", "end" }
+                        .All(field => Supports(post, field).SequenceEqual(Supports(confirmation, field))))
+                    continue;
+                var proof = new MobilityExercise(post.Title, post.HolderMention, org.Name, post.ExercisePeriod,
+                    Supports(post, "role").ToArray(), Supports(post, "organization").ToArray(),
+                    Supports(post, "modality").ToArray(), AppointmentId: post.AppointmentId);
+                var test = new MobilityApproval(sha256, Hash(reading.Input.GetRawText()),
+                    $"{person.GivenName} {person.FamilyName}", permission.PublicLines, [proof]);
+                // Both readings must pass the same deterministic verification independently.
+                if (Build(input, documentKey, test, lines, new() { [person.Id] = first[person.Id], [org.Id] = org, [post.Id] = post }, null) is null ||
+                    Build(input, documentKey, test, lines, new()
+                    {
+                        [other.Id] = second[other.Id],
+                        [employer.Id] = employer,
+                        [confirmation.Id] = confirmation
+                    }, null) is null)
+                    continue;
+                exercises.Add(proof);
+                admitted[org.Id] = org;
+                admitted[post.Id] = post;
+            }
+            var approval = new MobilityApproval(sha256, Hash(reading.Input.GetRawText()),
+                $"{person.GivenName} {person.FamilyName}", permission.PublicLines, exercises.ToArray());
+            return Build(input, documentKey, approval, lines, admitted, null) is { } observations
+                ? new AttestedMobility(approval, observations) : null;
+
+            Dictionary<string, Item>? ReadResult(ArchivedDocumentAnalysis analysis) =>
+                analysis.Result.Deserialize<Result>(Wire) is { Issue: "findings" or "incomplete" } result
+                    ? ReadItems(result.Observations, lines, result.Coverage.Pages.ToHashSet(), includeUncertain: true) : null;
+        }
+        catch (Exception error) when (error is JsonException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
     private static Dictionary<string, Item> ReadItems(JsonElement[] entries, Dictionary<int, Line> lines,
-        HashSet<int> coveredPages)
+        HashSet<int> coveredPages, bool includeUncertain = false)
     {
         var items = new Dictionary<string, Item>(StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -113,7 +223,8 @@ internal static partial class MobilityAdmission
                     continue;
                 }
 
-                if (entry.Deserialize<Item>(Wire) is { Uncertainty: null, Citations.Length: > 0 } item &&
+                if (entry.Deserialize<Item>(Wire) is { Citations.Length: > 0 } item &&
+                    (includeUncertain || item.Uncertainty is null) &&
                     item.Citations.All(c => c is not null && lines.TryGetValue(c.LineId, out var line) &&
                         coveredPages.Contains(line.Page) && (item is Post
                             ? c.Supports is { Length: > 0 } && c.Supports.All(field => field is
@@ -161,6 +272,8 @@ internal static partial class MobilityAdmission
             return null;
 
         var personKey = documentKey + ":subject";
+        var act = new NamedAct(EthicsObservations.Opinion(input.OpinionNumber, input.OpinionOn), "subject",
+            EarlierOpinions(person, input, lines, name), RequiresRegistration: true);
         var positions = new List<(PositionObservation Position, Organization Organization, MobilityExercise? Exercise)>();
         foreach (var post in items.Values.OfType<Post>())
         {
@@ -214,11 +327,12 @@ internal static partial class MobilityAdmission
             }
 
             var orgKey = documentKey + ":organization:" + Hash(ObservationNames.Normalize(org.Name));
+            // Whether an exercise has ended is a claim about the episode.
+            // Its supporting passages identify the same episode in later readings.
             var anchor = documentKey + ":exercise:" + Hash(JsonSerializer.Serialize(new
             {
                 orgKey,
                 Title = ObservationNames.Normalize(post.Title),
-                status,
                 Role = Supports(post, "role").Select(id => lines[id]),
                 Modality = Supports(post, "modality").Select(id => lines[id])
             }));
@@ -251,7 +365,8 @@ internal static partial class MobilityAdmission
             .Where(p => p.Exercise is null || !sharedExercises.Contains(p.Exercise));
         var accepted = new List<Observation>
         {
-            new PersonObservation(Evidence(person, personKey, true), personKey, person.GivenName, person.FamilyName)
+            new PersonObservation(Evidence(person, personKey, true), personKey, person.GivenName, person.FamilyName,
+                NamedAct: act)
         };
         foreach (var group in uniquePositions.GroupBy(p => p.Position.OrganizationKey!))
         {
@@ -276,23 +391,30 @@ internal static partial class MobilityAdmission
         ObservationEvidence Evidence(Item item, string key, bool publish, MobilityExercise? exercise = null)
         {
             var citations = Supports(item).Select(id => CitationText(lines[id]));
+            string[] references = item is Person ? act.Citations.Select(c => c.Key).ToArray()
+                : publish ? AppointmentReferences(item, lines, exercise) : [];
             return new(key, string.Join('\n', citations), publish ? "official_record" : "assertion",
-                input.OpinionOn, publish ? PublishedReferences(item, input, lines, name, exercise) : [], publish);
+                input.OpinionOn, references, publish);
         }
     }
 
-    private static string[] PublishedReferences(Item item, Input input, Dictionary<int, Line> lines, string holder,
-        MobilityExercise? exercise)
+    private static string[] AppointmentReferences(Item item, Dictionary<int, Line> lines, MobilityExercise? exercise)
     {
         if (item is Post { AppointmentId: { } id } && exercise?.AppointmentId == id)
         {
             var url = "https://www.legifrance.gouv.fr/jorf/id/" + id;
             return OfficialActReference.Read(url) == id && Cites(lines, item, id, "role") ? [url] : [];
         }
-        if (item is not Person { PriorOpinions: { } citations })
+        return [];
+    }
+
+    private static ActIdentifier[] EarlierOpinions(Person item, Input input, Dictionary<int, Line> lines, string holder)
+    {
+        if (item.PriorOpinions is not { } citations)
             return [];
 
-        var references = new HashSet<string>(StringComparer.Ordinal);
+        var references = new HashSet<ActIdentifier>();
+        var current = EthicsObservations.Opinion(input.OpinionNumber, input.OpinionOn);
         foreach (var citation in citations)
         {
             if (citation is null || !Cites(lines, item, citation.Quote) ||
@@ -301,13 +423,11 @@ internal static partial class MobilityAdmission
                 !DateOnly.TryParseExact(Spaces(citation.On).Replace("1er ", "1 ", StringComparison.Ordinal),
                     "d MMMM yyyy", CultureInfo.GetCultureInfo("fr-FR"), DateTimeStyles.None, out var day) || day >= input.OpinionOn)
                 continue;
-            var number = OpinionNumber(citation.Number);
-            if (number != OpinionNumber(input.OpinionNumber))
-                references.Add(FormattableString.Invariant($"hatvp-mobility-opinion:{number}:{day:yyyy-MM-dd}"));
+            var reference = EthicsObservations.Opinion(citation.Number, day);
+            if (reference.Number != current.Number)
+                references.Add(reference);
         }
-        return references.Order(StringComparer.Ordinal).ToArray();
-
-        static string OpinionNumber(string value) => value.ToUpperInvariant().Replace("-A-", "-", StringComparison.Ordinal);
+        return references.OrderBy(r => r.Key, StringComparer.Ordinal).ToArray();
     }
 
     [GeneratedRegex(@"\A[0-9]{4}-(?:[A-Z0-9]+-)?[0-9]{1,6}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]

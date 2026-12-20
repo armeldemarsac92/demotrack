@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Dapper;
-using Demotrack.Canonical.Ingestion;
 using Npgsql;
 
 namespace Demotrack.Canonical.Knowledge;
@@ -13,21 +12,27 @@ internal static class DocumentCitations
         internal Proof Reverse() => new(SubjectId, ClaimantId, DecisionObservationId, ClaimObservationId, ReferenceId);
     }
 
-    internal static async Task<bool> RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        string source, string operation, CancellationToken token)
+    internal static async Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string operation, CancellationToken token)
     {
-        if (!EnrichmentCatalog.HasNamedCitations(source))
-            return false;
-
         CommandDefinition Command(string sql, object? parameters = null) =>
             new(sql, parameters, transaction, cancellationToken: token);
+
+        // An unrelated edition can still introduce or revoke an independent
+        // anchor. Only act/role blocks with an actual pointer need a lookup.
+        if (!await connection.ExecuteScalarAsync<bool>(Command("""
+            SELECT EXISTS (SELECT FROM ingestion.named_act WHERE cardinality(cited_acts) > 0)
+                OR EXISTS (SELECT FROM knowledge.identity_candidate
+                           WHERE method = 'named_document_citation' AND state <> 'superseded')
+            """)))
+            return;
 
         await connection.ExecuteAsync(Command("SELECT pg_advisory_xact_lock(501794120947239668)"));
         var proofs = (await connection.QueryAsync<Proof>(Command(CurrentProofs))).ToHashSet();
         var confirmed = (await connection.QueryAsync<Proof>(Command(ConfirmedProofs))).ToHashSet();
         var rebuilding = operation == "rebuild_repair";
         if (proofs.Count == 0 && confirmed.Count == 0 && rebuilding)
-            return false;
+            return;
 
         var ids = proofs.SelectMany(p => new[] { p.ClaimantId, p.SubjectId }).Distinct().ToArray();
         var anchors = ids.Length == 0 ? [] :
@@ -45,13 +50,12 @@ internal static class DocumentCitations
             state = Conflicts(p, links) ? "ambiguous" : "confirmed"
         });
 
-        var changed = await connection.ExecuteAsync(Command(StoreDecisions, new
+        await connection.ExecuteAsync(Command(StoreDecisions, new
         {
             decisions = JsonSerializer.Serialize(evaluated),
             operation,
             rebuilding
         }));
-        return changed > 0 || rebuilding && confirmed.Count > 0;
     }
 
     // A replay must keep the original direction when the very same citation survives.
@@ -92,6 +96,7 @@ internal static class DocumentCitations
             SELECT canonical_id, alias_id FROM read_model.identified_person_link
             UNION ALL SELECT canonical_id, alias_id FROM read_model.career_identity
             UNION ALL SELECT canonical_id, alias_id FROM read_model.cited_assignment
+            UNION ALL SELECT canonical_id, alias_id FROM read_model.independent_holder_anchor
         ) links WHERE canonical_id = ANY(@ids) OR alias_id = ANY(@ids)
         """;
 

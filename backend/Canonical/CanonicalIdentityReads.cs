@@ -106,7 +106,6 @@ internal static class CanonicalIdentityReads
     private const string IdentityProofs = """
             WITH requested AS MATERIALIZED (
                 SELECT person.entity_id, person.display_name, person.source_entity_id, person.source,
-                       read_model.directory_identity_state(person.entity_id) AS state,
                        EXISTS (SELECT FROM knowledge.identity_candidate AS d WHERE d.state = 'ambiguous'
                                AND (person.entity_id = d.claimant_id OR person.entity_id = d.subject_id))
                        OR EXISTS (SELECT FROM read_model.disputed_filing AS disputed
@@ -175,12 +174,18 @@ internal static class CanonicalIdentityReads
                           SELECT FROM ingestion.public_observation WHERE id = author.observation_id OFFSET 0)
                   ELSE roster.observation_id IS NOT NULL AND (p.reference_id IS NOT NULL OR link.method = 'exact_provider_id')
                   END
-                  AND EXISTS (
-                      SELECT FROM read_model.current_person_link AS published WHERE published.alias_id = link.alias_id
-                      HAVING count(DISTINCT published.canonical_id) = 1 AND bool_or(published.canonical_id = link.canonical_id))
+                  -- Documentary links above come directly from the published members of
+                  -- current_person_link. Only raw identifier decisions need a positive check.
+                  AND (link.is_documentary OR EXISTS (
+                      SELECT FROM read_model.identified_person_link published
+                      WHERE (published.alias_id, published.canonical_id) = (link.alias_id, link.canonical_id) OFFSET 0))
+                  AND NOT EXISTS (
+                      SELECT FROM read_model.current_person_link published
+                      WHERE published.alias_id = link.alias_id AND published.canonical_id <> link.canonical_id OFFSET 0)
             )
             SELECT root.source_entity_id AS RequestedKey, root.display_name AS RequestedName, root.source AS RequestedSource,
-                   root.state, root.ambiguous OR root.conflict AS Ambiguous,
+                   CASE WHEN p.canonical_id IS NULL THEN read_model.directory_identity_state(root.entity_id)
+                        ELSE 'corroborated' END AS state, root.ambiguous OR root.conflict AS Ambiguous,
                    p.canonical_id AS CanonicalId, p.actor_key AS ActorKey, p.actor_name AS ActorName,
                    p.actor_source AS ActorSource, p.alias_id AS AliasId, p.alias_key AS AliasKey, p.alias_name AS AliasName,
                    p.alias_source AS AliasSource, p.method, p.rule_version AS RuleVersion,
@@ -224,7 +229,7 @@ internal static class CanonicalIdentityReads
                 SELECT proof.kind, NULL, proof.locator, NULL, NULL, proof.observation_id, proof.ordinal,
                        proof.context_locator, proof.record_url, NULL, NULL, NULL, NULL, NULL
                 FROM read_model.career_proof_pieces(p.canonical_id, p.alias_id) AS proof
-                WHERE p.is_documentary AND p.method NOT IN ('nominal_document', 'official_holder_attestation')
+                WHERE p.is_documentary AND p.method NOT IN ('nominal_document', 'official_holder_attestation', 'named_document_citation')
                 UNION ALL
                 SELECT proof.kind, NULL, proof.locator, NULL, NULL, proof.observation_id, proof.ordinal,
                        proof.context_locator, proof.record_url, NULL, NULL, NULL, NULL, NULL

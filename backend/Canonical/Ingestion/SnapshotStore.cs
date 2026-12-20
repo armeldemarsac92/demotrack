@@ -433,7 +433,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             SELECT knowledge.recheck_provider_links('withdrawal');
             """, new { source, scope, key }, transaction, cancellationToken: token));
         await RecusalProjection.RefreshAsync(connection, transaction, source, token);
-        await DocumentCitations.RefreshAsync(connection, transaction, source, "withdrawal", token);
+        await DocumentCitations.RefreshAsync(connection, transaction, "withdrawal", token);
         await transaction.CommitAsync(token);
     }
 
@@ -520,6 +520,13 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         {
             var evidence = observation.Evidence;
             var person = observation as PersonObservation;
+            var named = person?.NamedAct;
+            var registration = observation.Registration;
+            if (named is not null && (string.IsNullOrWhiteSpace(named.Capacity) ||
+                    named.Act.IssuedOn != evidence.ObservedOn || registration is not null) ||
+                registration is not null && (registration.Act.IssuedOn != evidence.ObservedOn ||
+                    !evidence.References.Contains(registration.Url)))
+                throw new InvalidDataException("La référence de l’acte doit correspondre à sa pièce justificative.");
             var organization = observation as OrganizationObservation;
             var position = observation as PositionObservation;
             var link = observation as RelationshipObservation;
@@ -557,6 +564,11 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                     ? "public" : "restricted",
                 observed_on = evidence.ObservedOn,
                 document_references = evidence.References,
+                act_id = (named?.Act ?? registration?.Act)?.Key,
+                act_capacity = named?.Capacity,
+                cited_acts = named?.Citations.Select(act => act.Key).Distinct().ToArray(),
+                registered_url = registration?.Url,
+                needs_registration = named?.RequiresRegistration,
                 proof_id = evidence.Capture?.Approval.DocumentId,
                 recusal = observation is RecusalObservation item ? RecusalFields(item) : null,
                 withdrawal_aliases = evidence.WithdrawalAliases,
@@ -721,6 +733,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             FROM jsonb_to_recordset(CAST(@Rows AS jsonb)) AS observation(
                 external_id text, source_record_id text, kind text, locator text, assertion_kind text,
                 visibility text, observed_on date, document_references text[], source_entity_id text,
+                act_id text, act_capacity text, cited_acts text[], registered_url text, needs_registration boolean,
                 document_aliases text[], carry_withdrawal text,
                 decision_kind text, text_id text, article_id text, nor text, excerpt text, signed_on date,
                 context_locator text, context_excerpt text, extracted_role_title text, government_role text, cabinet_issuer jsonb,
@@ -784,6 +797,15 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                    observed_on, document_references
             FROM retained
             RETURNING id, external_id
+        ), named AS (
+            INSERT INTO ingestion.named_act (observation_id, act_id, role, cited_acts, needs_registration)
+            SELECT observed.id, act_id, act_capacity, cited_acts, needs_registration
+            FROM observed JOIN retained USING (external_id)
+            WHERE kind = 'person' AND act_capacity IS NOT NULL
+        ), registered AS (
+            INSERT INTO ingestion.act_registration (observation_id, act_id, url)
+            SELECT observed.id, act_id, registered_url FROM observed JOIN retained USING (external_id)
+            WHERE registered_url IS NOT NULL
         ), linked AS (
             INSERT INTO ingestion.observation_document (observation_id, document_id)
             SELECT observed.id, proof_id FROM observed JOIN retained USING (external_id)

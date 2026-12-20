@@ -31,8 +31,9 @@ internal sealed record MobilityAnalysisBinding(long CatalogueObservationId, stri
         connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
             INSERT INTO knowledge.document_analysis_binding AS b (attempt_id, catalogue_observation_id, kind,
                 request_key, input_revision, documentary_generation, document_sha256, document_version)
-            VALUES (@attemptId, @CatalogueObservationId, @Kind, @RequestKey, @InputRevision, @DocumentaryGeneration,
-                @DocumentSha256, @DocumentVersion)
+            SELECT @attemptId, @CatalogueObservationId, @Kind, @RequestKey, @InputRevision, @DocumentaryGeneration,
+                @DocumentSha256, @DocumentVersion
+            WHERE NOT knowledge.hatvp_analysis_withdrawn(@CatalogueObservationId, @RequestKey, @DocumentVersion, @DocumentSha256, @attemptId)
             ON CONFLICT ON CONSTRAINT document_analysis_binding_identity DO UPDATE SET bound_at = b.bound_at
                 WHERE b.withdrawn_at IS NULL
             RETURNING true

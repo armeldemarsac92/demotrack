@@ -450,7 +450,20 @@ public sealed class SnapshotStoreTests
             if (!attestationFirst)
             {
                 Assert.Empty(await Links());
+                var cited = await db.QuerySingleAsync<string>("""
+                    SELECT source FROM knowledge.identity WHERE kind = 'person' ORDER BY id DESC LIMIT 1
+                    """);
+                var actId = Previous(cited);
+                var previous = new PersonObservation(new("avis", "page 1", "official_record", actId.IssuedOn, []),
+                    "titulaire", "", holder, NamedAct: new(actId, "subject", []));
+                await Publish(new ObservationSnapshot("commission", Edition(2, 'b').Document, [previous], 1, 0,
+                    new Dictionary<string, int>())
+                { Overlapping = true });
+                Assert.Equal("confirmed", await CitationState());
                 await Publish(first);
+                Assert.Equal("ambiguous", await CitationState());
+                await store.WithdrawAsync("commission", "observation", "avis", default);
+                Assert.Equal("superseded", await CitationState());
             }
 
             var (canonical, alias) = Assert.Single(await Links());
@@ -494,12 +507,18 @@ public sealed class SnapshotStoreTests
             Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(survivor)).StatusCode);
             Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.nominal_decision WHERE read_model.observation_is_published(observation_id)"));
 
+            ActIdentifier Previous(string side) => new(authority, side, new DateOnly(2026, 1, 2));
+            Task<string> CitationState() => db.QuerySingleAsync<string>(
+                "SELECT state FROM knowledge.identity_candidate WHERE method = 'named_document_citation'");
+
             ObservationSnapshot Appointment(string side, char digest, string role)
             {
                 var document = Edition(6, digest).Document with { ExternalId = $"nomination-{side}" };
                 var evidence = new ObservationEvidence(side, "article 1", "official_decision", document.PublishedOn, [document.Url]);
+                var subject = new NamedAct(new(authority, "acte-" + side, document.PublishedOn!.Value), "subject", [Previous(side)]);
                 return new(side, document, [
-                    new PersonObservation(evidence, "titulaire", "", holder),
+                    new PersonObservation(evidence with { AssertionKind = "official_record", References = [Previous(side).Key] },
+                        "titulaire", "", holder, NamedAct: attestationFirst ? null : subject),
                     new NominalDecisionObservation(evidence with { ExternalId = "nomination" }, "titulaire", "nomination", act, "section-1",
                         "Décision", $"{holder} est nommée {role}.", document.PublishedOn!.Value, signed,
                         ExtractedRoleTitle: role, IdentifierAuthority: authority)

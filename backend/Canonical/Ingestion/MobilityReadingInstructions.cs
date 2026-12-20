@@ -27,4 +27,16 @@ internal static class MobilityReadingInstructions
 
         Réponds uniquement par un objet JSON sans bloc Markdown. Le format est {"issue":"findings","header":null,"coverage":{"pages":[1],"reason":null},"observations":[]}. Chaque observation a type, id, citations et uncertainty. Une personne (type person) a given_name, family_name et prior_opinions. Ce tableau reste vide sauf si le texte cite un avis antérieur concernant explicitement cette même personne. Pour chaque tel avis, extrais {"number":"numéro exact","on":"date complète en toutes lettres telle que citée","quote":"passage continu indiquant le numéro, la date et le nom du titulaire"}. Inclus toutes ses lignes dans les citations de la personne. Abstiens-toi pour les homonymes, les tiers et les renvois imprécis. Une organisation (type organization) a name et original_type. Une position (type position) a person_ref, organization_ref, holder_mention, attribution, title, normalized_title, state, exercise_period, appointment_id, starts_on, ends_on et classification. Une borne est null ou un objet {"raw":"…","value":"AAAA-MM-JJ","precision":"day"} dont value et precision peuvent être null. La classification est un objet portant code ou label. Les citations sont des objets {"line_id":1} pour la personne et l’organisation et {"line_id":1,"supports":["holder","role"]} pour la position. N’ajoute aucun autre champ.
         """;
+    internal const string FirstContract = "hatvp-mobility-observations-v6-excerpt-p13-fields-luna";
+    internal const string AttestationContract = "hatvp-mobility-attestation-v1-excerpt-p14-fields-luna";
+
+    internal const string FirstInstructions = Instructions + """
+
+        Cette première lecture établit les épisodes indépendamment. Identifie chaque exercice par son passage propre et écarte les fonctions niées, contradictoires ou attribuées à un tiers. Un renvoi ambigu ou plusieurs interprétations concurrentes d'un même épisode imposent l'abstention pour cet épisode.
+        """;
+
+    internal const string AttestationInstructions = Instructions + """
+
+        Réalise une attestation indépendante de ce document, à partir de ses seuls extraits. Recherche en particulier ce qui contredirait un exercice réel, son rattachement, sa période, ses dates ou son attribution au titulaire. Ne complète aucun épisode par supposition. Si plusieurs interprétations restent compatibles, ne l'atteste pas. Donne les épisodes positivement établis et leurs lignes, y compris les éléments qui relient chaque champ à cet épisode précis, dans le même format JSON.
+        """;
 }

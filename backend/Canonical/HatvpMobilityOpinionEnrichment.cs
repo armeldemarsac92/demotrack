@@ -15,7 +15,8 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
     internal const string LunaContract = "hatvp-mobility-observations-v5-excerpt-p12-fields-luna";
 
     internal sealed record Capture(ArchivedDocumentAnalysis Analysis, string Url, string Producer, string License,
-        string Number, string Version, Guid? Admitted, long? CurrentRevision)
+        string Number, string Version, Guid? Admitted, long? CurrentRevision, string Sha256,
+        string Contract, string ReuseKey, Guid BindingId)
     {
         public override string ToString() => nameof(Capture);
     }
@@ -37,26 +38,52 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
         return await AcceptAsync(claim, approval, capture, pdf, token);
     }
 
-    internal async Task<SnapshotResult?> AcceptAsync(EnrichmentClaim claim, MobilityApproval approval, Capture capture,
-        byte[] pdf, CancellationToken token, Func<bool>? permitted = null)
+    internal Task<SnapshotResult?> AcceptAsync(EnrichmentClaim claim, MobilityApproval approval, Capture capture,
+        byte[] pdf, CancellationToken token, Func<bool>? permitted = null) =>
+        AcceptCoreAsync(claim, approval, capture, pdf, token, permitted);
+
+    internal Task<SnapshotResult?> AcceptAttestedAsync(EnrichmentClaim claim, Capture capture, byte[] pdf,
+        MobilityAttestationPermission permission, string firstKey, CancellationToken token, Func<bool> permitted) =>
+        AcceptCoreAsync(claim, null, capture, pdf, token, permitted, permission, firstKey);
+
+    private async Task<SnapshotResult?> AcceptCoreAsync(EnrichmentClaim claim, MobilityApproval? approval, Capture capture,
+        byte[] pdf, CancellationToken token, Func<bool>? permitted, MobilityAttestationPermission? permission = null,
+        string? firstKey = null)
     {
         var key = $"{Kind}:{claim.RequestKey}";
         var replacements = new HashSet<string>();
-        if (permitted?.Invoke() is false ||
-            !HatvpMobilityOpinionConnector.Matches(pdf, approval.DocumentSha256, capture.Analysis.Input) ||
-            MobilityAdmission.Read(capture.Analysis, key, approval, replacements) is not { } observations)
+        var sha = approval?.DocumentSha256 ?? capture.Sha256;
+        if (permitted?.Invoke() is false || !HatvpMobilityOpinionConnector.Matches(pdf, sha, capture.Analysis.Input))
             return null;
+        // The existing manual oracle cannot admit one half of an autonomous pair.
+        if (permission is null && (capture.Contract is MobilityReadingInstructions.FirstContract or MobilityReadingInstructions.AttestationContract))
+            return null;
+        var observations = approval is null ? null : MobilityAdmission.Read(capture.Analysis, key, approval, replacements);
 
         await using var connection = await dataSource.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(token);
 
         // No database lock is held during acquisition or PDF decoding.
-        var current = await ReadLockedAsync(connection, transaction, claim, approval.DocumentSha256, token);
+        var current = await ReadLockedAsync(connection, transaction, claim, sha, token);
         if (permitted?.Invoke() is false || current is null || current.Admitted is not null || current.Url != capture.Url ||
-            current.CurrentRevision != capture.CurrentRevision ||
+            current.CurrentRevision != capture.CurrentRevision || current.Contract != capture.Contract ||
             current.Analysis.AttemptId != capture.Analysis.AttemptId ||
             current.Analysis.Input.GetRawText() != capture.Analysis.Input.GetRawText() ||
             current.Analysis.Result.GetRawText() != capture.Analysis.Result.GetRawText())
+            return null;
+
+        Guid? firstBinding = null;
+        if (permission is not null && firstKey is not null && current.Contract == MobilityReadingInstructions.AttestationContract)
+        {
+            var first = await ReadLockedAsync(connection, transaction, claim, sha, token, firstKey);
+            if (first is not { Contract: MobilityReadingInstructions.FirstContract } ||
+                MobilityAdmission.Attest(current.Analysis, first.Analysis, key, sha, permission) is not { } attested)
+                return null;
+            firstBinding = first.BindingId;
+            approval = attested.Approval;
+            observations = attested.Observations;
+        }
+        if (observations is null || approval is null)
             return null;
 
         // Preserve the citations of this reading before retention combines the exercises.
@@ -73,6 +100,10 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
                        to_json(o.document_references)::text AS "ReferencesJson",
                        p.organization_key AS "OrganizationKey", org.display_name AS "Organization", company.locator AS "OrganizationLocator",
                        person.given_name AS "Given", person.family_name AS "Family", holder.locator AS "HolderLocator",
+                       EXISTS (SELECT FROM knowledge.position_proof pp WHERE pp.observation_id = o.id AND pp.appointment_id IS NOT NULL)
+                           OR cardinality(o.document_references) > 0 AS "HasAppointment",
+                       EXISTS (SELECT FROM knowledge.position_proof pp WHERE pp.observation_id = o.id AND cardinality(pp.holder_references) > 0)
+                           OR cardinality(holder.document_references) > 0 AS "HasPriorOpinion",
                        (SELECT json_agg(locator)::text
                         FROM knowledge.position_proof proof
                         CROSS JOIN LATERAL (VALUES (proof.position_locator), (proof.holder_locator),
@@ -88,7 +119,11 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
                 WHERE (b.source, b.publication_scope, b.revision) = (@Kind, @RequestKey, @revision)
                   AND (o.visibility = 'public' OR p.temporal_status = 'planned')
                 """, new { Kind, claim.RequestKey, revision }, transaction, cancellationToken: token));
-            if (Retain(previous, observations, approval, current, replacements, verified) is not { } combined)
+            if (permission is not null && previous.Any(old => old.Visible &&
+                    (old.Start is not null && !permission.Allows("start") || old.End is not null && !permission.Allows("end") ||
+                        old.HasAppointment && !permission.Allows("appointment") || old.HasPriorOpinion && !permission.Allows("prior_opinions"))))
+                return null;
+            if (Retain(permission is null ? previous : previous.Where(old => old.Visible), observations, approval, current, replacements, verified) is not { } combined)
                 return null;
             observations = combined;
         }
@@ -137,7 +172,8 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
                 SELECT knowledge.link_position_proofs(@BatchId, @CurrentRevision, @verified::jsonb)
             ), admitted AS (
                 UPDATE knowledge.document_analysis_binding
-                SET admitted_batch_id = @BatchId, admitted_at = transaction_timestamp(), mobility_release = @release
+                SET admitted_batch_id = @BatchId, admitted_at = transaction_timestamp(), mobility_release = @release,
+                    mobility_attestation_binding_id = @firstBinding
                 FROM linked
                 WHERE (attempt_id, kind, request_key, input_revision, documentary_generation, document_sha256) =
                       (@AttemptId, @Kind, @RequestKey, @InputRevision, @DocumentaryGeneration, @DocumentSha256)
@@ -182,10 +218,21 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
             claim.DocumentaryGeneration,
             approval.DocumentSha256,
             claim.LeaseToken,
+            firstBinding,
             release = permitted is not null
         }, transaction, cancellationToken: token));
         if (!bound)
             return null;
+
+        // This adapter only places independently cited opinions on a person.
+        // The surviving holder proofs can include references omitted by this reading.
+        if (current.CurrentRevision is not null)
+            await connection.ExecuteAsync(new CommandDefinition("""
+                UPDATE ingestion.named_act a SET cited_acts = o.document_references
+                FROM ingestion.observation o
+                WHERE o.batch_id = @BatchId AND a.observation_id = o.id
+                  AND a.cited_acts IS DISTINCT FROM o.document_references
+                """, new { result.BatchId }, transaction, cancellationToken: token));
 
         // The current reading can omit a citation still attested on these same bytes.
         var appointments = (await connection.QueryAsync<(string Id, string[] References)>(new CommandDefinition("""
@@ -213,7 +260,7 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
         string Locator, bool Visible, string Title, string Kind, string Status, DateTime? Start, DateTime? End, bool Mandate,
         string? StartPrecision, string? EndPrecision, string ReferencesJson,
         string OrganizationKey, string Organization, string OrganizationLocator, string Given, string Family, string HolderLocator,
-        string? ProofLocatorsJson)
+        bool HasAppointment, bool HasPriorOpinion, string? ProofLocatorsJson)
     {
         public override string ToString() => nameof(StoredPosition);
     }
@@ -239,6 +286,16 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
                             [old.HolderLocator, old.Locator, old.OrganizationLocator])))
                 return null;
 
+            // An earlier approval on the same bytes must never support a different
+            // classification or status. The exact locator also covers old keys
+            // whose fingerprint included the status.
+            var matches = incoming.OfType<PositionObservation>().Where(p => old.Visible && p.Evidence.IsPublic &&
+                (p.Evidence.ExternalId == old.Key || p.Evidence.SourceRecordId == old.Anchor ||
+                 samePdf && p.Evidence.Locator == old.Locator &&
+                 p.OrganizationKey == old.OrganizationKey && p.Title == old.Title)).ToArray();
+            if (matches.Length > 1 || samePdf && matches.Any(p => p.PositionKind != old.Kind || p.TemporalStatus != old.Status))
+                return null;
+
             if (retained.TryGetValue(old.Key, out var same) && same is PositionObservation position &&
                 (!old.Visible || (old.Start is null || position.EffectiveFrom is not null) &&
                  (old.End is null || position.EffectiveTo is not null) && (!old.Mandate || position.Mandate is not null)))
@@ -253,10 +310,6 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
             var kind = old.Kind;
             var mandate = old.Mandate ? CabinetMandates.Exercise(old.Title, old.Organization) : null;
             // An omitted bound cannot split the same independently identified exercise in two.
-            var matches = incoming.OfType<PositionObservation>().Where(p => old.Visible && p.Evidence.IsPublic &&
-                (p.Evidence.ExternalId == old.Key || p.Evidence.SourceRecordId == old.Anchor ||
-                 old.Anchor == old.Key && p.Evidence.Locator == old.Locator &&
-                 p.OrganizationKey == old.OrganizationKey && p.Title == old.Title && p.TemporalStatus == old.Status)).ToArray();
             if (matches is [var match])
             {
                 if (match.EffectiveFrom is { } s && start is not null && s != start ||
@@ -341,7 +394,7 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
     }
 
     private static async Task<Capture?> ReadLockedAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        EnrichmentClaim claim, string approvedSha256, CancellationToken token)
+        EnrichmentClaim claim, string approvedSha256, CancellationToken token, string? firstKey = null)
     {
         if (claim.Kind != Kind || !Guid.TryParse(claim.Continuation, out var attemptId))
             return null;
@@ -358,7 +411,8 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
                    opinion.category, opinion.reference_url AS "Url", catalogue.producer, catalogue.license,
                    binding.document_version AS "Version", binding.admitted_batch_id AS "Admitted",
                    current.revision AS "CurrentRevision",
-                   attempt.model, attempt.contract_version AS "Contract", attempt.request_json AS "Request", attempt.response_json AS "Response"
+                   attempt.model, attempt.contract_version AS "Contract", attempt.request_json AS "Request", attempt.response_json AS "Response",
+                   attempt.id AS "AttemptId", binding.binding_id AS "BindingId", attempt.reuse_key AS "ReuseKey"
             FROM knowledge.document_analysis_binding AS binding
             JOIN knowledge.document_analysis_attempt AS attempt ON attempt.id = binding.attempt_id
             JOIN ingestion.ethics_opinion_observation AS opinion ON opinion.observation_id = binding.catalogue_observation_id
@@ -369,21 +423,23 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
             LEFT JOIN ingestion.batch AS capture ON capture.id = binding.proposal_batch_id
             LEFT JOIN ingestion.document AS document ON document.id = capture.document_id
             LEFT JOIN ingestion.source_scope AS current ON (current.source, current.scope) = (binding.kind, binding.request_key)
-            WHERE (binding.attempt_id, binding.kind, binding.request_key, binding.input_revision,
+            WHERE (binding.kind, binding.request_key, binding.input_revision,
                    binding.documentary_generation, binding.document_sha256) =
-                  (@attemptId, @Kind, @RequestKey, @InputRevision, @DocumentaryGeneration, @approvedSha256)
+                  (@Kind, @RequestKey, @InputRevision, @DocumentaryGeneration, @approvedSha256)
+              AND (CAST(@firstKey AS text) IS NULL AND attempt.id = @attemptId OR attempt.reuse_key = @firstKey)
               AND binding.withdrawn_at IS NULL AND attempt.payload_redacted_at IS NULL
               AND attempt.status = 'response_received'
               AND ((attempt.schema_version = '9' AND attempt.prompt_version IN ('10', '11')
                     AND attempt.contract_version = 'hatvp-mobility-observations-v4-excerpt-p' || attempt.prompt_version || '-fields-sol')
-                   OR (attempt.model = @Model AND attempt.contract_version = @LunaContract
-                       AND attempt.prompt_version = '12' AND attempt.schema_version = '10'))
+                   OR (attempt.model = @Model AND attempt.schema_version = '10' AND (
+                       (attempt.contract_version, attempt.prompt_version) IN ((@LunaContract, '12'),
+                           (@FirstContract, '13'), (@AttestationContract, '14')))))
               AND attempt.request_sha256 = encode(sha256(convert_to(attempt.request_json, 'UTF8')), 'hex')
               AND (edition.source, edition.revision, proof.external_id) = ('ethics', binding.input_revision, binding.request_key)
               AND catalogue.url = @CatalogueUrl AND opinion.reference_url = ANY(proof.document_references)
               AND opinion.category = ANY(@categories)
               AND binding.document_version = 'responses:2:3:' || to_char(opinion.opinion_on, 'YYYY-MM-DD')
-              AND (attempt.contract_version = @LunaContract AND binding.proposal_batch_id IS NULL OR (
+              AND (attempt.contract_version IN (@LunaContract, @FirstContract, @AttestationContract) AND binding.proposal_batch_id IS NULL OR (
                    capture.source = binding.kind
                    AND capture.publication_scope = binding.request_key || ':responses:' || replace(attempt.id::text, '-', '')
                    AND document.external_id = binding.kind || ':' || capture.publication_scope
@@ -431,6 +487,9 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
             """, new
         {
             attemptId,
+            firstKey,
+            MobilityReadingInstructions.FirstContract,
+            MobilityReadingInstructions.AttestationContract,
             Kind,
             claim.RequestKey,
             claim.InputRevision,
@@ -450,8 +509,17 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
         if (claim.RequestKey != $"{EthicsConnector.Source}:{archive.Number}:{hash}")
             return null;
 
-        var analysis = Read(attemptId, archive.Model, archive.Request, archive.Response);
-        if (analysis is null || archive.Contract == LunaContract && !MobilityAdmission.MatchesHeader(analysis))
+        var analysis = Read(archive.AttemptId, archive.Model, archive.Request, archive.Response);
+        if (analysis is null || (archive.Contract is LunaContract or MobilityReadingInstructions.FirstContract or
+            MobilityReadingInstructions.AttestationContract) && !MobilityAdmission.MatchesHeader(analysis))
+            return null;
+        var instructions = archive.Contract switch
+        {
+            MobilityReadingInstructions.FirstContract => MobilityReadingInstructions.FirstInstructions,
+            MobilityReadingInstructions.AttestationContract => MobilityReadingInstructions.AttestationInstructions,
+            _ => null
+        };
+        if (instructions is not null && !HasValue(JsonElement.Parse(archive.Request), "instructions", instructions))
             return null;
         var input = analysis.Input;
         return HasValue(input, "producer", archive.Producer) && HasValue(input, "opinion_number", archive.Number) &&
@@ -459,12 +527,13 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
             input.TryGetProperty("excerpts", out var excerpts) && excerpts.ValueKind == JsonValueKind.Array &&
             excerpts.GetArrayLength() > 0 && analysis.Result.TryGetProperty("observations", out var observations) &&
             observations.ValueKind == JsonValueKind.Array ? new Capture(analysis, archive.Url, archive.Producer,
-                archive.License, archive.Number, archive.Version, archive.Admitted, archive.CurrentRevision) : null;
+                archive.License, archive.Number, archive.Version, archive.Admitted, archive.CurrentRevision, approvedSha256,
+                archive.Contract, archive.ReuseKey, archive.BindingId) : null;
     }
 
     private sealed record Archive(string Number, string Day, string Category, string Url, string Producer,
         string License, string Version, Guid? Admitted, long? CurrentRevision, string Model,
-        string Contract, string Request, string Response)
+        string Contract, string Request, string Response, Guid AttemptId, Guid BindingId, string ReuseKey)
     {
         public override string ToString() => nameof(Archive);
     }

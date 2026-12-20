@@ -14,6 +14,7 @@ export type Entity = {
 
 export type Evidence = {
   id: string;
+  sha256?: string | null;
   publicReference?: boolean;
   sourceReference?: string | null;
   producer: string;
