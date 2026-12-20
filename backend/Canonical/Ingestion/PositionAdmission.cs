@@ -12,6 +12,25 @@ internal static class PositionAdmission
 {
     private const int MaximumTargets = 20;
 
+    // Transport failures leave the individual question in the analysis queue.
+    // A caller cancellation, a storage failure or a missing permission is never retried here.
+    internal static async Task<T?> ReadIndependentAsync<T>(Func<Task<T?>> read, CancellationToken token) where T : class
+    {
+        token.ThrowIfCancellationRequested();
+        try
+        {
+            return await read();
+        }
+        catch (Exception error) when (!token.IsCancellationRequested &&
+            error is HttpRequestException or TimeoutException or OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    internal static bool MayShareWords(CitedSpan[] occurrences, CitedSpan[] alternatives) =>
+        occurrences.Length == 0 || alternatives.Length == 0 || alternatives.Any(candidate => occurrences.Any(candidate.Overlaps));
+
     // Apply the ambiguity limit to each mention, never to the career. An
     // elliptical correction has no proposed exercise, so search every batch.
     internal static PositionRelationProposal[] Questions(PriorPosition[] history, PositionRelationProposal[] proposals)
@@ -46,6 +65,16 @@ internal static class PositionAdmission
         if (role && employer && prior.Start == proposal.Debut && prior.End == proposal.Fin)
             return false;
         return role || employer;
+    }
+
+    // Two well-formed responses can both omit a historical exercise. Count the
+    // candidates each reader addressed, not just the lines they returned.
+    internal static IEnumerable<PriorPosition> Unreviewed(PriorPosition[] history, int offset,
+        PositionRelationAssessment[] assessments)
+    {
+        var first = assessments.Where(a => a.Premiere.Any(r => r.Motif is null)).Select(a => a.Candidat).ToHashSet();
+        var second = assessments.Where(a => a.Seconde.Any(r => r.Motif is null)).Select(a => a.Candidat).ToHashSet();
+        return history.Where((_, i) => !first.Contains(offset + i + 1) || !second.Contains(offset + i + 1));
     }
 
     // Both readings of one batch can agree while another batch contains the

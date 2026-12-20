@@ -48,8 +48,9 @@ public sealed partial class BiographyNoticesTests
         var judgment = new PositionRelationJudgment(1, proposal, Holder, true, "rectification", ["fin"],
             "lire 2013 au lieu de 2012", "le premier exercice", null, null, null, new("2013", "2013"),
             new("2010", "2010"), new("2012", "2012"), [new(1, Holder), new(2, correction)], [new(1, Holder), new(2, original.Passages[1])]);
-        var answer = JsonSerializer.Serialize(judgment, JsonSerializerOptions.Web);
-        Assert.Equal("accepted", (await fixture.Resume([answer, answer, "", ""])).Outcome);
+        var answer = Serialize(judgment);
+        var rest = string.Join("\n", Enumerable.Range(2, 20).Select(Undecided));
+        Assert.Equal("accepted", (await fixture.Resume([answer, answer, rest, rest])).Outcome);
         await fixture.AssertEpisodes([.. history.Skip(1), ("2010", "2013"), ("2020", "2022")]);
         Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.position_revision"));
         Assert.Equal(21, await db.ExecuteScalarAsync<int>("SELECT count(DISTINCT previous_id) FROM knowledge.position_relation WHERE first_attempt IS NOT NULL"));
@@ -97,8 +98,9 @@ public sealed partial class BiographyNoticesTests
         var correction = $"Pour {designation}, lire 2013 au lieu de 2012.";
         var independent = $"{Holder} a exercé comme directrice au Conseil fictif de 2020 à 2022.";
         var challenged = Notice(new string('c', 64), [correction, independent]);
-        var firstAnswer = Serialize(Judgment(20, "2010", original.Passages[^1]));
-        var otherAnswer = unique ? "" : Serialize(Judgment(21, "2011", secondText));
+        var firstAnswer = string.Join("\n", Enumerable.Range(1, 19).Select(Undecided)
+            .Append(Serialize(Judgment(20, "2010", original.Passages[^1]))));
+        var otherAnswer = unique ? Undecided(21) : Serialize(Judgment(21, "2011", secondText));
         var historicalGrant = BiographyCapture.Authorizations + $":{missingGrant}:MayPublish";
         var replies = ExerciseReplies(challenged, "2020", "2020", "2022", "2022", index: 2);
         // The extracted 2020–2022 exercise is the first and only fact, cited
@@ -192,6 +194,10 @@ public sealed partial class BiographyNoticesTests
     });
 
     private static string Serialize(PositionRelationJudgment judgment) => JsonSerializer.Serialize(judgment, JsonSerializerOptions.Web);
+
+    // Both readings explicitly address every other candidate, including the last batch.
+    private static string Undecided(int candidate) => Serialize(new(candidate, null, Holder, false, "incertitude", [],
+        null, null, null, null, null, null, null, null, [], []));
 
     private static string[] CareerReplies(BiographyCaptureNotice notice, (string Start, string End)[] history)
     {

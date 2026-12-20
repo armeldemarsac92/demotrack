@@ -47,7 +47,8 @@ internal sealed record BiographyPositionChanges(NoticeReading Notice, BiographyF
     private BiographyPositionBatch[] Resolve(BiographyPositionBatch[] batches)
     {
         var readings = batches.SelectMany(b => b.Assessments).ToArray();
-        var unavailable = batches.Where(b => b.Reason is not null).SelectMany(b => b.History).ToArray();
+        var unavailable = batches.SelectMany(b => b.Reason is not null ? b.History :
+            PositionAdmission.Unreviewed(b.History, b.Offset, b.Assessments)).ToArray();
         return batches.Select(batch => batch with
         {
             Assessments = batch.Assessments.Select(item => PositionAdmission.Resolve(item, readings, unavailable, Offered)).ToArray()

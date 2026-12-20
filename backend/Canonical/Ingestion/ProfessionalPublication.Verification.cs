@@ -39,20 +39,29 @@ internal static partial class ProfessionalPublication
         bool publisher) => Candidates(passages, facts, raw, publisher)
             .Select(c => (c.Fact.Titulaire!, c.Occurrence.Passage)).Distinct().ToArray();
 
-    // A missing answer is technical incompleteness. An explicit abstention, conflicting
-    // judgments or an unconfirmed proposal only invalidate their own attribution.
-    internal static PersonReview[]? ResolveAffiliations(string[] passages, NormalizedFact[] facts, RawFact[] raw, bool publisher,
-        IReadOnlyDictionary<(string Holder, int Passage), DecisionReview[]> answers)
+    internal static PersonReview[] ResolveAffiliations(string[] passages, NormalizedFact[] facts, RawFact[] raw, bool publisher,
+        IReadOnlyDictionary<(string Holder, int Passage), DecisionReview[]> answers) =>
+        ResolveAffiliations(passages, facts, raw, publisher, answers, out _);
+
+    // Missing answers only suspend occurrences they can affect. An explicit
+    // abstention is a completed decision and does not schedule another request.
+    private static PersonReview[] ResolveAffiliations(string[] passages, NormalizedFact[] facts, RawFact[] raw, bool publisher,
+        IReadOnlyDictionary<(string Holder, int Passage), DecisionReview[]> answers, out string[] pendingHolders)
     {
         var candidates = Candidates(passages, facts, raw, publisher);
+        var missing = candidates.Where(c =>
+            !answers.TryGetValue((c.Fact.Titulaire!, c.Occurrence.Passage), out var readings) || readings.Length == 0 ||
+            readings.Any(d => !d.Anchored(passages, c.Fact.Titulaire!, c.Occurrence.Passage))).ToArray();
+        var held = candidates.Where(c => missing.Any(unknown => SharesEvidence(c, unknown))).ToHashSet();
+        pendingHolders = held.Select(c => PendingKey(c.Fact.Titulaire!)).Distinct().Order(StringComparer.Ordinal).ToArray();
         var accepted = new List<(Candidate Candidate, DecisionReview Person)>();
         foreach (var candidate in candidates)
         {
+            if (held.Contains(candidate))
+                continue;
             var fact = candidate.Fact;
             var passage = candidate.Occurrence.Passage;
-            if (!answers.TryGetValue((fact.Titulaire!, passage), out var decisions) || decisions.Length == 0 ||
-                decisions.Any(d => !d.Anchored(passages, fact.Titulaire!, passage)))
-                return null;
+            var decisions = answers[(fact.Titulaire!, passage)];
             var witnesses = decisions.Where(d => d.Verdict == "confirmed" && d.Objet == fact.Fonction &&
                 d.Portee == fact.Organisme && !string.IsNullOrWhiteSpace(d.Prenom) && !string.IsNullOrWhiteSpace(d.Nom) &&
                 ConfirmsOccurrence(candidate, d)).ToArray();
@@ -65,12 +74,23 @@ internal static partial class ProfessionalPublication
         }
 
         return accepted.Where(item => !facts.Any(other => Conflicts(item.Candidate, other)))
+            .Where(item => !accepted.Any(other => other.Candidate.Occurrence.Overlaps(item.Candidate.Occurrence) &&
+                (other.Person.Prenom, other.Person.Nom) != (item.Person.Prenom, item.Person.Nom)))
             .GroupBy(item => (item.Person.Prenom, item.Person.Nom, item.Candidate.Occurrence))
             .OrderBy(people => people.Key.Occurrence.Passage).ThenBy(people => people.Key.Occurrence.Start)
             .Select(people => new PersonReview(people.Key.Prenom!, people.Key.Nom!,
                 people.Select(p => p.Candidate.Check).OrderBy(f => f.Title, StringComparer.Ordinal)
-                    .ThenBy(f => f.Organization, StringComparer.Ordinal).ThenBy(f => f.Index).ToArray()))
+                    .ThenBy(f => f.Organization, StringComparer.Ordinal).ThenBy(f => f.Index).ToArray())
+            {
+                Question = (people.First().Candidate.Fact.Titulaire!, people.Key.Occurrence.Passage)
+            })
             .ToArray();
+
+        bool SharesEvidence(Candidate candidate, Candidate other) =>
+            PositionAdmission.MayShareWords([candidate.Occurrence], [other.Occurrence]) ||
+            publisher && PendingKey(candidate.Fact.Titulaire!) == PendingKey(other.Fact.Titulaire!) ||
+            candidate.Mentions.Any(a => other.Mentions.Any(b =>
+                SameOccurrence(passages, a, candidate.Fact.Fonction!, b, other.Fact.Fonction!)));
 
         bool ConfirmsOccurrence(Candidate candidate, DecisionReview review)
         {
@@ -92,6 +112,8 @@ internal static partial class ProfessionalPublication
                 candidate.Mentions.Any(m => SameOccurrence(passages, m, fact.Fonction!, c, title)));
         }
     }
+
+    internal static string PendingKey(string holder) => DocumentExtraction.Digest(ObservationNames.Normalize(holder));
 
     private static bool Mentions(RawCitation citation, string holder, string title, string? organization) =>
         DocumentNormalization.Literal([citation], holder) is not null &&

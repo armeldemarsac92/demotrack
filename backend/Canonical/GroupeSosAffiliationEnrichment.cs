@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Ingestion;
 
@@ -6,31 +7,22 @@ namespace Demotrack.Canonical;
 internal static class GroupeSosAffiliationEnrichment
 {
     internal static Task<string> EnrichAsync(IServiceProvider services, CancellationToken token) =>
-        ProfessionalAffiliationSearch.RunAsync(services, GroupeSosNewsConnector.Source, async (lead, stillEligible, cancellation) =>
+        ProfessionalAffiliationSearch.RunCatalogueAsync(services, GroupeSosNewsConnector.Source, async (lead, cancellation) =>
         {
             var after = DateOnly.FromDateTime(lead.AfterOn);
             var today = DateOnly.FromDateTime(services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime);
             if (after >= today)
-                return "search-window-pending";
+                return null;
             var connector = services.GetRequiredService<GroupeSosNewsConnector>();
             var catalogue = await connector.ReadAffiliationCatalogueAsync(after.AddDays(1), today, cancellation);
-            if (!await stillEligible(cancellation))
-                return "lead-unavailable";
-            var candidates = SelectCandidates(catalogue, lead.EmployerName, lead.UsageName, after);
-            if (candidates.Length == 0)
-                return "no-documentary-claim";
-            var captured = false;
-            foreach (var article in candidates.Take(3))
-            {
-                if (!await stillEligible(cancellation))
-                    return "lead-unavailable";
-                var page = await connector.ReadArticleAsync(article, cancellation);
-                if (!await stillEligible(cancellation))
-                    return "lead-unavailable";
-                captured |= await ProfessionalPublication.CaptureAsync(services, GroupeSosNewsConnector.Source,
-                    new(page.Document, page.Passages, page.Locators, [article.ArticleUrl.AbsoluteUri]), cancellation) == "captured";
-            }
-            return candidates.Length > 3 ? "search-capacity" : captured ? "publication-pending" : "transfer-pending";
+            return SelectCandidates(catalogue, lead.EmployerName, lead.UsageName, after)
+                .Select(article => new ProfessionalAffiliationSearch.Candidate(article.ArticleUrl.AbsoluteUri,
+                    DocumentExtraction.Digest(JsonSerializer.Serialize(new { article.PublishedOn, article.Title, article.Teaser })),
+                    async token =>
+                    {
+                        var page = await connector.ReadArticleAsync(article, token);
+                        return new(page.Document, page.Passages, page.Locators, [article.ArticleUrl.AbsoluteUri]);
+                    })).ToArray();
         }, token);
 
     internal static GroupeSosCatalogueEntry[] SelectCandidates(IEnumerable<GroupeSosCatalogueEntry> catalogue,
@@ -42,6 +34,6 @@ internal static class GroupeSosAffiliationEnrichment
                 (" " + ObservationNames.Normalize(entry.Title) + " ").Contains(label, StringComparison.Ordinal) ||
                 (" " + ObservationNames.Normalize(entry.Teaser) + " ").Contains(label, StringComparison.Ordinal)))
             .OrderByDescending(entry => entry.PublishedOn).ThenBy(entry => entry.ArticleUrl.AbsoluteUri, StringComparer.Ordinal)
-            .Take(4).ToArray();
+            .ToArray();
     }
 }

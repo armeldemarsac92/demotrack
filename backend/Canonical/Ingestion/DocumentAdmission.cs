@@ -26,7 +26,8 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
     // Only the source knows which fields of the stored capture identify the grant.
     // The analysis queue owns retries, active leases and unresolved submissions.
     internal static Task<IEnumerable<(long Id, string? Json, bool Deferred)>> DueAsync(NpgsqlConnection db, string source,
-        string subject, string fingerprint, IConfigurationSection[] grants, CancellationToken token) =>
+        string subject, string fingerprint, IConfigurationSection[] grants, CancellationToken token,
+        bool independentQuestions = false) =>
         db.QueryAsync<(long, string?, bool)>(new CommandDefinition("""
             SELECT d.id, d.analysis_input::text, stage.deferred
             FROM knowledge.enrichment_request work
@@ -38,6 +39,7 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
                   d.analysis_input ->> 'Authorization', d.analysis_input ->> 'Destination')
             CROSS JOIN LATERAL (
                 SELECT bool_or(q.priority = 0) IS TRUE AS deferred,
+                       bool_or(q.outcome = 'normalized') IS TRUE AS normalized,
                        bool_or(q.lease_expires_at > statement_timestamp()
                             OR q.next_attempt_at > statement_timestamp() AND q.analysis_budget_wait_usd IS NULL
                             OR a.status IN ('submission_started', 'outcome_unknown')) IS TRUE
@@ -51,7 +53,8 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
             ) stage
             WHERE work.kind = 'document-admission' AND d.source = @source
               AND (work.next_attempt_at IS NOT NULL OR work.outcome = 'publication-pending')
-              AND (d.analysis_input IS NULL OR g.id IS NOT NULL AND stage.busy IS NOT TRUE
+              AND (d.analysis_input IS NULL OR g.id IS NOT NULL
+                AND (stage.busy IS NOT TRUE OR @independentQuestions AND stage.normalized)
                 AND (work.next_attempt_at <= statement_timestamp()
                      OR work.outcome = 'publication-pending' AND g.publish))
             ORDER BY d.id
@@ -60,6 +63,7 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
             source,
             subject,
             fingerprint,
+            independentQuestions,
             ids = grants.Select(g => g["Id"]).ToArray(),
             hashes = grants.Select(g => g["Sha256"]).ToArray(),
             approvals = grants.Select(g => g["Reference"]).ToArray(),

@@ -1,4 +1,5 @@
 using Dapper;
+using Demotrack.Ingestion;
 using Npgsql;
 
 namespace Demotrack.Canonical.Ingestion;
@@ -79,6 +80,59 @@ internal sealed class ProfessionalAffiliationSearchRepository(NpgsqlConnection d
         return current;
     }
 
+    internal sealed record Examined(string Reference, string CatalogueVersion, string Outcome, DateTime CheckedAt);
+
+    internal async Task<Dictionary<string, Examined>> ProgressAsync(CancellationToken token)
+    {
+        var rows = await db.QueryAsync<Examined>(new CommandDefinition("""
+            SELECT p.reference AS "Reference", p.catalogue_version AS "CatalogueVersion",
+                CASE WHEN EXISTS (SELECT FROM ingestion.withdrawal w
+                        WHERE w.source = p.kind AND w.scope = 'document'
+                          AND w.external_id IN (p.reference, p.document_ref, p.document_sha256))
+                    OR EXISTS (SELECT FROM ingestion.document d JOIN ingestion.withdrawn_document w USING (id)
+                        WHERE (d.source, d.external_id, d.sha256, d.url) =
+                              (p.kind, p.document_ref, p.document_sha256, p.reference))
+                    THEN 'withdrawn' ELSE p.outcome END AS "Outcome", p.checked_at AS "CheckedAt"
+            FROM knowledge.professional_search_progress p
+            WHERE (p.kind, p.request_key, p.input_revision, p.documentary_generation) =
+                  (@Kind, @RequestKey, @InputRevision, @DocumentaryGeneration)
+            """, claim, cancellationToken: token));
+        return rows.ToDictionary(row => row.Reference, StringComparer.Ordinal);
+    }
+
+    internal async Task<bool> RecordAsync(ProfessionalAffiliationSearch.Lead lead, ProfessionalAffiliationSearch.Candidate candidate,
+        SourceDocument? document, string outcome, CancellationToken token)
+    {
+        await using var tx = await db.BeginTransactionAsync(token);
+        await SnapshotStore.LockSourceAsync(db, tx, claim.Kind, token);
+        if (!await EnrichmentQueue.LockCurrentAsync(db, tx, claim, token) ||
+            (await ReadCurrentAsync(tx, token)).Lead != lead)
+            return false;
+        await db.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO knowledge.professional_search_progress (kind, request_key, input_revision, documentary_generation,
+                reference, catalogue_version, document_ref, document_sha256, outcome)
+            VALUES (@Kind, @RequestKey, @InputRevision, @DocumentaryGeneration,
+                @Reference, @CatalogueVersion, @DocumentRef, @DocumentSha256, @outcome)
+            ON CONFLICT (kind, request_key, reference) DO UPDATE SET
+                input_revision = EXCLUDED.input_revision, documentary_generation = EXCLUDED.documentary_generation,
+                catalogue_version = EXCLUDED.catalogue_version, document_ref = EXCLUDED.document_ref,
+                document_sha256 = EXCLUDED.document_sha256, outcome = EXCLUDED.outcome, checked_at = statement_timestamp()
+            """, new
+        {
+            claim.Kind,
+            claim.RequestKey,
+            claim.InputRevision,
+            claim.DocumentaryGeneration,
+            candidate.Reference,
+            candidate.CatalogueVersion,
+            DocumentRef = document?.ExternalId,
+            DocumentSha256 = document?.Sha256,
+            outcome
+        }, tx, cancellationToken: token));
+        await tx.CommitAsync(token);
+        return true;
+    }
+
     private async Task<Current> ReadCurrentAsync(NpgsqlTransaction tx, CancellationToken token)
     {
         var leads = (await db.QueryAsync<CurrentLead>(new CommandDefinition($"""
@@ -133,6 +187,7 @@ internal sealed class ProfessionalAffiliationSearchRepository(NpgsqlConnection d
         {
             "documented" or "lead-unavailable" => null,
             "rate-limited" => blockedUntil,
+            "search-partial" => now,
             "incomplete-search" or "lead-ambiguous" => now.AddDays(7),
             _ => now.AddDays(30)
         };

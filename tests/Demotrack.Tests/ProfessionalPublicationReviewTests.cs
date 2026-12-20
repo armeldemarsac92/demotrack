@@ -49,10 +49,58 @@ public sealed class ProfessionalPublicationReviewTests
         Assert.Equal("Alice", person.GivenName);
         Assert.Equal(1, Assert.Single(person.Facts).Index);
 
-        answers[("Alice Exemple", 1)] = [new("Alice Exemple", "unknown", [], 1)];
-        Assert.Empty(ProfessionalPublication.ResolveAffiliations(passages, facts, raw, false, answers)!);
         answers.Remove(("Bruno Exemple", 2));
-        Assert.Null(ProfessionalPublication.ResolveAffiliations(passages, facts, raw, false, answers));
+        var partial = Assert.Single(ProfessionalPublication.ResolveAffiliations(passages, facts, raw, false, answers));
+        Assert.Equal("Alice", partial.GivenName);
+        answers[("Alice Exemple", 1)] = [new("Alice Exemple", "unknown", [], 1)];
+        Assert.Empty(ProfessionalPublication.ResolveAffiliations(passages, facts, raw, false, answers));
+    }
+
+    [Fact]
+    public void ContradictoryNamePartsAtTheSameOccurrenceCannotElectTheFirstRole()
+    {
+        const string holder = "Marie Anne Martin";
+        const string text = "Marie Anne Martin est directrice du Cabinet A et administratrice du Cabinet C.";
+        RawFact[] raw = [new(text, [new(1, text)])];
+        NormalizedFact[] facts =
+        [
+            new(1, "exercice", "affirme", holder, "directrice", "Cabinet A"),
+            new(1, "exercice", "affirme", holder, "administratrice", "Cabinet C")
+        ];
+        var answers = new Dictionary<(string Holder, int Passage), DecisionReview[]>
+        {
+            [(holder, 1)] =
+            [
+                new(holder, "confirmed", [new(1, text)], 1, "directrice", "Cabinet A", Prenom: "Marie Anne", Nom: "Martin"),
+                new(holder, "confirmed", [new(1, text)], 1, "administratrice", "Cabinet C", Prenom: "Marie", Nom: "Anne Martin")
+            ]
+        };
+        Assert.Empty(ProfessionalPublication.ResolveAffiliations([text], facts, raw, false, answers));
+        Assert.Empty(ProfessionalPublication.ResolveAffiliations([text], [.. facts.Reverse()], raw, false, answers));
+    }
+
+    [Fact]
+    public void AnUnavailableReadingOfTheSameWordsHoldsOnlyTheOverlappingAttribution()
+    {
+        const string first = "Marie Anne Martin, directrice de Cabinet A.";
+        const string second = "Bruno Exemple, directeur de Cabinet B.";
+        string[] passages = [first, second];
+        RawFact[] raw = [new(first, [new(1, first)]), new(second, [new(2, second)])];
+        NormalizedFact[] facts =
+        [
+            new(1, "exercice", "affirme", "Marie Anne Martin", "directrice", "Cabinet A"),
+            new(1, "exercice", "affirme", "Anne Martin", "directrice", "Cabinet A"),
+            new(2, "exercice", "affirme", "Bruno Exemple", "directeur", "Cabinet B")
+        ];
+        var answers = new Dictionary<(string Holder, int Passage), DecisionReview[]>
+        {
+            [("Marie Anne Martin", 1)] = [new("Marie Anne Martin", "confirmed", [new(1, first)], 1,
+                "directrice", "Cabinet A", Prenom: "Marie Anne", Nom: "Martin")],
+            [("Bruno Exemple", 2)] = [new("Bruno Exemple", "confirmed", [new(2, second)], 2,
+                "directeur", "Cabinet B", Prenom: "Bruno", Nom: "Exemple")]
+        };
+        Assert.Equal(3, ProfessionalPublication.AffiliationQuestions(passages, facts, raw, false).Length);
+        Assert.Equal("Bruno", Assert.Single(ProfessionalPublication.ResolveAffiliations(passages, facts, raw, false, answers)).GivenName);
     }
 
     [Theory]

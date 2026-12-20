@@ -14,9 +14,9 @@ internal static class ProfessionalPublicationRevisions
     private sealed record Correction(Statement Prior, Statement Replacement, long RelationId);
 
     internal static async Task<bool> ReviewAsync(NpgsqlConnection db, IConfiguration configuration, DocumentExtraction extraction,
-        string source, long documentId, CancellationToken token)
+        string source, string publicationKey, CancellationToken token)
     {
-        var statements = await StatementsAsync(db, null, source, documentId, token);
+        var statements = await ComparableAsync(db, null, source, publicationKey, token);
         if (statements.Length < 2)
             return true;
         var captures = statements.DistinctBy(s => s.DocumentId).ToDictionary(s => s.DocumentId,
@@ -37,7 +37,7 @@ internal static class ProfessionalPublicationRevisions
             return true;
         await using var tx = await db.BeginTransactionAsync(token);
         await SnapshotStore.LockSourceAsync(db, tx, source, token);
-        var currentStatements = await StatementsAsync(db, tx, source, documentId, token);
+        var currentStatements = await ComparableAsync(db, tx, source, publicationKey, token);
         if (!statements.SequenceEqual(currentStatements) || !statements.All(Permitted))
             return false;
         foreach (var pair in comparisons)
@@ -59,6 +59,17 @@ internal static class ProfessionalPublicationRevisions
                 unique.Select(c => c.Prior.BatchId).Distinct().ToArray(), token);
         await tx.CommitAsync(token);
         return true;
+    }
+
+    private static async Task<Statement[]> ComparableAsync(NpgsqlConnection db, NpgsqlTransaction? tx, string source,
+        string publicationKey, CancellationToken token)
+    {
+        var statements = await StatementsAsync(db, tx, source, publicationKey, token);
+        if (statements.Length < 2)
+            return [];
+        // A missing attribution can be another target of a correction, even in an older edition.
+        var pending = await PendingAsync(db, tx, publicationKey, token);
+        return statements.Where(s => !pending.Contains(ProfessionalPublication.PendingKey(s.Holder))).ToArray();
     }
 
     private static PositionRelationProposal[] Proposals(IEnumerable<Statement> statements) =>
@@ -118,13 +129,14 @@ internal static class ProfessionalPublicationRevisions
         {
             var history = group.SelectMany(c => c.History).ToArray();
             var assessments = group.SelectMany(c => c.Result.Assessments).ToArray();
+            var unavailable = PositionAdmission.Unreviewed(history.Select(s => s.Role).ToArray(), 0, assessments).ToArray();
             foreach (var pair in group)
             {
                 var current = pair.Current;
                 var proposals = Proposals(current);
                 foreach (var assessment in pair.Result.Assessments)
                 {
-                    var item = PositionAdmission.Resolve(assessment, assessments, [], proposals);
+                    var item = PositionAdmission.Resolve(assessment, assessments, unavailable, proposals);
                     var previous = item.Candidat > 0 && item.Candidat <= history.Length ? history[item.Candidat - 1] : null;
                     var changed = item.Rectification is null ? [] : item.Premiere.Single().Jugement.Portee.Order(StringComparer.Ordinal).ToArray();
                     var id = await PositionRelationRepository.RecordAsync(db, tx, new(current[0].DocumentId, previous?.ObservationId,

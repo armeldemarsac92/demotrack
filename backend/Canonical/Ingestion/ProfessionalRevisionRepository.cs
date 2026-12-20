@@ -13,15 +13,22 @@ internal static class ProfessionalRevisionRepository
         internal PriorPosition Role => new(ObservationId, RoleKey, Title, Organization, null, null, DocumentId, Sha256, InputSha256);
     }
 
+    internal static async Task<HashSet<string>> PendingAsync(NpgsqlConnection db, NpgsqlTransaction? tx, string publicationKey,
+        CancellationToken token) => (await db.QueryAsync<string>(new CommandDefinition("""
+            SELECT DISTINCT unnest(work.pending_holders)
+            FROM knowledge.pending_publication_review work
+            WHERE work.publication_key = @publicationKey
+              AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = work.input_id)
+            """, new { publicationKey }, tx, cancellationToken: token))).ToHashSet(StringComparer.Ordinal);
+
     // Only the independently admitted roles of this publication are comparable.
     // Order by the pieces themselves, never by the arrival, receipt or batch number.
     internal static async Task<Statement[]> StatementsAsync(NpgsqlConnection db, NpgsqlTransaction? tx,
-        string source, long documentId, CancellationToken token) =>
+        string source, string publicationKey, CancellationToken token) =>
         (await db.QueryAsync<Statement>(new CommandDefinition("""
             WITH editions AS MATERIALIZED (
-                SELECT r.batch_id,r.input_id FROM ingestion.professional_publication_receipt current
-                JOIN ingestion.professional_publication_receipt r USING (publication_key)
-                WHERE current.input_id = @documentId
+                SELECT batch_id, input_id FROM ingestion.professional_publication_receipt
+                WHERE publication_key = @publicationKey
             )
             SELECT role.observation_id AS "ObservationId", role.batch_id AS "BatchId", proof.external_id AS "RoleKey",
                 role.person_key AS "PersonKey", person.given_name || ' ' || person.family_name AS "Holder",
@@ -37,13 +44,13 @@ internal static class ProfessionalRevisionRepository
             CROSS JOIN LATERAL (
                 SELECT external_id FROM ingestion.public_observation WHERE id = role.observation_id OFFSET 0
             ) proof
-            WHERE (SELECT count(*) FROM editions) > 1
+            WHERE EXISTS (SELECT FROM editions WHERE input_id <> e.input_id)
               AND NOT EXISTS (SELECT FROM ingestion.revised_position WHERE observation_id = role.observation_id)
               AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = d.id)
               AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = person.observation_id OFFSET 0)
               AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = org.observation_id OFFSET 0)
             ORDER BY d.sha256 COLLATE "C",proof.external_id COLLATE "C"
-            """, new { source, documentId }, tx, cancellationToken: token))).ToArray();
+            """, new { source, publicationKey }, tx, cancellationToken: token))).ToArray();
 
     internal static Task RetireAsync(NpgsqlConnection db, NpgsqlTransaction tx, long[] previous, Guid[] batches,
         CancellationToken token) => db.ExecuteAsync(new CommandDefinition("""

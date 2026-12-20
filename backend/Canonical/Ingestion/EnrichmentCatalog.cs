@@ -35,7 +35,7 @@ internal static class EnrichmentCatalog
             config.GetSection(ProfessionalPublication.Authorizations).Exists());
 
     private static bool PublicationSearchSucceeded(string outcome) => outcome is "accepted" or "unchanged" or "waiting" or
-        "documented" or "publication-pending" or "evidence-pending" or "lead-unavailable" or "publisher-unverified" or
+        "documented" or "publication-pending" or "evidence-pending" or "lead-unavailable" or "publisher-unverified" or "search-partial" or
         "no-documentary-claim" or "search-window-pending" or "transfer-pending" or "superseded" or "unverified" or "lead-ambiguous" or "no-anchored-fact";
 
     private static EnrichmentJob Biography(BiographyNotices.ReadingAdapter adapter) => new(adapter.Source, adapter.Source,

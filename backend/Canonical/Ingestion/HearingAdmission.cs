@@ -184,7 +184,7 @@ internal static class HearingAdmission
                 return true;
             // A shorter reading of the same words does not establish a second person.
             var otherSpans = DocumentNormalization.Occurrences(row, passage, other).ToArray();
-            return otherSpans.Length == 0 || otherSpans.Any(candidate => spans.Any(candidate.Overlaps));
+            return PositionAdmission.MayShareWords(spans, otherSpans);
         }
 
         var expected = split ? 2 : 1;

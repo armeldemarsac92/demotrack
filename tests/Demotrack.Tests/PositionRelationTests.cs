@@ -40,7 +40,10 @@ public sealed class PositionRelationTests
     {
         var missing = new PriorPosition(7, "other", Role, Organization, "2011", "2012", 7, "sha", null);
         var repair = Assert.Single(PositionRelation.Check(Context, [Repair], [Repair]));
-        var pending = PositionAdmission.Resolve(repair, [repair], [missing], []);
+        var prior = new PriorPosition(6, "first", Role, Organization, "2010", "2012", 6, "sha", null);
+        var uncovered = PositionAdmission.Unreviewed([prior, missing], 0, [repair]).ToArray();
+        Assert.Equal(missing, Assert.Single(uncovered));
+        var pending = PositionAdmission.Resolve(repair, [repair], uncovered, []);
         Assert.Null(pending.Rectification);
         Assert.Equal("couverture incomplète", pending.Motif);
 

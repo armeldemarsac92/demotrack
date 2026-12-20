@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text.Json;
-using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
 using Npgsql;
 
@@ -25,8 +24,16 @@ internal static partial class ProfessionalPublication
     internal sealed record PublisherReview(long DocumentId, Guid AttemptId, string FactsSha256, int FactIndex,
         string Siren, string EmployerName, string Request);
     internal sealed record Review(Guid AttemptId, string FactsSha256, PersonReview[] People, bool Complete, PublisherReview? Publisher = null,
-        Verification[]? Verifications = null);
-    internal sealed record PersonReview(string GivenName, string FamilyName, PositionVerification[] Facts);
+        Verification[]? Verifications = null)
+    {
+        [System.Text.Json.Serialization.JsonIgnore]
+        internal string[] PendingHolders { get; init; } = [];
+    }
+    internal sealed record PersonReview(string GivenName, string FamilyName, PositionVerification[] Facts)
+    {
+        [System.Text.Json.Serialization.JsonIgnore]
+        internal (string Holder, int Passage) Question { get; init; }
+    }
     internal sealed record Verification(long DocumentId, string Request, Guid Attempt, string FactsSha256, int Generation);
 
     internal static async Task<string> CaptureAsync(IServiceProvider services, string source, Piece piece, CancellationToken token)
@@ -134,45 +141,51 @@ internal static partial class ProfessionalPublication
                 continue;
             }
             var publisher = services.GetServices<ProfessionalPublisher>().Single(p => p.Source == source);
-            result = await AdmitAsync(dataSource, configuration, extraction, source, publisher.Attribution, approval, capture, request, Permitted,
-                grant!.MayPublish, token) ?? new SnapshotResult(null, 0, grant.MayPublish ? "evidence-pending" : "publication-pending", 0);
-            if (result.Outcome is "accepted" or "unchanged")
+            var admission = await AdmitAsync(dataSource, configuration, extraction, source, publisher.Attribution, approval, capture,
+                item, request, Permitted, grant!.MayPublish, token);
+            result = admission?.Receipt ?? new SnapshotResult(null, 0, grant.MayPublish ? "evidence-pending" : "publication-pending", 0);
+            var outcome = result.Outcome;
+            if (outcome == "superseded")
+                continue;
+            if (admission is not null && outcome is "accepted" or "unchanged" or "unverified")
             {
-                var complete = await ProfessionalPublicationRevisions.ReviewAsync(db, configuration, extraction, source, item.Id, token);
-                await DocumentAdmission.FinishAsync(db, null, [item.Id], complete ? "admitted" : "evidence-pending", token);
-                admitted = result;
+                // Even an abstention may complete coverage for a correction between two other editions.
+                var complete = await ProfessionalPublicationRevisions.ReviewAsync(db, configuration, extraction, source,
+                    admission.PublicationKey, token);
+                if (outcome != "unverified")
+                {
+                    admitted = result;
+                    outcome = "admitted";
+                }
+                if (!complete || admission.Pending)
+                    outcome = "evidence-pending";
             }
-            else
-                await DocumentAdmission.FinishAsync(db, null, [item.Id], result.Outcome, token);
+            await DocumentAdmission.FinishAsync(db, null, [item.Id], outcome, token);
         }
         return admitted ?? result;
     }
 
-    private static async Task<SnapshotResult?> AdmitAsync(NpgsqlDataSource dataSource, IConfiguration configuration,
+    private static async Task<Admission?> AdmitAsync(NpgsqlDataSource dataSource, IConfiguration configuration,
         DocumentExtraction extraction, string source, Attribution attribution,
-        DocumentApproval approval, Stored capture, string request, Func<bool> permitted, bool mayPublish, CancellationToken token)
+        DocumentApproval approval, Stored capture, ProfessionalPublicationRepository.Work work, string request,
+        Func<bool> permitted, bool mayPublish, CancellationToken token)
     {
         if (!mayPublish || !permitted())
             return null;
         var review = await ReadIndependentReviewAsync(dataSource, configuration, extraction, source, attribution,
             approval, capture, request, permitted, token);
-        if (review is not { Complete: true, People: not null })
+        if (review is not { People: not null })
             return null;
-        if (review.People.Length == 0)
-            return new SnapshotResult(null, 0, "unverified", 0);
-        if (review.Verifications is not { Length: > 0 })
-            return null;
-        var reviewJson = JsonSerializer.Serialize(review, JsonSerializerOptions.Web);
         await using var db = await dataSource.OpenConnectionAsync(token);
         await using var tx = await db.BeginTransactionAsync(token);
         await SnapshotStore.LockSourceAsync(db, tx, source, token);
         if (!permitted() || !AllowsPublication(configuration, capture, review))
             return null;
         var repository = new ProfessionalPublicationRepository(db, tx);
+        if (!await repository.IsCurrentAsync(work, token))
+            return new(new SnapshotResult(null, 0, "superseded", 0), "", false);
         var answer = await ReadAnswerAsync(db, approval, request, token, tx);
         if (answer is null || answer.Attempt != review.AttemptId || DocumentExtraction.Digest(answer.Facts) != review.FactsSha256)
-            return null;
-        if (!await repository.ValidAsync(review.Verifications, token))
             return null;
         var metadata = await repository.MetadataAsync(approval, token);
         if (metadata is null)
@@ -181,6 +194,20 @@ internal static partial class ProfessionalPublication
         var published = metadata.PublishedOn is null ? (DateOnly?)null : DateOnly.Parse(metadata.PublishedOn, CultureInfo.InvariantCulture);
         var document = new ObservationDocument(metadata.ExternalId, metadata.Version, metadata.Producer, metadata.Title,
             metadata.Url, metadata.License, collected, published, metadata.Sha256);
+        var publicationKey = DocumentExtraction.Digest(JsonSerializer.Serialize(new
+        {
+            source,
+            id = capture.PublicationKey ?? document.ExternalId,
+            document.PublishedOn
+        }));
+        if (review.People.Length == 0)
+        {
+            await repository.MarkPendingAsync(approval.DocumentId, publicationKey, review.PendingHolders, token);
+            await tx.CommitAsync(token);
+            return review.Complete ? new(new SnapshotResult(null, 0, "unverified", 0), publicationKey, false) : null;
+        }
+        if (review.Verifications is not { Length: > 0 })
+            return null;
         var employer = attribution == Attribution.VerifiedPublisher;
         var observed = employer ? DateOnly.FromDateTime(collected.UtcDateTime) : published;
         if (observed is null || observed > DateOnly.FromDateTime(collected.UtcDateTime))
@@ -200,38 +227,21 @@ internal static partial class ProfessionalPublication
             document.PublishedOn,
             capture.Publisher
         }));
-        var observations = Map(document, capture, approval, review, facts, raw, observed.Value, publisher, edition);
-        if (observations is not { Count: > 0 })
-            return null;
-        var scope = source + ":" + edition;
-        // Collection and enrichment can select the same capture before either obtains the source lock.
-        if (await repository.AcceptedAsync(source, scope, token) is { } accepted)
-            return accepted;
-        document = document with
-        {
-            Version = MappingVersion + ":review:" + DocumentExtraction.Digest(reviewJson),
-            WithdrawalAliases = capture.Aliases.Select(a => a["document:".Length..]).ToArray()
-        };
+        var prefix = source + ":" + edition;
+        // A receipt predating occurrence-level admission already covers the full edition.
+        if (await repository.AcceptedAsync(source, prefix, token) is { } legacy)
+            return new(legacy, publicationKey, false);
+
+        document = document with { WithdrawalAliases = capture.Aliases.Select(a => a["document:".Length..]).ToArray() };
         if (publisher is not null)
             document = document with { WithdrawalAliases = document.WithdrawalAliases.Concat(publisher.Aliases).Distinct().ToArray() };
-        var snapshot = new ObservationSnapshot(source, document, observations, observations.Count, 0, new Dictionary<string, int>());
-        var result = await SnapshotStore.AcceptAsync(db, tx, snapshot, scope, null, token);
-        if (result.Outcome != "accepted")
-            return result;
-        if (!permitted() || !AllowsPublication(configuration, capture, review) || publisher is not null && !publisher.Permitted())
+        var verified = new VerifiedEdition(document, approval, capture, request, facts, raw, observed.Value, publisher, edition, publicationKey);
+        var released = await PublishOccurrencesAsync(db, tx, repository, source, verified, review, token);
+        if (!permitted() || !AllowsPublication(configuration, capture, review) ||
+            publisher is not null && !publisher.Permitted())
             return null;
-        var publicationKey = DocumentExtraction.Digest(JsonSerializer.Serialize(new
-        {
-            source,
-            id = capture.PublicationKey ?? document.ExternalId,
-            document.PublishedOn
-        }));
-        await repository.RecordAsync(result.BatchId!.Value, approval.DocumentId, publicationKey, request, review, token);
-        var message = ObservationBatchAccepted.Create(result.BatchId!.Value, source, result.Revision);
-        // Keep the existing admission job resumable until the comparison is durable.
-        await DocumentAdmission.FinishAsync(db, tx, [approval.DocumentId], "admitted", token, message.EventId, [approval.DocumentId]);
         await tx.CommitAsync(token);
-        return result;
+        return released;
     }
 
     // A configured review may veto a release. It cannot provide or replace a missing independent reading.
@@ -291,59 +301,5 @@ internal static partial class ProfessionalPublication
             SirenQuoted(c, publisher.Siren));
         return witness is null ? null : new(publisher.DocumentId, publisher.Siren, publisher.EmployerName,
             capture.Locators[witness.Passage - 1], capture.Aliases.Select(a => a["document:".Length..]).ToArray(), Permitted);
-    }
-
-    private static List<Observation>? Map(ObservationDocument document, Stored capture, DocumentApproval approval,
-        Review review, NormalizedFact[] facts, RawFact[] raw, DateOnly observed, PublisherEvidence? publisher, string edition)
-    {
-        var observations = new List<Observation>();
-        var indexes = new HashSet<int>();
-        var occurrences = new HashSet<CitedSpan>();
-        foreach (var person in review.People)
-        {
-            var holder = person.GivenName + " " + person.FamilyName;
-            if (string.IsNullOrWhiteSpace(person.GivenName) || string.IsNullOrWhiteSpace(person.FamilyName) ||
-                person.Facts is not { Length: > 0 })
-                return null;
-            CitedSpan? occurrence = null;
-            foreach (var check in person.Facts)
-            {
-                if (check is null || !indexes.Add(check.Index) || check.Nature != "exercice" ||
-                    publisher is null && check.Organization is null || check.StartsOn is not null || check.EndsOn is not null ||
-                    !check.Matches(holder, publisher is null ? "assertion" : "declaration", facts, raw, capture.Passages) ||
-                    facts[check.Index - 1].Fin is not null)
-                    return null;
-                var citations = facts[check.Index - 1].Citations(raw);
-                var mentions = citations.Where(c => Mentions(c, holder, check.Title, check.Organization)).ToArray();
-                if (HolderOccurrence(capture.Passages, mentions, holder) is not { } span ||
-                    occurrence is not null && occurrence != span ||
-                    occurrence is null && !occurrences.Add(span))
-                    return null;
-                occurrence = span;
-                var personKey = edition + ":person:" + DocumentExtraction.Digest(JsonSerializer.Serialize(new { holder, span }));
-                var locator = string.Join(" ; ", check.Passages.Order().Select(i => capture.Locators[i - 1]));
-                var proof = new CapturedStatement(approval, capture.Aliases,
-                    check.Passages.Select(i => new RawCitation(i, capture.Passages[i - 1])).ToArray());
-                ObservationEvidence Evidence(string key) => new(key, locator, "declaration", observed, [],
-                    SourceRecordId: document.ExternalId, Capture: proof);
-                var organization = publisher?.EmployerName ?? check.Organization!;
-                if (publisher is not null && check.Organization is not null &&
-                    !string.Equals(check.Organization, organization, StringComparison.OrdinalIgnoreCase))
-                    return null;
-                var organizationKey = personKey + ":organization:" + DocumentExtraction.Digest(organization);
-                if (!observations.Any(o => o.Evidence.ExternalId == personKey))
-                    observations.Add(new PersonObservation(Evidence(personKey), personKey, person.GivenName, person.FamilyName));
-                if (!observations.Any(o => o.Evidence.ExternalId == organizationKey))
-                    observations.Add(new OrganizationObservation(publisher is null ? Evidence(organizationKey) :
-                        Evidence(organizationKey) with { Capture = null, Locator = publisher.Locator }, organizationKey, organization,
-                        "documented_organization", "unknown", null, [], publisher is null ? [] : ["siren:" + publisher.Siren]));
-                var positionKey = organizationKey + ":position:" + DocumentExtraction.Digest(check.Title);
-                if (observations.Any(o => o.Evidence.ExternalId == positionKey))
-                    continue;
-                observations.Add(new PositionObservation(Evidence(positionKey), personKey, organizationKey, check.Title,
-                    "professional_affiliation", publisher is null ? "unknown" : "observed_current", SourcePublishedOn: document.PublishedOn));
-            }
-        }
-        return observations;
     }
 }
