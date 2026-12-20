@@ -9,6 +9,7 @@ internal sealed record ObservationDocument(
     DateTimeOffset CollectedAt, DateOnly? PublishedOn, string Sha256, DateTimeOffset? ProviderUpdatedAt = null)
 {
     public string[] WithdrawalAliases { get; init; } = [];
+    public string? PublicKey { get; init; }
 }
 
 internal sealed record ObservationSnapshot(
@@ -89,6 +90,10 @@ internal abstract record Observation(ObservationEvidence Evidence);
 internal sealed record PersonObservation(
     ObservationEvidence Evidence, string SourceEntityId, string GivenName, string FamilyName,
     string? CoverageKind = null, string? IdentifierAuthority = null, string? ProfileUrl = null) : Observation(Evidence);
+
+internal sealed record EthicsOpinionObservation(
+    ObservationEvidence Evidence, string Number, DateOnly OpinionOn, string Category,
+    string? Outcome, string ReferenceUrl, string? NormalizedSubjectName, string? PublicationFormat) : Observation(Evidence);
 
 internal sealed record DeclarationObservation(
     ObservationEvidence Evidence, string PersonKey, string ProviderId, string ProviderVersion, string DeclarationKind,

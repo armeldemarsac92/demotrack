@@ -75,7 +75,10 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 snapshot.Observations.Count > 0 && snapshot.Observations.All(o => !o.Evidence.IsPublic) => "private_facts",
             _ => throw new InvalidDataException("La décision de droits ne correspond pas à la capture privée.")
         };
-        var aliases = document.WithdrawalAliases.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        IEnumerable<string> documentKeys = document.WithdrawalAliases;
+        if (document.PublicKey is { } publicKey)
+            documentKeys = documentKeys.Append(publicKey);
+        var aliases = documentKeys.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         if (aliases.Any(string.IsNullOrWhiteSpace))
             throw new InvalidDataException("Une clé de retrait ne peut pas être vide.");
 
@@ -91,9 +94,9 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 ), EXISTS (
                     SELECT FROM ingestion.document
                     WHERE (source, external_id, version, sha256) = (@Source, @ExternalId, @Version, @Sha256)
-                      AND withdrawal_aliases <> @aliases
+                      AND (withdrawal_aliases <> @aliases OR public_key IS DISTINCT FROM @PublicKey)
                 )
-                """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256, document.Url, aliases }));
+                """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256, document.Url, document.PublicKey, aliases }));
             if (changed)
                 throw new InvalidDataException("Les clés de retrait ont changé pour une même édition.");
             return withdrawn;
@@ -259,9 +262,9 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
 
         var documentId = await connection.QuerySingleAsync<long>(Command("""
             INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at,
-                                            published_on, sha256, provider_updated_at, withdrawal_aliases)
+                                            published_on, sha256, provider_updated_at, withdrawal_aliases, public_key)
             VALUES (@Source, @ExternalId, @Version, @Producer, @Title, @Url, @License, @CollectedAt,
-                    CAST(@PublishedOn AS date), @Sha256, @ProviderUpdatedAt, @aliases)
+                    CAST(@PublishedOn AS date), @Sha256, @ProviderUpdatedAt, @aliases, @PublicKey)
             ON CONFLICT (source, external_id, version, sha256) DO UPDATE SET sha256 = EXCLUDED.sha256
             RETURNING id
             """, new
@@ -273,6 +276,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             document.Title,
             document.Url,
             document.License,
+            document.PublicKey,
             CollectedAt = document.CollectedAt.ToUniversalTime(),
             aliases,
             PublishedOn = document.PublishedOn?.ToDateTime(TimeOnly.MinValue),
@@ -411,6 +415,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
 
         await using var connection = await dataSource.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(token);
+        if (EnrichmentCatalog.Find(source)?.Source is { } catalogue && catalogue != source)
+            await LockSourceAsync(connection, transaction, catalogue, token);
         await LockSourceAsync(connection, transaction, source, token);
         await connection.ExecuteAsync(new CommandDefinition("""
             INSERT INTO ingestion.withdrawal (source, scope, external_id)
@@ -427,6 +433,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             SELECT knowledge.recheck_provider_links('withdrawal');
             """, new { source, scope, key }, transaction, cancellationToken: token));
         await RecusalProjection.RefreshAsync(connection, transaction, source, token);
+        await DocumentCitations.RefreshAsync(connection, transaction, source, "withdrawal", token);
         await transaction.CommitAsync(token);
     }
 
@@ -495,6 +502,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         PositionObservation => "position",
         RelationshipObservation => "relationship",
         InstitutionalAttachmentObservation => "institutional_attachment",
+        EthicsOpinionObservation => "ethics_opinion",
         DeclarationObservation => "declaration",
         InterestObservation => "interest",
         LobbyingExerciseObservation => "lobbying_exercise",
@@ -517,6 +525,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             var link = observation as RelationshipObservation;
             var attachment = observation as InstitutionalAttachmentObservation;
             var declaration = observation as DeclarationObservation;
+            var opinion = observation as EthicsOpinionObservation;
             var interest = observation as InterestObservation;
             var exercise = observation as LobbyingExerciseObservation;
             var lobbyingActivity = observation as LobbyingActivityObservation;
@@ -533,7 +542,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 LobbyingActivityObservation activity => $"{activity.Subject} {string.Join(' ', activity.Domains)}",
                 LobbyingClientObservation mention => $"{mention.Name} {mention.Identifier}",
                 RelationshipObservation or DeclarationObservation or InterestObservation or LobbyingExerciseObservation
-                    or RegistryObservation or NominalDecisionObservation or RecusalObservation => "",
+                    or RegistryObservation or NominalDecisionObservation or RecusalObservation or EthicsOpinionObservation => "",
                 _ => throw new InvalidDataException("Type d’observation non pris en charge.")
             };
             return new
@@ -606,6 +615,13 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 structure_locator = attestation?.StructureLocator,
                 citations = attestation is null ? (JsonElement?)null :
                     JsonSerializer.SerializeToElement(attestation.Citations, JsonSerializerOptions.Web),
+                opinion_number = opinion?.Number,
+                opinion_on = opinion?.OpinionOn,
+                opinion_category = opinion?.Category,
+                opinion_outcome = opinion?.Outcome,
+                opinion_reference_url = opinion?.ReferenceUrl,
+                opinion_subject = opinion?.NormalizedSubjectName,
+                opinion_format = opinion?.PublicationFormat,
                 issuer_name = interest?.IssuerName,
                 capital_percentage = interest?.CapitalPercentage,
                 share_count = interest?.ShareCount,
@@ -710,6 +726,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 context_locator text, context_excerpt text, extracted_role_title text, government_role text, cabinet_issuer jsonb,
                 authority_role text, appointment_roles text[], signature_excerpt text,
                 signature_locator text, structure_locator text, citations jsonb,
+                opinion_number text, opinion_on date, opinion_category text, opinion_outcome text,
+                opinion_reference_url text, opinion_subject text, opinion_format text,
                 issuer_name text, capital_percentage numeric, share_count numeric, valuation_euro numeric,
                 provider_id text, provider_version text, declaration_kind text, filed_value text, filed_precision text,
                 effective_from_raw text, effective_to_raw text, declared_retained boolean,
@@ -792,6 +810,14 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             SELECT observed.id, subject_key, alternate_key, normalized_label, object_key, institution, updated_on
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'institutional_attachment'
+        ), opinions AS (
+            INSERT INTO ingestion.ethics_opinion_observation (
+                observation_id, batch_id, opinion_number, opinion_on, category, outcome,
+                reference_url, normalized_subject_name, publication_format)
+            SELECT observed.id, @BatchId, opinion_number, opinion_on, opinion_category, opinion_outcome,
+                   opinion_reference_url, opinion_subject, opinion_format
+            FROM observed JOIN retained USING (external_id)
+            WHERE kind = 'ethics_opinion'
         ), declarations AS (
             INSERT INTO ingestion.declaration_observation (
                 observation_id, batch_id, person_key, provider_id, provider_version, declaration_kind, filed_value, filed_precision)
