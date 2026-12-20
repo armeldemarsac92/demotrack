@@ -59,6 +59,222 @@ public sealed class NamedActTests
                 """);
         });
 
+    [PostgreSqlFact]
+    public Task ReindexingAReplacedSnapshotDoesNotReadmitItsPreviousAct() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            var original = Publication("registre", 'a', new NamedAct(Earlier, "subject", []));
+            var correction = Publication("registre", 'b', null);
+            await Publish(original);
+            await Publish(correction);
+            await db.ExecuteAsync("SELECT knowledge.index_named_acts(NULL)");
+            await Publish(Publication("rapport", 'c', new NamedAct(Later, "subject", [Earlier])));
+            Assert.False(await db.ExecuteScalarAsync<bool>("""
+                SELECT EXISTS (SELECT FROM knowledge.identity_candidate
+                               WHERE method = 'named_document_citation' AND state = 'confirmed')
+                """));
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>(
+                "SELECT count(*) FROM ingestion.named_act WHERE act_id = @key", new { key = Earlier.Key }));
+
+            async Task Publish(ObservationSnapshot input)
+            {
+                var result = await store.AcceptAsync(input, default);
+                Assert.Equal("accepted", result.Outcome);
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, input.Source, result.Revision), default);
+            }
+        });
+
+    [PostgreSqlFact]
+    public Task ACompetingAnchorAlreadyPresentCannotReverseTheDirectionOfACitation() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            foreach (var input in new[]
+            {
+                Publication("annuaire", 'c', null, identified: true),
+                Publication("rapport", 'b', new NamedAct(Later, "subject", [Earlier]), identified: true),
+                Publication("registre", 'a', new NamedAct(Earlier, "subject", []))
+            })
+            {
+                var result = await store.AcceptAsync(input, default);
+                Assert.Equal("accepted", result.Outcome);
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, input.Source, result.Revision), default);
+            }
+            Assert.Equal("ambiguous", await db.QuerySingleAsync<string>(
+                "SELECT state FROM knowledge.identity_candidate WHERE method = 'named_document_citation'"));
+            Assert.False(await db.ExecuteScalarAsync<bool>("""
+                SELECT EXISTS (SELECT FROM read_model.cited_identity WHERE method = 'named_document_citation')
+                """));
+        });
+
+    [PostgreSqlFact]
+    public Task DistinctObservationsOfTheSameIdentityRemainIndependentCitedPieces() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            var act = new NamedAct(Earlier, "subject", []);
+            var first = Publication("registre", 'a', act) with { Overlapping = true };
+            var second = Publication("registre", 'c', act) with { Overlapping = true };
+            second = second with { Document = second.Document with { ExternalId = "copie", Url = "https://example.test/copie" } };
+            var citing = Publication("rapport", 'b', new NamedAct(Later, "subject", [Earlier]));
+            foreach (var input in new[] { first, citing, second })
+            {
+                var result = await store.AcceptAsync(input, default, scope: input.Overlapping ? input.Document.ExternalId : "");
+                Assert.Equal("accepted", result.Outcome);
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, input.Source, result.Revision), default);
+            }
+            var root = await db.QuerySingleAsync<Guid>("SELECT id FROM knowledge.identity WHERE source = 'registre'");
+            await using var app = await StartApiAsync(dataSource);
+            using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            Assert.Equal(new[] { first.Document.Sha256, second.Document.Sha256 }, await CitationHashes());
+            await store.WithdrawAsync(first.Source, "document", first.Document.ExternalId, default);
+            Assert.Equal([second.Document.Sha256], await CitationHashes());
+            Assert.True(await projection.RebuildAsync(first.Source, default));
+            Assert.Equal([second.Document.Sha256], await CitationHashes());
+
+            async Task<string[]> CitationHashes()
+            {
+                var profile = await client.GetFromJsonAsync<JsonElement>($"/api/canonical/entities/{root}/identity");
+                return profile.GetProperty("links").EnumerateArray().Select(link => Assert.Single(
+                        link.GetProperty("sources").EnumerateArray(), piece => piece.GetProperty("dataset").GetString() == first.Source)
+                    .GetProperty("sha256").GetString()!).Order().ToArray();
+            }
+        });
+
+    [PostgreSqlFact]
+    public Task EitherSupportingActCanBeWithdrawnWithoutLosingItsCorroboratedHolder() =>
+        CheckCorroborationAsync(citingFirst: false, withdrawPrimary: false);
+
+    [PostgreSqlFact]
+    public Task ReversingDeliveryAndWithdrawingThePreferredHolderPreservesTheOtherCitation() =>
+        CheckCorroborationAsync(citingFirst: true, withdrawPrimary: true);
+
+    private static Task CheckCorroborationAsync(bool citingFirst, bool withdrawPrimary) =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            var target = new NamedAct(Earlier, "subject", []);
+            var primary = Publication("annuaire", 'a', target, identified: true);
+            var corroboration = Publication("registre", 'c', target, identified: true);
+            var citing = Publication("rapport", 'b', new NamedAct(Later, "subject", [Earlier]));
+            var publications = new[] { primary, citing, corroboration };
+            var delivered = 0;
+            foreach (var input in citingFirst ? publications.Reverse() : publications)
+            {
+                var result = await store.AcceptAsync(input, default);
+                Assert.Equal("accepted", result.Outcome);
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, input.Source, result.Revision), default);
+                if (++delivered == 2)
+                    Assert.Equal(1, await db.ExecuteScalarAsync<int>("""
+                        SELECT count(*) FROM read_model.cited_identity WHERE method = 'named_document_citation'
+                        """));
+            }
+
+            var observations = (await db.QueryAsync<(string Source, Guid Id, long Observation)>("""
+                SELECT registered.source, registered.id, proof.observation_id
+                FROM knowledge.identity registered JOIN knowledge.identity_evidence proof ON registered.id = proof.entity_id
+                """)).ToDictionary(piece => piece.Source);
+            var primaryId = observations[primary.Source].Id;
+            var citingId = observations[citing.Source].Id;
+            var citingObservation = observations[citing.Source].Observation;
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM read_model.identified_person_link WHERE canonical_id = @primaryId
+                """, new { primaryId }));
+
+            await using var app = await StartApiAsync(dataSource);
+            using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var paths = await CheckPublicProof(primaryId, primary, corroboration);
+            foreach (var input in citingFirst ? publications : publications.Reverse())
+                Assert.True(await projection.RebuildAsync(input.Source, default));
+            Assert.Equal(paths, await CheckPublicProof(primaryId, primary, corroboration));
+
+            var removed = withdrawPrimary ? primary : corroboration;
+            var remaining = withdrawPrimary ? corroboration : primary;
+            await store.WithdrawAsync(removed.Source, "document", removed.Document.ExternalId, default);
+            var remainingRoot = observations[remaining.Source].Id;
+            var remainingPaths = await CheckPublicProof(remainingRoot, remaining);
+            Assert.Equal("superseded", await LastState(removed));
+            Assert.Equal("confirmed", await LastState(remaining));
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(paths[removed.Source])).StatusCode);
+            Assert.Equal(paths[remaining.Source], remainingPaths[remaining.Source]);
+
+            foreach (var input in citingFirst ? publications.Reverse() : publications)
+                Assert.True(await projection.RebuildAsync(input.Source, default));
+            Assert.Equal(remainingPaths, await CheckPublicProof(remainingRoot, remaining));
+
+            await store.WithdrawAsync(remaining.Source, "document", remaining.Document.ExternalId, default);
+            Assert.Equal("superseded", await LastState(remaining));
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM read_model.cited_identity WHERE method = 'named_document_citation'
+                """));
+            foreach (var input in citingFirst ? publications : publications.Reverse())
+                Assert.True(await projection.RebuildAsync(input.Source, default));
+            var unlinked = await client.GetFromJsonAsync<JsonElement>($"/api/canonical/entities/{citingId}/identity");
+            Assert.Equal(citingId, unlinked.GetProperty("canonicalId").GetGuid());
+            Assert.Empty(unlinked.GetProperty("links").EnumerateArray());
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/persons/{citingId}/verified-identity")).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(remainingPaths[remaining.Source])).StatusCode);
+
+            async Task<string> LastState(ObservationSnapshot input) => await db.QuerySingleAsync<string>("""
+                SELECT current_state FROM knowledge.identity_resolution_transition
+                WHERE method = 'named_document_citation' AND claim_observation_id = @observation
+                  AND decision_observation_id = @citingObservation
+                ORDER BY id DESC LIMIT 1
+                """, new { observation = observations[input.Source].Observation, citingObservation });
+
+            async Task<Dictionary<string, string>> CheckPublicProof(Guid root, params ObservationSnapshot[] supports)
+            {
+                var expectedIds = supports.Select(input => observations[input.Source].Observation).Order().ToArray();
+                Assert.Equal(expectedIds, await db.QueryAsync<long>("""
+                    SELECT claim_observation_id FROM knowledge.identity_candidate
+                    WHERE method = 'named_document_citation' AND state = 'confirmed'
+                      AND claimant_id = @root AND subject_id = @citingId AND decision_observation_id = @citingObservation
+                    ORDER BY claim_observation_id
+                    """, new { root, citingId, citingObservation }));
+                var canonical = await client.GetFromJsonAsync<JsonElement>($"/api/canonical/entities/{citingId}/identity");
+                Assert.Equal(root, canonical.GetProperty("canonicalId").GetGuid());
+                var legacy = await client.GetFromJsonAsync<JsonElement>($"/api/persons/{root}/verified-identity");
+                var sourcePaths = new Dictionary<string, string>();
+                foreach (var profile in new[] { canonical, legacy })
+                {
+                    Assert.Equal(supports.Append(citing).Select(i => i.Source).Order(),
+                        profile.GetProperty("identities").EnumerateArray().Select(i => i.GetProperty("source").GetString()).Order());
+                    var links = profile.GetProperty("links").EnumerateArray().Where(link =>
+                        link.GetProperty("method").GetString() == "named_document_citation").ToArray();
+                    Assert.Equal(expectedIds, links.Select(link => link.GetProperty("canonicalEvidenceId").GetInt64()).Order());
+                    foreach (var link in links)
+                    {
+                        Assert.Equal(root, link.GetProperty("canonicalId").GetGuid());
+                        Assert.Equal(citingId, link.GetProperty("aliasId").GetGuid());
+                        Assert.Equal(citingObservation, link.GetProperty("aliasEvidenceId").GetInt64());
+                        Assert.Equal(Earlier.Key, link.GetProperty("referenceId").GetString());
+                        var input = Assert.Single(supports, input => observations[input.Source].Observation ==
+                            link.GetProperty("canonicalEvidenceId").GetInt64());
+                        var pieces = link.GetProperty("sources").EnumerateArray().ToArray();
+                        Assert.Equal(2, pieces.Length);
+                        foreach (var publication in new[] { input, citing })
+                        {
+                            var piece = Assert.Single(pieces, p => p.GetProperty("dataset").GetString() == publication.Source);
+                            Assert.Equal("page 1", piece.GetProperty("locator").GetString());
+                            Assert.Equal(publication.Document.Sha256, piece.GetProperty("sha256").GetString());
+                            Assert.Equal(publication.Document.Url, piece.GetProperty("url").GetString());
+                            var path = "/api/canonical/sources/" + piece.GetProperty("id").GetString();
+                            var document = await client.GetFromJsonAsync<JsonElement>(path);
+                            Assert.Equal(publication.Document.Sha256, document.GetProperty("sha256").GetString());
+                            Assert.Equal(publication.Document.Url, document.GetProperty("url").GetString());
+                            sourcePaths[publication.Source] = path;
+                        }
+                    }
+                }
+                return sourcePaths;
+            }
+        });
+
     private static Task CheckPairAsync(bool citingFirst) =>
         WithDatabase(async (dataSource, db) =>
         {
@@ -90,6 +306,10 @@ public sealed class NamedActTests
                 await Publish(Publication("annuaire", 'c', null, identified: true));
                 Assert.Equal(["confirmed", "ambiguous"], await History());
                 Assert.Equal(0, await Visible());
+                var other = Publication("tiers", 'd', new NamedAct(Later with { Number = "8" }, "subject", [Earlier]));
+                var person = Assert.IsType<PersonObservation>(Assert.Single(other.Observations));
+                await Publish(other with { Observations = [person with { GivenName = "Dominique" }] });
+                Assert.Equal(["confirmed", "ambiguous"], await History());
                 await store.WithdrawAsync("annuaire", "observation", "person", default);
                 Assert.Equal(["confirmed", "ambiguous", "confirmed"], await History());
                 Assert.Equal(proofPath, await CheckPublicProof());
@@ -146,7 +366,7 @@ public sealed class NamedActTests
             }
         });
 
-    private static ObservationSnapshot Publication(string source, char digest, NamedAct? act, bool identified = false)
+    internal static ObservationSnapshot Publication(string source, char digest, NamedAct? act, bool identified = false)
     {
         var day = act?.Act.IssuedOn ?? Later.IssuedOn;
         var document = new ObservationDocument(source, "1", source, "Acte de qualification",

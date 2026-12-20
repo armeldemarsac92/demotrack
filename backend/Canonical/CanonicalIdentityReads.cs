@@ -154,12 +154,12 @@ internal static class CanonicalIdentityReads
                 CROSS JOIN LATERAL (
                     SELECT * FROM read_model.projected_identity
                     WHERE entity_id = link.canonical_id
-                      AND (link.method = 'official_holder_attestation' OR observation_id = link.canonical_observation_id) LIMIT 1
+                      AND (link.method IN ('official_holder_attestation', 'named_document_citation') OR observation_id = link.canonical_observation_id) LIMIT 1
                 ) AS actor
                 CROSS JOIN LATERAL (
                     SELECT * FROM read_model.projected_identity
                     WHERE entity_id = link.alias_id
-                      AND (link.method = 'official_holder_attestation' OR observation_id = link.alias_observation_id) LIMIT 1
+                      AND (link.method IN ('official_holder_attestation', 'named_document_citation') OR observation_id = link.alias_observation_id) LIMIT 1
                 ) AS author
                 LEFT JOIN ingestion.person_observation AS roster ON roster.observation_id = actor.observation_id
                 JOIN ingestion.observation AS a ON a.id = link.canonical_observation_id

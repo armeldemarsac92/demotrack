@@ -69,7 +69,8 @@ internal sealed class RegistryFollowup(NpgsqlDataSource dataSource, ILogger<Regi
                 return false;
 
             if (job.Kind == "careers")
-                await DocumentCitations.RefreshAsync(connection, transaction, "deferred_recheck", token);
+                await DocumentCitations.RefreshAsync(connection, transaction,
+                    CitationChange.Publication(job.Batch), "deferred_recheck", token);
 
             // Acceptance can advance during a recheck. Take the source lock only for settlement.
             if (!await connection.ExecuteScalarAsync<bool>(Command(

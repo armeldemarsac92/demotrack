@@ -22,6 +22,8 @@ internal sealed record SourceAdapter(string Source, string MappingVersion, TimeS
     internal Func<IServiceProvider, IConfiguration, DateTimeOffset, CancellationToken, Task<(TimeSpan Delay, string? Outcome)>>? Collect { get; init; }
     internal Func<IConfiguration, bool>? Enabled { get; init; }
 
+    internal bool RecheckProviderLinks { get; init; }
+
     internal bool IsEnabled(IConfiguration config) =>
         Enabled?.Invoke(config) ?? config.GetValue($"Sync:Sources:{Source}", true);
 }
@@ -79,7 +81,8 @@ internal static class SourceCatalog
                 selection.Period, token)),
 
         new(HatvpConnector.Source, HatvpObservations.MappingVersion, Daily, services => services.TryAddSingleton<HatvpConnector>(),
-            async (services, _, token) => await HatvpDeclarationFields.ImportAsync(services, token)),
+            async (services, _, token) => await HatvpDeclarationFields.ImportAsync(services, token))
+        { RecheckProviderLinks = true },
         new(EthicsConnector.Source, EthicsObservations.MappingVersion, Daily, services =>
         {
             services.TryAddSingleton<EthicsConnector>();
@@ -89,7 +92,11 @@ internal static class SourceCatalog
         {
             services.TryAddSingleton<HatvpParliamentReferences>();
             services.TryAddSingleton<HatvpParliamentChecks>();
-        }, Client: HatvpParliamentReferences.ClientName) { Enabled = config => HatvpEnabled(config, HatvpParliamentChecks.Source) },
+        }, Client: HatvpParliamentReferences.ClientName)
+        {
+            Enabled = config => HatvpEnabled(config, HatvpParliamentChecks.Source),
+            RecheckProviderLinks = true
+        },
         new(HatvpMunicipalChecks.Source, "", TimeSpan.FromMinutes(15), services =>
         {
             services.TryAddSingleton<HatvpMunicipalRegistryConnector>();
@@ -108,18 +115,21 @@ internal static class SourceCatalog
             services.TryAddSingleton<AssembleeConnector>();
             services.TryAddSingleton<AssembleeVotes>();
         }, async (services, _, token) => await ParliamentBallots.ImportAsync(services.GetRequiredService<SnapshotStore>(),
-            AssembleeVotes.Source, services.GetRequiredService<AssembleeVotes>().ReadAsync(token), token), AssembleeConnector.Source),
+            AssembleeVotes.Source, services.GetRequiredService<AssembleeVotes>().ReadAsync(token), token), AssembleeConnector.Source)
+        { RecheckProviderLinks = true },
         new(SenatConnector.Source, SenatObservations.MappingVersion, TwiceDaily, services =>
         {
             services.TryAddSingleton<SenatConnector>();
             services.TryAddSingleton<SenatObservations>();
-        }, async (services, _, token) => await services.GetRequiredService<SenatObservations>().ImportAsync(token)),
+        }, async (services, _, token) => await services.GetRequiredService<SenatObservations>().ImportAsync(token))
+        { RecheckProviderLinks = true },
         new(SenatVotes.Source, "dosleg.sql:", TwiceDaily, services =>
         {
             services.TryAddSingleton<SenatConnector>();
             services.TryAddSingleton<SenatVotes>();
         }, async (services, _, token) => await ParliamentBallots.ImportAsync(services.GetRequiredService<SnapshotStore>(),
-            SenatVotes.Source, services.GetRequiredService<SenatVotes>().ReadAsync(token), token), SenatConnector.Source),
+            SenatVotes.Source, services.GetRequiredService<SenatVotes>().ReadAsync(token), token), SenatConnector.Source)
+        { RecheckProviderLinks = true },
         new(SenatAgasConnector.Source, "", Daily, services =>
         {
             services.TryAddSingleton<SenatConnector>();
@@ -174,7 +184,8 @@ internal static class SourceCatalog
         {
             services.TryAddSingleton<AssembleeConnector>();
             services.TryAddSingleton<AssembleeObservations>();
-        }, async (services, _, token) => await services.GetRequiredService<AssembleeObservations>().ImportAsync(source, token));
+        }, async (services, _, token) => await services.GetRequiredService<AssembleeObservations>().ImportAsync(source, token))
+        { RecheckProviderLinks = true };
 
     private static SourceAdapter Amendments(string source, string url) =>
         new(source, Path.GetFileName(url) + ":", TwiceDaily, services => services.TryAddSingleton<AmendmentsConnector>(),

@@ -381,7 +381,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                         WHERE EXISTS (SELECT FROM ingestion.withdrawal WHERE source = @Source AND scope = 'observation')
                         """, rows));
                 count += await connection.QuerySingleAsync<int>(Command(writeObservations, rows));
-                if (group.Any(item => item.Evidence is { WithdrawalAliases.Length: > 0 } or
+                if (group.Any(item => HasCitationRecord(item) || item.Evidence is { WithdrawalAliases.Length: > 0 } or
                     { DocumentAliases.Length: > 0 } or { WithdrawalGroup: not null } or
                     { WithdrawalMember: not null } or { MemberAliases.Length: > 0 }))
                     await connection.ExecuteAsync(Command(WriteWithdrawalKeys, rows));
@@ -430,10 +430,12 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             ON CONFLICT DO NOTHING;
             SELECT ingestion.restrict_members(@source, @key, NULL) WHERE @scope = 'observation';
             SELECT knowledge.reconcile_provider_people(@source, CASE WHEN @scope = 'observation' THEN @key END);
-            SELECT knowledge.recheck_provider_links('withdrawal');
-            """, new { source, scope, key }, transaction, cancellationToken: token));
+            SELECT knowledge.recheck_provider_links('withdrawal') WHERE @recheckReferences;
+            """, new { source, scope, key, recheckReferences = SourceCatalog.Find(source)?.RecheckProviderLinks == true },
+            transaction, cancellationToken: token));
         await RecusalProjection.RefreshAsync(connection, transaction, source, token);
-        await DocumentCitations.RefreshAsync(connection, transaction, "withdrawal", token);
+        await DocumentCitations.RefreshAsync(connection, transaction,
+            CitationChange.Withdrawal(source, scope, key), "withdrawal", token);
         await transaction.CommitAsync(token);
     }
 
@@ -515,6 +517,12 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         _ => throw new InvalidDataException("Type d’observation non pris en charge.")
     };
 
+    // Make source-wide record withdrawals addressable by the same index as
+    // other proof aliases, even for an act carried by a different observation.
+    private static bool HasCitationRecord(Observation observation) =>
+        (observation is PersonObservation { NamedAct: not null } || observation.Registration is not null) &&
+        observation.Evidence.SourceRecordId is { Length: > 0 } key && key != observation.Evidence.ExternalId;
+
     private static string SerializeObservations(IReadOnlyList<Observation> observations) =>
         JsonSerializer.Serialize(observations.Select(observation =>
         {
@@ -571,7 +579,9 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 needs_registration = named?.RequiresRegistration,
                 proof_id = evidence.Capture?.Approval.DocumentId,
                 recusal = observation is RecusalObservation item ? RecusalFields(item) : null,
-                withdrawal_aliases = evidence.WithdrawalAliases,
+                withdrawal_aliases = HasCitationRecord(observation)
+                    ? (evidence.WithdrawalAliases ?? []).Append(evidence.SourceRecordId!).Distinct()
+                    : evidence.WithdrawalAliases,
                 document_aliases = evidence.DocumentAliases,
                 carry_withdrawal = evidence.CarryWithdrawal,
                 group_key = evidence.WithdrawalGroup,
@@ -798,13 +808,13 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             FROM retained
             RETURNING id, external_id
         ), named AS (
-            INSERT INTO ingestion.named_act (observation_id, act_id, role, cited_acts, needs_registration)
-            SELECT observed.id, act_id, act_capacity, cited_acts, needs_registration
+            INSERT INTO ingestion.named_act (observation_id, batch_id, act_id, role, cited_acts, needs_registration)
+            SELECT observed.id, @BatchId, act_id, act_capacity, cited_acts, needs_registration
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'person' AND act_capacity IS NOT NULL
         ), registered AS (
-            INSERT INTO ingestion.act_registration (observation_id, act_id, url)
-            SELECT observed.id, act_id, registered_url FROM observed JOIN retained USING (external_id)
+            INSERT INTO ingestion.act_registration (observation_id, batch_id, act_id, url)
+            SELECT observed.id, @BatchId, act_id, registered_url FROM observed JOIN retained USING (external_id)
             WHERE registered_url IS NOT NULL
         ), linked AS (
             INSERT INTO ingestion.observation_document (observation_id, document_id)

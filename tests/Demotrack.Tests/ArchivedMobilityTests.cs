@@ -786,6 +786,13 @@ public sealed class ArchivedMobilityTests
 
     [PostgreSqlFact]
     public Task ANamedCitationRequiresBothPublishedOpinionsAndTheirCurrentCatalogueEntries() =>
+        CheckNamedCitationAsync(withdrawResponse: false);
+
+    [PostgreSqlFact]
+    public Task ANamedCitationIsRetiredWhenAPrivateResponseIsWithdrawn() =>
+        CheckNamedCitationAsync(withdrawResponse: true);
+
+    private static Task CheckNamedCitationAsync(bool withdrawResponse) =>
         WithDatabase(async (dataSource, db) =>
         {
             const string earlierUrl = "https://www.hatvp.fr/wordpress/wp-content/uploads/2024/01/qualification.pdf";
@@ -848,7 +855,14 @@ public sealed class ArchivedMobilityTests
             Assert.Equal("hatvp-mobility-opinion:2024-9999:2024-01-15", await db.QuerySingleAsync<string>("""
                 SELECT reference_id FROM read_model.cited_identity WHERE method = 'named_document_citation'
                 """));
-            await new SnapshotStore(dataSource).WithdrawAsync(EthicsConnector.Source, "observation", earlier.Key, token);
+            if (withdrawResponse)
+                await store.WithdrawAsync(Kind, "document", $"{earlier.Key}:responses:{earlier.Attempt:N}", token);
+            else
+                await store.WithdrawAsync(EthicsConnector.Source, "observation", earlier.Key, token);
+            Assert.False(await db.ExecuteScalarAsync<bool>("""
+                SELECT EXISTS (SELECT FROM knowledge.identity_candidate
+                               WHERE method = 'named_document_citation' AND state = 'confirmed')
+                """));
             Assert.Equal(0, await db.ExecuteScalarAsync<int>("""
                 SELECT count(*) FROM read_model.cited_identity WHERE method = 'named_document_citation'
                 """));
