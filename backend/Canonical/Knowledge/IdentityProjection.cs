@@ -248,6 +248,20 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
           AND (position.employer_position_key IS NULL OR mandate.observation_id IS NOT NULL)
         ON CONFLICT (observation_id) DO NOTHING;
 
+        -- A shared participant can later lose the newest roster. Bind only
+        -- the two original proofs of each admitted role, including when its
+        -- original delivery was superseded before projection.
+        INSERT INTO knowledge.identity_evidence (observation_id, entity_id)
+        SELECT DISTINCT party.observation_id, participant.entity_id
+        FROM ingestion.position_history h
+        JOIN knowledge.position p ON p.observation_id = h.observation_id
+        CROSS JOIN LATERAL (VALUES (p.person_id), (p.organization_id)) participant(entity_id)
+        JOIN knowledge.identity i ON i.id = participant.entity_id AND i.source = @Source
+        JOIN knowledge.identity_observation party ON (party.batch_id, party.kind, party.source_entity_id) =
+            (h.origin_batch, i.kind, i.source_entity_id)
+        WHERE h.batch_id = @ImportId
+        ON CONFLICT (observation_id) DO NOTHING;
+
         INSERT INTO knowledge.declaration (observation_id, person_id)
         SELECT filing.observation_id, person.id
         FROM ingestion.declaration_observation AS filing

@@ -285,9 +285,174 @@ public sealed partial class TerritorialMandateProjectionTests
         await PublishCouncilEditionAsync(store, projection, renewal);
         await projection.ProjectAsync(ObservationBatchAccepted.Create(pending.BatchId!.Value, revised.Source, pending.Revision), default);
         await projection.RebuildAsync(renewal.Source, default);
-        Assert.Equal(new[] { "2021-07-02", "2028-07-04", "2028-07-04" },
+        Assert.Equal(new[] { "2021-07-02", "2028-07-02", "2028-07-04", "2028-07-04" },
             await db.QueryAsync<string>("SELECT effective_from::text FROM read_model.position ORDER BY effective_from"));
+
+        var correction = revised.Observations.OfType<PositionObservation>().Single(role => role.Title == "Titre rectifié");
+        var person = await db.QuerySingleAsync<Guid>("""
+            SELECT person_id FROM read_model.position WHERE external_id = @key
+            """, new { key = correction.Evidence.ExternalId });
+        await using var api = await StartApiAsync(data);
+        using var http = new HttpClient { BaseAddress = new Uri(api.Urls.Single()) };
+        var position = Assert.Single(await ItemsAsync(http, $"/api/canonical/entities/{person}/positions"));
+        Assert.Equal(correction.Title, position.GetProperty("title").GetString());
+        Assert.Equal(pending.Revision, position.GetProperty("revision").GetInt64());
+        Assert.Equal(revised.Document.Sha256, position.GetProperty("documentSha256").GetString());
+        var initialProof = CanonicalReads.Reference("position", original.Source, 1, correction.Evidence.ExternalId);
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync($"/api/canonical/sources/{initialProof}")).StatusCode);
     });
+
+    [PostgreSqlFact]
+    public async Task FirstHistoricalRosterCanUseTheLastAcceptedLegacyRosterBeforeDelivery()
+    {
+        var clock = new TestClock(new DateTimeOffset(2028, 7, 3, 12, 0, 0, TimeSpan.Zero));
+        var first = (await ReadRegisterAsync(clock, FormerCouncillor)) with { RetainPositionHistory = false };
+        clock.Now = clock.Now.AddDays(1);
+        var legacy = await ReadRegisterAsync(clock, FormerCouncillor + NewCouncillor);
+        var second = legacy with
+        {
+            RetainPositionHistory = false,
+            Observations = [.. legacy.Observations.Select(o => o is PositionObservation role
+                ? role with { AffiliationReference = true }
+                : o with { Evidence = o.Evidence with { ObservedOn = null } })]
+        };
+        clock.Now = clock.Now.AddDays(1);
+        var current = await ReadRegisterAsync(clock, """
+            11;Île-de-France;75;Exemple;Maxime;2028-07-04;;
+            11;Île-de-France;76;Exemple;Noémie;2028-07-04;;
+            """);
+        foreach (var delayed in new[] { false, true })
+            await WithDatabase(async (data, db) =>
+            {
+                var store = new SnapshotStore(data);
+                var projection = new IdentityProjection(data);
+                await PublishCouncilEditionAsync(store, projection, first);
+                var accepted = await store.AcceptAsync(second, default);
+                var delivery = ObservationBatchAccepted.Create(accepted.BatchId!.Value, second.Source, accepted.Revision);
+                if (!delayed)
+                    await projection.ProjectAsync(delivery, default);
+                await PublishCouncilEditionAsync(store, projection, current);
+                await projection.ProjectAsync(delivery, default);
+                await projection.RebuildAsync(current.Source, default);
+                Assert.Equal(second.Observations.OfType<PositionObservation>().Select(p => p.Evidence.ExternalId).Order(),
+                    await db.QueryAsync<string>("""
+                        SELECT p.external_id FROM read_model.position p
+                        JOIN ingestion.observation_document l USING (observation_id)
+                        JOIN ingestion.document d ON d.id = l.document_id
+                        WHERE d.sha256 = @Sha256 ORDER BY p.external_id
+                        """, new { second.Document.Sha256 }));
+            });
+    }
+
+    [PostgreSqlFact]
+    public async Task ReorderedRostersRetainNewAndCorrectedEpisodesWithTheirOwnEvidence()
+    {
+        const string publisher = "synthetic-regional-publisher";
+        var clock = new TestClock(new DateTimeOffset(2028, 7, 3, 12, 0, 0, TimeSpan.Zero));
+        var first = await EditionAsync(FormerCouncillor);
+        var original = first.Observations.OfType<PositionObservation>().Single();
+        clock.Now = clock.Now.AddHours(12);
+        var partial = (await EditionAsync(NewCouncillor)) with { Rejected = 1 };
+        clock.Now = clock.Now.AddHours(12);
+        var second = await EditionAsync(NewCouncillor + FormerCouncillor.Replace("2021-07-02", "2021-07-03") +
+            "11;Île-de-France;77;Exemple;Camille;2028-07-02;;\n");
+        var revised = second.Observations.OfType<PositionObservation>().Single(p => p.EffectiveFrom == new DateOnly(2021, 7, 3));
+        second = second with
+        {
+            Corrections = [new(publisher, second.Document.Sha256, original.Evidence.ExternalId,
+            revised.Evidence.ExternalId, second.Document.Url)]
+        };
+        var restricted = second.Observations.OfType<PersonObservation>().Single(p => p.GivenName == "Camille");
+        var retained = second.Observations.OfType<PositionObservation>().Where(p => p.PersonKey != restricted.SourceEntityId).ToArray();
+        clock.Now = clock.Now.AddDays(1);
+        var third = await EditionAsync("""
+            11;Île-de-France;75;Exemple;Maxime;2028-07-04;;
+            11;Île-de-France;76;Exemple;Noémie;2028-07-04;;
+            11;Île-de-France;77;Exemple;Solène;2028-07-04;;
+            """);
+        var expected = third.Observations.OfType<PositionObservation>().Concat(retained).Select(p => p.Evidence.ExternalId).Order();
+
+        foreach (var delayed in new[] { false, true })
+        {
+            await WithDatabase(async (data, db) =>
+            {
+                var store = new SnapshotStore(data);
+                var projection = new IdentityProjection(data);
+                await PublishCouncilEditionAsync(store, projection, first);
+                await Assert.ThrowsAsync<InvalidDataException>(() => store.AcceptAsync(partial, default));
+                await store.WithdrawAsync(publisher, "observation", restricted.Evidence.ExternalId, default);
+                var accepted = await store.AcceptAsync(second, default);
+                Assert.Equal(2, accepted.Revision);
+                var delivery = ObservationBatchAccepted.Create(accepted.BatchId!.Value, publisher, accepted.Revision);
+                if (!delayed)
+                    await projection.ProjectAsync(delivery, default);
+                await PublishCouncilEditionAsync(store, projection, third);
+                if (delayed)
+                    await projection.ProjectAsync(delivery, default);
+                await using var api = await StartApiAsync(data);
+                using var http = new HttpClient { BaseAddress = new Uri(api.Urls.Single()) };
+                await AssertHistoryAsync();
+                await projection.ProjectAsync(delivery, default);
+                Assert.True(await projection.RebuildAsync(publisher, default));
+                await AssertHistoryAsync();
+                await store.WithdrawAsync(publisher, "document", third.Document.PublicKey!, default);
+                Assert.Equal(retained.Select(r => r.Evidence.ExternalId).Order(),
+                    await db.QueryAsync<string>("SELECT external_id FROM read_model.position ORDER BY external_id"));
+                Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.graph_relation"));
+
+                async Task AssertHistoryAsync()
+                {
+                    Assert.Equal(expected, await db.QueryAsync<string>("SELECT external_id FROM read_model.position ORDER BY external_id"));
+                    var obsolete = CanonicalReads.Reference("position", publisher, 1, original.Evidence.ExternalId);
+                    Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync($"/api/canonical/sources/{obsolete}")).StatusCode);
+                    foreach (var role in retained)
+                    {
+                        var person = await db.QuerySingleAsync<Guid>("SELECT person_id FROM read_model.position WHERE external_id = @key",
+                            new { key = role.Evidence.ExternalId });
+                        var proof = CanonicalReads.Reference("position", publisher, 2, role.Evidence.ExternalId);
+                        var holder = await http.GetFromJsonAsync<JsonElement>($"/api/canonical/entities/{person}");
+                        Assert.Equal(second.Document.Sha256, holder.GetProperty("documentSha256").GetString());
+                        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(ProofPath(holder))).StatusCode);
+                        var timeline = Assert.Single(await ItemsAsync(http, $"/api/canonical/entities/{person}/chronology"));
+                        Assert.Equal(proof, timeline.GetProperty("sourceReference").GetString());
+                        Assert.Equal("unknown", timeline.GetProperty("temporalStatus").GetString());
+                        Assert.Equal(JsonValueKind.Null, timeline.GetProperty("effectiveTo").ValueKind);
+                        var legacy = await http.GetFromJsonAsync<JsonElement>($"/api/persons/{person}");
+                        var exercise = Assert.Single(legacy.GetProperty("positions").EnumerateArray());
+                        Assert.Equal(role.EffectiveFrom!.Value.ToString("yyyy-MM-dd"), exercise.GetProperty("startDate").GetString());
+                        Assert.Equal(JsonValueKind.Null, exercise.GetProperty("endDate").ValueKind);
+                        var edge = Assert.Single(await ItemsAsync(http, $"/api/canonical/graph/{person}/neighbors"));
+                        var edgeId = edge.GetProperty("edgeId").GetInt64();
+                        var graph = await http.GetFromJsonAsync<JsonElement>($"/api/canonical/graph/edges/{edgeId}/evidence?rootId={person}");
+                        Assert.Equal(second.Document.Sha256, graph.GetProperty("proof").GetProperty("documentSha256").GetString());
+                        var graphProof = CanonicalReads.Reference($"edge-{edgeId}", publisher, 2, role.Evidence.ExternalId);
+                        foreach (var reference in new[] { proof, graphProof })
+                        {
+                            var doc = await http.GetFromJsonAsync<JsonElement>($"/api/canonical/sources/{reference}");
+                            Assert.Equal(second.Document.Sha256, doc.GetProperty("sha256").GetString());
+                            Assert.Equal(role.Evidence.Locator, doc.GetProperty("locator").GetString());
+                        }
+                    }
+                }
+            });
+        }
+
+        async Task<ObservationSnapshot> EditionAsync(string rows)
+        {
+            var snapshot = await ReadRegisterAsync(clock, rows);
+            return snapshot with
+            {
+                Source = publisher,
+                Document = snapshot.Document with
+                {
+                    ExternalId = "council-editions",
+                    Producer = "Collectivité fictive",
+                    Url = "https://council.example.org/editions",
+                    PublicKey = $"{publisher}:{snapshot.Document.Sha256}"
+                }
+            };
+        }
+    }
 
     private static async Task<ObservationSnapshot> ReadRegisterAsync(TestClock clock, string rows)
     {
