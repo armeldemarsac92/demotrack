@@ -46,6 +46,10 @@ type CanonicalIdentity = {
     method: string;
     ruleVersion: number;
     referenceId: string | null;
+    comparisonDate?: string | null;
+    usesSignature?: boolean | null;
+    silentActArticles?: string[] | null;
+    governmentDossier?: { assignmentId: number; appointmentId: number; mandateId: number; filingId: number } | null;
     sources: Evidence[];
   }[];
 };
@@ -64,6 +68,7 @@ function identityProofLabel(method: string) {
     case "exact_provider_id": return "Voir la preuve du même identifiant parlementaire";
     case "dated_mandate": return "Comparer les deux sources du mandat daté";
     case "mandate_summary": return "Comparer la période de la notice aux mandats du registre";
+    case "government_appointment": return "Voir l’affectation, la nomination et la déclaration";
     case "nominal_document": return "Voir la nomination et l’affectation";
     case "named_document_citation": return "Voir le document qui nomme la personne et l’acte cité";
     case "official_holder_attestation": return "Voir les nominations et le décret d’attributions";
@@ -75,6 +80,15 @@ function identityProofLabel(method: string) {
 
 function CanonicalPersonIdentity({ identity, source }: { identity: CanonicalIdentity | null; source: string }) {
   const confirmed = identity?.state === "corroborated" ? identity : null;
+  // Both source identities can lead to the same four pieces. A second filing
+  // or another appointment is a separate dossier, even for the same person.
+  const proofs = new Map((confirmed?.links ?? []).map((link, index) => {
+    const dossier = link.governmentDossier;
+    const key = dossier
+      ? `government:${dossier.assignmentId}:${dossier.appointmentId}:${dossier.mandateId}:${dossier.filingId}`
+      : `${link.aliasId}:${link.canonicalId}:${link.method}:${index}`;
+    return [key, link] as const;
+  }));
   const registryMention = source === "lobbying" && identity?.state === "source_identity";
   const consolidated = confirmed?.identities.find((item) => item.id === confirmed.canonicalId);
   const sourceProfiles = confirmed && confirmed.id === confirmed.canonicalId
@@ -105,13 +119,15 @@ function CanonicalPersonIdentity({ identity, source }: { identity: CanonicalIden
           </ul>
         </nav>
       </>}
-      {confirmed && confirmed.links.length > 0 && <>
+      {proofs.size > 0 && <>
         <h3>Pièces du rapprochement</h3>
         <ul className="evidence-list">
-          {confirmed.links.map((link) => <li key={`${link.aliasId}:${link.canonicalId}:${link.method}:${link.ruleVersion}:${link.referenceId}`}>
+          {[...proofs].map(([key, link]) => <li key={key}>
             <dl className="metadata note">
               <div><dt>Version de la règle</dt><dd>{link.ruleVersion}</dd></div>
               {link.referenceId && <div><dt>Identifiant de référence</dt><dd>{link.referenceId}</dd></div>}
+              {link.comparisonDate && <div><dt>{link.usesSignature ? "Date de signature servant de repère" : "Date d’effet"}</dt><dd>{link.comparisonDate.slice(0, 10)}</dd></div>}
+              {link.usesSignature && <div className="metadata-full"><dt>Contrôle de la date</dt><dd>Acte sans mention de date d’effet ({link.silentActArticles?.length ?? 0} articles vérifiés).</dd></div>}
             </dl>
             {link.method === "mandate_summary" && (
               <p className="note">La notice résume la période du premier au dernier mandat. Les dates de chaque mandat permettent de vérifier les interruptions.</p>

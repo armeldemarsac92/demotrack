@@ -99,6 +99,13 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
     internal static async Task RecheckDocumentaryLinksAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         ProjectionChange change, string operation, CancellationToken token)
     {
+        var (_, holders) = await GovernmentIdentityProjection.RefreshAsync(connection, transaction, change, operation, token);
+        await RecheckDependentLinksAsync(connection, transaction, change with { AffectedHolders = holders }, operation, token);
+    }
+
+    internal static async Task RecheckDependentLinksAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        ProjectionChange change, string operation, CancellationToken token)
+    {
         await MandateSummaryProjection.RefreshAsync(connection, transaction, change, operation, token);
         await DocumentCitations.RefreshAsync(connection, transaction, change, operation, token);
     }

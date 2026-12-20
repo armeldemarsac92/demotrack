@@ -173,6 +173,7 @@ internal static class CanonicalHost
         var dataSource = services.GetRequiredService<NpgsqlDataSource>();
         await OfficialAppointmentRecovery.ApplyAsync(dataSource, token);
         await RecusalProjection.RecoverAsync(dataSource, token);
+        await GovernmentIdentityProjection.RecoverAsync(dataSource, token);
         await MandateSummaryProjection.RecoverAsync(dataSource, token);
     }
 

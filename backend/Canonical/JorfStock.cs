@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical.Ingestion;
+using Demotrack.Canonical.Knowledge;
 using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
 using Npgsql;
@@ -13,7 +14,7 @@ namespace Demotrack.Canonical;
 internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector connector, JorfCatalogueReader catalogue,
     IConfiguration? configuration = null, DocumentExtraction? extraction = null)
 {
-    internal const int MappingRevision = 36;
+    internal const int MappingRevision = 37;
     private const int CatchUpLimit = 3;
     private const int DailyRefreshLimit = 96;
     internal static readonly string MappingVersion = $"rules:{MappingRevision}:stock";
@@ -428,6 +429,11 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                 // A receipt for an earlier successful sibling survives the last abstention.
                 var closed = prepared.Where(i => !i.Partial).Select(i => i.Approval.DocumentId).ToArray();
                 await DocumentAdmission.FinishAsync(db, tx, closed, "unverified", token);
+                // A timing decision or a denial can revise the premises of an
+                // already published act without introducing a new edition.
+                var revised = admittedTiming.Select(r => r.Batch).Concat(denials.Select(r => r.Batch)).Distinct().ToArray();
+                if (revised.Length > 0)
+                    await IdentityProjection.RecheckDocumentaryLinksAsync(db, tx, new ProjectionChange(revised), "deferred_recheck", token);
             }
             await tx.CommitAsync(token);
             return outcome;
@@ -734,6 +740,12 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                 if (OfficialAppointments.Measure(key, fact.PersonName, fact.Kind, fact.Excerpt, act.JorfText,
                     fact.ArticleId, effective) is { } proof)
                     proofs.Add(proof);
+                // Preserve the type of the act across both fresh and resumed
+                // readings. A job title on its own does not assert membership.
+                GovernmentCapacity? capacity = null;
+                if (fact.Kind == "nomination" && (fact.GovernmentRole is not null ||
+                    fact.ExtractedRoleTitle is not null && (act.GovernmentAppointment || JorfConnector.ReviewKind(act) == "nomination")))
+                    capacity = JorfConnector.AppointsHeadOfGovernment(act) ? GovernmentCapacity.Head : GovernmentCapacity.Member;
                 items.Add(new NominalDecisionObservation(evidence, person, fact.Kind, act.JorfText, fact.ArticleId,
                     act.Title, fact.Excerpt, published, ReadDate(act.SignedAt), effective,
                     fact.ContextLocator, fact.ContextExcerpt, act.Nor, fact.ExtractedRoleTitle, fact.GovernmentRole,
@@ -743,7 +755,8 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                         authorityExcerpt = cabinet.AuthorityExcerpt,
                         signatureLocator = cabinet.SignatureLocator,
                         signatureExcerpt = cabinet.SignatureExcerpt
-                    }), IdentifierAuthority: JorfConnector.Source));
+                    }), IdentifierAuthority: JorfConnector.Source,
+                    Capacity: capacity));
                 if (cabinet is null || CabinetMandates.Appointment(cabinet) is not
                     [_, OrganizationObservation office, PositionObservation role])
                     continue;

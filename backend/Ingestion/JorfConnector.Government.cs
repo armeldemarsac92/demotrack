@@ -4,6 +4,9 @@ namespace Demotrack.Ingestion;
 
 internal sealed partial class JorfConnector
 {
+    internal static bool AppointsHeadOfGovernment(JorfAct act) =>
+        ReadGovernmentAct(act.Nature, act.Title) == GovernmentAct.PrimeMinisterAppointment;
+
     private static GovernmentAct? ReadGovernmentAct(string? nature, string? title)
     {
         if (nature != "DECRET" || title is not { Length: <= 700 })

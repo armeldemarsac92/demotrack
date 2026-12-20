@@ -4,6 +4,10 @@ namespace Demotrack.Canonical.Knowledge;
 // move an independent anchor without importing a new document.
 internal sealed record ProjectionChange(Guid[] Batches, string? Source = null, string? Scope = null, string? Key = null)
 {
+    // Older proof families can gain or lose visibility without writing
+    // a new identity decision. Recheck their dependent witnesses as well.
+    public Guid[] AffectedHolders { get; init; } = [];
+
     internal static ProjectionChange Anchors { get; } = new([]);
 
     internal static ProjectionChange Publication(Guid batch, Guid? previous = null) =>

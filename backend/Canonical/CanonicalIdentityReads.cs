@@ -100,7 +100,8 @@ internal static class CanonicalIdentityReads
     }
 
     private static IEnumerable<object> Links(IReadOnlyList<Piece> rows) => rows.Where(p => p.AliasId.HasValue)
-        .GroupBy(p => (p.AliasId, p.Method, p.RuleVersion, p.ReferenceId, p.ActorEvidenceId, p.AliasEvidenceId))
+        .GroupBy(p => (p.AliasId, p.Method, p.RuleVersion, p.ReferenceId, p.ActorEvidenceId, p.AliasEvidenceId,
+            p.AssignmentId, p.AppointmentId, p.MandateId, p.FilingId))
         .Select(group => Link(group.ToArray()));
 
     private const string IdentityProofs = """
@@ -108,6 +109,8 @@ internal static class CanonicalIdentityReads
                 SELECT person.entity_id, person.display_name, person.source_entity_id, person.source,
                        EXISTS (SELECT FROM knowledge.identity_candidate AS d WHERE d.state = 'ambiguous'
                                AND (person.entity_id = d.claimant_id OR person.entity_id = d.subject_id))
+                       OR EXISTS (SELECT FROM read_model.current_government_resolution g WHERE g.state = 'ambiguous'
+                                  AND person.entity_id IN (g.canonical_id, g.appointed_id, g.declarant_id))
                        OR EXISTS (SELECT FROM read_model.disputed_filing AS disputed
                                   WHERE disputed.entity_id = person.entity_id) AS ambiguous
                 FROM read_model.published_identity AS person WHERE person.entity_id = @id AND person.kind = 'person'
@@ -121,7 +124,11 @@ internal static class CanonicalIdentityReads
             ), links AS MATERIALIZED (
                 SELECT d.claimant_id AS canonical_id, d.subject_id AS alias_id, d.method, d.rule_version, d.reference_id,
                        d.claim_observation_id AS canonical_observation_id, d.decision_observation_id AS alias_observation_id,
-                       false AS is_documentary, NULL::bigint[] AS mandate_pieces
+                       false AS is_documentary, NULL::bigint[] AS mandate_pieces,
+                       NULL::bigint AS assignment_id, NULL::bigint AS appointment_id,
+                       NULL::bigint AS mandate_id, NULL::bigint AS filing_id,
+                       NULL::text AS official_reference, NULL::date AS starts_on,
+                       NULL::boolean AS uses_signature, NULL::text[] AS silent_act_articles
                 FROM root
                 JOIN knowledge.identity_candidate AS d ON d.claimant_id = root.canonical_id
                     AND d.method IN ('exact_provider_id', 'exact_hatvp_parliament_declaration')
@@ -129,7 +136,8 @@ internal static class CanonicalIdentityReads
                 WHERE NOT root.conflict
                 UNION ALL
                 SELECT d.canonical_id, d.alias_id, d.method, d.rule_version, d.reference_id,
-                       d.canonical_observation_id, d.alias_observation_id, true, d.mandate_pieces
+                       d.canonical_observation_id, d.alias_observation_id, true, d.mandate_pieces,
+                       NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
                 FROM root
                 CROSS JOIN LATERAL (
                     SELECT *, NULL::bigint[] AS mandate_pieces FROM read_model.career_identity WHERE canonical_id = root.canonical_id
@@ -144,6 +152,16 @@ internal static class CanonicalIdentityReads
                     UNION ALL
                     SELECT * FROM read_model.mandate_summary_documents WHERE canonical_id = root.canonical_id
                     OFFSET 0
+                ) d
+                WHERE NOT root.conflict
+                UNION ALL
+                SELECT d.canonical_id, d.alias_id, d.method, d.rule_version, d.reference_id,
+                       d.canonical_observation_id, d.alias_observation_id, true, NULL::bigint[],
+                       d.assignment_id, d.appointment_id, d.mandate_id, d.filing_id,
+                       d.official_reference, d.starts_on, d.uses_signature, d.silent_act_articles
+                FROM root
+                CROSS JOIN LATERAL (
+                    SELECT * FROM read_model.government_identity WHERE canonical_id = root.canonical_id OFFSET 0
                 ) d
                 WHERE NOT root.conflict
             ), pairs AS MATERIALIZED (
@@ -210,7 +228,11 @@ internal static class CanonicalIdentityReads
                    observation.kind AS ObservationKind, observation.assertion_kind AS AssertionKind,
                    batch.source AS ObservationSource, piece.context_locator AS ContextLocator, piece.record_url AS RecordUrl,
                    piece.excerpt, piece.context_excerpt AS ContextExcerpt,
-                   piece.signature_excerpt AS SignatureExcerpt, piece.citation_locator AS CitationLocator
+                   piece.signature_excerpt AS SignatureExcerpt, piece.citation_locator AS CitationLocator,
+                   p.starts_on AS ComparisonDate, p.uses_signature AS UsesSignature,
+                   p.silent_act_articles AS SilentActArticles,
+                   p.assignment_id AS AssignmentId, p.appointment_id AS AppointmentId,
+                   p.mandate_id AS MandateId, p.filing_id AS FilingId
             FROM root LEFT JOIN pairs AS p ON true
             LEFT JOIN ingestion.observation AS filing ON filing.id = p.declaration_observation_id
             LEFT JOIN LATERAL (
@@ -236,7 +258,9 @@ internal static class CanonicalIdentityReads
                 SELECT proof.kind, NULL, proof.locator, NULL, NULL, proof.observation_id, proof.ordinal,
                        proof.context_locator, proof.record_url, NULL, NULL, NULL, NULL, NULL
                 FROM read_model.career_proof_pieces(p.canonical_id, p.alias_id) AS proof
-                WHERE p.is_documentary AND p.method NOT IN ('nominal_document', 'official_holder_attestation', 'named_document_citation', 'dated_mandate', 'mandate_summary')
+
+                WHERE p.is_documentary AND p.method NOT IN ('nominal_document', 'official_holder_attestation', 'named_document_citation', 'dated_mandate', 'mandate_summary', 'government_appointment')
+
                 UNION ALL
                 SELECT proof.kind, NULL, proof.locator, NULL, NULL, proof.observation_id, proof.ordinal,
                        proof.context_locator, proof.record_url, NULL, NULL, NULL, NULL, NULL
@@ -255,11 +279,19 @@ internal static class CanonicalIdentityReads
                 CROSS JOIN LATERAL (VALUES (proof.claim_observation_id, 1), (proof.decision_observation_id, 2))
                     AS mandate(observation_id, ordinal)
                 WHERE p.method = 'dated_mandate' AND (proof.canonical_id, proof.alias_id) = (p.canonical_id, p.alias_id)
+
                 UNION ALL
                 SELECT 'mandate', NULL, NULL, NULL, NULL, piece.observation_id, piece.ordinal::integer,
                        NULL, NULL, NULL, NULL, NULL, NULL, NULL
                 FROM unnest(p.mandate_pieces) WITH ORDINALITY piece(observation_id, ordinal)
                 WHERE p.method = 'mandate_summary'
+                UNION ALL
+                SELECT proof.kind, NULL, proof.locator, NULL, NULL, proof.observation_id, proof.ordinal,
+                       proof.context_locator, proof.record_url, proof.title, proof.excerpt, proof.context_excerpt, NULL, NULL
+                FROM read_model.government_dossier_pieces(p.assignment_id, p.appointment_id, p.mandate_id,
+                    p.filing_id, p.official_reference) AS proof
+                WHERE p.method = 'government_appointment'
+
             ) AS piece ON true
             LEFT JOIN LATERAL (
                 SELECT id, batch_id, kind, assertion_kind, external_id, locator
@@ -271,7 +303,8 @@ internal static class CanonicalIdentityReads
             LEFT JOIN ingestion.document AS doc ON doc.id = coalesce(piece.document_id, linked.document_id, batch.document_id)
                 AND (NOT p.is_documentary OR NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = doc.id OFFSET 0))
             WHERE p.is_documentary IS NOT TRUE OR doc.id IS NOT NULL
-            ORDER BY p.is_documentary, p.alias_id, p.checked_id, piece.ordinal, doc.id
+            ORDER BY p.is_documentary, p.starts_on NULLS FIRST, p.alias_id, p.checked_id, p.reference_id,
+                     p.assignment_id, p.appointment_id, p.mandate_id, p.filing_id, piece.ordinal, doc.id
             """;
 
     private static object Link(Piece[] rows)
@@ -280,6 +313,8 @@ internal static class CanonicalIdentityReads
         var filing = rows.Single(p => p.Role == "filing");
         var indexed = rows.SingleOrDefault(p => p.Role == "index");
         var xml = rows.SingleOrDefault(p => p.Role == "xml");
+        var governmentClaim = actor.Method == "government_appointment" ? rows.FirstOrDefault(p => p.Role == "assignment") : null;
+        var governmentDecision = actor.Method == "government_appointment" ? rows.FirstOrDefault(p => p.Role == "appointment") : null;
         return new
         {
             actor.CanonicalId,
@@ -287,11 +322,21 @@ internal static class CanonicalIdentityReads
             actor.Method,
             actor.RuleVersion,
             actor.ReferenceId,
-            providerEntityId = actor.HolderLink ? null : actor.ActorKey,
-            claimEvidenceId = actor.HolderLink ? actor.ActorEvidenceId : null,
-            decisionEvidenceId = actor.HolderLink ? actor.AliasEvidenceId : null,
-            claimLocator = actor.HolderLink ? actor.ActorLocator : null,
-            decisionLocator = actor.HolderLink ? actor.AliasLocator : null,
+            providerEntityId = actor.HolderLink || actor.Method == "government_appointment" ? null : actor.ActorKey,
+            actor.ComparisonDate,
+            actor.UsesSignature,
+            actor.SilentActArticles,
+            governmentDossier = actor.AssignmentId.HasValue ? new
+            {
+                actor.AssignmentId,
+                actor.AppointmentId,
+                actor.MandateId,
+                actor.FilingId
+            } : null,
+            claimEvidenceId = actor.HolderLink ? actor.ActorEvidenceId : governmentClaim?.ObservationId,
+            decisionEvidenceId = actor.HolderLink ? actor.AliasEvidenceId : governmentDecision?.ObservationId,
+            claimLocator = actor.HolderLink ? actor.ActorLocator : governmentClaim?.Locator,
+            decisionLocator = actor.HolderLink ? actor.AliasLocator : governmentDecision?.Locator,
             canonicalEvidenceId = actor.ActorEvidenceId,
             canonicalLocator = actor.ActorLocator,
             canonicalDocumentId = actor.DocumentId,
@@ -329,11 +374,12 @@ internal static class CanonicalIdentityReads
         string? Sha256, string? License, DateTime? CollectedAt, string? Locator, long? Revision, string? ObservationKey,
         bool IsDocumentary, long? ObservationId, string? ObservationKind, string? AssertionKind, string? ObservationSource,
         string? ContextLocator, string? RecordUrl, string? Excerpt, string? ContextExcerpt,
-        string? SignatureExcerpt, string? CitationLocator)
+        string? SignatureExcerpt, string? CitationLocator, DateOnly? ComparisonDate, bool? UsesSignature, Array? SilentActArticles,
+        long? AssignmentId, long? AppointmentId, long? MandateId, long? FilingId)
     {
         public bool IsEndpoint => Role is "actor" or "filing";
         public bool HolderLink => Method == "official_holder_attestation";
-        public bool IsEvidenceSource => !IsEndpoint || (Method != "nominal_document" && !HolderLink);
+        public bool IsEvidenceSource => !IsEndpoint || (Method is not ("nominal_document" or "government_appointment") && !HolderLink);
 
         public string? DossierLocator => ProfileConfirms && ActorLocator is not null
             ? ActorLocator.Replace(".etatCivil.ident", ".uri_hatvp", StringComparison.Ordinal) : null;
@@ -376,7 +422,10 @@ internal static class CanonicalIdentityReads
             {
                 var title = Role switch
                 {
-                    "appointment" when HolderLink => $"Acte de nomination · {ActTitle ?? Title}",
+                    "appointment" when HolderLink || Method == "government_appointment" => $"Acte de nomination · {ActTitle ?? Title}",
+                    "assignment" when Method == "government_appointment" => $"Affectation officielle · {Title}",
+                    "declared_mandate" => $"Mandat déclaré · {Title}",
+                    "declaration" => $"Déclaration · {Title}",
                     "official_holder_attestation" => $"Décret d’attributions · {ActTitle ?? Title}",
                     _ => Title
                 };
