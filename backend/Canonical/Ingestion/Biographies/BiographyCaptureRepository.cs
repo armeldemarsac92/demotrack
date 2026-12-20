@@ -113,10 +113,9 @@ internal static class BiographyCaptureRepository
     internal static Task<IEnumerable<(long Id, string Json)>> ReadAllowedInputsAsync(NpgsqlConnection db, NpgsqlTransaction? tx,
         string source, long[] ids, CancellationToken token) =>
         db.QueryAsync<(long Id, string Json)>(new CommandDefinition("""
-            SELECT d.id, d.analysis_input::text FROM ingestion.biography_capture c
-            CROSS JOIN LATERAL unnest(c.members) m(id)
-            JOIN ingestion.available_document_reading d ON d.id = m.id
-            WHERE c.source = @source AND d.source = @source AND c.ready AND d.id = ANY(@ids) AND d.sha256 = d.analysis_input->>'Sha256'
+            SELECT d.id, d.analysis_input::text FROM ingestion.biography_reading_member c
+            JOIN ingestion.available_document_reading d ON d.id = c.input_id
+            WHERE c.source = @source AND d.source = @source AND d.id = ANY(@ids) AND d.sha256 = d.analysis_input->>'Sha256'
               AND c.fingerprint = d.analysis_input->>'ArchiveSha256'
             """, new { source, ids }, tx, cancellationToken: token));
 
@@ -134,10 +133,10 @@ internal static class BiographyCaptureRepository
             """, new { permalinks = keys.Select(k => k.Permalink).ToArray(), publications = keys.Select(k => k.Publication).ToArray() },
             tx, cancellationToken: token));
 
-    internal static bool IsCurrentMember(NpgsqlConnection db, string source, string fingerprint, long id) =>
+    internal static bool IsReadingMember(NpgsqlConnection db, string source, string fingerprint, long id) =>
         db.ExecuteScalar<bool>("""
-            SELECT EXISTS (SELECT FROM ingestion.biography_capture WHERE source = @source AND ready
-                AND fingerprint = @fingerprint AND @id = ANY(members))
+            SELECT EXISTS (SELECT FROM ingestion.biography_reading_member WHERE source = @source
+                AND fingerprint = @fingerprint AND @id = input_id)
             """, new { source, fingerprint, id });
 
     internal static async Task FinishPublicationAsync(NpgsqlConnection db, NpgsqlTransaction tx, string source, Guid? batchId,

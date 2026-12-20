@@ -81,9 +81,11 @@ internal static class PositionAdmission
     // same target. Never infer the missing candidate's identity or period
     // from the wording of a designation in a different batch.
     internal static PositionRelationAssessment Resolve(PositionRelationAssessment item, PositionRelationAssessment[] readings,
-        PriorPosition[] unavailable, PositionRelationProposal[] proposals)
+        PriorPosition[] unavailable, PositionRelationProposal[] proposals, bool pendingHistory = false)
     {
         var result = PositionRelation.Arbitrate(item, readings, proposals);
+        if (pendingHistory && result.Rectification is not null)
+            return result with { Verdict = null, Rectification = null, Motif = "coverage-pending" };
         if (result.Rectification is null || unavailable.Length == 0)
             return result;
 

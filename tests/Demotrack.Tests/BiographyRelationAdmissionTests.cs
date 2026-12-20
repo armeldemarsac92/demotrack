@@ -13,6 +13,149 @@ namespace Demotrack.Tests;
 public sealed partial class BiographyNoticesTests
 {
     [PostgreSqlFact]
+    public Task BiographyCollectionCoverageResumesAfterWithdrawalOfTheMissingTarget() => CheckCoverageAsync(true);
+
+    [PostgreSqlFact]
+    public Task BiographyCollectionCoverageIncludesTheDelayedTargetBeforeComparing() => CheckCoverageAsync(false);
+
+    [PostgreSqlFact]
+    public Task BiographyCollectionCoverageIncludesTheNewerTargetWhenTheAmendmentArrivesFirst() =>
+        CheckCoverageAsync(false, reversed: true);
+
+    private static Task CheckCoverageAsync(bool interrupted, bool reversed = false) => WithDatabase(async (database, db) =>
+    {
+        var settings = ReadingSettings();
+        var adapter = BiographyNotices.Ecologie;
+        var projection = new IdentityProjection(database);
+        await projection.ProjectAsync(await PublishExercise(database, settings, ("2010", "2012", Hash), 0), default);
+
+        var unreadSha = new string('b', 64);
+        var unread = Notice(unreadSha, $"{Holder} a exercé comme trésorière au Conseil fictif de 2008 à 2012.");
+        const string text = "Pour l’exercice achevé en 2012, lire 2013 au lieu de 2012.";
+        var sha = new string('c', 64);
+        var current = Notice(sha, text);
+        Permit(settings, Reference, unreadSha, 1, Source);
+        Permit(settings, Reference, sha, 2, Source);
+        if (reversed)
+            await BiographyCapture.StageAsync(database, settings, adapter, [current], [], 1, sha,
+                Acquired.AddMinutes(1), default);
+        Assert.Equal("analysis-queued", (await BiographyCapture.StageAsync(database, settings, adapter,
+            [unread], [], 1, unreadSha, Acquired.AddMinutes(reversed ? 2 : 1), default)).Outcome);
+        if (interrupted)
+            Assert.Null(await Resume([null]));
+        var unreadId = await db.ExecuteScalarAsync<long>("SELECT id FROM ingestion.document WHERE sha256 = @unreadSha", new { unreadSha });
+        Assert.Contains(unreadId, await BiographyCapture.AllowedAsync(db, settings, Source, [unreadId], default));
+        Assert.False(await db.ExecuteScalarAsync<bool>("SELECT completed FROM ingestion.biography_capture WHERE source = @Source", new { Source }));
+
+        // The designation can refer to either exercise: both ended in 2012.
+        var oldText = $"{Holder} a exercé comme directrice au Conseil fictif de 2010 à 2012.";
+        if (!reversed)
+            await BiographyCapture.StageAsync(database, settings, adapter, [current], [], 1, sha,
+                Acquired.AddMinutes(2), default);
+        if (!interrupted)
+        {
+            var other = JsonSerializer.Serialize(new PositionRelationJudgment(1, 1, Holder, true, "nouvel_exercice", [],
+                "trésorière", null, "trésorière", "Conseil fictif", new("2008", "2008"), new("2012", "2012"),
+                new("2010", "2010"), new("2012", "2012"), [new(1, Holder), new(2, unread.Passages[1])],
+                [new(1, Holder), new(2, oldText)]), JsonSerializerOptions.Web);
+            var incoming = ExerciseReplies(unread, "2008", "2008", "2012", "2012", title: "trésorière");
+            var prior = await Resume(reversed ? ["", .. incoming, other, other] : [.. incoming, other, other]);
+            Assert.Equal("accepted", prior?.Outcome);
+            var contested = Correction(1, "2008", unread.Passages[1]) + "\n" + Correction(2, "2010", oldText);
+            await Resume(reversed ? [contested, contested] : ["", contested, contested]);
+            Assert.Null(await Resume([]));
+            await projection.RebuildAsync(Source, default);
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position WHERE effective_to = '2012-01-01'"));
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.position_relation WHERE reason = 'cible concurrente'"));
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.position_revision"));
+            return;
+        }
+
+        await Resume([""]);
+        var eligible = (await BiographyCapture.AllowedAsync(db, settings, Source, [unreadId], default)).Contains(unreadId);
+        var end = await db.QuerySingleAsync<string>("SELECT effective_to::text FROM read_model.position");
+        var revisions = await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.position_revision");
+        Assert.Equal((StillEligible: true, PublishedEnd: "2012-01-01", Revisions: 0),
+            (StillEligible: eligible, PublishedEnd: end, Revisions: revisions));
+
+        await new SnapshotStore(database).WithdrawAsync(Source, "document", unreadSha, default);
+        Assert.Empty(await BiographyCapture.AllowedAsync(db, settings, Source, [unreadId], default));
+        Assert.False(await db.ExecuteScalarAsync<bool>("""
+            SELECT EXISTS (SELECT FROM ingestion.deferred_biography_notice WHERE input_id = @unreadId
+                UNION ALL SELECT FROM knowledge.enrichment_request
+                WHERE kind = 'document-admission' AND input_revision = @unreadId AND next_attempt_at IS NOT NULL)
+            """, new { unreadId }));
+        var answer = Correction(1, "2010", oldText);
+        Assert.Equal("accepted", (await Resume([answer, answer]))?.Outcome);
+        Assert.Null(await Resume([]));
+        await projection.RebuildAsync(Source, default);
+        Assert.Equal("2013-01-01", await db.QuerySingleAsync<string>("SELECT effective_to::text FROM read_model.position"));
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.position_revision"));
+        Assert.Equal(7, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+
+        async Task<SnapshotResult?> Resume(string?[] replies)
+        {
+            using var provider = new HttpClient(new Replies(replies));
+            var result = await BiographyNotices.ResumeAsync(database, settings, adapter,
+                new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false)), default);
+            if (result?.BatchId is { } batch && result.Outcome == "accepted")
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(batch, Source, result.Revision), default);
+            return result;
+        }
+
+        string Correction(int index, string start, string prior) => JsonSerializer.Serialize(
+            new PositionRelationJudgment(index, null, Holder, true, "rectification", ["fin"],
+                "lire 2013 au lieu de 2012", "l’exercice achevé en 2012", null, null, null, new("2013", "2013"),
+                new(start, start), new("2012", "2012"), [new(1, Holder), new(2, text)], [new(1, Holder), new(2, prior)]),
+            JsonSerializerOptions.Web);
+
+        BiographyCaptureNotice Notice(string digest, string passage) => new(Reference,
+            Document(Reference, Url) with { Id = Reference + ":" + digest, Sha256 = digest },
+            "2026-10-25", Holder, "Parcours professionnel", [Holder, passage], [0, 1]);
+    });
+
+    [PostgreSqlFact]
+    public Task BiographyCollectionCoverageDoesNotRepublishUnfinishedAmendmentsAheadOfAnotherHolder() => WithDatabase(async (database, db) =>
+    {
+        var settings = ReadingSettings();
+        await PublishExercise(database, settings, ("2010", "2012", Hash), 0);
+        var adapter = BiographyNotices.Ecologie;
+        var amended = Notice(Reference, Holder, "Lire 2013 au lieu de 2012.", 'b');
+        var further = Notice(Reference, Holder, "Lire 2014 au lieu de 2012.", 'c');
+        var other = Notice("independent", "Morgan Exemple",
+            "Morgan Exemple a exercé comme directrice au Conseil fictif de juin 2021 à août 2022.", 'd');
+        await Stage(amended, 1);
+        await Resume(["", null]);
+        await Stage(further, 2);
+        await Stage(other, 3);
+        await Resume(["", .. ExerciseReplies(other)]);
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("""
+            SELECT count(*) FROM ingestion.person_observation WHERE given_name = 'Morgan'
+            """));
+        var count = await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.batch");
+        await Resume([]);
+        await Resume([]);
+        Assert.Equal(count, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.batch"));
+
+        BiographyCaptureNotice Notice(string id, string name, string text, char hash) => new(id,
+            Document(id, id == Reference ? Url : "https://www.ecologie.gouv.fr/independent") with { Sha256 = new string(hash, 64) },
+            "2026-10-25", name, "Parcours professionnel", [name, text], [0, 1]);
+
+        async Task Stage(BiographyCaptureNotice notice, int n)
+        {
+            Permit(settings, notice.Id, notice.Document.Sha256, n, Source);
+            await BiographyCapture.StageAsync(database, settings, adapter, [notice], [], 1, notice.Document.Sha256, Acquired.AddMinutes(n), default);
+        }
+
+        async Task Resume(string?[] replies)
+        {
+            using var provider = new HttpClient(new Replies(replies));
+            await BiographyNotices.ResumeAsync(database, settings, adapter,
+                new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false)), default);
+        }
+    });
+
+    [PostgreSqlFact]
     public Task InterruptedComparisonRetainsTheOriginalAndAdmitsTheIndependentExercise() =>
         CompareCareerEntryAsync("interrupted");
 

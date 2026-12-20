@@ -87,26 +87,24 @@ internal static class ProfessionalPublicationRevisions
         if (statements.Length < 2)
             return ([], true);
         // A missing attribution can be another target of a correction, even in an older edition.
-        HashSet<string> pending = new(StringComparer.Ordinal);
+        var coverage = new PositionReviewCoverage();
         foreach (var edition in await PendingAsync(db, tx, statements[0].DocumentId, token))
         {
             var grant = DocumentTransfer.Find(configuration, ProfessionalPublication.Authorizations,
                 edition.GrantId, edition.Sha256, publication: true);
             if (grant is not { MayPublish: true } || grant.Reference != edition.Authorization || grant.Destination != edition.Destination)
                 continue;
-            if (edition.Holders is not string[] holders)
-                return ([], false);
-            pending.UnionWith(holders);
+            coverage.AwaitReading(edition.Holders as string[]);
         }
-        if (pending.Count == 0)
+        if (coverage.Complete)
             return (statements, true);
 
         // A withdrawn edition cannot resume a comparison. Keep the affected surviving
         // edition scheduled until the missing reading is received or withdrawn.
         var groups = statements.GroupBy(s => ProfessionalPublication.PendingKey(s.Holder)).ToArray();
-        var blocked = groups.Any(g => pending.Contains(g.Key) && g.Any(s => s.DocumentId == documentId) &&
+        var blocked = groups.Any(g => !coverage.CanCompare(g.Key) && g.Any(s => s.DocumentId == documentId) &&
             g.Any(s => s.DocumentId != documentId));
-        return (groups.Where(g => !pending.Contains(g.Key)).SelectMany(g => g).ToArray(), !blocked);
+        return (groups.Where(g => coverage.CanCompare(g.Key)).SelectMany(g => g).ToArray(), !blocked);
     }
 
     private static PositionRelationProposal[] Proposals(IEnumerable<Statement> statements) =>

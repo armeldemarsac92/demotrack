@@ -21,6 +21,8 @@ public sealed partial class BiographyNoticesTests
         const string firstText = "Pour le premier exercice, lire 2013 au lieu de 2012.";
         var first = Judgment(firstText, "2012", "2013", [new(1, Holder), new(2, original)]);
         await StageCorrection(firstHash, firstText, 1);
+        settings[BiographyCapture.Authorizations + ":1:Reference"] = "renewed-grant";
+        await StageCorrection(firstHash, firstText, 1, renew: true);
         Assert.Equal("accepted", (await Resume(["", Serialize(first), Serialize(first)]))?.Outcome);
 
         var secondHash = new string('c', 64);
@@ -60,9 +62,10 @@ public sealed partial class BiographyNoticesTests
             """, new { secondHash });
         Assert.Equal(new[] { Hash, Hash, firstHash, firstHash, secondHash, secondHash }.Order(StringComparer.Ordinal), dependencyHashes);
 
-        async Task StageCorrection(string sha, string text, int ordinal)
+        async Task StageCorrection(string sha, string text, int ordinal, bool renew = false)
         {
-            Permit(settings, Reference, sha, ordinal, Source);
+            if (!renew)
+                Permit(settings, Reference, sha, ordinal, Source);
             var document = Document(Reference, Url) with { Id = Reference + ":" + sha, Sha256 = sha };
             var capture = new BiographyCaptureNotice(Reference, document, "2026-10-25", Holder,
                 "Parcours professionnel", [Holder, text], [0, 1]);

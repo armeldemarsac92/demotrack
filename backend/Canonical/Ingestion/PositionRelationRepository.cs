@@ -60,10 +60,24 @@ internal static class PositionRelationRepository
             """, parameters, tx, cancellationToken: token));
     }
 
+    internal static Task SetSuspendedAsync(NpgsqlConnection db, NpgsqlTransaction tx, long[] replacements, bool suspended,
+        CancellationToken token) => db.ExecuteAsync(new CommandDefinition("""
+            UPDATE ingestion.position_revision
+            SET suspended_at = CASE WHEN @suspended THEN statement_timestamp() END
+            WHERE observation_id = ANY(@replacements) AND (suspended_at IS NULL) = @suspended
+            """, new { replacements, suspended }, tx, cancellationToken: token));
+
     internal static Task LinkAsync(NpgsqlConnection db, NpgsqlTransaction tx, Guid accepted, string replacement,
         long relationId, CancellationToken token, bool independent = false) =>
         db.ExecuteAsync(new CommandDefinition("""
-            WITH linked AS (
+            WITH reissued AS (
+                DELETE FROM ingestion.position_revision
+                WHERE relation_id = @relationId AND suspended_at IS NOT NULL
+                RETURNING observation_id, relation_id
+            ), retained AS (
+                INSERT INTO knowledge.position_revision_history(observation_id,relation_id)
+                SELECT observation_id, relation_id FROM reissued
+            ), linked AS (
                 INSERT INTO ingestion.position_revision (observation_id, relation_id)
                 SELECT o.id, @relationId FROM ingestion.observation o
                 WHERE o.batch_id = @accepted AND o.kind = 'position' AND o.external_id = @replacement

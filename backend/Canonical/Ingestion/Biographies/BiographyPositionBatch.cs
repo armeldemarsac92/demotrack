@@ -29,7 +29,7 @@ internal sealed record BiographyPositionBatch(PriorPosition[] History, int Offse
                 !evidence.Permitted(configuration, source))
                 return false;
             using var connection = database.OpenConnection();
-            return BiographyCaptureRepository.IsCurrentMember(connection, source, input.ArchiveSha256, notice.DocumentId);
+            return BiographyCaptureRepository.IsReadingMember(connection, source, input.ArchiveSha256, notice.DocumentId);
         }
 
         var candidates = evidence.Candidates.Select(c => c with { N = c.N + Offset }).ToArray();

@@ -43,6 +43,22 @@ internal static class BiographyPublicationRepository
             ORDER BY p.effective_from, p.effective_to, original.external_id COLLATE "C"
             """, new { source, personKey, holder, current.DocumentId, current.Sha256 }, cancellationToken: token))).ToArray();
 
+    internal sealed record AppliedCorrection(long DocumentId, long RelationId, long PriorId, long ReplacementId,
+        string PersonKey, string Correction);
+
+    internal static async Task<AppliedCorrection[]> AppliedCorrectionsAsync(NpgsqlConnection db, NpgsqlTransaction tx,
+        long[] documents, CancellationToken token) =>
+        (await db.QueryAsync<AppliedCorrection>(new CommandDefinition("""
+            SELECT DISTINCT review.document_id AS "DocumentId", v.relation_id AS "RelationId",
+                review.obsolete_observation_id AS "PriorId", v.observation_id AS "ReplacementId",
+                role.person_key AS "PersonKey", review.correction::text AS "Correction"
+            FROM knowledge.position_correction_review review
+            JOIN ingestion.active_position_revision v ON v.relation_id = review.position_relation_id
+            JOIN ingestion.position_observation role ON role.observation_id = v.observation_id
+            WHERE review.document_id = ANY(@documents) AND review.state = 'confirmed'
+            ORDER BY "ReplacementId"
+            """, new { documents }, tx, cancellationToken: token))).ToArray();
+
     internal static Task<(Guid? Batch, long Revision)> ReadLatestBatchAsync(NpgsqlConnection db, NpgsqlTransaction tx, string source, CancellationToken token) =>
         db.QuerySingleOrDefaultAsync<(Guid? Batch, long Revision)>(new CommandDefinition("""
             SELECT id, revision FROM ingestion.batch WHERE source = @source AND publication_scope = ''
