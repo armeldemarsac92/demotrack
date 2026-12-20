@@ -5,9 +5,8 @@ using static Demotrack.Canonical.BiographyValues;
 
 namespace Demotrack.Canonical;
 
-// These anchors describe what an edition identifies. A career entry is a
-// location on a person's notice, while an appointment publication identifies
-// one decision and can be corrected even when its holder or assignment changes.
+// A manifest identifies positions, a career notice identifies the person,
+// and an appointment publication identifies one decision.
 internal enum BiographyEpisodeAnchor { ManifestPosition, CareerEntry, AppointmentPublication }
 
 internal sealed record BiographyPublicationMapping(string Source, string CollectionUrl, BiographyEpisodeAnchor Anchor)
@@ -17,16 +16,9 @@ internal sealed record BiographyPublicationMapping(string Source, string Collect
     internal bool SamePublication(BiographyFact former, BiographyFact current) => former.PersonKey == current.PersonKey ||
         HolderMayChange && former.PersonKey.StartsWith(current.PersonKey + ":holder:", StringComparison.Ordinal);
 
-    internal bool SameEpisode(BiographyFact former, BiographyFact current) => Anchor == BiographyEpisodeAnchor.AppointmentPublication ||
-        former.Locator == current.Locator;
-
-    internal bool Corrects(BiographyFact former, BiographyFact current) => Anchor switch
-    {
-        BiographyEpisodeAnchor.CareerEntry => former.Sha256 != current.Sha256 && SameEpisode(former, current) &&
-            former.SameFunction(current),
-        BiographyEpisodeAnchor.AppointmentPublication => current.Start is not null,
-        _ => false
-    };
+    internal bool IdentifiesPosition(BiographyFact former, BiographyFact current) =>
+        HolderMayChange && current.Start is not null ||
+        Anchor == BiographyEpisodeAnchor.ManifestPosition && former.RoleKey == current.RoleKey;
 
     // The appointment adapter admits only explicitly cited effective days.
     internal DateOnly? ActivationDate(BiographyFact fact) => Anchor == BiographyEpisodeAnchor.AppointmentPublication &&
@@ -36,7 +28,8 @@ internal sealed record BiographyPublicationMapping(string Source, string Collect
 internal static class BiographyPublication
 {
     internal static async Task<SnapshotResult> PublishAsync(NpgsqlConnection db, NpgsqlTransaction tx, BiographyPublicationMapping mapping, string fingerprint,
-        int received, List<BiographyFact> facts, string[] gone, DateTimeOffset collectedAt, DateOnly currentDay, CancellationToken token)
+        int received, List<BiographyFact> facts, string[] gone, DateTimeOffset collectedAt, DateOnly currentDay, CancellationToken token,
+        PositionCorrection[]? corrections = null)
     {
         var source = mapping.Source;
         var (batch, revision) = await BiographyPublicationRepository.ReadLatestBatchAsync(db, tx, source, token);
@@ -45,10 +38,13 @@ internal static class BiographyPublication
         // A short reading cannot erase a former function. Reuse an old key only when
         // the notice, the holder, and an attested episode identify it unambiguously.
         List<BiographyFact> merged = [.. facts];
-        var used = new HashSet<string>(StringComparer.Ordinal);
+        var changes = ConfirmCorrections(facts, history, corrections ?? []);
+        var used = changes.Select(c => c.ObsoleteKey).ToHashSet(StringComparer.Ordinal);
         for (var i = 0; i < merged.Count; i++)
         {
             var fact = merged[i];
+            if (changes.Any(c => c.ReplacementKey == fact.RoleKey))
+                continue;
             var samePublication = history.Where(p => mapping.SamePublication(p, fact) && !used.Contains(p.RoleKey))
                 .DistinctBy(p => p.RoleKey).ToArray();
             var holder = ObservationNames.Normalize(fact.GivenName + " " + fact.FamilyName);
@@ -67,18 +63,19 @@ internal static class BiographyPublication
                     continue;
                 }
             }
-            var matching = sameNotice.Where(p => p.SameFunction(fact) && p.Start == fact.Start && p.End == fact.End)
+            var matching = sameNotice.Where(p => p.SameFunction(fact) && p.Start == fact.Start && p.End == fact.End &&
+                (mapping.Anchor != BiographyEpisodeAnchor.ManifestPosition || mapping.IdentifiesPosition(p, fact)))
                 .ToArray();
             if (matching.Length == 0 && !mapping.HolderMayChange &&
-                sameNotice.Any(p => mapping.SameEpisode(p, fact) && p.SameFunction(fact) &&
-                    (LessPrecise(fact.Start, p.Start) || LessPrecise(fact.End, p.End))))
+                sameNotice.Any(p => p.SameFunction(fact) && mapping.IdentifiesPosition(p, fact) &&
+                    Covers(p.Start, fact.Start) && Covers(p.End, fact.End)))
             {
                 // Keep the earlier proof alongside the precise date that it attests.
                 merged.RemoveAt(i--);
                 continue;
             }
             if (matching.Length == 0)
-                matching = sameNotice.Where(p => mapping.Corrects(p, fact)).ToArray();
+                matching = sameNotice.Where(p => mapping.IdentifiesPosition(p, fact)).ToArray();
             if (matching is not [var former])
                 continue;
             var sameEmployer = ObservationNames.Normalize(former.Organization) == ObservationNames.Normalize(fact.Organization);
@@ -168,21 +165,44 @@ internal static class BiographyPublication
             }),
             Status = observations.OfType<PositionObservation>().Select(p => p.TemporalStatus)
         });
+        if (changes.Length != 0)
+            version += ":" + Digest(changes);
         var manifest = new ObservationDocument(source + ":collection", version, "Demotrack", "Collection de notices biographiques",
             mapping.CollectionUrl,
             "Attribution selon chaque notice", collectedAt, null, fingerprint);
         var snapshot = new ObservationSnapshot(source, manifest, observations, received, 0, new Dictionary<string, int>())
         { TrackDocumentCorrections = true };
+        var repository = new PositionHistoryRepository(db, tx, token);
+        snapshot = await repository.BindWithdrawalsAsync(snapshot, changes);
         var result = await SnapshotStore.AcceptAsync(db, tx, snapshot, "", batch is null ? null : revision, token);
         if (result is not { Outcome: "accepted", BatchId: { } accepted })
             return result;
 
         await BiographyPublicationRepository.SaveEvidenceAsync(db, tx, accepted, rows, links, token);
+        await repository.SaveAsync(accepted, null, changes, rows.Select(r => r.OriginId).OfType<long>().ToArray());
         return result;
     }
 
-    private static bool LessPrecise(string? incoming, string? prior) =>
-        prior is not null && (incoming is null || prior.StartsWith(incoming + "-", StringComparison.Ordinal));
+    private static bool Covers(string? prior, string? incoming) =>
+        incoming is null || prior == incoming || prior?.StartsWith(incoming + "-", StringComparison.Ordinal) == true;
+
+    private static PositionCorrection[] ConfirmCorrections(List<BiographyFact> facts, BiographyFact[] history, PositionCorrection[] corrections)
+    {
+        var changes = new Dictionary<string, PositionCorrection>(StringComparer.Ordinal);
+        foreach (var correction in corrections)
+        {
+            // The target may have been withdrawn. Its key still restricts any
+            // replacement, without making the old episode eligible for display.
+            var former = history.FirstOrDefault(p => p.RoleKey == correction.ObsoleteKey);
+            if (former is null)
+                continue;
+            var current = facts.Single(p => p.RoleKey == correction.ReplacementKey && p.Sha256 == correction.DocumentSha256);
+            if (former.PersonKey != current.PersonKey || former.GivenName != current.GivenName || former.FamilyName != current.FamilyName ||
+                facts.Any(p => p.RoleKey == former.RoleKey) || !changes.TryAdd(current.RoleKey, correction))
+                throw new InvalidDataException("Le rectificatif ne cible pas un exercice unique de la même personne.");
+        }
+        return changes.Values.OrderBy(c => c.ReplacementKey, StringComparer.Ordinal).ToArray();
+    }
 
     internal static string? AttestationDigest(BiographyOrganizationAttestation? attestation) => attestation?.IsEligible() != true ? null :
         Digest(new

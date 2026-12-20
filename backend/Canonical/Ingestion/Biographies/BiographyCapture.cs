@@ -80,6 +80,18 @@ internal static class BiographyCapture
         if (previous is { Completed: true } && previous.Fingerprint == fingerprint &&
             (previous.NextPublication is null || previous.NextPublication > ParisDay(collectedAt).ToDateTime(TimeOnly.MinValue)))
         {
+            // A cited correction may arrive after the reading. Reuse its exact
+            // approved inputs, including the archive hash and withdrawal keys.
+            var corrections = selected.Where(n => n.Grant is not null)
+                .SelectMany(n => PositionCorrections.Read(configuration, source, n.Notice.Document.Sha256))
+                .Distinct().ToArray();
+            if (corrections.Length != 0 && await BiographyPublicationRepository.HasPendingCorrectionAsync(db, tx, source, corrections, token))
+            {
+                await BiographyCaptureRepository.StageCaptureAsync(db, tx, source, collectedAt, fingerprint, previous.Members,
+                    gone, received, previous.Ready, token);
+                await tx.CommitAsync(token);
+                return new(null, revision, "analysis-queued", 0);
+            }
             await BiographyCaptureRepository.RefreshCaptureTimeAsync(db, tx, source, collectedAt, token);
             await tx.CommitAsync(token);
             return new(null, revision, "unchanged", 0);

@@ -400,6 +400,12 @@ public sealed partial class TerritorialMandateProjectionTests
                     await db.QueryAsync<string>("SELECT external_id FROM read_model.position ORDER BY external_id"));
                 Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.graph_relation"));
 
+                // A rectified key still carries the original withdrawal, even
+                // after the revised exercise has been retained in a third file.
+                await store.WithdrawAsync(publisher, "observation", original.Evidence.ExternalId, default);
+                Assert.Equal(retained.Single(p => p != revised).Evidence.ExternalId,
+                    await db.QuerySingleAsync<string>("SELECT external_id FROM read_model.position"));
+
                 async Task AssertHistoryAsync()
                 {
                     Assert.Equal(expected, await db.QueryAsync<string>("SELECT external_id FROM read_model.position ORDER BY external_id"));
@@ -427,11 +433,7 @@ public sealed partial class TerritorialMandateProjectionTests
                         Assert.Equal(second.Document.Sha256, graph.GetProperty("proof").GetProperty("documentSha256").GetString());
                         var graphProof = CanonicalReads.Reference($"edge-{edgeId}", publisher, 2, role.Evidence.ExternalId);
                         foreach (var reference in new[] { proof, graphProof })
-                        {
-                            var doc = await http.GetFromJsonAsync<JsonElement>($"/api/canonical/sources/{reference}");
-                            Assert.Equal(second.Document.Sha256, doc.GetProperty("sha256").GetString());
-                            Assert.Equal(role.Evidence.Locator, doc.GetProperty("locator").GetString());
-                        }
+                            await AssertPublishedProofAsync(http, reference, second.Document.Sha256, role.Evidence.Locator);
                     }
                 }
             });

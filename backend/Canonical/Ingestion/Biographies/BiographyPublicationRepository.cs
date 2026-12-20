@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Dapper;
 using Demotrack.Ingestion;
 using Npgsql;
@@ -17,7 +18,9 @@ internal static class BiographyPublicationRepository
     {
         var rows = await db.QueryAsync<BiographyFact>(new CommandDefinition("""
             SELECT p.person_key AS PersonKey, p.organization_key AS OrganizationKey, proof.external_id AS RoleKey, proof.id AS PriorObservationId, b.id AS BatchId,
+                coalesce(h.origin_id, proof.id) AS OriginId,
                 EXISTS (SELECT FROM ingestion.public_observation live WHERE live.id = proof.id) AND
+                (h.origin_id IS NULL OR EXISTS (SELECT FROM ingestion.public_observation live WHERE live.id = h.origin_id)) AND
                 EXISTS (SELECT FROM ingestion.public_observation live WHERE live.id = person.id) AND
                 EXISTS (SELECT FROM ingestion.public_observation live WHERE live.id = org.id) AS WasPublic,
                 holder.given_name AS GivenName, holder.family_name AS FamilyName, p.title, employer.display_name AS Organization,
@@ -37,9 +40,10 @@ internal static class BiographyPublicationRepository
                 coalesce(approved.approved_passages, '{}') AS ApprovedPassages
             FROM ingestion.position_observation p
             JOIN ingestion.observation proof ON proof.id = p.observation_id
-            JOIN ingestion.person_observation holder ON (holder.batch_id, holder.source_entity_id) = (p.batch_id, p.person_key)
+            LEFT JOIN ingestion.position_history h ON h.observation_id = proof.id
+            JOIN ingestion.person_observation holder ON (holder.batch_id, holder.source_entity_id) = (coalesce(h.origin_batch, p.batch_id), p.person_key)
             JOIN ingestion.observation person ON person.id = holder.observation_id
-            JOIN ingestion.organization_observation employer ON (employer.batch_id, employer.source_entity_id) = (p.batch_id, p.organization_key)
+            JOIN ingestion.organization_observation employer ON (employer.batch_id, employer.source_entity_id) = (coalesce(h.origin_batch, p.batch_id), p.organization_key)
             JOIN ingestion.observation org ON org.id = employer.observation_id
             JOIN ingestion.batch b ON b.id = p.batch_id
             LEFT JOIN ingestion.observation_document link ON link.observation_id = proof.id
@@ -52,6 +56,20 @@ internal static class BiographyPublicationRepository
             """, new { source, batch, people }, tx, cancellationToken: token));
         return rows.ToArray();
     }
+
+    internal static Task<bool> HasPendingCorrectionAsync(NpgsqlConnection db, NpgsqlTransaction tx, string source, PositionCorrection[] changes,
+        CancellationToken token) =>
+        db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            WITH latest AS (
+                SELECT s.corrections FROM ingestion.batch b LEFT JOIN ingestion.position_snapshot s ON s.batch_id = b.id
+                WHERE b.source = @source AND b.publication_scope = '' ORDER BY b.revision DESC LIMIT 1
+            )
+            SELECT EXISTS (SELECT FROM latest, jsonb_array_elements(@changes::jsonb) item
+                WHERE NOT coalesce(latest.corrections, '[]'::jsonb) @> jsonb_build_array(item)
+                  AND EXISTS (SELECT FROM ingestion.batch b JOIN ingestion.observation o ON o.batch_id = b.id
+                      WHERE b.source = @source AND b.publication_scope = '' AND o.kind = 'position'
+                        AND o.external_id = item ->> 'ObsoleteKey'))
+            """, new { source, changes = JsonSerializer.Serialize(changes) }, tx, cancellationToken: token));
 
     internal static async Task SaveEvidenceAsync(NpgsqlConnection db, NpgsqlTransaction tx, Guid accepted, BiographyFact[] rows,
         Dictionary<string, long> links, CancellationToken token)

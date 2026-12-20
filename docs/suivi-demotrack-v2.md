@@ -30,7 +30,7 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 
 ## Travaux ponctuels
 
-**Reprise après [#253](https://github.com/armeldemarsac92/demotrack/commit/ca26bd6c1d67228ade835ce9c168ab475f00c1ff), 20 décembre 2026.** La [revue horaire](https://github.com/armeldemarsac92/demotrack/pull/253#issuecomment-7884672781) signale deux régressions. Vérifier les périodes distinctes au même repère puis la correction d’un seul exercice. Contrôler la cardinalité des personnes lorsque plusieurs synthèses ou plusieurs producteurs déjà reliés corroborent les mêmes mandats. Comparer les pièces dans les deux API après retrait et reconstruction.
+**Reprise du 20 décembre 2026.** La [revue de #253](https://github.com/armeldemarsac92/demotrack/pull/253#issuecomment-7884672781) demande aussi de vérifier la cardinalité des titulaires des mandats. Comparer les pièces dans les deux API lorsque plusieurs synthèses ou plusieurs producteurs déjà reliés corroborent les mêmes mandats, après ajout d’un homonyme, retrait et reconstruction.
 
 | Parcours | Preuve disponible et limite |
 |---|---|
@@ -42,6 +42,7 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 | 18.08-36 et 37, avis et mobilité | 855 références réelles dont les 842 de V. Sur V, une citation retrouve ses deux pièces et les dix preuves du parcours de cabinet. Les 827 demandes éligibles recensées n’ont donné lieu à aucun envoi lors de cet essai. Reste à qualifier les admissions nouvelles. |
 | 18.08-38 à 40, mandats | Collecte neuve et V, 182 rapprochements datés sur 199 couples rapprochables, 17 décalages maintenus distincts. Comité, 146 fonctions dont 79 terminées. Corrections, omissions et retards de livraison contrôlés sur scénarios PostgreSQL. |
 | 18.08-41 à 43, notices | Cinq notices, treize fonctions, une identité avec trois mandats du Sénat et huit références. Sur V, 56 fonctions Écologie et neuf Bercy. Les deux collectes de sept et 116 notices ne démontrent aucune admission sémantique nouvelle. Compléter S52 à S55. |
+| 18.08-41 à 43, historique des fonctions | Deux exercices distincts au même repère, correction et retrait sélectifs vérifiés sur scénarios PostgreSQL. Vérifier ce cas sur pièces réelles si disponible. |
 | 18.08-44 à 66, 18.09 et 19 | Auditions et recherche documentaire, employeurs, pièces privées, identités, carrières, recherche, exports, graphe, exploitation, bascule et charge. Les mandats, votes, amendements, collaborations, intérêts, marchés et activités de lobbying restent dans le bilan global. |
 
 Distinguer contrôles simulés, archives réelles restaurées, accès au fournisseur, code intégré, déploiement et exploitation. Mesurer les parcours utilisables et les croisements de producteurs distincts. Deux flux du même producteur ne démontrent pas ce dernier point.

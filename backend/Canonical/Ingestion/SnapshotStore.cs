@@ -20,7 +20,10 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
         string scope = "", PublicContracts? contracts = null)
     {
         if (snapshot.RetainPositionHistory && configuration is not null)
-            snapshot = PositionHistory.WithCorrections(snapshot, configuration);
+            snapshot = snapshot with
+            {
+                Corrections = [.. snapshot.Corrections.Concat(PositionCorrections.Read(configuration, snapshot.Source, snapshot.Document.Sha256)).Distinct()]
+            };
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
@@ -334,6 +337,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             var retained = await history!.RestoreAsync(admitted);
             snapshot = snapshot with { Observations = [.. snapshot.Observations, .. retained] };
         }
+        if (history is not null)
+            snapshot = await history.BindWithdrawalsAsync(snapshot, snapshot.Corrections);
         var batchDocument = admitted.Count == 0 ? documentId
             : await history!.ManifestAsync(documentId, nextRevision, admitted.Keys);
         var batchId = Guid.NewGuid();
@@ -445,7 +450,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             return new SnapshotResult(null, revision, "withdrawn", 0);
 
         if (history is not null)
-            await history.SaveAsync(batchId, documentId, snapshot, admitted);
+            await history.SaveAsync(batchId, documentId, snapshot.Corrections, admitted.Keys.ToArray());
         await SaveAssignmentsAsync(connection, transaction, batchId, snapshot.AssignmentProofs, cancellationToken);
         await connection.ExecuteAsync(Command("UPDATE ingestion.source SET revision = @Revision WHERE key = @Source",
             new { snapshot.Source, Revision = nextRevision }));
