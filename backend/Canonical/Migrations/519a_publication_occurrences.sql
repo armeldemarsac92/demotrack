@@ -4,14 +4,24 @@ ALTER TABLE ingestion.professional_publication_receipt
     ADD COLUMN occurrence_key text,
     ADD UNIQUE NULLS NOT DISTINCT (input_id, occurrence_key);
 
--- A candidate can be a competing correction target even when no occurrence
--- of this edition has yet been admitted. Keep this work separate from proofs.
-CREATE TABLE knowledge.pending_publication_review (
+-- The authorized capture itself defines the edition before any reading runs.
+-- No classification yet means unknown holders. An empty set means complete.
+CREATE TABLE knowledge.publication_review (
     input_id bigint PRIMARY KEY REFERENCES ingestion.document(id),
-    publication_key text NOT NULL,
-    pending_holders text[] NOT NULL CHECK (cardinality(pending_holders) > 0)
+    pending_holders text[] NOT NULL
 );
-CREATE INDEX pending_publication_edition ON knowledge.pending_publication_review(publication_key);
+CREATE INDEX professional_review_editions ON ingestion.document
+    (source, (coalesce(analysis_input->>'PublicationKey', external_id)), published_on)
+    WHERE analysis_input->'PublisherIdentity' = 'false'::jsonb;
+
+-- position_revision is the active link. Keep the former link to its immutable
+-- decision when another eligible edition changes the comparison.
+CREATE TABLE knowledge.position_revision_history (
+    observation_id bigint NOT NULL REFERENCES ingestion.position_observation(observation_id),
+    relation_id bigint NOT NULL REFERENCES knowledge.position_relation(id),
+    superseded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (observation_id, relation_id, superseded_at)
+);
 
 -- One normalization can support several releases, and a single independent answer
 -- can cover several literal occurrences. Keep the exact bindings for each receipt.

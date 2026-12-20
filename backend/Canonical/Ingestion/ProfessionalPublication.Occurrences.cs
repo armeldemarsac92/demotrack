@@ -44,7 +44,7 @@ internal static partial class ProfessionalPublication
             else
                 result ??= receipt;
         }
-        await repository.MarkPendingAsync(input.Approval.DocumentId, input.PublicationKey,
+        await repository.ClassifyAsync(input.Approval.DocumentId,
             pending.Order(StringComparer.Ordinal).ToArray(), token);
         if (result is null || pending.Count != 0 && result.Outcome is not ("accepted" or "unchanged"))
             return null;

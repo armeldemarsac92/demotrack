@@ -157,7 +157,8 @@ internal static partial class ProfessionalPublication
                     admission.PublicationKey, item.Id, token);
                 if (outcome != "unverified")
                 {
-                    admitted = result;
+                    if (admitted is null || outcome == "accepted")
+                        admitted = result;
                     outcome = "admitted";
                 }
                 if (!complete || admission.Pending)
@@ -205,7 +206,7 @@ internal static partial class ProfessionalPublication
         }));
         if (review.People.Length == 0)
         {
-            await repository.MarkPendingAsync(approval.DocumentId, publicationKey, review.PendingHolders, token);
+            await repository.ClassifyAsync(approval.DocumentId, review.PendingHolders, token);
             await tx.CommitAsync(token);
             return review.Complete ? new(new SnapshotResult(null, 0, "unverified", 0), publicationKey, false) : null;
         }

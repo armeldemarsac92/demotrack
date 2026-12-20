@@ -127,15 +127,16 @@ internal sealed class ProfessionalPublicationRepository(NpgsqlConnection db, Npg
             WHERE (s.source,s.scope) = (@source,@scope)
             """, new { source, scope }, tx, cancellationToken: token));
 
-    internal Task MarkPendingAsync(long documentId, string publicationKey, string[] holders, CancellationToken token) =>
+    internal Task ClassifyAsync(long documentId, string[] holders, CancellationToken token, bool initial = false) =>
         db.ExecuteAsync(new CommandDefinition("""
-            DELETE FROM knowledge.pending_publication_review
-            WHERE input_id = @documentId AND cardinality(@holders) = 0;
-            INSERT INTO knowledge.pending_publication_review AS work(input_id, publication_key, pending_holders)
-            SELECT @documentId, @publicationKey, @holders WHERE cardinality(@holders) > 0
+            INSERT INTO knowledge.publication_review AS work(input_id, pending_holders)
+            SELECT @documentId, @holders
+            WHERE NOT @initial OR (
+                NOT EXISTS (SELECT FROM ingestion.professional_publication_receipt WHERE input_id = @documentId)
+                AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = @documentId))
             ON CONFLICT (input_id) DO UPDATE SET pending_holders = EXCLUDED.pending_holders
-            WHERE work.pending_holders IS DISTINCT FROM EXCLUDED.pending_holders
-            """, new { documentId, publicationKey, holders }, tx, cancellationToken: token));
+            WHERE NOT @initial AND work.pending_holders IS DISTINCT FROM EXCLUDED.pending_holders
+            """, new { documentId, holders, initial }, tx, cancellationToken: token));
 
     internal async Task RecordAsync(Guid batchId, long documentId, string publicationKey, string occurrenceKey,
         string request, Review review, CancellationToken token)

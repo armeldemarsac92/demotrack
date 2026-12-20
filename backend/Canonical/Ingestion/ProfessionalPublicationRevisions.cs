@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Demotrack.Canonical.Knowledge;
 using Npgsql;
 using static Demotrack.Canonical.Ingestion.ProfessionalRevisionRepository;
 
@@ -16,7 +17,7 @@ internal static class ProfessionalPublicationRevisions
     internal static async Task<bool> ReviewAsync(NpgsqlConnection db, IConfiguration configuration, DocumentExtraction extraction,
         string source, string publicationKey, long documentId, CancellationToken token)
     {
-        var (statements, complete) = await ComparableAsync(db, null, source, publicationKey, documentId, token);
+        var (statements, complete) = await ComparableAsync(db, null, configuration, source, publicationKey, documentId, token);
         if (statements.Length < 2)
             return complete;
         var captures = statements.DistinctBy(s => s.DocumentId).ToDictionary(s => s.DocumentId,
@@ -37,7 +38,7 @@ internal static class ProfessionalPublicationRevisions
             return complete;
         await using var tx = await db.BeginTransactionAsync(token);
         await SnapshotStore.LockSourceAsync(db, tx, source, token);
-        var (currentStatements, finished) = await ComparableAsync(db, tx, source, publicationKey, documentId, token);
+        var (currentStatements, finished) = await ComparableAsync(db, tx, configuration, source, publicationKey, documentId, token);
         if (!statements.SequenceEqual(currentStatements) || !statements.All(Permitted))
             return false;
         foreach (var pair in comparisons)
@@ -47,28 +48,56 @@ internal static class ProfessionalPublicationRevisions
                 return false;
 
         var corrections = await ResolveAsync(db, tx, comparisons, token);
-        // Competing corrections, cycles or an already linked replacement require re-examination.
-        var unique = corrections.Where(c => !c.Replacement.HasPredecessor &&
-            corrections.All(other => other == c || other.Prior != c.Prior && other.Replacement != c.Replacement &&
-                other.Prior != c.Replacement && other.Replacement != c.Prior)).ToArray();
-        foreach (var change in unique)
-            await PositionRelationRepository.LinkAsync(db, tx, change.Replacement.BatchId, change.Replacement.RoleKey,
-                change.RelationId, token, independent: true);
-        if (unique.Length != 0)
-            await RetireAsync(db, tx, unique.Select(c => c.Prior.ObservationId).ToArray(),
-                unique.Select(c => c.Prior.BatchId).Distinct().ToArray(), token);
+        await ApplyAsync(db, tx, comparisons, corrections, token);
         await tx.CommitAsync(token);
         return finished;
     }
 
+    private static async Task ApplyAsync(NpgsqlConnection db, NpgsqlTransaction tx, List<Comparison> comparisons,
+        List<Correction> corrections, CancellationToken token)
+    {
+        // Re-evaluate the whole set, including a target previously taken out of
+        // the projection. Never undo a decision on the basis of missing evidence.
+        var reviewed = comparisons.SelectMany(c => c.Current).DistinctBy(s => s.ObservationId).ToDictionary(s => s.ObservationId);
+        var unique = corrections.Where(c => (c.Replacement.PreviousId is not { } prior || reviewed.ContainsKey(prior)) &&
+            corrections.All(other => other == c || other.Prior != c.Prior && other.Replacement != c.Replacement &&
+                other.Prior != c.Replacement && other.Replacement != c.Prior)).ToArray();
+        var former = reviewed.Values.Where(s => s.PreviousId is { } prior && reviewed.ContainsKey(prior) &&
+            !unique.Any(c => c.Replacement == s && c.RelationId == s.RelationId)).ToArray();
+        if (former.Length != 0)
+            await ArchiveAsync(db, tx, former.Select(s => s.ObservationId).ToArray(), token);
+
+        var changes = unique.Where(c => c.Replacement.RelationId != c.RelationId).ToArray();
+        foreach (var change in changes)
+            await PositionRelationRepository.LinkAsync(db, tx, change.Replacement.BatchId, change.Replacement.RoleKey,
+                change.RelationId, token, independent: true);
+        if (changes.Length != 0)
+            await RetireAsync(db, tx, changes.Select(c => c.Prior.ObservationId).ToArray(),
+                changes.Select(c => c.Prior.BatchId).Distinct().ToArray(), token);
+        var restore = former.Select(s => reviewed[s.PreviousId!.Value])
+            .Except(unique.Select(c => c.Prior)).Select(s => s.BatchId).Distinct().ToArray();
+        if (restore.Length != 0)
+            await IdentityProjection.RefreshPublishedAsync(db, tx, restore, token);
+    }
+
     private static async Task<(Statement[] Comparable, bool Complete)> ComparableAsync(NpgsqlConnection db, NpgsqlTransaction? tx,
-        string source, string publicationKey, long documentId, CancellationToken token)
+        IConfiguration configuration, string source, string publicationKey, long documentId, CancellationToken token)
     {
         var statements = await StatementsAsync(db, tx, source, publicationKey, token);
         if (statements.Length < 2)
             return ([], true);
         // A missing attribution can be another target of a correction, even in an older edition.
-        var pending = await PendingAsync(db, tx, publicationKey, token);
+        HashSet<string> pending = new(StringComparer.Ordinal);
+        foreach (var edition in await PendingAsync(db, tx, statements[0].DocumentId, token))
+        {
+            var grant = DocumentTransfer.Find(configuration, ProfessionalPublication.Authorizations,
+                edition.GrantId, edition.Sha256, publication: true);
+            if (grant is not { MayPublish: true } || grant.Reference != edition.Authorization || grant.Destination != edition.Destination)
+                continue;
+            if (edition.Holders is not string[] holders)
+                return ([], false);
+            pending.UnionWith(holders);
+        }
         if (pending.Count == 0)
             return (statements, true);
 

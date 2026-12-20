@@ -22,6 +22,8 @@ Une fenêtre de contemporanéité sert à comparer deux pièces datées. Réexam
 
 Une lecture indisponible suspend les attributions dont elle peut changer la décision. Les mots partagés, les concurrents d’une rectification et l’identité de l’éditeur font partie de ces dépendances. Les faits indépendants gardent chacun leur preuve et leur reçu. Vérifier la reprise après interruption, y compris si le coût d’une soumission reste inconnu.
 
+Une capture autorisée entre dans la comparaison dès son dépôt. Avant de rectifier un fait, vérifier que les éditions encore illisibles ne peuvent pas changer la cible. Une réponse tardive, une abstention ou un retrait doit permettre le réexamen des décisions concernées. Comparer les preuves et les arêtes après reconstruction dans les deux ordres.
+
 Une limite par passage doit permettre de finir le parcours. La progression suit la génération de la piste, les références et les éditions. Une recherche partielle ne démontre aucune absence.
 
 Pour chaque anomalie, reproduire le cas, identifier la règle commune et rechercher les autres chemins exposés, SQL compris. Partager la politique et les scénarios de régression quand les besoins coïncident. Vérifier les deux ordres, l’appui concurrent, la correction ciblée, le retrait d’un appui puis du dernier et les preuves restituées. Distinguer les cas acceptés, écartés et ambigus.

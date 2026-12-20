@@ -20,7 +20,18 @@ internal static partial class ProfessionalPublication
 
         List<Verification> verifications = [];
         Dictionary<(string Holder, int Passage), DecisionReview[]> decisions = [];
-        foreach (var (holder, passage) in AffiliationQuestions(capture.Passages, facts, raw, employer))
+        var questions = AffiliationQuestions(capture.Passages, facts, raw, employer);
+        if (questions.Length > 0)
+        {
+            await using var tx = await db.BeginTransactionAsync(token);
+            await SnapshotStore.LockSourceAsync(db, tx, source, token);
+            if (!permitted())
+                return null;
+            var holders = questions.Select(q => PendingKey(q.Holder)).Distinct().Order(StringComparer.Ordinal).ToArray();
+            await new ProfessionalPublicationRepository(db, tx).ClassifyAsync(approval.DocumentId, holders, token, initial: true);
+            await tx.CommitAsync(token);
+        }
+        foreach (var (holder, passage) in questions)
         {
             var independent = await PositionAdmission.ReadIndependentAsync(() =>
                 ReadDecisionAsync(db, extraction, approval, "affiliation-professionnelle", holder, passage, capture, permitted, token), token);
