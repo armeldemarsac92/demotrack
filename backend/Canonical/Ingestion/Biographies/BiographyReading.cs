@@ -55,15 +55,19 @@ internal static class BiographyReading
             }
         }
 
-        var candidates = resolved.SelectMany(n => n.Facts).ToArray();
-        if (adapter.Corroborate is { } corroborate && clients is not null && clock is not null && candidates.Length > 0)
-            candidates = await corroborate(candidates, clients, clock, token);
-
         var comparisons = new List<BiographyPositionChanges>();
         if (adapter.Publication.Anchor == BiographyEpisodeAnchor.CareerEntry)
             foreach (var notice in resolved)
-                if (await BiographyPositionChanges.CompareAsync(database, db, configuration, source, notice, extraction, token) is { } comparison)
-                    comparisons.Add(comparison);
+                comparisons.AddRange(await BiographyPositionChanges.CompareAsync(database, db, configuration, source, notice, extraction, token));
+
+        // Include generated amendments in the same corroboration pass, before
+        // taking the source lock. One document and exact role need one lookup.
+        var extracted = resolved.SelectMany(n => n.Facts).ToArray();
+        var candidates = extracted.Concat(comparisons.SelectMany(c => c.Replacements(adapter)))
+            .DistinctBy(f => (f.DocumentId, f.RoleKey)).ToArray();
+        if (adapter.Corroborate is { } corroborate && clients is not null && clock is not null && candidates.Length > 0)
+            candidates = await corroborate(candidates, clients, clock, token);
+        var corroborated = candidates.ToDictionary(f => (f.DocumentId, f.RoleKey));
 
         await using var tx = await db.BeginTransactionAsync(token);
         var revision = await SnapshotStore.LockSourceAsync(db, tx, source, token);
@@ -85,14 +89,15 @@ internal static class BiographyReading
         if (permitted.Count == 0 && withdrawn.Length == 0 && pending)
             return null;
 
-        var factsToPublish = candidates.Where(f => permitted.Contains(f.DocumentId)).ToList();
+        var factsToPublish = extracted.Where(f => permitted.Contains(f.DocumentId))
+            .Select(f => corroborated[(f.DocumentId, f.RoleKey)]).ToList();
         var correctionFingerprint = BiographyCapture.CorrectionFingerprint(configuration, source);
         var corrections = resolved.Where(n => permitted.Contains(n.DocumentId))
             .SelectMany(n => PositionCorrections.Read(configuration, source, n.Sha256)
                 .Select(c => new BiographyCorrection(n.DocumentId, n.Sha256, c))).ToList();
         foreach (var comparison in comparisons.Where(c => permitted.Contains(c.Notice.DocumentId)))
         {
-            await comparison.ApplyAsync(db, tx, configuration, adapter, factsToPublish, corrections, token);
+            await comparison.ApplyAsync(db, tx, configuration, adapter, factsToPublish, corrections, corroborated, token);
             pending |= comparison.Retry;
         }
         var result = await BiographyPublication.PublishAsync(db, tx, adapter.Publication, current.Fingerprint, current.Received, factsToPublish, current.Gone,
@@ -145,7 +150,7 @@ internal static class BiographyReading
         string employer, string? start, string? end, RawCitation[] citations, DocumentApproval approval, Guid attempt, Guid review, ReadingAdapter adapter)
     {
         var holder = name.Split(' ', 2);
-        var person = "biographies:person:" + input.BiographyId;
+        var person = NoticePersonKey(input.BiographyId);
         var organization = "biographies:org:" + input.BiographyId + ":" + Digest(ObservationNames.Normalize(employer))[..24];
         var key = "biographies:position:" + input.BiographyId + ":" + Digest(new
         {

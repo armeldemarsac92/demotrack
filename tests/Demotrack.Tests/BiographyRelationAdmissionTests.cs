@@ -17,8 +17,16 @@ public sealed partial class BiographyNoticesTests
         CompareCareerEntryAsync("interrupted");
 
     [PostgreSqlFact]
-    public Task InvalidHistoricalTargetCannotBlockAnIndependentlyVerifiedExercise() =>
+    public Task InvalidHistoricalTargetHoldsOnlyThePotentialAmendment() =>
         CompareCareerEntryAsync("invalid");
+
+    [PostgreSqlFact]
+    public Task UnavailableFirstComparisonHoldsOnlyThePotentialAmendment() =>
+        CompareCareerEntryAsync("first");
+
+    [PostgreSqlFact]
+    public Task AbstainingFirstComparisonHoldsOnlyThePotentialAmendment() =>
+        CompareCareerEntryAsync("abstain");
 
     [PostgreSqlFact]
     public Task CorroboratedShorterRepetitionDoesNotCreateAnUndatedSecondExercise() =>
@@ -68,22 +76,30 @@ public sealed partial class BiographyNoticesTests
                 Fin = null
             };
         var answer = JsonSerializer.Serialize(judgment, JsonSerializerOptions.Web);
+        const string sibling = "notice-independent";
+        var siblingSha = new string('c', 64);
+        Permit(settings, sibling, siblingSha, 2, Source);
+        var other = new BiographyCaptureNotice(sibling, Document(sibling, "https://example.test/notices/" + sibling) with
+        { Id = sibling + ":" + siblingSha, Sha256 = siblingSha }, "2026-10-25", "Morgan Exemple", "Parcours professionnel",
+            ["Morgan Exemple", "Morgan Exemple a exercé comme directrice au Conseil fictif de 2015 à 2018."], [0, 1]);
         using var provider = new HttpClient(new Replies([.. a.Zip(b, (left, right) => left + "\n" + right),
-            answer, scenario == "interrupted" ? null : answer]));
-        await BiographyCapture.StageAsync(database, settings, BiographyNotices.Ecologie, [input], [], 1, sha,
+            .. ExerciseReplies(other, "2015", "2015", "2018", "2018"),
+            scenario switch { "first" => null, "abstain" => "", _ => answer }, scenario == "interrupted" ? null : answer]));
+        await BiographyCapture.StageAsync(database, settings, BiographyNotices.Ecologie, [input, other], [], 2, sha,
             Acquired.AddMinutes(1), default);
         var result = await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Ecologie,
             new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false)), default);
         Assert.Equal("accepted", result?.Outcome);
         await projection.ProjectAsync(ObservationBatchAccepted.Create(result!.BatchId!.Value, Source, result.Revision), default);
-        var ends = scenario == "invalid" ? new[] { "2012", "2013", "2022" } : ["2012", "2022"];
-        Assert.Equal(ends, await db.QueryAsync<string>("SELECT to_char(effective_to,'YYYY') FROM read_model.position ORDER BY effective_to NULLS LAST"));
+        Assert.Equal(["2012", "2018", "2022"], await db.QueryAsync<string>(
+            "SELECT to_char(effective_to,'YYYY') FROM read_model.position ORDER BY effective_to NULLS LAST"));
         Assert.Equal(1, await db.ExecuteScalarAsync<int>("""
             SELECT count(*) FROM read_model.position p JOIN ingestion.observation_document l USING(observation_id)
             JOIN ingestion.document d ON d.id = l.document_id WHERE p.effective_to = DATE '2012-01-01' AND d.sha256 = @Hash
             """, new { Hash }));
         Assert.Equal(scenario == "repeated" ? "repetition" : null,
-            await db.QuerySingleAsync<string?>("SELECT verdict FROM knowledge.position_relation WHERE proposal IS NOT NULL"));
+            await db.QuerySingleOrDefaultAsync<string?>("SELECT verdict FROM knowledge.position_relation WHERE verdict IS NOT NULL"));
+        Assert.True(await db.ExecuteScalarAsync<bool>("SELECT EXISTS (SELECT FROM knowledge.position_relation WHERE previous_id IS NOT NULL)"));
     });
 
     [PostgreSqlFact]

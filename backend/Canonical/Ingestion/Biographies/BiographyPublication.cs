@@ -87,7 +87,7 @@ internal static class BiographyPublication
                 .ToArray();
             if (matching.Length == 0 && !mapping.HolderMayChange &&
                 sameNotice.Any(p => p.SameFunction(fact) && mapping.IdentifiesPosition(p, fact) &&
-                    Covers(p.Start, fact.Start) && Covers(p.End, fact.End)))
+                    PositionAdmission.Covers(p.Start, fact.Start) && PositionAdmission.Covers(p.End, fact.End)))
             {
                 // Keep the earlier proof alongside the precise date that it attests.
                 merged.RemoveAt(i--);
@@ -210,9 +210,6 @@ internal static class BiographyPublication
                 await PositionRelationRepository.LinkAsync(db, tx, accepted, correction.Correction.ReplacementKey, relation, token);
         return result;
     }
-
-    internal static bool Covers(string? prior, string? incoming) =>
-        incoming is null || prior == incoming || prior?.StartsWith(incoming + "-", StringComparison.Ordinal) == true;
 
     private static async Task<PositionCorrection[]> ConfirmCorrectionsAsync(PositionHistoryRepository repository, string source,
         List<BiographyFact> facts, BiographyFact[] history, PositionCorrection[] recorded, BiographyCorrection[] corrections,

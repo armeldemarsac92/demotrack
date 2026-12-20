@@ -222,7 +222,7 @@ internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, Lu
         }
         else if (verification is not null)
         {
-            generation = documentRelations ? 1 : documentPositions ? 7 : 4;
+            generation = documentRelations ? 1 : documentPositions ? 8 : 4;
             contract = "verified-positions-v1";
             instructions = documentRelations ? PositionReview.RelationInstructions : documentPositions ? PositionReview.DocumentInstructions : PositionReview.Instructions + (repeated ? PositionReview.Occurrences : "");
             version = ":" + Digest(verification);
@@ -570,7 +570,7 @@ internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, Lu
                     return DocumentNormalization.DocumentDate(citations, field.Deserialize<string>(Fields)!);
                 if (field.ValueKind == JsonValueKind.Object &&
                     DocumentNormalization.CheckDate(citations, field.Deserialize<CitedDate>(Fields)) is { } date &&
-                    (date.Valeur!.Length == 10 || DocumentNormalization.DocumentDate(citations, date.Texte!)?.Valeur == date.Valeur))
+                    DocumentNormalization.DocumentDate(citations, date.Texte!)?.Valeur == date.Valeur)
                     return date;
             }
             catch (JsonException)

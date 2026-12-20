@@ -73,6 +73,41 @@ public sealed class DocumentExtractionTests
         Assert.Equal([2, 3], DocumentExtraction.ReadPositionReviews(body, passages, documentPositions: true).Select(r => r.N));
     }
 
+    [Theory]
+    [InlineData("31 février 2020", "février 2020", "2020-02", false)]
+    [InlineData("29 février 2019", "février 2019", "2019-02", false)]
+    [InlineData("29 février 2019", "2019", "2019", false)]
+    [InlineData("lundi 1er février 2020", "1er février 2020", "2020-02-01", false)]
+    [InlineData("samedi 29 février 2020", "29 février 2020", "2020-02-29", true)]
+    [InlineData("février 2020", "février 2020", "2020-02", true)]
+    [InlineData("2020", "2020", "2020", true)]
+    public void DocumentPositionDatesCannotRecoverAPartOfAnInvalidCalendarDate(string written, string literal,
+        string value, bool valid)
+    {
+        string[] passages = ["Camille Témoin", $"Présidente du Conseil depuis {written}."];
+        string Row(int n, object date) => JsonSerializer.Serialize(new
+        {
+            n,
+            titulaire = passages[0],
+            nature = "exercice",
+            fonction = "Présidente",
+            organisme = "Conseil",
+            debut = date,
+            fin = (CitedDate?)null,
+            affirmee = true,
+            seule = true,
+            preuves = new[] { new RawCitation(1, passages[0]), new RawCitation(2, passages[1]) }
+        }, JsonSerializerOptions.Web);
+        var body = Response(string.Join('\n', Row(1, value), Row(2, literal), Row(3, new CitedDate(literal, value))));
+
+        var legacy = DocumentExtraction.ReadPositionReviews(body, passages, documentPositions: true, legacyPositionDates: true);
+        var current = DocumentExtraction.ReadPositionReviews(body, passages, documentPositions: true);
+        Assert.Equal(valid ? [1, 2, 3] : Array.Empty<int>(), legacy.Select(r => r.N!.Value));
+        Assert.Equal(valid ? [3] : Array.Empty<int>(), current.Select(r => r.N!.Value));
+        Assert.All(legacy, review => Assert.Equal(value, review.Debut?.Valeur));
+        Assert.All(current, review => Assert.Equal(value, review.Debut?.Valeur));
+    }
+
     [Fact]
     public void DocumentPositionInvalidDatesKeepAnOpposingReadingFromConfirmingTheOccurrence()
     {
@@ -179,7 +214,7 @@ public sealed class DocumentExtractionTests
             Assert.Equal(attempt.Id, offline.Attempt);
             Assert.Equal(date, Assert.Single(offline.Witnesses).Debut);
             Assert.Equal(1, reply.Calls);
-            Assert.Equal(7, await db.ExecuteScalarAsync<int>("""
+            Assert.Equal(8, await db.ExecuteScalarAsync<int>("""
                 SELECT conversion_generation FROM knowledge.document_analysis_attempt WHERE id = @Id AND prompt_version = '3'
                 """, new { attempt.Id }));
 

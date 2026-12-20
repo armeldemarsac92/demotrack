@@ -51,6 +51,8 @@ internal sealed record BiographyFact
 
 internal static class BiographyValues
 {
+    internal static string NoticePersonKey(string id) => "biographies:person:" + id;
+
     internal static string NoticeDocumentKey(string source, string id, SourceDocument document) =>
         source + ":" + Digest(new { id, document.Sha256, document.Url });
 

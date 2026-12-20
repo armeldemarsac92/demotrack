@@ -31,7 +31,7 @@ internal static class BiographyManifest
                 aliases, null, token);
             foreach (var position in profile.Positions)
             {
-                var person = "biographies:person:" + profile.Id;
+                var person = NoticePersonKey(profile.Id);
                 var employer = "biographies:org:" + profile.Id + ":" + position.OrganizationId;
                 facts.Add(new BiographyFact
                 {

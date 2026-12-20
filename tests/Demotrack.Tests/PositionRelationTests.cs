@@ -22,6 +22,20 @@ public sealed class PositionRelationTests
         [new(1, Holder), new(2, First.Passages[1])]);
 
     [Fact]
+    public void AmbiguityIsMeasuredPerMentionAcrossTheWholeCareer()
+    {
+        var history = Enumerable.Range(0, 21).Select(i => new PriorPosition(i, "p" + i, Role, Organization,
+            (1990 + i).ToString(), (1991 + i).ToString(), i, "document", "input")).ToArray();
+        var vague = new PositionRelationProposal(1, Role, Organization, null, null);
+        var dated = new PositionRelationProposal(2, Role, Organization, "2010-06", "2013");
+        Assert.Empty(PositionAdmission.Questions(history, [vague]));
+        Assert.Equal([dated], PositionAdmission.Questions(history, [vague, dated]));
+        Assert.Equal([vague], PositionAdmission.Questions(history[..20], [vague]));
+        Assert.True(PositionAdmission.Hold(history[^1], dated, null, available: false));
+        Assert.False(PositionAdmission.Hold(history[0], dated, null, available: false));
+    }
+
+    [Fact]
     public void AnEllipticalCorrectionRetainsTheAttributesOfThePreciselyIdentifiedExercise()
     {
         // Cite different literal spans for the relation in the independent response.
@@ -237,6 +251,31 @@ public sealed class PositionRelationTests
         var conflict = Assert.Single(PositionRelation.Check(Context, [Repair], [contradiction]));
         Assert.Null(conflict.Rectification);
         Assert.Equal("jugements divergents", conflict.Motif);
+    }
+
+    [Theory]
+    [InlineData("31 février 2020", "février 2020", "2020-02", false)]
+    [InlineData("29 février 2019", "février 2019", "2019-02", false)]
+    [InlineData("29 février 2019", "2019", "2019", false)]
+    [InlineData("lundi 1er février 2020", "1er février 2020", "2020-02-01", false)]
+    [InlineData("samedi 29 février 2020", "29 février 2020", "2020-02-29", true)]
+    [InlineData("février 2020", "février 2020", "2020-02", true)]
+    [InlineData("2020", "2020", "2020", true)]
+    public void ACandidateCannotBeRectifiedUsingAPartOfAnInvalidCalendarDate(string written, string literal,
+        string value, bool valid)
+    {
+        var correction = $"Pour le premier exercice, lire {written} au lieu de 2012.";
+        var context = Context with { Passages = [Holder, correction] };
+        var judgment = Repair with
+        {
+            Lien = correction,
+            Fin = new(literal, value),
+            Preuves = [new(1, Holder), new(2, correction)]
+        };
+
+        var result = Assert.Single(PositionRelation.Check(context, [judgment], [judgment]));
+        Assert.Equal(valid ? value : null, result.Rectification?.Fin);
+        Assert.Equal(valid ? null : "preuve non vérifiée", result.Motif);
     }
 
     [Fact]

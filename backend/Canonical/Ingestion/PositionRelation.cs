@@ -57,7 +57,11 @@ internal static class PositionRelation
         var first = premiere.ToLookup(j => (j.Candidat, j.Proposition));
         var second = seconde.ToLookup(j => (j.Candidat, j.Proposition));
         var keys = first.Select(g => g.Key).Union(second.Select(g => g.Key));
-        var assessments = keys.Select(key => Assess(context, key, first[key], second[key])).ToArray();
+        return Arbitrate(keys.Select(key => Assess(context, key, first[key], second[key])).ToArray());
+    }
+
+    internal static PositionRelationAssessment[] Arbitrate(PositionRelationAssessment[] assessments)
+    {
         // A second reading can identify the same proposal with another exercise, or attach a
         // different proposal to a rectification. Keep the competing readings with their own keys.
         return assessments.Select(a => a.Rectification is not null && assessments.Any(other => other != a &&

@@ -245,7 +245,7 @@ public sealed partial class BiographyNoticesTests
                     // This edition precedes the cited rectification. A changed
                     // end date alone does not establish a replacement.
                     await projection.ProjectAsync(await PublishExercise(database, settings, corrected, 2), default);
-                    await AssertEpisodes(first, corrected, second);
+                    await AssertEpisodes(first, second);
                 }
 
                 CorrectFirstExercise(settings, corrected.Sha);

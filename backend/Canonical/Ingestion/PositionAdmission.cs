@@ -1,0 +1,74 @@
+namespace Demotrack.Canonical.Ingestion;
+
+internal sealed record PriorPosition(long ObservationId, string RoleKey, string Title, string Organization,
+    string? Start, string? End, long DocumentId, string Sha256, string? InputSha256)
+{
+    internal DocumentApproval? Approval => InputSha256 is null ? null : new(DocumentId, Sha256, InputSha256);
+}
+
+// Verification establishes what the new document says. Admission also
+// requires resolving any dependency on an already published exercise.
+internal static class PositionAdmission
+{
+    private const int MaximumTargets = 20;
+
+    // Apply the ambiguity limit to each mention, never to the career. An
+    // elliptical correction has no proposed exercise, so search every batch.
+    internal static PositionRelationProposal[] Questions(PriorPosition[] history, PositionRelationProposal[] proposals)
+    {
+        if (history.Length <= MaximumTargets)
+            return proposals;
+        var counts = proposals.Select(p => (Proposal: p, Targets: history.Where(h => DependsOn(h, p))
+            .Select(h => h.ObservationId).Distinct().Take(MaximumTargets + 1).Count())).ToArray();
+        if (counts.All(c => c.Targets <= MaximumTargets))
+            return proposals;
+        return counts.Where(c => c.Targets is > 0 and <= MaximumTargets).Select(c => c.Proposal).ToArray();
+    }
+
+    internal static IEnumerable<PriorPosition[]> Batches(PriorPosition[] history, PositionRelationProposal[] proposals)
+    {
+        // Keep short requests and their cached answers stable. On longer careers
+        // start with compatible periods and still inspect the rest for references
+        // that specify no full position in the current document.
+        if (history.Length <= MaximumTargets)
+            return history.Chunk(MaximumTargets);
+        return history.GroupBy(h => proposals.Any(p => DependsOn(h, p)))
+            .OrderByDescending(group => group.Key).SelectMany(group => group.Chunk(MaximumTargets));
+    }
+
+    internal static bool DependsOn(PriorPosition prior, PositionRelationProposal proposal)
+    {
+        if (prior.End is not null && proposal.Debut is not null && PositionVerification.After(proposal.Debut, prior.End) ||
+            proposal.Fin is not null && prior.Start is not null && PositionVerification.After(prior.Start, proposal.Fin))
+            return false;
+        var role = ObservationNames.Normalize(prior.Title) == ObservationNames.Normalize(proposal.Fonction);
+        var employer = ObservationNames.Normalize(prior.Organization) == ObservationNames.Normalize(proposal.Organisme);
+        if (role && employer && prior.Start == proposal.Debut && prior.End == proposal.Fin)
+            return false;
+        return role || employer;
+    }
+
+    internal static bool Hold(PriorPosition prior, PositionRelationProposal proposal,
+        PositionRelationAssessment? assessment, bool available)
+    {
+        // A single anchored objection suffices to contest even an apparently
+        // separate period. A replacement has its own admission and evidence.
+        if (assessment is not null && assessment.Premiere.Concat(assessment.Seconde).Any(r =>
+            r.Motif is null && r.Jugement.Verdict is "rectification" or "contradiction"))
+            return true;
+        if (!DependsOn(prior, proposal))
+            return false;
+        if (!available || assessment?.Motif is not null)
+            return true;
+        return assessment?.Verdict switch
+        {
+            "nouvel_exercice" => false,
+            "repetition" => Covers(prior.Start, proposal.Debut) && Covers(prior.End, proposal.Fin) &&
+                (prior.Start != proposal.Debut || prior.End != proposal.Fin),
+            _ => true
+        };
+    }
+
+    internal static bool Covers(string? prior, string? incoming) =>
+        incoming is null || prior == incoming || prior?.StartsWith(incoming + "-", StringComparison.Ordinal) == true;
+}
