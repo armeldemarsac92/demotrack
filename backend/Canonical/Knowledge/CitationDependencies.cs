@@ -20,11 +20,11 @@ internal sealed record CitationChange(Guid[] Batches, string? Source = null, str
 
 internal sealed class CitationDependencies(NpgsqlConnection connection, NpgsqlTransaction transaction)
 {
-    private sealed record Dependency(long Observation, long Block);
+    private sealed record Dependency(long? Observation, long Block);
 
-    // Every contender for the same act and role uses the same lock, even
-    // when the cited act has not arrived yet. If a concurrent commit linked
-    // another block, release this set and acquire the union in sorted order.
+    // An act registration and a holder requiring it share one key even
+    // before the first holder exists. Act/role keys still protect citations.
+    // Reacquire the complete set in order if a concurrent commit expands it.
     public async Task<long[]> LockAsync(CitationChange change, CancellationToken token)
     {
         async Task<Dependency[]> ReadAsync() =>
@@ -48,7 +48,7 @@ internal sealed class CitationDependencies(NpgsqlConnection connection, NpgsqlTr
             {
                 await transaction.ReleaseAsync(point, token);
                 activity?.SetTag("demotrack.citations.blocks", blocks.Count);
-                return affected.Select(row => row.Observation).Distinct().ToArray();
+                return affected.Select(row => row.Observation).OfType<long>().Distinct().ToArray();
             }
 
             await transaction.RollbackAsync(point, token);
@@ -99,10 +99,12 @@ internal sealed class CitationDependencies(NpgsqlConnection connection, NpgsqlTr
             SELECT DISTINCT endpoint.id AS entity_id FROM knowledge.identity_candidate d
             CROSS JOIN LATERAL (VALUES (d.claimant_id), (d.subject_id)) endpoint(id)
             WHERE d.changed_in = pg_current_xact_id_if_assigned() AND d.method <> 'named_document_citation'
+        ), registrations AS MATERIALIZED (
+            SELECT DISTINCT r.act_id FROM changed c JOIN ingestion.act_registration r ON r.observation_id = c.id
         ), seeds AS (
             SELECT c.id AS observation_id FROM changed c
             UNION
-            SELECT a.observation_id FROM changed c JOIN ingestion.act_registration r ON r.observation_id = c.id
+            SELECT a.observation_id FROM registrations r
             JOIN ingestion.named_act a ON a.act_id = r.act_id AND a.needs_registration
             UNION
             SELECT a.observation_id FROM owners i
@@ -139,13 +141,22 @@ internal sealed class CitationDependencies(NpgsqlConnection connection, NpgsqlTr
                     SELECT observation_id FROM ingestion.named_act WHERE observation_id = evidence.observation_id LIMIT 1
                 ) other
             ) next
+        ), acts AS MATERIALIZED (
+            SELECT a.observation_id, a.act_id, a.role, a.cited_acts, a.needs_registration
+            FROM affected entry
+            CROSS JOIN LATERAL (
+                SELECT * FROM ingestion.named_act WHERE observation_id = entry.id LIMIT 1
+            ) a
         )
         SELECT DISTINCT a.observation_id AS "Observation",
                hashtextextended(jsonb_build_array(ref, a.role)::text, 513247) AS "Block"
-        FROM affected entry
-        CROSS JOIN LATERAL (
-            SELECT * FROM ingestion.named_act WHERE observation_id = entry.id LIMIT 1
-        ) a
-        CROSS JOIN LATERAL unnest(a.cited_acts || a.act_id) ref
+        FROM acts a CROSS JOIN LATERAL unnest(a.cited_acts || a.act_id) ref
+        UNION ALL
+        -- A registration is a dependency, never evidence of a holder.
+        SELECT NULL::bigint, hashtextextended(act_id, 513248)
+        FROM (
+            SELECT act_id FROM registrations
+            UNION SELECT act_id FROM acts WHERE needs_registration
+        ) catalogue
         """;
 }
