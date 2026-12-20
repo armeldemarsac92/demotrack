@@ -524,7 +524,12 @@ public sealed class JorfStockTests
         var first = proposal with { Fonction = role, Organisme = null };
         var last = first with { Fonction = alternate };
         var shorter = review with { Objet = "des plans" };
-        Assert.Equal(role, CitedAppointment.Confirm(shorter, [first], raw)?.Fonction);
+        var supportedAssignment = CitedAppointment.Confirm(shorter, [first], raw);
+        Assert.Equal(role, supportedAssignment?.Fonction);
+        Assert.Equal(remit, supportedAssignment?.Objet);
+        Assert.Null(CitedAppointment.Confirm(shorter, [first], raw, proof[2].Quote + " Responsable des plans."));
+        Assert.Equal(remit, CitedAppointment.Confirm(shorter, [first], raw,
+            proof[2].Quote + " Responsable des plans-cadres.")?.Objet);
         var clipped = proof[..2].Append(new RawCitation(4, $"Mme {holder}, des plans.")).ToArray();
         Assert.Null(CitedAppointment.Confirm(shorter with { Preuves = clipped }, [first], raw));
         Assert.Null(CitedAppointment.Confirm(shorter, [first], [new(raw[0].Statement, clipped)]));
@@ -861,7 +866,14 @@ public sealed class JorfStockTests
         VerifierLesPeriodesAsync(chapeauCommun: false);
 
     [PostgreSqlFact]
-    public Task LeRefusDUneAttributionConserveLAutreSurLaMemeLigne() =>
+    public async Task LeRefusDUneAttributionConserveLAutreSurLaMemeLigne()
+    {
+        await VerifierLesAttributionsAsync(refusEnPremier: false);
+        await VerifierLesAttributionsAsync(refusEnPremier: true);
+        await VerifierLesAttributionsAsync(refusEnPremier: false, refusCourt: true);
+    }
+
+    private static Task VerifierLesAttributionsAsync(bool refusEnPremier, bool refusCourt = false) =>
         WithDatabase(async (dataSource, db) =>
         {
             const string holder = "Lison Nomfictive";
@@ -874,12 +886,13 @@ public sealed class JorfStockTests
             const string member = $"Mme {holder}, {remit} et {other}.";
             const string role = $"{quality} {office}, {remit}";
             const string firstDenial = $"La nomination comme {remit} est annulée.";
-            const string otherDenial = $"La nomination comme {other} est annulée.";
+            const string secondRole = $"{quality} {office}, {other}";
+            const string context = "Pour la conservation des documents :";
             var article = new JorfArticleScope(TextId, SecondArticle, new DateOnly(2026, 11, 2))
             {
                 Path = "article.xml",
                 Title = title,
-                Segments = [heading, member]
+                Segments = [context, heading, member, firstDenial]
             };
             var stock = Stock('a');
             var act = stock.Acts.Single();
@@ -889,40 +902,80 @@ public sealed class JorfStockTests
             var projection = new IdentityProjection(dataSource);
             var initial = await JorfStock.AcceptAsync(dataSource, stock, default);
             Assert.Equal("accepted", initial.Outcome);
-            await projection.ProjectAsync(ObservationBatchAccepted.Create(initial.BatchId!.Value, "jorf", initial.Revision), default);
+            var batch = initial.BatchId!.Value;
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(batch, "jorf", initial.Revision), default);
             var positive = new NormalizedFact(1, "nomination", "affirme", holder, role,
                 Qualite: quality, Portee: office, Objet: remit);
-            var confirmed = await Read(stock, initial.BatchId.Value, article, positive,
+
+            var sibling = await Read(stock, batch, article with { Segments = [context, heading, member] },
+                positive with { Fonction = secondRole, Objet = other },
+                new(holder, "confirmed", [new(2, context), new(3, heading), new(4, member)], 4,
+                    Objet: other, Portee: office, Fonction: secondRole, Qualite: quality));
+            Assert.Equal("accepted", sibling.Outcome);
+            var receipt = ObservationBatchAccepted.Create(sibling.BatchId!.Value, "jorf", sibling.Revision);
+            await projection.ProjectAsync(receipt, default);
+            var preserved = Assert.Single(await Published());
+            Assert.Equal((secondRole, member, context + "\n" + heading), (preserved.Role, preserved.Quote, preserved.Context));
+
+            if (refusEnPremier)
+                await Deny();
+            var confirmed = await Read(stock, batch, article with { Segments = [heading, member] }, positive,
                 new(holder, "confirmed", [new(2, heading), new(3, member)], 3,
-                    Objet: remit, Portee: office, Fonction: role, Qualite: quality));
-            Assert.Equal("accepted", confirmed.Outcome);
-            await projection.ProjectAsync(ObservationBatchAccepted.Create(confirmed.BatchId!.Value, "jorf", confirmed.Revision), default);
-            Assert.Equal([role], await Published());
-
-            var complete = article with { Segments = [heading, member, otherDenial, firstDenial] };
-            var next = Stock('b', 9) with { Acts = [act with { Readings = [complete] }] };
-            var baseline = await JorfStock.AcceptAsync(dataSource, next, default);
-            Assert.Equal("accepted", baseline.Outcome);
-            await projection.ProjectAsync(ObservationBatchAccepted.Create(baseline.BatchId!.Value, "jorf", baseline.Revision), default);
-            Assert.Equal([role], await Published());
-            await Deny(other, otherDenial);
-            Assert.Equal([role], await Published());
-            await Deny(remit, firstDenial);
-            Assert.Empty(await Published());
-
-            Task<IEnumerable<string>> Published() => db.QueryAsync<string>("""
-                SELECT coalesce(extracted_role_title, government_role) FROM read_model.jorf_decision
-                WHERE article_id = @SecondArticle AND decision_kind = 'nomination'
-                """, new { SecondArticle });
-
-            async Task Deny(string assignment, string denial)
+                    Objet: "des plans", Portee: office, Fonction: role, Qualite: quality));
+            if (refusEnPremier)
+                Assert.Equal("withdrawn", confirmed.Outcome);
+            else
             {
-                var partial = article with { Segments = [heading, member, denial] };
-                var result = await Read(next, baseline.BatchId.Value, partial,
-                    positive with { Modalite = "nie", Fonction = $"{quality} {office}, {assignment}", Objet = assignment },
-                    new(holder, "contradicted", [new(2, heading), new(3, member), new(4, denial)], 3,
-                        Objet: assignment, Portee: office, Negation: denial, Qualite: quality));
-                Assert.Equal(("unchanged", baseline.BatchId), (result.Outcome, result.BatchId));
+                Assert.Equal("accepted", confirmed.Outcome);
+                receipt = ObservationBatchAccepted.Create(confirmed.BatchId!.Value, "jorf", confirmed.Revision);
+                await projection.ProjectAsync(receipt, default);
+                var target = Assert.Single(await Published(), d => d.Role == role);
+                Assert.NotEqual(preserved.Key, target.Key);
+                Assert.Equal((member, heading), (target.Quote, target.Context));
+                Assert.Equal((remit, "des plans"), await db.QuerySingleAsync<(string, string)>("""
+                    SELECT substring(n.excerpt FROM lower(n.assignment_span) FOR upper(n.assignment_span) - lower(n.assignment_span)),
+                           a.anchored_facts->0->>'objet'
+                    FROM ingestion.nominal_decision_observation n
+                    JOIN knowledge.document_analysis_binding b ON b.binding_id = n.review_binding_id
+                    JOIN knowledge.document_analysis_attempt a ON a.id = b.attempt_id
+                    WHERE n.observation_id = @Id
+                    """, new { target.Id }));
+                // A receipt admitted before the migration has only the two
+                // original answers. Its already recorded denial must also apply.
+                await db.ExecuteAsync("""
+                    UPDATE ingestion.nominal_decision_observation SET assignment_span = NULL WHERE observation_id = @Id
+                    """, new { target.Id });
+                if (!refusCourt)
+                {
+                    await Deny();
+                    Assert.Contains(target, await Published());
+                }
+                await OfficialAppointmentRecovery.ApplyAsync(dataSource, default);
+                await OfficialAppointmentRecovery.ApplyAsync(dataSource, default);
+                if (refusCourt)
+                    await Deny();
+            }
+            Assert.Equal([preserved], await Published());
+            await projection.ProjectAsync(receipt, default);
+            Assert.Equal([preserved], await Published());
+            Assert.True(await projection.RebuildAsync("jorf", default));
+            Assert.Equal([preserved], await Published());
+
+            Task<IEnumerable<(long Id, string Key, string Role, string Quote, string Context)>> Published() =>
+                db.QueryAsync<(long, string, string, string, string)>("""
+                    SELECT observation_id, external_id, extracted_role_title, excerpt, context_excerpt
+                    FROM read_model.jorf_decision
+                    WHERE article_id = @SecondArticle AND decision_kind = 'nomination'
+                    """, new { SecondArticle });
+
+            async Task Deny()
+            {
+                var assignment = refusCourt ? "des plans" : remit;
+                var result = await Read(stock, batch, article with { Segments = [heading, member, firstDenial] },
+                    positive with { Modalite = "nie", Objet = assignment },
+                    new(holder, "contradicted", [new(2, heading), new(3, member), new(4, firstDenial)], 3,
+                        Objet: assignment, Portee: office, Negation: firstDenial, Qualite: quality));
+                Assert.Equal(("unchanged", batch), (result.Outcome, result.BatchId));
             }
 
             async Task<SnapshotResult> Read(JorfSnapshot source, Guid batch, JorfArticleScope scope,

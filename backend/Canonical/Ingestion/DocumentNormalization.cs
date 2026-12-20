@@ -120,16 +120,25 @@ internal static class DocumentNormalization
         return null;
     }
 
-    internal static bool ContainsLiteral(string quote, string value)
+    internal static bool ContainsLiteral(string quote, string value, bool unique = false)
     {
-        for (var start = quote.IndexOf(value, StringComparison.Ordinal); start >= 0;
-             start = quote.IndexOf(value, start + 1, StringComparison.Ordinal))
+        if (value.Length == 0)
+            return false;
+        var comparison = unique ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var found = false;
+        for (var start = quote.IndexOf(value, comparison); start >= 0;
+             start = quote.IndexOf(value, start + 1, comparison))
         {
             var end = start + value.Length;
-            if ((start == 0 || !Connected(quote[start - 1])) && (end == quote.Length || !Connected(quote[end])))
+            if (start > 0 && Connected(quote[start - 1]) || end < quote.Length && Connected(quote[end]))
+                continue;
+            if (!unique)
                 return true;
+            if (found)
+                return false;
+            found = true;
         }
-        return false;
+        return found;
 
         static bool Connected(char c) => char.IsLetterOrDigit(c) || c is '-' or '‐' or '‑';
     }

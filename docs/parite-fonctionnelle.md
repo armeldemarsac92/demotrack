@@ -1,5 +1,7 @@
 # Parité fonctionnelle de Demotrack
 
+Consulter le [suivi des reprises et des preuves](suivi-demotrack-v2.md) pour l’état courant. Le tableau de départ ci-dessous compare les références figées.
+
 **État au 14 décembre 2026 · parité ouverte.** L’inventaire 18.01-p00 complète [l’inventaire 00](qualification-demotrack-v2.md) après [18.01](https://github.com/armeldemarsac92/demotrack/pull/124#issuecomment-7695933770). Aucune suppression fonctionnelle n’est approuvée. La fermeture du GOAL et l’abandon définitif de Neo4j sont bloqués tant qu’une fonctionnalité manque, régresse ou attend sa preuve sur PostgreSQL seul.
 
 | Référence | SHA figé | Portée |

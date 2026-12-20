@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Ingestion;
@@ -13,12 +14,21 @@ internal static class OfficialAppointmentRecovery
         await using var tx = await db.BeginTransactionAsync(token);
         CommandDefinition Command(string sql, object? args = null) => new(sql, args, tx, cancellationToken: token);
 
+        if (await db.ExecuteScalarAsync<bool>(Command("""
+            UPDATE operations.official_appointment_mapping SET spans_mapped = true
+            WHERE NOT spans_mapped RETURNING true
+            """)))
+            await RecoverSpansAsync(db, tx, token);
+
         var version = OfficialAppointments.Version;
         if (!await db.ExecuteScalarAsync<bool>(Command("""
             UPDATE operations.official_appointment_mapping SET revision = @version
             WHERE revision < @version RETURNING true
             """, new { version })))
+        {
+            await tx.CommitAsync(token);
             return;
+        }
 
         var offices = await db.QueryAsync<(long Id, string Name)>(Command("""
             SELECT o.observation_id, o.display_name
@@ -67,6 +77,57 @@ internal static class OfficialAppointmentRecovery
                     accepted.Add(proof);
             await SnapshotStore.SaveAssignmentsAsync(db, tx, batch, accepted, token);
         }
+    }
+
+    // Reuse the two immutable answers, including their original excerpts.
+    // Reapply any previously received refusal in the same transaction.
+    private static async Task RecoverSpansAsync(NpgsqlConnection db, NpgsqlTransaction tx, CancellationToken token)
+    {
+        if (!await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT true FROM ingestion.source WHERE key = @source FOR NO KEY UPDATE
+            """, new { source = JorfConnector.Source }, tx, cancellationToken: token)))
+            return;
+        var candidates = await db.QueryAsync<(long Id, Guid Batch, string Line, string Answer, string Proposal, string Raw)>(
+            new CommandDefinition("""
+                SELECT n.observation_id, n.batch_id, n.excerpt, positive.anchored_facts::text, normalized.response_json, raw.anchored_facts::text
+                FROM ingestion.nominal_decision_observation n
+                JOIN knowledge.document_analysis_binding proof ON proof.binding_id = n.review_binding_id
+                JOIN knowledge.document_analysis_binding reading ON reading.binding_id = n.analysis_binding_id
+                    AND reading.input_document_id = proof.input_document_id
+                JOIN knowledge.document_analysis_attempt positive ON positive.id = proof.attempt_id
+                JOIN knowledge.document_analysis_attempt normalized ON normalized.id = reading.attempt_id
+                JOIN ingestion.available_document_reading d ON d.id = reading.input_document_id
+                JOIN knowledge.document_raw_facts raw ON (raw.input_document_id, raw.id, raw.facts_sha256) =
+                    (d.id, normalized.raw_attempt_id, normalized.raw_facts_sha256)
+                WHERE n.decision_kind = 'nomination' AND n.assignment_span IS NULL
+                  AND proof.kind = @source AND reading.kind = @source
+                  AND proof.withdrawn_at IS NULL AND reading.withdrawn_at IS NULL
+                  AND positive.payload_redacted_at IS NULL AND normalized.payload_redacted_at IS NULL
+                  AND positive.anchored_facts->0->>'objet' IS NOT NULL
+                  AND normalized.response_json IS NOT NULL
+                FOR SHARE OF proof, reading, positive, normalized, raw
+                """, new { source = JorfConnector.Source }, tx, cancellationToken: token));
+        var affected = new HashSet<Guid>();
+        foreach (var candidate in candidates)
+        {
+            if (JsonSerializer.Deserialize<DecisionReview[]>(candidate.Answer, JsonSerializerOptions.Web) is not [var review])
+                continue;
+            var raw = JsonSerializer.Deserialize<RawFact[]>(candidate.Raw)!;
+            var labels = DocumentExtraction.Proposals(candidate.Proposal, raw);
+            if (JorfReading.ConfirmAppointment(review, candidate.Line, labels, raw)?.Objet is not { } assignment ||
+                assignment == review.Objet)
+                continue;
+            var literal = JorfConnector.CabinetLine(assignment);
+            await db.ExecuteAsync(new CommandDefinition("""
+                UPDATE ingestion.nominal_decision_observation
+                SET assignment_span = ingestion.cited_span(excerpt, @literal)
+                WHERE observation_id = @Id
+                """, new { candidate.Id, literal }, tx, cancellationToken: token));
+            affected.Add(candidate.Batch);
+        }
+        foreach (var batch in affected)
+            await db.ExecuteAsync(new CommandDefinition("SELECT ingestion.apply_jorf_changes(@batch)",
+                new { batch }, tx, cancellationToken: token));
     }
 
     private sealed record Assignment(Guid Batch, long Observation, string Id, string Holder, string Title, string Office, Array Links);
