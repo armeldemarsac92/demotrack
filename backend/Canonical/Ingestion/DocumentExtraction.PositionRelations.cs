@@ -11,16 +11,16 @@ internal sealed partial class DocumentExtraction
     private sealed record RelationComparison(PositionRelationContext Context, DocumentApproval[] Historical, bool Independent,
         IAnalysisBinding Binding, int[][]? HistoricalPassageCounts);
 
-    internal async Task<(string Outcome, Guid? Attempt, PositionRelationJudgment[] Judgments)> ComparePositionsAsync(
+    internal async Task<(string Outcome, Guid? Attempt, PositionRelationJudgment[] Judgments, bool Complete)> ComparePositionsAsync(
         DocumentApproval approval, PositionRelationContext context, DocumentApproval[] historical, bool independent,
         Func<bool> permitted, IAnalysisBinding binding, CancellationToken token, int[][]? historicalPassageCounts = null)
     {
         if (!permitted())
-            return ("transfer-pending", null, []);
+            return ("transfer-pending", null, [], false);
         var (outcome, key) = await RunStageAsync(approval, token, null, permitted, requireCurrentEdition: false,
             comparison: new(context, historical, independent, binding, historicalPassageCounts));
         if (outcome is not ("verified" or "no-anchored-fact") || key is null)
-            return (outcome, null, []);
+            return (outcome, null, [], false);
 
         await using var db = await dataSource.OpenConnectionAsync(token);
         await using var tx = await db.BeginTransactionAsync(token);
@@ -29,9 +29,9 @@ internal sealed partial class DocumentExtraction
         var generation = PositionRelation.Question(independent).Generation;
         var replay = new EnrichmentClaim(Kind, key["reading:".Length..], approval.DocumentId, 0, Guid.Empty, generation);
         if (!await binding.IsAvailableAsync(db, tx, replay, token) || !permitted())
-            return ("withdrawn", null, []);
-        var answer = await db.QuerySingleOrDefaultAsync<(Guid Id, string Facts)>(new CommandDefinition("""
-            SELECT a.id, a.anchored_facts::text FROM knowledge.document_analysis_binding b
+            return ("withdrawn", null, [], false);
+        var answer = await db.QuerySingleOrDefaultAsync<(Guid Id, string Facts, string Response)>(new CommandDefinition("""
+            SELECT a.id, a.anchored_facts::text, a.response_json FROM knowledge.document_analysis_binding b
             JOIN knowledge.document_analysis_attempt a ON a.id = b.attempt_id
             JOIN ingestion.available_document_reading d ON d.id = b.input_document_id
             WHERE (d.id, d.sha256, d.input_sha256) = (@DocumentId, @Sha256, @InputSha256)
@@ -40,8 +40,22 @@ internal sealed partial class DocumentExtraction
               AND a.payload_redacted_at IS NULL AND a.conversion_generation = @generation
             """, new { approval.DocumentId, approval.Sha256, approval.InputSha256, key, RelationContract, generation },
             tx, cancellationToken: token));
-        return answer.Facts is null || !permitted() ? ("withdrawn", null, []) :
-            (outcome, answer.Id, JsonSerializer.Deserialize<PositionRelationJudgment[]>(answer.Facts, Fields)!);
+        if (answer.Facts is null || !permitted())
+            return ("withdrawn", null, [], false);
+        var judgments = JsonSerializer.Deserialize<PositionRelationJudgment[]>(answer.Facts, Fields)!;
+        // A truncated answer can retain useful objections. A malformed or
+        // omitted last line must not turn it into a complete comparison.
+        var complete = false;
+        try
+        {
+            complete = ArchivedDocumentAnalysis.ReadCompletedText(answer.Response) is { } text &&
+                text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Length == judgments.Length;
+        }
+        catch (JsonException)
+        {
+            // The original response remains available for a compatible reprocessing.
+        }
+        return (outcome, answer.Id, judgments, complete);
     }
 
     private static async Task<string?> RelationFingerprintAsync(NpgsqlConnection db, Capture current,

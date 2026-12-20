@@ -58,7 +58,8 @@ internal static class BiographyReading
         var comparisons = new List<BiographyPositionChanges>();
         if (adapter.Publication.Anchor == BiographyEpisodeAnchor.CareerEntry)
             foreach (var notice in resolved)
-                comparisons.AddRange(await BiographyPositionChanges.CompareAsync(database, db, configuration, source, notice, extraction, token));
+                if (await BiographyPositionChanges.CompareAsync(database, db, configuration, source, notice, extraction, token) is { } changes)
+                    comparisons.Add(changes);
 
         // Include generated amendments in the same corroboration pass, before
         // taking the source lock. One document and exact role need one lookup.
@@ -96,10 +97,7 @@ internal static class BiographyReading
             .SelectMany(n => PositionCorrections.Read(configuration, source, n.Sha256)
                 .Select(c => new BiographyCorrection(n.DocumentId, n.Sha256, c))).ToList();
         foreach (var comparison in comparisons.Where(c => permitted.Contains(c.Notice.DocumentId)))
-        {
-            await comparison.ApplyAsync(db, tx, configuration, adapter, factsToPublish, corrections, corroborated, token);
-            pending |= comparison.Retry;
-        }
+            pending |= await comparison.ApplyAsync(db, tx, configuration, adapter, factsToPublish, corrections, corroborated, token);
         var result = await BiographyPublication.PublishAsync(db, tx, adapter.Publication, current.Fingerprint, current.Received, factsToPublish, current.Gone,
             new DateTimeOffset(current.CapturedAt, TimeSpan.Zero), today, token, corrections.ToArray(), correctionFingerprint);
         if (result.Outcome is "accepted" or "unchanged")

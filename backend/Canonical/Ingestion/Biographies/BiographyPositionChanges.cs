@@ -5,162 +5,133 @@ using static Demotrack.Canonical.BiographyValues;
 
 namespace Demotrack.Canonical;
 
-// Prepare the comparison outside the publication transaction. A lost comparison
-// cannot invalidate the independent exercises found in this or another notice.
-internal sealed record BiographyPositionChanges(NoticeReading Notice, PriorPosition[] History, BiographyFact[] Proposals,
-    int Offset, PositionRelationProposal[] Offered,
-    JointDocumentBinding? Binding = null, Guid? First = null, Guid? Second = null, PositionRelationAssessment[]? Assessments = null,
-    string? Reason = null, bool Retry = false, BiographyPositionEvidence? Evidence = null)
+// Resolve every batch of one notice together. A batch supplies evidence,
+// never a publication decision of its own.
+internal sealed record BiographyPositionChanges(NoticeReading Notice, BiographyFact[] Proposals,
+    PositionRelationProposal[] Offered, BiographyPositionBatch[] Batches)
 {
-    internal static async Task<BiographyPositionChanges[]> CompareAsync(NpgsqlDataSource database, NpgsqlConnection db,
+    internal static async Task<BiographyPositionChanges?> CompareAsync(NpgsqlDataSource database, NpgsqlConnection db,
         IConfiguration configuration, string source, NoticeReading notice, DocumentExtraction extraction, CancellationToken token)
     {
         var input = notice.Input;
         if (input.Subject is not { } holder || !holder.Contains(' '))
-            return [];
+            return null;
         var history = await BiographyPublicationRepository.PriorPositionsAsync(db, source, NoticePersonKey(input.BiographyId),
             holder, notice.Approval, token);
         if (history.Length == 0)
-            return [];
+            return null;
 
         // A registered exception is already reviewed by the correction journal.
         var registered = PositionCorrections.Read(configuration, source, notice.Sha256);
         history = history.Where(p => !registered.Any(c => c.ObsoleteKey == p.RoleKey)).ToArray();
         if (history.Length == 0)
-            return [];
+            return null;
         var proposals = notice.Facts.Where(f => !registered.Any(c => c.ReplacementKey == f.RoleKey))
             .OrderBy(f => f.RoleKey, StringComparer.Ordinal).ToArray();
         if (registered.Length != 0 && proposals.Length == 0)
-            return [];
+            return null;
         var offered = proposals.Select((p, index) => new PositionRelationProposal(index + 1, p.Title, p.Organization, p.Start, p.End)).ToArray();
         var questions = PositionAdmission.Questions(history, offered);
-        var batches = new List<BiographyPositionChanges>();
+        var batches = new List<BiographyPositionBatch>();
         var offset = 0;
         foreach (var group in PositionAdmission.Batches(history, questions))
         {
-            var batch = new BiographyPositionChanges(notice, group, proposals, offset, offered);
+            var batch = new BiographyPositionBatch(group, offset);
             batches.Add(questions.Length == 0 && offered.Length != 0 ? batch with { Reason = "overflow" } :
-                await batch.ReadAsync(database, db, configuration, source, extraction, questions, token));
+                await batch.ReadAsync(database, db, notice, configuration, source, extraction, questions, token));
             offset += group.Length;
         }
-        // A single designation or proposal may be disputed across two batches.
-        var assessments = PositionRelation.Arbitrate(batches.SelectMany(b => b.Assessments ?? []).ToArray());
-        var index = 0;
-        for (var i = 0; i < batches.Count; i++)
-        {
-            var count = batches[i].Assessments?.Length ?? 0;
-            batches[i] = batches[i] with { Assessments = assessments[index..(index + count)] };
-            index += count;
-        }
-        return batches.ToArray();
+        return new(notice, proposals, offered, batches.ToArray());
     }
 
-    private async Task<BiographyPositionChanges> ReadAsync(NpgsqlDataSource database, NpgsqlConnection db,
-        IConfiguration configuration, string source, DocumentExtraction extraction, PositionRelationProposal[] questions, CancellationToken token)
+    private BiographyPositionBatch[] Resolve(BiographyPositionBatch[] batches)
     {
-        var input = Notice.Input;
-        var evidence = await BiographyPositionEvidence.ReadAsync(db, source, input, History, token);
-        if (evidence is null)
-            return this with { Reason = "evidence-unavailable", Retry = true };
-        if (!evidence.Permitted(configuration, source))
-            return this with { Reason = "transfer-pending", Retry = true };
-        bool Allowed()
+        var readings = batches.SelectMany(b => b.Assessments).ToArray();
+        var unavailable = batches.Where(b => b.Reason is not null).SelectMany(b => b.History).ToArray();
+        return batches.Select(batch => batch with
         {
-            if (!BiographyCapture.Permitted(configuration, source, input) ||
-                !evidence.Permitted(configuration, source))
-                return false;
-            using var connection = database.OpenConnection();
-            return BiographyCaptureRepository.IsCurrentMember(connection, source, input.ArchiveSha256, Notice.DocumentId);
-        }
-
-        var candidates = evidence.Candidates.Select(c => c with { N = c.N + Offset }).ToArray();
-        var context = new PositionRelationContext(input.Subject!, input.Passages, candidates, questions);
-        var approvals = evidence.Approvals;
-        var binding = new JointDocumentBinding(source, Notice.Approval, approvals, evidence.Observations);
-        var evaluation = this with { Binding = binding, Evidence = evidence };
-        try
-        {
-            var first = await extraction.ComparePositionsAsync(Notice.Approval, context, approvals, false, Allowed, binding, token, evidence.PassageCounts);
-            if (first.Attempt is null)
-                return evaluation with { Reason = first.Outcome, Retry = true };
-            // An interruption must not turn a contested amendment into an independent exercise.
-            evaluation = evaluation with { First = first.Attempt, Assessments = PositionRelation.Check(context, first.Judgments, []) };
-            var second = await extraction.ComparePositionsAsync(Notice.Approval, context, approvals, true, Allowed, binding, token, evidence.PassageCounts);
-            if (second.Attempt is null)
-                return evaluation with { Reason = second.Outcome, Retry = true };
-            return evaluation with
-            {
-                Second = second.Attempt,
-                Assessments = PositionRelation.Check(context, first.Judgments, second.Judgments)
-            };
-        }
-        catch (HttpRequestException) when (!token.IsCancellationRequested)
-        {
-            return evaluation with { Reason = "submission-unresolved", Retry = true };
-        }
+            Assessments = batch.Assessments.Select(item => PositionAdmission.Resolve(item, readings, unavailable, Offered)).ToArray()
+        }).ToArray();
     }
 
     internal IEnumerable<BiographyFact> Replacements(ReadingAdapter adapter) =>
-        (Assessments ?? []).Where(a => a.Rectification is not null).Select(a => Replacement(adapter, a));
+        Resolve(Batches).Where(b => b.Reason is null).SelectMany(b => b.Assessments.Where(a => a.Rectification is not null)
+            .Select(a => Replacement(adapter, b, a)));
 
-    private BiographyFact Replacement(ReadingAdapter adapter, PositionRelationAssessment item)
+    private BiographyFact Replacement(ReadingAdapter adapter, BiographyPositionBatch batch, PositionRelationAssessment item)
     {
         var change = item.Rectification!;
         var citations = item.Premiere.Concat(item.Seconde).SelectMany(r => r.Jugement.Preuves).ToArray();
         return BiographyReading.ReadFact(Notice.Document, Notice.Input, Notice.Input.Subject!, change.Fonction, change.Organisme,
-            change.Debut, change.Fin, citations, Notice.Approval, First!.Value, Second!.Value, adapter);
+            change.Debut, change.Fin, citations, Notice.Approval, batch.First!.Value, batch.Second!.Value, adapter);
     }
 
-    internal async Task ApplyAsync(NpgsqlConnection db, NpgsqlTransaction tx, IConfiguration configuration, ReadingAdapter adapter,
+    internal async Task<bool> ApplyAsync(NpgsqlConnection db, NpgsqlTransaction tx, IConfiguration configuration, ReadingAdapter adapter,
         List<BiographyFact> facts, List<BiographyCorrection> corrections,
         IReadOnlyDictionary<(long, string), BiographyFact> corroborated, CancellationToken token)
     {
-        var reason = Reason;
-        if (reason is null)
-        {
-            // Earlier captures are not members of the current edition. Verify their
-            // exact grants against the inputs whose digests the binding checks again.
-            if (Evidence?.Permitted(configuration, adapter.Source) is not true || !await Binding!.IsAvailableAsync(db, tx, token) ||
-                !await BiographyCaptureRepository.AnswersAvailableAsync(db, tx, Notice.DocumentId, First, Second, token))
-                reason = "evidence-unavailable";
-        }
+        // Historical grants can lapse between comparison and publication.
+        // Check every binding under the source lock before making any change.
+        var checkedBatches = new List<BiographyPositionBatch>();
+        foreach (var batch in Batches)
+            checkedBatches.Add(await batch.RecheckAsync(db, tx, configuration, adapter.Source, Notice.DocumentId, token));
 
-        var judgments = Assessments ?? [];
-        for (var i = 0; i < History.Length; i++)
+        var resolved = Resolve(checkedBatches.ToArray());
+        var held = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var batch in resolved)
+            await HoldProposalsAsync(db, tx, batch, held, token);
+
+        // Only globally arbitrated amendments can replace a held proposal.
+        // No subsequent batch may remove it or reintroduce a contested one.
+        facts.RemoveAll(f => f.DocumentId == Notice.DocumentId && held.Contains(f.RoleKey));
+        foreach (var batch in resolved)
+            await RecordAsync(db, tx, adapter, batch, facts, corrections, corroborated, token);
+        return resolved.Any(b => b.Reason is not (null or "overflow" or "partial-review"));
+    }
+
+    private async Task HoldProposalsAsync(NpgsqlConnection db, NpgsqlTransaction tx, BiographyPositionBatch batch,
+        HashSet<string> held, CancellationToken token)
+    {
+        for (var i = 0; i < batch.History.Length; i++)
         {
-            var prior = History[i];
-            var n = Offset + i + 1;
-            var related = judgments.Where(j => j.Candidat == n).ToArray();
+            var prior = batch.History[i];
+            var n = batch.Offset + i + 1;
+            var related = batch.Assessments.Where(j => j.Candidat == n).ToArray();
             var recorded = related.Length != 0;
             foreach (var proposal in Offered)
             {
-                var assessment = related.SingleOrDefault(a => a.Proposition == proposal.N);
-                if (!PositionAdmission.Hold(prior, proposal, assessment, reason is null))
+                var assessment = related.FirstOrDefault(a => a.Premiere.Concat(a.Seconde).Any(r => r.Proposed?.Matches(proposal) == true))
+                    ?? related.SingleOrDefault(a => a.Proposition == proposal.N);
+                if (!PositionAdmission.Hold(prior, proposal, assessment, batch.Reason is null))
                     continue;
-                var key = Proposals[proposal.N - 1].RoleKey;
-                facts.RemoveAll(f => f.DocumentId == Notice.DocumentId && f.RoleKey == key);
+                held.Add(Proposals[proposal.N - 1].RoleKey);
                 if (assessment is not null)
                     continue;
                 await PositionRelationRepository.RecordAsync(db, tx, new(Notice.DocumentId, prior.ObservationId,
-                    n, proposal.N, First, Second, null, reason ?? "lecture absente", []), token);
+                    n, proposal.N, batch.First, batch.Second, null, batch.Reason ?? "lecture absente", []), token);
                 recorded = true;
             }
             if (!recorded)
                 await PositionRelationRepository.RecordAsync(db, tx, new(Notice.DocumentId, prior.ObservationId,
-                    n, null, First, Second, null, reason ?? "lecture absente", []), token);
+                    n, null, batch.First, batch.Second, null, batch.Reason ?? "lecture absente", []), token);
         }
+    }
 
-        foreach (var item in judgments)
+    private async Task RecordAsync(NpgsqlConnection db, NpgsqlTransaction tx, ReadingAdapter adapter, BiographyPositionBatch batch,
+        List<BiographyFact> facts, List<BiographyCorrection> corrections,
+        IReadOnlyDictionary<(long, string), BiographyFact> corroborated, CancellationToken token)
+    {
+        foreach (var item in batch.Assessments)
         {
-            var prior = item.Candidat > Offset && item.Candidat <= Offset + History.Length ? History[item.Candidat - Offset - 1] : null;
+            var prior = batch.Prior(item.Candidat);
             var fields = item.Rectification is null ? [] : item.Premiere.Single().Jugement.Portee.Order(StringComparer.Ordinal).ToArray();
-            var pending = reason ?? item.Motif ?? (item.Verdict is "incertitude" or "contradiction" ? item.Verdict : null);
+            var pending = batch.Reason ?? item.Motif ?? (item.Verdict is "incertitude" or "contradiction" ? item.Verdict : null);
             var id = await PositionRelationRepository.RecordAsync(db, tx, new(Notice.DocumentId, prior?.ObservationId, item.Candidat,
-                item.Proposition, First, Second, item.Verdict, pending, fields), token);
+                item.Proposition, batch.First, batch.Second, item.Verdict, pending, fields), token);
             if (pending is not null || prior is null || item.Rectification is null)
                 continue;
 
-            var revised = Replacement(adapter, item);
+            var revised = Replacement(adapter, batch, item);
             var support = corroborated[(Notice.DocumentId, revised.RoleKey)];
             revised = revised with
             {

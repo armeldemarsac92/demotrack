@@ -31,7 +31,7 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 
 ## Travaux ponctuels
 
-**Reprise du 20 décembre 2026.** Reprendre les dossiers gouvernementaux, puis les auditions. La [demande de #255](https://github.com/armeldemarsac92/demotrack/pull/255#issuecomment-7885551142) est qualifiée sur trois notices fictives avec réponses Luna réelles. La mesure sur corpus indépendant reste ouverte.
+**Reprise du 20 décembre 2026.** Vérifier la réadmission des dossiers gouvernementaux historiques, leurs interactions avec les autres preuves d’identité et les retraits, puis reprendre les auditions. La [demande de #255](https://github.com/armeldemarsac92/demotrack/pull/255#issuecomment-7885551142) est qualifiée sur trois notices fictives avec réponses Luna réelles. La mesure sur corpus indépendant reste ouverte.
 
 | Parcours | Preuve disponible et limite |
 |---|---|
@@ -49,6 +49,7 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 | 18.08-41 à 43, Luna et notices | Sept notices réelles et 21 réponses. La reprise passe d’une fonction à 21 sur quatre profils, sans nouvelle dépense. Les 21 pièces et 21 arêtes sont lisibles. Vérifier la nouvelle question et mesurer la qualité sur corpus indépendant. |
 | 18.08-41 à 43, rectification autonome | Luna sur trois notices fictives, 12 réponses, 2010–2013 et 2020–2022 avec leurs pièces. Rejeu sans paiement. Deux ordres, deux titulaires, 21 exercices historiques, perte de droits et reprise, SIREN et retraits vérifiés sur scénarios. Rechercher un rectificatif dans un corpus réel indépendant. |
 | 18.08-41 à 43, rôles réciproques | Une direction, deux appuis malgré l’inversion des rôles et abstention face à un tiers sur scénarios. Reprise des décisions antérieures. Les huit références du rapprochement réel du Sénat restent accessibles. |
+| 18.08-41 à 43, couverture des rectifications | Sur 21 exercices simulés, une comparaison interrompue ou interdite suspend le remplacement. Après reprise, abstention entre deux cibles ou correction de la seule cible étayée. Retrait et reconstruction vérifiés. |
 | 18.08-44 à 66, 18.09 et 19 | Auditions et recherche documentaire, employeurs, pièces privées, identités, carrières, recherche, exports, graphe, exploitation, bascule et charge. Les mandats, votes, amendements, collaborations, intérêts, marchés et activités de lobbying restent dans le bilan global. |
 
 Distinguer contrôles simulés, archives réelles restaurées, accès au fournisseur, code intégré, déploiement et exploitation. Mesurer les parcours utilisables et les croisements de producteurs distincts. Deux flux du même producteur ne démontrent pas ce dernier point.

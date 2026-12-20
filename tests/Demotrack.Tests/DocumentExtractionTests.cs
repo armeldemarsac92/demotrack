@@ -256,6 +256,8 @@ public sealed class DocumentExtractionTests
             var second = await extraction.ComparePositionsAsync(approval, context, [historical], true, () => true, binding, default);
             Assert.Equal("verified", first.Outcome);
             Assert.Equal("verified", second.Outcome);
+            Assert.False(first.Complete);
+            Assert.False(second.Complete);
             Assert.NotNull(first.Attempt);
             Assert.NotNull(second.Attempt);
             Assert.NotEqual(first.Attempt, second.Attempt);

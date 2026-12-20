@@ -48,6 +48,30 @@ internal static class PositionAdmission
         return role || employer;
     }
 
+    // Both readings of one batch can agree while another batch contains the
+    // same target. Never infer the missing candidate's identity or period
+    // from the wording of a designation in a different batch.
+    internal static PositionRelationAssessment Resolve(PositionRelationAssessment item, PositionRelationAssessment[] readings,
+        PriorPosition[] unavailable, PositionRelationProposal[] proposals)
+    {
+        var result = PositionRelation.Arbitrate(item, readings, proposals);
+        if (result.Rectification is null || unavailable.Length == 0)
+            return result;
+
+        var judgment = result.Premiere.Single().Jugement;
+        return unavailable.Any(prior => CouldTarget(prior, judgment))
+            ? result with { Verdict = null, Rectification = null, Motif = "couverture incomplète" } : result;
+    }
+
+    private static bool CouldTarget(PriorPosition prior, PositionRelationJudgment change)
+    {
+        // The missing reading could use the very same designation without
+        // linking it to any current proposal. Only the explicit change counts.
+        var start = change.Debut?.Valeur ?? prior.Start;
+        var end = change.Fin?.Valeur ?? prior.End;
+        return start is null || end is null || !PositionVerification.After(start, end);
+    }
+
     internal static bool Hold(PriorPosition prior, PositionRelationProposal proposal,
         PositionRelationAssessment? assessment, bool available)
     {
