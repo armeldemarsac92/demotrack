@@ -141,6 +141,10 @@ internal static class CanonicalIdentityReads
                     SELECT canonical_id, alias_id, method, rule_version, reference_id,
                            canonical_observation_id, alias_observation_id
                     FROM read_model.territorial_mandate_identity WHERE canonical_id = root.canonical_id
+                    UNION ALL
+                    SELECT canonical_id, alias_id, method, rule_version, reference_id,
+                           canonical_observation_id, alias_observation_id
+                    FROM read_model.mandate_summary_identity WHERE canonical_id = root.canonical_id
                     OFFSET 0
                 ) d
                 WHERE NOT root.conflict
@@ -234,7 +238,7 @@ internal static class CanonicalIdentityReads
                 SELECT proof.kind, NULL, proof.locator, NULL, NULL, proof.observation_id, proof.ordinal,
                        proof.context_locator, proof.record_url, NULL, NULL, NULL, NULL, NULL
                 FROM read_model.career_proof_pieces(p.canonical_id, p.alias_id) AS proof
-                WHERE p.is_documentary AND p.method NOT IN ('nominal_document', 'official_holder_attestation', 'named_document_citation', 'dated_mandate')
+                WHERE p.is_documentary AND p.method NOT IN ('nominal_document', 'official_holder_attestation', 'named_document_citation', 'dated_mandate', 'mandate_summary')
                 UNION ALL
                 SELECT proof.kind, NULL, proof.locator, NULL, NULL, proof.observation_id, proof.ordinal,
                        proof.context_locator, proof.record_url, NULL, NULL, NULL, NULL, NULL
@@ -253,6 +257,11 @@ internal static class CanonicalIdentityReads
                 CROSS JOIN LATERAL (VALUES (proof.claim_observation_id, 1), (proof.decision_observation_id, 2))
                     AS mandate(observation_id, ordinal)
                 WHERE p.method = 'dated_mandate' AND (proof.canonical_id, proof.alias_id) = (p.canonical_id, p.alias_id)
+                UNION ALL
+                SELECT 'mandate', NULL, NULL, NULL, NULL, piece.observation_id, piece.ordinal::integer,
+                       NULL, NULL, NULL, NULL, NULL, NULL, NULL
+                FROM read_model.mandate_summary_pieces(p.canonical_id, p.alias_id) piece
+                WHERE p.method = 'mandate_summary'
             ) AS piece ON true
             LEFT JOIN LATERAL (
                 SELECT id, batch_id, kind, assertion_kind, external_id, locator

@@ -457,7 +457,11 @@ public sealed class DocumentExtractionTests
     public Task CorporateAppointmentBindsTheExactNoticeAndRetainsOnlyItsCitedDate() =>
         WithDatabase(async (source, db) =>
         {
-            const string text = "Camille Témoin devient présidente à compter du 15 mars 2024. Président: Dominique Exemple (partant).";
+            const string appointment = "Nomination à la présidence de Camille Témoin avec prise d’effet le 15 mars 2024.";
+            const string departed = "Président: Dominique Exemple (partant).";
+            const string ended = "La gérance de Morgan Fictif a cessé.";
+            const string mentioned = "Directeur : Alix Exemple, modification le 12 mars 2024.";
+            const string text = appointment + " " + departed + " " + ended + " " + mentioned;
             const string siren = "123456782";
             var company = new BodaccCompany("pm", "Atelier de test", null, new(siren), "Société anonyme", text,
                 JsonSerializer.SerializeToElement(new { }));
@@ -478,30 +482,230 @@ public sealed class DocumentExtractionTests
             builder.Configuration[grant + "Destination"] = luna.Destination;
             await using var app = builder.Build();
             var token = CancellationToken.None;
-            var raw = new RawFact("Nomination", [new(1, text.Split('.')[0] + ".")]);
-            var role = new NormalizedFact(1, "nomination", "affirme", "Camille Témoin", "présidente",
-                Date: new("15 mars 2024", "2024-03-15"));
-            var truncated = new RawFact("Exercice", [new(1, "Président: Dominique Exemple")]);
+            var raw = new RawFact[] { new("Nomination", [new(1, appointment)]), new("Exercice", [new(1, "Président: Dominique Exemple")]),
+                new("Cessation", [new(1, ended)]), new("Modification", [new(1, mentioned)]) };
+            var date = new CitedDate("15 mars 2024", "2024-03-15");
+            var modification = new CitedDate("12 mars 2024", "2024-03-12");
+            var role = new NormalizedFact(1, "nomination", "affirme", "Camille Témoin", "présidence", Date: date);
             var current = new NormalizedFact(2, "exercice", "affirme", "Dominique Exemple", "Président");
-            reply.Answers.Enqueue(JsonSerializer.Serialize(raw) + "\n" + JsonSerializer.Serialize(truncated));
-            reply.Answers.Enqueue(JsonSerializer.Serialize(role, JsonSerializerOptions.Web) + "\n" +
-                JsonSerializer.Serialize(current, JsonSerializerOptions.Web));
+            var departure = new NormalizedFact(3, "fin_fonctions", "affirme", "Morgan Fictif", "gérance");
+            reply.Answers.Enqueue(string.Join('\n', raw.Select(item => JsonSerializer.Serialize(item))));
+            reply.Answers.Enqueue(string.Join('\n', new[] { role, current, departure }.Select(item => JsonSerializer.Serialize(item, JsonSerializerOptions.Web))) +
+                "\n" + JsonSerializer.Serialize(new { n = 4, nature = "exercice", modalite = "affirme", titulaire = "Alix Exemple", fonction = "Directeur", modification }, JsonSerializerOptions.Web) +
+                "\n" + JsonSerializer.Serialize(new NormalizedFact(4, "exercice", "affirme", "Alix Exemple", "Directeur", Date: modification), JsonSerializerOptions.Web));
+            string Witness(int n, string titulaire, string fonction, string nature, string citation, CitedDate? effective = null, CitedDate? changed = null) =>
+                JsonSerializer.Serialize(new
+                {
+                    n,
+                    titulaire,
+                    fonction,
+                    nature,
+                    date = effective,
+                    modification = changed,
+                    organisme = (string?)null,
+                    debut = (CitedDate?)null,
+                    fin = (CitedDate?)null,
+                    affirmee = true,
+                    seule = true,
+                    preuves = new[] { new RawCitation(1, citation) }
+                }, JsonSerializerOptions.Web);
+            reply.Answers.Enqueue(string.Join('\n', Witness(1, "Camille Témoin", "présidence", "nomination", appointment, date),
+                Witness(2, "Dominique Exemple", "Président", "fin_fonctions", departed),
+                Witness(3, "Morgan Fictif", "gérance", "fin_fonctions", ended), Witness(4, "Alix Exemple", "Directeur", "exercice", mentioned, changed: modification),
+                Witness(5, "Alix Exemple", "Directeur", "exercice", mentioned, changed: modification)));
 
             Assert.Empty(await Read(notice with { PublishedAt = new DateOnly(2024, 4, 3) }));
             Assert.Equal(0, reply.Calls);
-            var fact = Assert.Single(await Read(notice));
+            var facts = await Read(notice);
+            Assert.Equal(3, reply.Calls);
+            Assert.Equal(3, facts.Length);
+            var fact = Assert.Single(facts, f => f.Status == "appointment");
             Assert.Equal(new DateOnly(2024, 3, 15), fact.EffectiveDate);
             Assert.Null(fact.EndDate);
-            Assert.Equal(fact.ReadingAttemptId, Assert.Single(await Read(notice)).ReadingAttemptId);
+            Assert.Equal("Morgan Fictif", Assert.Single(facts, f => f.Status == "departure").Holder);
+            Assert.Equal(new DateOnly(2024, 3, 12), Assert.Single(facts, f => f.Status == "mentioned").ModificationDate);
+            Assert.Equal(fact.ReadingAttemptId, Assert.Single(await Read(notice), f => f.Status == "appointment").ReadingAttemptId);
+            Assert.Equal("5", await db.ExecuteScalarAsync<string>("""
+                SELECT prompt_version FROM knowledge.document_analysis_attempt WHERE contract_version = 'normalized-facts-v1'
+                """));
+            var question = await db.ExecuteScalarAsync<string>("""
+                SELECT request_json::jsonb->>'input' FROM knowledge.document_analysis_attempt
+                WHERE contract_version = 'verified-positions-v1' AND prompt_version = '4'
+                """);
+            using var blind = JsonDocument.Parse(question!);
+            Assert.All(blind.RootElement.GetProperty("fonctions").EnumerateArray(), occurrence =>
+                Assert.Equal(new[] { "n", "citations" }, occurrence.EnumerateObject().Select(field => field.Name)));
             var version = await db.ExecuteScalarAsync<string>("SELECT version FROM ingestion.document WHERE id = @ReadingDocumentId", new { fact.ReadingDocumentId });
             await new SnapshotStore(source).WithdrawAsync("bodacc", "observation", version!, token);
             Assert.Empty(await Read(notice));
-            Assert.Equal(2, reply.Calls);
+            Assert.Equal(3, reply.Calls);
             Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_normalized_facts"));
 
             Task<BodaccAdministrationFact[]> Read(BodaccNotice input) =>
                 BodaccAdministration.ReadAsync(app.Services, input, company, token);
         });
+
+    [PostgreSqlFact]
+    public Task BiographyBodaccAdministrationCorroboratesRepresentationWithoutAttributingTheMandateToTheRepresentative() =>
+        WithDatabase(async (source, db) =>
+        {
+            const string represented = "Atelier fictif";
+            const string role = "Administrateur";
+            const string representative = "EXEMPLE, Camille";
+            const string representation = role + " " + represented + " représentée par " + representative;
+            const string text = representation + ", Commissaire aux comptes : Autre société.";
+            var office = JsonSerializer.SerializeToElement(new
+            {
+                numeroVoie = "1",
+                typeVoie = "rue",
+                nomVoie = "des Ateliers",
+                codePostal = "75001",
+                ville = "Paris"
+            });
+            var primary = new BodaccReference("B202400011234", new(2024, 1, 2), "123456782", represented, "Immatriculation", "registre");
+            var supporting = new BodaccReference("B202400021234", new(2024, 4, 2), "123456790", "Société fictive", "Modification", "administration", "Société anonyme");
+            BodaccNotice Notice(BodaccReference reference, string? administration) => new(reference.Id, reference.PublishedAt,
+                "annonce", "modification", [reference.Siren], JsonSerializer.Serialize(new BodaccPeople(new("pm", reference.Name,
+                    null, new(reference.Siren), reference.LegalForm, administration, office))), null);
+            var original = Notice(primary, null);
+            var notice = Notice(supporting, text);
+            var company = BodaccNotices.ReadEmbedded<BodaccPeople>(notice.People)!.Company!;
+            var url = new Uri("https://example.test/notice");
+            var biography = new BiographyNotice("notice", "Camille", "Exemple", url, "Institution fictive", "Parcours", "Licence ouverte", "2025-01-01", null, []);
+            var position = new BiographyPosition("position", "organization", represented, "company", "Direction", "private", "2023", "2024", "parcours");
+            var entry = new BodaccCorroboration(biography.Id, url, biography.GivenName, biography.FamilyName, position.Id,
+                position.OrganizationId, represented, position.Title, primary, supporting, RepresentationRole: role);
+            var reply = new Reply();
+            using var provider = new HttpClient(reply);
+            var luna = new LunaResponses(provider, "test", "qualification", false);
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.Services.AddSingleton(source);
+            builder.Services.AddSingleton(new DocumentExtraction(source, luna));
+            const string grant = BodaccAdministration.Authorizations + ":0:";
+            builder.Configuration["Canonical:DocumentAnalysis:Region"] = "Global";
+            builder.Configuration["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
+            builder.Configuration[grant + "Reference"] = "qualification";
+            builder.Configuration[grant + "Id"] = notice.Id;
+            builder.Configuration[grant + "Destination"] = luna.Destination;
+            await using var app = builder.Build();
+            using var records = new BodaccRepresentationReply(original, notice);
+            using var client = new HttpClient(records, disposeHandler: false);
+            var corrected = new List<string>();
+            Task<BiographyOrganizationAttestation?> Observe() => BiographyBodaccEvidence.ObserveAsync(client, TimeProvider.System,
+                entry, biography, position, default, (input, organization, token) => BodaccAdministration.ReadAsync(app.Services, input, organization, token),
+                corrected.Add);
+
+            Assert.Null(await Observe());
+            Assert.Equal(0, reply.Calls);
+            builder.Configuration[grant + "Sha256"] = BodaccAdministration.Fingerprint(notice);
+            reply.Answers.Enqueue(JsonSerializer.Serialize(new RawFact("Représentation", [new(1, representation)])));
+            reply.Answers.Enqueue(JsonSerializer.Serialize(new
+            {
+                n = 1,
+                nature = "exercice",
+                modalite = "affirme",
+                titulaire = represented,
+                fonction = role,
+                representant = representative
+            }) + "\n" + JsonSerializer.Serialize(new NormalizedFact(1, "exercice", "affirme", representative, role), JsonSerializerOptions.Web));
+            reply.Answers.Enqueue(string.Join('\n', new[] { 1, 2 }.Select(n => JsonSerializer.Serialize(new
+            {
+                n,
+                titulaire = represented,
+                fonction = role,
+                representant = representative,
+                nature = "exercice",
+                organisme = (string?)null,
+                debut = (CitedDate?)null,
+                fin = (CitedDate?)null,
+                affirmee = true,
+                seule = true,
+                preuves = new[] { new RawCitation(1, representation) }
+            }, JsonSerializerOptions.Web))));
+            var attestation = await Observe();
+            Assert.Equal(3, reply.Calls);
+            Assert.NotNull(attestation);
+            Assert.True(attestation.IsEligible());
+            Assert.Equal(primary.Siren, attestation.Siren);
+            var evidence = Assert.Single(attestation.Sources, item => item.Support!.Kind == OrganizationSupportKind.EpisodeOrganization);
+            Assert.NotNull(evidence.Support!.Reading);
+            var fact = Assert.Single(await BodaccAdministration.ReadAsync(app.Services, notice, company, default));
+            Assert.Equal(represented, fact.Holder);
+            Assert.Equal(representative, fact.Representative);
+            Assert.Equal(fact.ReadingAttemptId, evidence.Support.Reading.AttemptId);
+            using var proof = JsonDocument.Parse(evidence.VerifiedFactsJson!);
+            Assert.Equal("Représentation", proof.RootElement.GetProperty("transition").GetString());
+            Assert.Equal(represented, proof.RootElement.GetProperty("representation").GetProperty("representedOrganization").GetString());
+            Assert.Equal(representation, fact.Anchor);
+            Assert.Equal(3, reply.Calls);
+
+            var originalCompany = BodaccNotices.ReadEmbedded<BodaccPeople>(original.People)!.Company!;
+            records.Primary = original with
+            {
+                People = JsonSerializer.Serialize(new BodaccPeople(originalCompany with
+                {
+                    RegisteredOffice = JsonSerializer.SerializeToElement(new
+                    {
+                        numeroVoie = "2",
+                        typeVoie = "rue",
+                        nomVoie = "des Ateliers",
+                        codePostal = "75001",
+                        ville = "Paris"
+                    })
+                }))
+            };
+            Assert.Null(await Observe());
+            records.Primary = original;
+            records.Corrected = true;
+            Assert.Null(await Observe());
+            Assert.Equal([supporting.Id], corrected);
+            records.Corrected = false;
+            var reading = proof.RootElement.GetProperty("reading");
+            var review = reading.GetProperty("reviewAttemptId").GetGuid();
+            var readingJson = reading.GetRawText();
+            Assert.True(await db.ExecuteScalarAsync<bool>("SELECT ingestion.bodacc_reading_is_current(@Id, @readingJson::jsonb)", new { notice.Id, readingJson }));
+            Assert.False(await db.ExecuteScalarAsync<bool>("""
+                SELECT ingestion.bodacc_review_is_current(@Id, @readingJson::jsonb - 'reviewAttemptId' - 'reviewFactsSha256')
+                """, new { notice.Id, readingJson }));
+            Assert.Equal(1, await db.ExecuteAsync("UPDATE knowledge.document_analysis_binding SET withdrawn_at = transaction_timestamp() WHERE attempt_id = @review", new { review }));
+            Assert.False(await db.ExecuteScalarAsync<bool>("SELECT ingestion.bodacc_reading_is_current(@Id, @readingJson::jsonb)", new { notice.Id, readingJson }));
+            Assert.Null(await Observe());
+            await new SnapshotStore(source).WithdrawAsync("bodacc", "document", notice.Id!, default);
+            Assert.Null(await Observe());
+            Assert.Equal(3, reply.Calls);
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_normalized_facts"));
+        });
+
+    private sealed class BodaccRepresentationReply(BodaccNotice primary, BodaccNotice supporting) : HttpMessageHandler
+    {
+        public BodaccNotice Primary { get; set; } = primary;
+        public bool Corrected { get; set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var query = Uri.UnescapeDataString(request.RequestUri!.Query);
+            var response = JsonSerializer.Serialize(new { total_count = 2, results = new[] { Primary, supporting } });
+            if (query.Contains("typeavis in ('annulation','rectificatif')", StringComparison.Ordinal))
+            {
+                var corrected = new
+                {
+                    parutionavisprecedent = JsonSerializer.Serialize(new
+                    {
+                        nomPublication = "BODACC B",
+                        numeroParution = supporting.Id![1..9],
+                        numeroAnnonce = supporting.Id[9..]
+                    })
+                };
+                var corrections = Corrected && query.Contains(supporting.Id[1..9], StringComparison.Ordinal) ? new[] { corrected } : [];
+                response = JsonSerializer.Serialize(new { total_count = corrections.Length, results = corrections });
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                RequestMessage = request,
+                Content = new StringContent(response, System.Text.Encoding.UTF8, "application/json")
+            });
+        }
+    }
 
     [PostgreSqlFact]
     public Task PaidFactsSurviveReplayButNeverTheWithdrawalOfTheirCapture() =>

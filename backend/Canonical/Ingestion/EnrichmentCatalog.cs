@@ -1,5 +1,6 @@
 using Demotrack.Ingestion;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql;
 
 namespace Demotrack.Canonical.Ingestion;
 
@@ -15,12 +16,20 @@ internal static class EnrichmentCatalog
         new(BodaccMandates.Source, BodaccMandates.Source,
             (services, token) => services.GetRequiredService<BodaccMandates>().RunAsync(1, token),
             outcome => outcome is not ("retry" or "rate-limited" or "history-incomplete" or "rejected" or "refused")),
+        Biography(BiographyNotices.Ecologie),
+        Biography(BiographyNotices.Bercy),
         new(HatvpMobilityOpinionEnrichment.Kind, EthicsConnector.Source,
             (services, token) => services.GetRequiredService<MobilityOpinionReading>().RunAsync(token),
             outcome => outcome is "accepted" or "unchanged" or "read-only" or "idle" or "unverified",
             services => services.TryAddSingleton<MobilityOpinionReading>(),
             config => config.GetSection(MobilityOpinionReading.Readings).Exists())
     ];
+
+    private static EnrichmentJob Biography(BiographyNotices.ReadingAdapter adapter) => new(adapter.Source, adapter.Source,
+        async (services, token) => (await BiographyNotices.ResumeAsync(services.GetRequiredService<NpgsqlDataSource>(),
+            services.GetRequiredService<IConfiguration>(), adapter, services.GetRequiredService<DocumentExtraction>(), token,
+            services.GetRequiredService<IHttpClientFactory>(), services.GetRequiredService<TimeProvider>()))?.Outcome ?? "waiting",
+        outcome => outcome is "accepted" or "unchanged" or "waiting" or "superseded" or "transfer-pending");
 
     internal static EnrichmentJob? Find(string kind) => Jobs.SingleOrDefault(job => job.Kind == kind);
 

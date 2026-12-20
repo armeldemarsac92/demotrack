@@ -11,7 +11,9 @@ internal sealed record NormalizedFact(int N, string? Nature = null, string? Moda
     CitedDate? Fin = null, int[]? Appuis = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Qualite = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Portee = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Objet = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Objet = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Representant = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CitedDate? Modification = null)
 {
     internal RawCitation[] Citations(IReadOnlyList<RawFact> raw)
     {
@@ -37,6 +39,10 @@ internal static class DocumentNormalization
     internal const string CompatibleQuestion = Fields + OtherRelations + " Pour une nomination ou une cessation, " + EffectiveDate;
     internal const string Instructions = Fields + " delegation_signature, maintien_detachement," + OtherRelations +
         " Pour une décision, " + EffectiveDate + AppointmentFields;
+    internal const string RelationInstructions = Instructions + """
+
+        Pour toute fonction détenue par une personne morale représentée par une personne physique, recopie la personne morale dans titulaire et la personne physique dans representant. Sépare la fonction de ses qualificatifs de nomination ou de cessation. Ne transfère pas la fonction du titulaire à son représentant. Ajoute modification au format des dates uniquement si la modification de cette fonction est explicitement datée, indépendamment de date (prise d’effet), debut et fin. Laisse les champs supplémentaires à null en l’absence de mention explicite.
+        """;
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
     private static readonly string[] YearFormats = ["yyyy"];
     private static readonly string[] MonthFormats = ["yyyy-MM", "MMMM yyyy", "MMM yyyy", "M/yyyy", "M-yyyy", "M.yyyy"];
@@ -94,6 +100,8 @@ internal static class DocumentNormalization
                 Qualite = proposal.Nature == "nomination" ? Literal(citations, proposal.Qualite) : null,
                 Portee = proposal.Nature == "nomination" ? Literal(citations, proposal.Portee) : null,
                 Objet = proposal.Nature == "nomination" ? Literal(direct, proposal.Objet) : null,
+                Representant = Literal(direct, proposal.Representant),
+                Modification = CheckDate(direct, proposal.Modification),
                 Date = CheckDate(citations, proposal.Date),
                 Debut = CheckDate(direct, proposal.Debut),
                 Fin = CheckDate(direct, proposal.Fin)

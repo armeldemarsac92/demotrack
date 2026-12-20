@@ -342,7 +342,14 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                    coalesce(organization.published_acronym, organization.acronym) AS Acronym, organization.mission,
                    CASE WHEN entry.source = 'lobbying' THEN proof.document_references[1] ELSE organization.website END AS WebsiteValue,
                    organization.usage_name AS UsageName, organization.lobbying_sectors AS Sectors, organization.lobbying_categories AS LobbyingCategories,
-                   organization.former_names AS FormerNames, organization.registry_identifiers AS RegistryIdentifiers,
+                   organization.former_names AS FormerNames,
+                   CASE WHEN organization.organization_kind = 'documented_organization' AND EXISTS (
+                            SELECT FROM ingestion.position_observation role
+                            JOIN ingestion.biography_organization_attestation evidence ON evidence.role_observation_id = role.observation_id
+                            WHERE (role.batch_id, role.organization_key) = (organization.batch_id, organization.source_entity_id))
+                        THEN ARRAY(SELECT DISTINCT 'siren:' || verified.siren FROM knowledge.organization_siren verified
+                                   WHERE verified.observation_id = organization.observation_id)
+                        ELSE organization.registry_identifiers END AS RegistryIdentifiers,
                    organization.invalid_siret AS InvalidSiret, CASE WHEN organization.organization_kind = 'declared_municipality' THEN (
                        SELECT ARRAY[proof.locator, role.municipality_code_locator]
                        FROM ingestion.position_observation AS role
@@ -615,7 +622,8 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                    position.external_id AS ObservationKey, evidence.locator,
                    document.producer, document.title AS Document, document.url AS DocumentUrl,
                    document.external_id AS DocumentKey, document.version AS DocumentVersion,
-                   document.sha256 AS DocumentSha256, document.license, evidence.document_references AS OtherReferences,
+                   document.sha256 AS DocumentSha256, document.license,
+                   read_model.position_references(evidence.id, evidence.document_references) AS OtherReferences,
                    person.display_name AS PersonName, organization.display_name AS OrganizationName,
                    support.source AS SupportingSource, support.revision AS SupportingRevision,
                    support.external_id AS SupportingObservationKey,
@@ -1166,7 +1174,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             _ => ObservationKey + "\n" + VisibleIdentity
         };
 
-        async Task<DocumentaryEvidence?> ReadAsync(string allowed)
+        async Task<DocumentaryEvidence?> ReadAsync(string allowed, ProofReference address)
         {
             var detailLocator = reference.Kind is "ballot" or "vote" or "amendment" or "amendment-author" or "public_contract"
                 ? "proof.detail_locator" : "NULL::text";
@@ -1179,14 +1187,21 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                     FROM ({allowed}) AS proof
                 )
                 {EvidenceQuery}
-                """, reference, token)).SingleOrDefault();
+                """, address, token)).SingleOrDefault();
         }
 
-        var evidence = await ReadAsync(publication);
-        if (evidence is not null || reference.Kind != "organization")
-            return evidence;
+        var evidence = await ReadAsync(publication, reference);
+        if (evidence is null && reference.Kind == "organization")
+            evidence = await ReadAsync(legalUnitKey + "\n" + selectProof + VisibleLegalUnit, reference);
 
-        return await ReadAsync(legalUnitKey + "\n" + selectProof + VisibleLegalUnit);
+        if (evidence is null && (reference.EdgeId is not null || reference.Kind is "person" or "organization" or "entity" or "position"))
+        {
+            var revision = await ReissuedEvidence.CurrentRevisionAsync(dataSource, reference.Source, reference.Revision,
+                reference.ObservationKey, token);
+            if (revision.HasValue)
+                return await ReadAsync(publication, reference with { Revision = revision.Value });
+        }
+        return evidence;
     }
 
     private const string VisibleEdge = """

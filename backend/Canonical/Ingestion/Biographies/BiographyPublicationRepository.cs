@@ -1,0 +1,159 @@
+using Dapper;
+using Demotrack.Ingestion;
+using Npgsql;
+using static Demotrack.Canonical.BiographyValues;
+
+namespace Demotrack.Canonical;
+
+internal static class BiographyPublicationRepository
+{
+    internal static Task<(Guid? Batch, long Revision)> ReadLatestBatchAsync(NpgsqlConnection db, NpgsqlTransaction tx, string source, CancellationToken token) =>
+        db.QuerySingleOrDefaultAsync<(Guid? Batch, long Revision)>(new CommandDefinition("""
+            SELECT id, revision FROM ingestion.batch WHERE source = @source AND publication_scope = ''
+            ORDER BY revision DESC LIMIT 1
+            """, new { source }, tx, cancellationToken: token));
+
+    internal static async Task<BiographyFact[]> PreviousFactsAsync(NpgsqlConnection db, NpgsqlTransaction tx, string source, Guid? batch, string[] people, CancellationToken token)
+    {
+        var rows = await db.QueryAsync<BiographyFact>(new CommandDefinition("""
+            SELECT p.person_key AS PersonKey, p.organization_key AS OrganizationKey, proof.external_id AS RoleKey, proof.id AS PriorObservationId, b.id AS BatchId,
+                EXISTS (SELECT FROM ingestion.public_observation live WHERE live.id = proof.id) AND
+                EXISTS (SELECT FROM ingestion.public_observation live WHERE live.id = person.id) AND
+                EXISTS (SELECT FROM ingestion.public_observation live WHERE live.id = org.id) AS WasPublic,
+                holder.given_name AS GivenName, holder.family_name AS FamilyName, p.title, employer.display_name AS Organization,
+                employer.sector, employer.original_type AS OrganizationType, p.position_kind AS Kind, p.temporal_status AS PriorTemporalStatus,
+                to_char(p.effective_from, CASE p.effective_from_precision WHEN 'year' THEN 'YYYY' WHEN 'month' THEN 'YYYY-MM' ELSE 'YYYY-MM-DD' END) AS Start,
+                to_char(p.effective_to, CASE p.effective_to_precision WHEN 'year' THEN 'YYYY' WHEN 'month' THEN 'YYYY-MM' ELSE 'YYYY-MM-DD' END) AS End,
+                proof.observed_on::text AS Observed, p.source_published_on::text AS Published,
+                proof.locator, person.locator AS PersonLocator, org.locator AS OrganizationLocator,
+                d.url, d.sha256, d.id AS DocumentId,
+                attestation.fingerprint AS PriorAttestationDigest,
+                ARRAY(SELECT DISTINCT k.external_id FROM ingestion.observation_withdrawal_key k WHERE k.observation_id = proof.id AND scope = 'observation') AS RoleAliases,
+                ARRAY(SELECT DISTINCT k.external_id FROM ingestion.observation_withdrawal_key k WHERE k.observation_id = person.id AND scope = 'observation') AS PersonAliases,
+                ARRAY(SELECT DISTINCT k.external_id FROM ingestion.observation_withdrawal_key k WHERE k.observation_id = org.id AND scope = 'observation') AS OrganizationAliases,
+                ARRAY(SELECT DISTINCT unnest(ARRAY[d.url, d.external_id] || d.withdrawal_aliases || ARRAY(
+                    SELECT k.external_id FROM ingestion.observation_withdrawal_key k WHERE k.observation_id = proof.id AND scope = 'document'))) AS DocumentAliases,
+                approved.reading_attempt AS ReadingAttempt, approved.review_attempt AS ReviewAttempt,
+                coalesce(approved.approved_passages, '{}') AS ApprovedPassages
+            FROM ingestion.position_observation p
+            JOIN ingestion.observation proof ON proof.id = p.observation_id
+            JOIN ingestion.person_observation holder ON (holder.batch_id, holder.source_entity_id) = (p.batch_id, p.person_key)
+            JOIN ingestion.observation person ON person.id = holder.observation_id
+            JOIN ingestion.organization_observation employer ON (employer.batch_id, employer.source_entity_id) = (p.batch_id, p.organization_key)
+            JOIN ingestion.observation org ON org.id = employer.observation_id
+            JOIN ingestion.batch b ON b.id = p.batch_id
+            LEFT JOIN ingestion.observation_document link ON link.observation_id = proof.id
+            JOIN ingestion.document d ON d.id = coalesce(link.document_id, b.document_id)
+            LEFT JOIN ingestion.biography_approval approved ON approved.observation_id = proof.id
+            LEFT JOIN ingestion.biography_organization_attestation attestation ON attestation.role_observation_id = proof.id
+            WHERE b.source = @source AND b.publication_scope = '' AND (b.id = @batch OR p.person_key = ANY(@people)
+                OR EXISTS (SELECT FROM unnest(@people) key WHERE starts_with(p.person_key, key || ':holder:')))
+            ORDER BY b.revision DESC, proof.id
+            """, new { source, batch, people }, tx, cancellationToken: token));
+        return rows.ToArray();
+    }
+
+    internal static async Task SaveEvidenceAsync(NpgsqlConnection db, NpgsqlTransaction tx, Guid accepted, BiographyFact[] rows,
+        Dictionary<string, long> links, CancellationToken token)
+    {
+        // Older accepted editions and manifest mappings already carry their own
+        // document key. Preserve it when no new reading replaced that evidence.
+        await db.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO ingestion.observation_document (observation_id, document_id)
+            SELECT o.id, p.document_id FROM unnest(@keys, @documents) p(key, document_id)
+            JOIN ingestion.observation o ON o.batch_id = @accepted AND o.external_id = p.key
+            ON CONFLICT DO NOTHING
+            """, new { accepted, keys = links.Keys.ToArray(), documents = links.Values.ToArray() }, tx, cancellationToken: token));
+        foreach (var role in rows.Where(r => r.ReadingAttempt is not null && r.ReviewAttempt is not null))
+            await db.ExecuteAsync(new CommandDefinition("""
+                INSERT INTO ingestion.biography_approval(observation_id, reading_attempt, review_attempt, approved_passages)
+                SELECT id, @ReadingAttempt, @ReviewAttempt, @ApprovedPassages FROM ingestion.observation
+                WHERE batch_id = @accepted AND external_id = @RoleKey ON CONFLICT DO NOTHING
+                """, new { accepted, role.ReadingAttempt, role.ReviewAttempt, role.ApprovedPassages, role.RoleKey }, tx, cancellationToken: token));
+        foreach (var role in rows)
+            await SaveAttachmentsAsync(db, tx, accepted, role, token);
+    }
+
+    private static async Task SaveAttachmentsAsync(NpgsqlConnection db, NpgsqlTransaction tx, Guid accepted, BiographyFact fact,
+        CancellationToken token)
+    {
+        var role = await db.ExecuteScalarAsync<long?>(new CommandDefinition("""
+            SELECT id FROM ingestion.position_observation p JOIN ingestion.observation o ON o.id = p.observation_id
+            WHERE o.batch_id = @accepted AND o.external_id = @RoleKey
+            """, new { accepted, fact.RoleKey }, tx, cancellationToken: token));
+        if (role is null)
+            return;
+        if (fact.Attestation is null)
+        {
+            if (fact.PriorObservationId is { } prior)
+                await db.ExecuteAsync(new CommandDefinition("""
+                    INSERT INTO ingestion.biography_organization_attestation (role_observation_id, siren, required_documents, fingerprint)
+                    SELECT @role, siren, required_documents, fingerprint
+                    FROM ingestion.biography_organization_attestation WHERE role_observation_id = @prior;
+                    INSERT INTO ingestion.biography_attachment (role_observation_id, document_id, support_kind, asserted_siren,
+                        locator, nature, record_url, observed_organization_on, verified_facts, withdrawal_sources, record_wide_withdrawal,
+                        reading_document_id, reading_attempt_id, reading_input_sha256, reading_facts_sha256)
+                    SELECT @role, document_id, support_kind, asserted_siren, locator, nature, record_url, observed_organization_on,
+                        verified_facts, withdrawal_sources, record_wide_withdrawal,
+                        reading_document_id, reading_attempt_id, reading_input_sha256, reading_facts_sha256
+                    FROM ingestion.biography_attachment WHERE role_observation_id = @prior
+                    """, new { role, prior }, tx, cancellationToken: token));
+            return;
+        }
+        var attestation = fact.Attestation;
+        var fingerprint = BiographyPublication.AttestationDigest(attestation);
+        if (fingerprint is null)
+            return;
+        var documents = new long[attestation.Sources.Length];
+        for (var i = 0; i < documents.Length; i++)
+            documents[i] = await SaveSupportDocumentAsync(db, tx, attestation.Sources[i], token);
+        await db.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO ingestion.biography_organization_attestation (role_observation_id, siren, required_documents, fingerprint)
+            VALUES (@role, @Siren, @required, @fingerprint)
+            """, new { role, attestation.Siren, required = documents.Order().ToArray(), fingerprint }, tx, cancellationToken: token));
+        for (var i = 0; i < documents.Length; i++)
+        {
+            var proof = attestation.Sources[i];
+            var support = proof.Support!;
+            await db.ExecuteAsync(new CommandDefinition("""
+                INSERT INTO ingestion.biography_attachment (role_observation_id, document_id, support_kind, asserted_siren, locator,
+                    nature, record_url, observed_organization_on, verified_facts, withdrawal_sources, record_wide_withdrawal,
+                    reading_document_id, reading_attempt_id, reading_input_sha256, reading_facts_sha256)
+                VALUES (@role, @documentId, @kind, @AssertedSiren, @Locator, @Nature, @RecordUrl, @observed, @VerifiedFactsJson::jsonb,
+                    @withdrawalSources, @RecordWideWithdrawal, @readingDocument, @readingAttempt, @readingInput, @readingFacts)
+                """, new
+            {
+                role,
+                documentId = documents[i],
+                kind = (int)support.Kind,
+                support.AssertedSiren,
+                proof.Locator,
+                proof.Nature,
+                proof.RecordUrl,
+                observed = Day(proof.ObservedOrganizationOn)?.ToDateTime(TimeOnly.MinValue),
+                proof.VerifiedFactsJson,
+                withdrawalSources = support.WithdrawalSources.Append(support.Source).Distinct(StringComparer.Ordinal).ToArray(),
+                support.RecordWideWithdrawal,
+                readingDocument = support.Reading?.DocumentId,
+                readingAttempt = support.Reading?.AttemptId,
+                readingInput = support.Reading?.InputSha256,
+                readingFacts = support.Reading?.FactsSha256
+            }, tx, cancellationToken: token));
+        }
+    }
+
+    private static async Task<long> SaveSupportDocumentAsync(NpgsqlConnection db, NpgsqlTransaction tx,
+        BiographyOrganizationEvidence proof, CancellationToken token)
+    {
+        var source = proof.Support!.Source;
+        var document = proof.Document;
+        await db.ExecuteAsync(new CommandDefinition("INSERT INTO ingestion.source(key) VALUES (@source) ON CONFLICT DO NOTHING",
+            new { source }, tx, cancellationToken: token));
+        var publicKey = source + ":" + Digest(document.ExternalId)[..24] + ":" + document.Sha256;
+        return await BiographyCaptureRepository.InsertDocumentAsync(db, tx, source, document.ExternalId, document,
+            "biography-attestation:" + document.Sha256,
+            new[] { document.Id, document.ExternalId, document.Url, document.Sha256, publicKey, proof.RecordUrl }
+                .OfType<string>().Distinct(StringComparer.Ordinal).ToArray(), null, token,
+            publicKey: publicKey);
+    }
+}

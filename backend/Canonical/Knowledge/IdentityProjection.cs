@@ -80,6 +80,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 await RecusalProjection.RefreshAsync(connection, transaction, message.Source, token);
             var change = ProjectionChange.Publication(edition.ImportId, previousImport);
             await RegionalCouncilProjection.RefreshAsync(connection, transaction, change, "observation_batch", token);
+            await MandateSummaryProjection.RefreshAsync(connection, transaction, change, "observation_batch", token);
             await DocumentCitations.RefreshAsync(connection, transaction, change, "observation_batch", token);
         }
 
@@ -166,6 +167,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                     "SELECT knowledge.refresh_dated_mandate_members(@batches)", new { batches }, transaction, cancellationToken: token));
             var change = scope is null ? ProjectionChange.Rebuild(source) : new ProjectionChange(batches);
             await RegionalCouncilProjection.RefreshAsync(connection, transaction, change, "rebuild_repair", token);
+            await MandateSummaryProjection.RefreshAsync(connection, transaction, change, "rebuild_repair", token);
             await DocumentCitations.RefreshAsync(connection, transaction, change, "rebuild_repair", token);
         }
         await transaction.CommitAsync(token);

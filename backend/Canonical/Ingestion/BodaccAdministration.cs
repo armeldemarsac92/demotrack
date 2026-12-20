@@ -12,12 +12,6 @@ internal static partial class BodaccAdministration
     internal const string Authorizations = "Canonical:BodaccAdministrationReading:Authorizations";
     private const string Producer = "Direction de l’information légale et administrative (DILA), BODACC";
     private const string License = "Licence ouverte Etalab 2.0";
-    private const string Departure = @"partant(?:e)?|sortant(?:e)?|démissionnaire";
-    private const string Start = @"en fonction le|depuis|à partir d[ue]";
-    private const string End = @"jusqu['’]au|fin des fonctions le";
-    private const string Effect = @"à compter du|(?:avec|à) effet (?:au|du|le)|prend effet le|date d['’]effet\s*:";
-    private const string Modification = "modification le";
-    private const string DatePrefix = $"{Start}|{End}|{Effect}|{Modification}";
 
     internal static string Fingerprint(BodaccNotice notice) => DocumentExtraction.Digest(JsonSerializer.Serialize(notice));
 
@@ -87,7 +81,7 @@ internal static partial class BodaccAdministration
         string? request;
         try
         {
-            var reading = await extraction.ReadAsync(approval, Permitted, token, requireCurrentEdition: false);
+            var reading = await extraction.ReadAsync(approval, Permitted, token, requireCurrentEdition: false, documentRelations: true);
             request = reading.Outcome == "normalized" ? reading.Request : null;
         }
         catch (HttpRequestException) when (!token.IsCancellationRequested)
@@ -109,87 +103,103 @@ internal static partial class BodaccAdministration
             return [];
 
         var raw = JsonSerializer.Deserialize<RawFact[]>(answer.Raw)!;
+        var normalized = JsonSerializer.Deserialize<NormalizedFact[]>(answer.Facts, JsonSerializerOptions.Web)!;
+        var candidates = normalized.Select((fact, index) => (Fact: fact, Index: index + 1))
+            .Where(item => item.Fact is { Modalite: "affirme", Titulaire.Length: > 0, Fonction.Length: > 0 } &&
+                item.Fact.N > 0 && item.Fact.N <= raw.Length &&
+                item.Fact.Nature is "nomination" or "fin_fonctions" or "exercice" or "autre").ToArray();
+        if (candidates.Length == 0)
+            return [];
+
+        // The independent reading sees occurrence numbers and literal evidence only.
+        var question = JsonSerializer.Serialize(candidates.Select(item => new
+        {
+            n = item.Index,
+            citations = raw[item.Fact.N - 1].Citations
+        }), JsonSerializerOptions.Web);
+        (string Outcome, Guid? Attempt, PositionReview[] Witnesses) verification;
+        try
+        {
+            verification = await extraction.VerifyAsync(approval, question, repeated: true, Permitted, token, documentRelations: true);
+        }
+        catch (HttpRequestException) when (!token.IsCancellationRequested)
+        {
+            return [];
+        }
+        if (verification is not { Outcome: "verified", Attempt: { } review } || !Permitted())
+            return [];
+
         var fingerprint = DocumentExtraction.Digest(answer.Facts);
-        return JsonSerializer.Deserialize<NormalizedFact[]>(answer.Facts, JsonSerializerOptions.Web)!
-            .Select(fact => VerifiedFact(fact, raw, excerpt))
+        var reviewFacts = await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition("""
+            SELECT a.anchored_facts::text FROM knowledge.document_analysis_binding b
+            JOIN knowledge.document_analysis_attempt a ON a.id = b.attempt_id
+            JOIN ingestion.available_document_reading doc ON doc.id = b.input_document_id
+            WHERE (doc.id, doc.sha256, doc.input_sha256) = (@DocumentId, @Sha256, @InputSha256)
+              AND b.attempt_id = @review AND b.withdrawn_at IS NULL AND a.payload_redacted_at IS NULL
+              AND a.status = 'response_received' AND a.contract_version = 'verified-positions-v1' AND a.prompt_version = '4'
+              AND NOT ingestion.bodacc_notice_withdrawn(@id)
+              AND EXISTS (SELECT FROM knowledge.document_normalized_facts n
+                  WHERE (n.document_id, n.attempt_id, n.request_key) = (@DocumentId, @Attempt, @request)
+                    AND encode(sha256(convert_to(n.facts::text, 'UTF8')), 'hex') = @fingerprint)
+            """, new { approval.DocumentId, approval.Sha256, approval.InputSha256, answer.Attempt, request, review, id, fingerprint },
+            cancellationToken: token));
+        if (reviewFacts is null || !Permitted())
+            return [];
+
+        var witnesses = JsonSerializer.Deserialize<PositionReview[]>(reviewFacts, JsonSerializerOptions.Web)!;
+        var reviewFingerprint = DocumentExtraction.Digest(reviewFacts);
+        return candidates.Select(item => VerifiedFact(item.Fact, item.Index, raw, witnesses, excerpt))
             .OfType<BodaccAdministrationFact>()
-            .DistinctBy(fact => (fact.Holder, fact.Role, fact.Status, fact.ModificationDate, fact.StartDate, fact.EndDate, fact.EffectiveDate))
+            .DistinctBy(fact => (fact.Holder, fact.Representative, fact.Role, fact.Status, fact.ModificationDate, fact.StartDate, fact.EndDate, fact.EffectiveDate))
             .Select(fact => fact with
             {
                 ReadingDocumentId = approval.DocumentId,
                 ReadingAttemptId = answer.Attempt,
                 ReadingInputSha256 = approval.InputSha256,
-                ReadingFactsSha256 = fingerprint
+                ReadingFactsSha256 = fingerprint,
+                ReviewAttemptId = review,
+                ReviewFactsSha256 = reviewFingerprint
             }).ToArray();
     }
 
-    private static BodaccAdministrationFact? VerifiedFact(NormalizedFact fact, RawFact[] raw, string excerpt)
+    private static BodaccAdministrationFact? VerifiedFact(NormalizedFact fact, int index, RawFact[] raw, PositionReview[] reviews, string excerpt)
     {
-        if (fact is not { Modalite: "affirme", Titulaire: { } holder, Fonction: { } role } ||
-            fact.N <= 0 || fact.N > raw.Length)
+        var witnesses = reviews.Where(w => w.N == index).DistinctBy(w => JsonSerializer.Serialize(w)).ToArray();
+        if (witnesses is not [var review] || !review.Affirmee || !review.Seule ||
+            fact.Titulaire != review.Titulaire || fact.Fonction != review.Fonction || fact.Nature != review.Nature ||
+            fact.Organisme != review.Organisme || fact.Representant != review.Representant ||
+            fact.Date?.Valeur != review.Date?.Valeur || fact.Debut?.Valeur != review.Debut?.Valeur ||
+            fact.Fin?.Valeur != review.Fin?.Valeur || fact.Modification?.Valeur != review.Modification?.Valeur ||
+            fact.Debut?.Valeur is { } start && fact.Fin?.Valeur is { } end && PositionVerification.After(start, end))
+            return null;
+
+        var direct = raw[fact.N - 1].Citations;
+        bool Supports(RawCitation citation, CitedDate? date, CitedDate? modification, CitedDate? from, CitedDate? to) =>
+            citation.Passage == 1 && excerpt.Contains(citation.Quote, StringComparison.Ordinal) &&
+            excerpt.IndexOf(citation.Quote, StringComparison.Ordinal) == excerpt.LastIndexOf(citation.Quote, StringComparison.Ordinal) &&
+            new[] { fact.Titulaire, fact.Fonction, fact.Organisme, fact.Representant }.OfType<string>()
+                .All(value => DocumentNormalization.Literal([citation], value) is not null) &&
+            new[] { date, modification, from, to }.OfType<CitedDate>()
+                .All(value => DocumentNormalization.CheckDate([citation], value)?.Valeur == value.Valeur);
+
+        var anchor = review.Preuves.FirstOrDefault(citation => Supports(citation, review.Date, review.Modification, review.Debut, review.Fin) &&
+            direct.Any(original => Supports(original, fact.Date, fact.Modification, fact.Debut, fact.Fin) &&
+                (citation.Quote.Contains(original.Quote, StringComparison.Ordinal) || original.Quote.Contains(citation.Quote, StringComparison.Ordinal))));
+        if (anchor is null)
             return null;
 
         var status = fact.Nature switch
         {
             "nomination" => "appointment",
             "fin_fonctions" => "departure",
-            "exercice" or "autre" => "mentioned",
-            _ => null
+            _ => "mentioned"
         };
-        if (status is null)
-            return null;
-
-        const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
-        var timeout = TimeSpan.FromSeconds(1);
-        if (status == "departure")
-            role = Regex.Replace(role, $@"\s+(?:\(\s*(?:{Departure})\s*\)|(?:{Departure}))\z", "", options, timeout);
-
-        // Check the proposed relation in its source clause and in a direct citation.
-        var name = LiteralPattern(holder);
-        var title = LiteralPattern(role);
-        var qualifier = $@"(?:\s*\(\s*(?<departure>{Departure})\s*\)|\s+(?<departure>{Departure}))";
-        const string civil = @"(?:(?:M\.|Mme|Monsieur|Madame)\s+)?";
-        const string action = @"(?<departure>n['’]est plus|cesse ses fonctions de)|(?<appointment>devient|est nommé(?:e)?|a été nommé(?:e)?)|est";
-        var field = $@"(?:(?<departure>départ|démission|révocation)|(?<appointment>nomination))\s+(?:de\s+)?";
-        var pair = $@"(?:(?:{field})?{title}{qualifier}?\s*:\s*{civil}{name}{qualifier}?|{civil}{name}\s+(?:{action})\s+{title})";
-        var relation = new Regex($@"(?:\A|(?<=[;.,\n]))\s*(?<pair>{pair})(?=\s*(?:\z|[;,\.\n]|{DatePrefix}))", options, timeout);
-        var source = relation.Matches(excerpt);
-        foreach (var citation in raw[fact.N - 1].Citations)
-        {
-            var offset = excerpt.IndexOf(citation.Quote, StringComparison.Ordinal);
-            if (citation.Passage != 1 || offset < 0)
-                continue;
-            foreach (Match match in source)
-            {
-                var evidenced = match.Groups["departure"].Success ? "departure" :
-                    match.Groups["appointment"].Success ? "appointment" : "mentioned";
-                var linked = match.Groups["pair"];
-                var end = linked.Index + linked.Length - offset;
-                if (evidenced != status || linked.Index < offset || end > citation.Quote.Length)
-                    continue;
-
-                var tail = citation.Quote[end..];
-                DateOnly? Explicit(CitedDate? candidate, string prefix)
-                {
-                    if (DocumentNormalization.CheckDate([citation], candidate) is not { Texte: { } text, Valeur.Length: 10 } date)
-                        return null;
-
-                    var firstDigit = text.AsSpan().IndexOfAnyInRange('0', '9');
-                    var literal = firstDigit >= 0 ? LiteralPattern(text[firstDigit..]) : "";
-                    return literal.Length > 0 && Regex.IsMatch(tail, $@"\A\s*,?\s*(?:{prefix})\s+{literal}(?!\d)", options, timeout)
-                        ? DateOnly.ParseExact(date.Valeur!, "yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
-                }
-
-                return new BodaccAdministrationFact(holder, role, evidenced, Explicit(fact.Date, Modification),
-                    Explicit(fact.Debut, Start), Explicit(fact.Fin, End),
-                    evidenced is "appointment" or "departure" ? Explicit(fact.Date, Effect) : null, citation.Quote);
-            }
-        }
-        return null;
+        static DateOnly? Day(CitedDate? date) => date?.Valeur is { Length: 10 } value
+            ? DateOnly.ParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
+        return new BodaccAdministrationFact(fact.Titulaire!, fact.Fonction!, status, Day(fact.Modification),
+            Day(fact.Debut), Day(fact.Fin), status is "appointment" or "departure" ? Day(fact.Date) : null, anchor.Quote)
+        { Representative = fact.Representant };
     }
-
-    private static string LiteralPattern(string value) =>
-        string.Join(@"\s+", value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(Regex.Escape));
 
     [GeneratedRegex(@"@|https?://|\b(?:né(?:e)?\s+(?:le|à|en|de)|date de naissance|demeurant|domicilié(?:e)?|domicile personnel|résidant|habitant|adresse personnelle|numéro de sécurité sociale|téléphone|courriel|condamnation|condamné(?:e)?|incarcéré(?:e)?|état de santé)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
