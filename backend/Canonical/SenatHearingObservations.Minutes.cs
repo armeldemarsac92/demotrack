@@ -36,7 +36,7 @@ internal sealed partial class SenatHearingObservations
             if (block.LocalName == "h2")
             {
                 session = null;
-                date = SenateHearingAnalysisEnrichment.ParseHearingDate(Text(block), knownBy);
+                date = HearingDate.Parse(Text(block), knownBy);
                 dateAnchor = date is { } day && day.DayNumber - week.DayNumber is >= 0 and < 7 &&
                     HasContentsAnchor(anchor, block) ? anchor : null;
                 if (dateAnchor is not null)

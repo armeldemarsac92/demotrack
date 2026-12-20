@@ -79,7 +79,7 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
             var scope = $"{path.Groups["report"].Value}:hearings";
             var document = SenateDocument(scope, (edition.Title, edition.Date), $"{edition.Title} — {title}", appendixUrl,
                 appendixBytes, AppendixMappingVersion);
-            return new VerifiedAppendix(appendix, heading, document, reportUrl, linked, edition.Date);
+            return new VerifiedAppendix(appendix, heading, document, reportUrl, linked, edition.Date, appendixBytes);
         }
         catch
         {
@@ -95,7 +95,7 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
         if (passages.Length == 0 && !empty)
             return new(appendix.Document.ExternalId, null);
         var asset = new HearingAsset(appendix.Document, appendix.DepositedOn, appendix.Cover.AbsoluteUri,
-            empty ? [] : passages);
+            empty ? [] : passages, appendix.OriginalDocument);
         return new(appendix.Document.ExternalId, asset);
     }
 
@@ -289,7 +289,7 @@ internal sealed partial class SenatHearingObservations(IHttpClientFactory client
     private sealed record SenateReportEdition(string Title, DateOnly Date, string Session);
 
     private sealed record VerifiedAppendix(IDocument Html, IElement Heading, ObservationDocument Document,
-        Uri Cover, Uri Anchor, DateOnly DepositedOn) : IDisposable
+        Uri Cover, Uri Anchor, DateOnly DepositedOn, byte[] OriginalDocument) : IDisposable
     {
         public void Dispose() => Html.Dispose();
     }

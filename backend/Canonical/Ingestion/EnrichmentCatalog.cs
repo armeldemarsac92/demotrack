@@ -19,10 +19,8 @@ internal static class EnrichmentCatalog
 
         Biography(BiographyNotices.Ecologie),
         Biography(BiographyNotices.Bercy),
-        Hearing(ParliamentaryHearingImport.AssembleeSource),
-        Hearing(ParliamentaryHearingImport.SenateSource),
-        HearingSearch(ParliamentaryHearingImport.AssembleeSearch, ParliamentaryHearingImport.AssembleeSource),
-        HearingSearch(ParliamentaryHearingImport.SenateSearch, ParliamentaryHearingImport.SenateSource),
+        .. HearingSource.BuiltIn.Select(Hearing),
+        .. HearingSource.BuiltIn.Select(HearingSearch),
 
         new(HatvpMobilityOpinionEnrichment.Kind, EthicsConnector.Source,
             (services, token) => services.GetRequiredService<MobilityOpinionReading>().RunAsync(token),
@@ -37,16 +35,15 @@ internal static class EnrichmentCatalog
             services.GetRequiredService<IConfiguration>(), adapter, services.GetRequiredService<DocumentExtraction>(), token,
             services.GetRequiredService<IHttpClientFactory>(), services.GetRequiredService<TimeProvider>()))?.Outcome ?? "waiting",
         outcome => outcome is "accepted" or "unchanged" or "waiting" or "superseded" or "transfer-pending");
-    private static EnrichmentJob Hearing(string source) => new(source, source,
-        (services, token) => services.GetRequiredService<ParliamentaryHearingImport>().EnrichAsync(source, token),
+    internal static EnrichmentJob Hearing(HearingSource reader) => new(reader.Source, reader.Source,
+        (services, token) => services.GetRequiredService<ParliamentaryHearingImport>().EnrichAsync(reader.Source, token),
         outcome => outcome is "accepted" or "unchanged" or "review-pending" or "date-review-pending" or "superseded",
-        Scheduled: config => config.GetSection(ParliamentaryHearingImport.Authorizations(source)).Exists() ||
-            source == ParliamentaryHearingImport.SenateSource);
+        Scheduled: config => config.GetSection(reader.Authorizations).Exists() || reader.HasArchivedReadings);
 
-    private static EnrichmentJob HearingSearch(string kind, string source) => new(kind, source,
-        (services, token) => services.GetRequiredService<ParliamentaryHearingImport>().EnrichAsync(kind, token),
+    internal static EnrichmentJob HearingSearch(HearingSource reader) => new(reader.SearchKind, reader.Source,
+        (services, token) => services.GetRequiredService<ParliamentaryHearingImport>().EnrichAsync(reader.SearchKind, token),
         outcome => outcome is "unchanged" or "documentary-lead" or "no-documentary-claim" or "lead-unavailable" or "superseded",
-        Scheduled: config => config.GetValue<bool>(ParliamentaryHearingImport.SearchEnabled(kind)));
+        Scheduled: config => config.GetValue<bool>(ParliamentaryHearingImport.SearchEnabled(reader.SearchKind)));
 
     internal static EnrichmentJob? Find(string kind) => Jobs.SingleOrDefault(job => job.Kind == kind);
 

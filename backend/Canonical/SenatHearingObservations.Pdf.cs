@@ -65,7 +65,7 @@ internal sealed partial class SenatHearingObservations
             var (heading, passages) = ReadPdfPassages(pdf, token);
             token.ThrowIfCancellationRequested();
             var document = SenateDocument(scope, (edition.Title, edition.Date), $"{edition.Title} — {heading}", pdfUrl, bytes, PdfMappingVersion);
-            return new HearingAsset(document, edition.Date, reportUrl.AbsoluteUri, passages);
+            return new HearingAsset(document, edition.Date, reportUrl.AbsoluteUri, passages, bytes);
         }
         catch (Exception error) when (error is PdfDocumentFormatException or PdfDocumentEncryptedException)
         {

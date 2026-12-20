@@ -122,7 +122,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(25));
-        var (html, source) = await ReadEditionAsync(report, timeout.Token);
+        var (html, source, bytes) = await ReadEditionAsync(report, timeout.Token);
         using (html)
         {
             var publishedOn = report.PublishedAt is { } timestamp ? CivilDate(timestamp) : (DateOnly?)null;
@@ -132,7 +132,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
                 source.Producer, source.Title, source.Url, source.License,
                 DateTimeOffset.Parse(source.CollectedAt, CultureInfo.InvariantCulture), publishedOn, source.Sha256,
                 report.PublishedAt);
-            return new HearingAsset(document, report.DepositDate, source.Url, ReadAnchoredPassages(html, report.Key, timeout.Token));
+            return new HearingAsset(document, report.DepositDate, source.Url, ReadAnchoredPassages(html, report.Key, timeout.Token), bytes);
         }
     }
 
@@ -211,7 +211,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
         return text.Length == 0 ? null : text;
     }
 
-    private async Task<(IDocument Html, SourceDocument Source)> ReadEditionAsync(AssembleeHearingReport report,
+    private async Task<(IDocument Html, SourceDocument Source, byte[] Bytes)> ReadEditionAsync(AssembleeHearingReport report,
         CancellationToken token)
     {
         var url = report.HtmlUrl;
@@ -236,7 +236,7 @@ internal sealed partial class AssembleeHearingConnector(IHttpClientFactory clien
         var source = new SourceDocument($"{Source}:{report.Key}:{hash}", "Assemblée nationale", "Rapports et avis parlementaires",
             report.Key, url.AbsoluteUri, report.Title, collectedAt.ToString("O"), report.PublishedAt?.ToString("O"),
             $"{report.Key}.html", "Conditions de reproduction de l’Assemblée nationale (https://www.assemblee-nationale.fr/dyn/info-site)", hash);
-        return (html, source);
+        return (html, source, bytes);
     }
 
     internal static bool IsReportKey(string? key) => key is not null && ReportKey().IsMatch(key);

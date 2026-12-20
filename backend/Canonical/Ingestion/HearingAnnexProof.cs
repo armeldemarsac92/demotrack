@@ -8,6 +8,13 @@ namespace Demotrack.Canonical.Ingestion;
 // This also permits an undated list, including a list of representatives.
 internal sealed record HearingAnnexProof(string Scope, string Url, string Cover, string[] Locators, DateOnly? DepositedOn)
 {
+    internal HearingAsset? Verify(HearingProofAdapter adapter, HearingAsset asset, string[] passages) =>
+        asset.Scope == Scope && asset.Cover == Cover && asset.DepositedOn == DepositedOn &&
+        asset.OriginalDocument is { } bytes &&
+        Matches(adapter, asset.Document.Url, asset.Document.Sha256, bytes, passages, out var edition)
+            ? asset with { Passages = edition }
+            : null;
+
     internal bool Matches(HearingProofAdapter? adapter, string url, string hash, byte[] original, string[] passages)
         => Matches(adapter, url, hash, original, passages, out _);
 
@@ -49,7 +56,7 @@ internal sealed record HearingAnnexProof(string Scope, string Url, string Cover,
         if (check.HearingOn is null)
             return check.HearingDatePassage is null;
         if (check.HearingDatePassage is not { } index || index <= 0 || index > Locators.Length ||
-            !check.Passages.Contains(index) || SenateHearingAnalysisEnrichment.ParseHearingDate(passages[index - 1],
+            !check.Passages.Contains(index) || HearingDate.Parse(passages[index - 1],
                 DepositedOn is { } deposit && deposit < knownBy ? deposit : knownBy) != check.HearingOn)
             return false;
         var row = Array.FindIndex(Locators, locator => subject == $"{Url}#{locator}");
@@ -62,7 +69,7 @@ internal sealed record HearingAnnexProof(string Scope, string Url, string Cover,
         return first >= 0 && last > first && !edition[(first + 1)..(last + 1)].Any(p => p.DateContextInterrupted) &&
             edition[(first + 1)..last].All(p =>
             Locators.Contains(p.Locator, StringComparer.Ordinal) &&
-            SenateHearingAnalysisEnrichment.ParseHearingDate(p.Text, DateOnly.MaxValue) is null &&
+            HearingDate.Parse(p.Text, DateOnly.MaxValue) is null &&
             !Regex.IsMatch(p.Text, @"\A(?:séances?\s+|auditions?\s+|(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\s+|\d{1,2}(?:er)?\s+\p{L}+\s+\d{4}\b)",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
 
