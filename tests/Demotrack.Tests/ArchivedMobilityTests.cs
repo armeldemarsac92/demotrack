@@ -341,6 +341,7 @@ public sealed class ArchivedMobilityTests
                 INSERT INTO ingestion.batch (id, source, revision, document_id, contract_version, received, rejected)
                 SELECT @catalogueBatchId, 'ethics', 1, id, 1, 1, 0 FROM catalogue;
                 INSERT INTO knowledge.source_projection (source, revision) VALUES ('ethics', 1);
+                INSERT INTO knowledge.snapshot_publication (batch_id) VALUES (@catalogueBatchId);
                 WITH entry AS (
                     INSERT INTO ingestion.observation
                         (batch_id, external_id, source_record_id, kind, locator, assertion_kind, visibility, observed_on, document_references)
@@ -484,6 +485,22 @@ public sealed class ArchivedMobilityTests
             await db.ExecuteAsync("UPDATE knowledge.enrichment_request SET next_attempt_at = now() WHERE kind = @Kind", new { Kind });
             Assert.Equal("unchanged", await worker.RunAsync(CancellationToken.None));
             Assert.Equal("Directrice", await db.QuerySingleAsync<string>("SELECT title FROM read_model.position"));
+
+            // Omission leaves the first opinion published, including its availability checks.
+            var catalogue = new SourceDocument("ethics:catalogue:" + new string('b', 64), "HATVP", "Délibérations et avis",
+                "table-deliberations", EthicsConnector.CatalogueUrl, "Catalogue de qualification",
+                DateTimeOffset.UtcNow.ToString("O"), null, "consulter-les-deliberations-et-avis", EthicsConnector.TermsUrl, new string('b', 64));
+            const string other = "https://www.hatvp.fr/wordpress/wp-content/uploads/2024/01/another.pdf";
+            var import = new EthicsObservations(new EthicsConnector(provider, TimeProvider.System), dataSource);
+            var edition = await import.AcceptAsync([new EthicsOpinion("ethics:2024-10000:" + DocumentExtraction.Digest(other),
+                "2024-10000", "2024-02-19", "Reconversion professionnelle (agent)", null, catalogue, "Ligne 1", other)], default);
+            await new IdentityProjection(dataSource).ProjectAsync(ObservationBatchAccepted.Create(edition.BatchId!.Value,
+                EthicsConnector.Source, edition.Revision), default);
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
+            provider.Available = false;
+            await db.ExecuteAsync("UPDATE knowledge.enrichment_request SET next_attempt_at = now() WHERE kind = @Kind", new { Kind });
+            Assert.Equal("document-unavailable", await worker.RunAsync(default));
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
             Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
         });
 

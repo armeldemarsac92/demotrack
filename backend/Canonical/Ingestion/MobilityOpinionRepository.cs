@@ -10,7 +10,7 @@ internal sealed record MobilityReadingKey(string Id, string Sha256, string Input
     public override string ToString() => nameof(MobilityReadingKey);
 }
 
-internal sealed record MobilityCatalogueEntry(long Id, long Revision, string Number, DateOnly Day, string Url, string Category,
+internal sealed record MobilityCatalogueEntry(long Id, long Revision, long LatestRevision, string Number, DateOnly Day, string Url, string Category,
     string Producer, string License, string Version);
 
 internal sealed record MobilityPublication(Guid BatchId, bool SameReading, bool Due, bool Available);
@@ -64,10 +64,10 @@ internal sealed class MobilityOpinionRepository(NpgsqlDataSource dataSource)
             JOIN ingestion.document pdf ON pdf.id = b.document_id
             WHERE b.id = @BatchId AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = pdf.id)
               AND EXISTS (SELECT FROM read_model.prevention_proof WHERE id = @CatalogueId)
-              AND EXISTS (SELECT FROM ingestion.source WHERE key = @Source AND revision = @Revision)
+              AND EXISTS (SELECT FROM ingestion.source WHERE key = @Source AND revision = @LatestRevision)
             ON CONFLICT (batch_id) DO UPDATE SET checked_at = EXCLUDED.checked_at, available = EXCLUDED.available
             RETURNING true
-            """, new { EthicsConnector.Source, check.BatchId, available, CatalogueId = entry.Id, entry.Revision }, tx, cancellationToken: token)))
+            """, new { EthicsConnector.Source, check.BatchId, available, CatalogueId = entry.Id, entry.LatestRevision }, tx, cancellationToken: token)))
             return false;
 
         await db.ExecuteAsync(new CommandDefinition("""
@@ -85,13 +85,13 @@ internal sealed class MobilityOpinionRepository(NpgsqlDataSource dataSource)
     {
         await using var db = dataSource.CreateConnection();
         return await db.QuerySingleOrDefaultAsync<MobilityCatalogueEntry>(new CommandDefinition("""
-            SELECT proof.id, batch.revision, e.opinion_number AS "Number", e.opinion_on AS "Day",
+            SELECT proof.id, batch.revision, accepted.revision AS "LatestRevision", e.opinion_number AS "Number", e.opinion_on AS "Day",
                    e.reference_url AS "Url", e.category, catalogue.producer, catalogue.license,
                    'responses:2:3:' || to_char(e.opinion_on, 'YYYY-MM-DD') AS "Version"
             FROM read_model.prevention_proof proof
             JOIN ingestion.ethics_opinion_observation e ON e.observation_id = proof.id
             JOIN ingestion.batch batch ON batch.id = e.batch_id
-            JOIN ingestion.source accepted ON (accepted.key, accepted.revision) = (batch.source, batch.revision)
+            JOIN ingestion.source accepted ON accepted.key = batch.source
             JOIN ingestion.document catalogue ON catalogue.id = proof.document_id
             WHERE proof.source = @Source AND proof.external_id = @key
               AND proof.assertion_kind = 'official_record' AND e.reference_url = ANY(proof.document_references)
@@ -107,7 +107,9 @@ internal sealed class MobilityOpinionRepository(NpgsqlDataSource dataSource)
         await SnapshotStore.LockSourceAsync(db, tx, Kind, token);
         await db.ExecuteAsync(new CommandDefinition("""
             WITH live AS MATERIALIZED (
-                SELECT proof.id FROM read_model.prevention_proof proof WHERE proof.id = @Id
+                SELECT proof.id FROM read_model.prevention_proof proof
+                JOIN ingestion.source accepted ON accepted.key = proof.source
+                WHERE proof.id = @Id AND accepted.revision = @Revision
             ), compatible AS MATERIALIZED (
                 SELECT a.id, b.proposal_batch_id
                 FROM knowledge.document_analysis_binding b
@@ -190,8 +192,9 @@ internal sealed class MobilityOpinionRepository(NpgsqlDataSource dataSource)
         }, tx, cancellationToken: token));
         var current = await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
             SELECT EXISTS (SELECT FROM knowledge.enrichment_request WHERE (kind, request_key, input_revision, documentary_input) =
-                (@Kind, @Id, @Revision, @fingerprint))
-            """, new { Kind, request.Id, entry.Revision, fingerprint }, tx, cancellationToken: token));
+                (@Kind, @Id, @Revision, @fingerprint)) AND EXISTS (
+                    SELECT FROM ingestion.source WHERE key = @Source AND revision = @Revision)
+            """, new { Kind, request.Id, entry.Revision, fingerprint, EthicsConnector.Source }, tx, cancellationToken: token));
         await tx.CommitAsync(token);
         return current;
     }

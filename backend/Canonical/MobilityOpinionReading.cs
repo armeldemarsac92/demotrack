@@ -68,7 +68,8 @@ internal sealed class MobilityOpinionReading(NpgsqlDataSource dataSource, IHttpC
             await CheckPublishedAsync(entry, request, url, MayPublish, token) is { } checkedOutcome)
             return checkedOutcome;
 
-        if (!await _repository.ScheduleAsync(entry, request, token))
+        // A retained catalogue entry can witness an existing publication only.
+        if (entry.Revision != entry.LatestRevision || !await _repository.ScheduleAsync(entry, request, token))
             return "idle";
         var queue = new EnrichmentQueue(dataSource);
         var claim = await queue.ClaimAsync(Kind, token, grant.Id, archivedOnly: false);
