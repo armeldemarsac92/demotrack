@@ -145,22 +145,24 @@ public sealed class ProfessionalPublicationReviewTests
     [PostgreSqlFact]
     public Task DatedPublicationMapsHomonymousRolesToDistinctPersons() => WithDatabase(async (dataSource, db) =>
     {
-        const string holder = "Alice Exemple";
+        const string holder = "Alice Marie Exemple";
         const string source = "fixture-journal";
         const string externalId = "fixture-homonyms";
-        string[] passages = ["Alice Exemple est directrice du Cabinet A.", "Alice Exemple est conseillère du Cabinet B."];
+        string[] passages = ["Alice Marie Exemple est directrice du Cabinet A.", "Alice Marie Exemple est conseillère du Cabinet B."];
         var digest = DocumentExtraction.Digest(string.Join("\n", passages));
         var raw = passages.Select((text, i) => new RawFact(text, [new(i + 1, text)])).ToArray();
         NormalizedFact[] facts =
         [
             new(1, "exercice", "affirme", holder, "directrice", "Cabinet A"),
-            new(2, "exercice", "affirme", holder, "conseillère", "Cabinet B")
+            new(2, "exercice", "affirme", holder, "conseillère", "Cabinet B"),
+            new(1, "exercice", "affirme", "Marie Exemple", "directrice", "Cabinet A")
         ];
         string Lines<T>(IEnumerable<T> rows) =>
             string.Join("\n", rows.Select(row => JsonSerializer.Serialize(row, JsonSerializerOptions.Web)));
         string Confirm(NormalizedFact fact) => Lines([new DecisionReview(holder, "confirmed", raw[fact.N - 1].Citations,
-            fact.N, fact.Fonction, fact.Organisme, Prenom: "Alice", Nom: "Exemple")]);
-        using var http = new HttpClient(new Replies(Lines(raw), Lines(facts), Confirm(facts[0]), Confirm(facts[1])));
+            fact.N, fact.Fonction, fact.Organisme, Prenom: "Alice Marie", Nom: "Exemple")]);
+        var abstention = Lines([new DecisionReview("Marie Exemple", "unknown", [], 1)]);
+        using var http = new HttpClient(new Replies(Lines(raw), Lines(facts), Confirm(facts[0]), Confirm(facts[1]), abstention));
         var luna = new LunaResponses(http, "test", "qualification", false);
         var config = new ConfigurationManager();
         var grant = ProfessionalPublication.Authorizations + ":0:";
@@ -193,7 +195,18 @@ public sealed class ProfessionalPublicationReviewTests
             role => Assert.Equal(("Cabinet B", "conseillère"), (role.Employer, role.Title)));
         Assert.NotEqual(roles[0].Person, roles[1].Person);
         Assert.Equal(2, await db.ExecuteScalarAsync<int>("""
-            SELECT count(*) FROM ingestion.person_observation WHERE given_name = 'Alice' AND family_name = 'Exemple'
+            SELECT count(*) FROM ingestion.person_observation WHERE given_name = 'Alice Marie' AND family_name = 'Exemple'
+            """));
+
+        // Only the first attribution relies on the competing reading of the same words.
+        Assert.Equal(1, await db.ExecuteAsync("""
+            UPDATE knowledge.document_analysis_binding b SET withdrawn_at = statement_timestamp()
+            FROM knowledge.document_analysis_attempt a WHERE a.id = b.attempt_id AND a.contract_version = 'verified-decisions-v1'
+              AND (a.request_json::jsonb->>'input')::jsonb->'proposition'->>'titulaire' = 'Marie Exemple'
+            """));
+        Assert.Equal("conseillère", await db.QuerySingleAsync<string>("""
+            SELECT role.title FROM ingestion.position_observation role
+            JOIN ingestion.public_observation proof ON proof.id = role.observation_id
             """));
     });
 

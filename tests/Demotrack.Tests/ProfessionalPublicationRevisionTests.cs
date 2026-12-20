@@ -28,10 +28,17 @@ public sealed class ProfessionalPublicationRevisionTests
 
     [PostgreSqlFact]
     public Task CorrectionWaitsForAnUnresolvedTargetWithoutAnAdmissionReceipt() =>
-        CheckCorrectionAsync(false, delayedTarget: true);
+        CheckCorrectionAsync(false, PendingTarget.Abstention);
 
-    private static Task CheckCorrectionAsync(bool reversed, bool delayedTarget = false) => WithDatabase(async (dataSource, db) =>
+    [PostgreSqlFact]
+    public Task WithdrawingTheUnresolvedEditionReopensTheSurvivingCorrection() =>
+        CheckCorrectionAsync(false, PendingTarget.Withdrawal);
+
+    private enum PendingTarget { None, Abstention, Withdrawal }
+
+    private static Task CheckCorrectionAsync(bool reversed, PendingTarget pending = PendingTarget.None) => WithDatabase(async (dataSource, db) =>
     {
+        var delayedTarget = pending != PendingTarget.None;
         await DatedMandateTests.PublishCareerPlanAsync(dataSource, db);
         await new SnapshotStore(dataSource).WithdrawAsync("lobbying", "observation", "lobbying:org:SIREN:987654324", default);
         var config = new ConfigurationManager();
@@ -45,7 +52,7 @@ public sealed class ProfessionalPublicationRevisionTests
             if (edition == Disputed)
                 answers[^1] = null;
         }
-        if (delayedTarget)
+        if (pending == PendingTarget.Abstention)
             answers.Add(JsonSerializer.Serialize(new DecisionReview(Holder, "unknown", [], 1), JsonSerializerOptions.Web));
         var correction = new PositionRelationJudgment(1, 1, Holder, true, "rectification", ["organisme"],
             "Rectificatif", "Atelier des Rivages", null, "Société Exemple", null, null, null, null, [new(1, Revised)], [new(1, Original)]);
@@ -91,6 +98,8 @@ public sealed class ProfessionalPublicationRevisionTests
         {
             Assert.Equal(9, reply.Calls);
             Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.position_revision"));
+            if (pending == PendingTarget.Withdrawal)
+                await new SnapshotStore(dataSource).WithdrawAsync(Source, "document", DocumentExtraction.Digest(Disputed), default);
             await db.ExecuteAsync("""
                 UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp()
                 WHERE kind IN ('document-admission', 'document-facts') AND next_attempt_at IS NOT NULL
@@ -108,7 +117,7 @@ public sealed class ProfessionalPublicationRevisionTests
             SELECT read_model.position_revision_evidence(observation_id) #>> '{0,sha256}'
             FROM read_model.position WHERE source = @Source
             """, new { Source }));
-        Assert.Equal(delayedTarget ? 14 : 10, reply.Calls);
+        Assert.Equal(pending switch { PendingTarget.Abstention => 14, PendingTarget.Withdrawal => 13, _ => 10 }, reply.Calls);
     });
 
     private static string[] Reading(string text)

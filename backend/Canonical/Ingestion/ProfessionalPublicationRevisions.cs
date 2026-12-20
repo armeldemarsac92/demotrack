@@ -14,11 +14,11 @@ internal static class ProfessionalPublicationRevisions
     private sealed record Correction(Statement Prior, Statement Replacement, long RelationId);
 
     internal static async Task<bool> ReviewAsync(NpgsqlConnection db, IConfiguration configuration, DocumentExtraction extraction,
-        string source, string publicationKey, CancellationToken token)
+        string source, string publicationKey, long documentId, CancellationToken token)
     {
-        var statements = await ComparableAsync(db, null, source, publicationKey, token);
+        var (statements, complete) = await ComparableAsync(db, null, source, publicationKey, documentId, token);
         if (statements.Length < 2)
-            return true;
+            return complete;
         var captures = statements.DistinctBy(s => s.DocumentId).ToDictionary(s => s.DocumentId,
             s => JsonSerializer.Deserialize<ProfessionalPublication.Stored>(s.Json)!);
         bool Permitted(Statement statement)
@@ -34,10 +34,10 @@ internal static class ProfessionalPublicationRevisions
         if (comparisons is null)
             return false;
         if (comparisons.Count == 0)
-            return true;
+            return complete;
         await using var tx = await db.BeginTransactionAsync(token);
         await SnapshotStore.LockSourceAsync(db, tx, source, token);
-        var currentStatements = await ComparableAsync(db, tx, source, publicationKey, token);
+        var (currentStatements, finished) = await ComparableAsync(db, tx, source, publicationKey, documentId, token);
         if (!statements.SequenceEqual(currentStatements) || !statements.All(Permitted))
             return false;
         foreach (var pair in comparisons)
@@ -58,18 +58,26 @@ internal static class ProfessionalPublicationRevisions
             await RetireAsync(db, tx, unique.Select(c => c.Prior.ObservationId).ToArray(),
                 unique.Select(c => c.Prior.BatchId).Distinct().ToArray(), token);
         await tx.CommitAsync(token);
-        return true;
+        return finished;
     }
 
-    private static async Task<Statement[]> ComparableAsync(NpgsqlConnection db, NpgsqlTransaction? tx, string source,
-        string publicationKey, CancellationToken token)
+    private static async Task<(Statement[] Comparable, bool Complete)> ComparableAsync(NpgsqlConnection db, NpgsqlTransaction? tx,
+        string source, string publicationKey, long documentId, CancellationToken token)
     {
         var statements = await StatementsAsync(db, tx, source, publicationKey, token);
         if (statements.Length < 2)
-            return [];
+            return ([], true);
         // A missing attribution can be another target of a correction, even in an older edition.
         var pending = await PendingAsync(db, tx, publicationKey, token);
-        return statements.Where(s => !pending.Contains(ProfessionalPublication.PendingKey(s.Holder))).ToArray();
+        if (pending.Count == 0)
+            return (statements, true);
+
+        // A withdrawn edition cannot resume a comparison. Keep the affected surviving
+        // edition scheduled until the missing reading is received or withdrawn.
+        var groups = statements.GroupBy(s => ProfessionalPublication.PendingKey(s.Holder)).ToArray();
+        var blocked = groups.Any(g => pending.Contains(g.Key) && g.Any(s => s.DocumentId == documentId) &&
+            g.Any(s => s.DocumentId != documentId));
+        return (groups.Where(g => !pending.Contains(g.Key)).SelectMany(g => g).ToArray(), !blocked);
     }
 
     private static PositionRelationProposal[] Proposals(IEnumerable<Statement> statements) =>

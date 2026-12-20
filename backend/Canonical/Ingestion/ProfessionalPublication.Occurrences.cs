@@ -19,12 +19,13 @@ internal static partial class ProfessionalPublication
         var count = 0;
         foreach (var person in review.People)
         {
-            var question = DocumentExtraction.ReviewRequest(input.Approval, "affiliation-professionnelle",
-                person.Question.Holder, person.Question.Passage, input.Capture.Notice);
-            var proofs = review.Verifications!.Where(v => v.DocumentId != input.Approval.DocumentId || v.Request == question).ToArray();
-            if (!proofs.Any(v => v.DocumentId == input.Approval.DocumentId) || !await repository.ValidAsync(proofs, token))
+            var requests = person.Dependencies.Select(q => DocumentExtraction.ReviewRequest(input.Approval,
+                "affiliation-professionnelle", q.Holder, q.Passage, input.Capture.Notice)).ToHashSet(StringComparer.Ordinal);
+            var proofs = review.Verifications!.Where(v => v.DocumentId != input.Approval.DocumentId || requests.Contains(v.Request)).ToArray();
+            if (requests.Count == 0 || !requests.SetEquals(proofs.Where(v => v.DocumentId == input.Approval.DocumentId).Select(v => v.Request)) ||
+                !await repository.ValidAsync(proofs, token))
             {
-                pending.Add(PendingKey(person.Question.Holder));
+                pending.Add(PendingKey(person.Holder));
                 continue;
             }
 
@@ -32,7 +33,7 @@ internal static partial class ProfessionalPublication
             var receipt = await PublishOccurrenceAsync(db, tx, repository, source, input, individual, token);
             if (receipt is null)
             {
-                pending.Add(PendingKey(person.Question.Holder));
+                pending.Add(PendingKey(person.Holder));
                 continue;
             }
             if (receipt.Outcome == "accepted")
@@ -85,7 +86,7 @@ internal static partial class ProfessionalPublication
     {
         var observations = new List<Observation>();
         var indexes = new HashSet<int>();
-        var holder = person.GivenName + " " + person.FamilyName;
+        var holder = person.Holder;
         if (string.IsNullOrWhiteSpace(person.GivenName) || string.IsNullOrWhiteSpace(person.FamilyName) ||
             person.Facts is not { Length: > 0 })
             return null;

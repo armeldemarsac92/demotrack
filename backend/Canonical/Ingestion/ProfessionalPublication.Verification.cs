@@ -82,7 +82,10 @@ internal static partial class ProfessionalPublication
                 people.Select(p => p.Candidate.Check).OrderBy(f => f.Title, StringComparer.Ordinal)
                     .ThenBy(f => f.Organization, StringComparer.Ordinal).ThenBy(f => f.Index).ToArray())
             {
-                Question = (people.First().Candidate.Fact.Titulaire!, people.Key.Occurrence.Passage)
+                // A competing reader's abstention can be necessary to publish this occurrence.
+                // Keep exactly the questions whose absence would suspend any of its roles.
+                Dependencies = candidates.Where(other => people.Any(p => SharesEvidence(p.Candidate, other)))
+                    .Select(c => (c.Fact.Titulaire!, c.Occurrence.Passage)).Distinct().ToArray()
             })
             .ToArray();
 

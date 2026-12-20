@@ -32,7 +32,10 @@ internal static partial class ProfessionalPublication
     internal sealed record PersonReview(string GivenName, string FamilyName, PositionVerification[] Facts)
     {
         [System.Text.Json.Serialization.JsonIgnore]
-        internal (string Holder, int Passage) Question { get; init; }
+        internal (string Holder, int Passage)[] Dependencies { get; init; } = [];
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        internal string Holder => GivenName + " " + FamilyName;
     }
     internal sealed record Verification(long DocumentId, string Request, Guid Attempt, string FactsSha256, int Generation);
 
@@ -151,7 +154,7 @@ internal static partial class ProfessionalPublication
             {
                 // Even an abstention may complete coverage for a correction between two other editions.
                 var complete = await ProfessionalPublicationRevisions.ReviewAsync(db, configuration, extraction, source,
-                    admission.PublicationKey, token);
+                    admission.PublicationKey, item.Id, token);
                 if (outcome != "unverified")
                 {
                     admitted = result;
