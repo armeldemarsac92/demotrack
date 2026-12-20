@@ -31,9 +31,12 @@ internal sealed class PreventionImport(
             else if (source == ArchiveSource)
             {
                 var measures = await recusals.ReadHistoricalAsync(token);
-                facts = measures.Select(measure => new PreventionFact(measure.Id,
-                    measure.Document with { Id = ArchiveDocumentId(measure.Document),
-                        Url = JorfConnector.ExportBaseUrl + measure.Document.Filename },
+                facts = measures.Measures.Select(measure => new PreventionFact(measure.Id,
+                    measure.Document with
+                    {
+                        Id = ArchiveDocumentId(measure.Document),
+                        Url = JorfConnector.ExportBaseUrl + measure.Document.Filename
+                    },
                     measure.ActNumber, measure.Role, measure.SignedAt, measure.Locator, measure.Document.Url,
                     Scope: measure.Scope, TransferTo: measure.TransferTo, EffectiveAt: measure.EffectiveAt,
                     Excerpt: measure.Passage)).ToArray();

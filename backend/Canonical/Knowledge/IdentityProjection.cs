@@ -313,6 +313,10 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         SELECT @Source, @Revision WHERE @Scope = ''
         ON CONFLICT (source) DO UPDATE SET revision = EXCLUDED.revision;
 
+        INSERT INTO knowledge.snapshot_publication (batch_id)
+        SELECT @ImportId WHERE @Scope = ''
+        ON CONFLICT DO NOTHING;
+
         -- A replacement revision is absent from the previous statistics until commit.
         DO $projection$
         BEGIN
