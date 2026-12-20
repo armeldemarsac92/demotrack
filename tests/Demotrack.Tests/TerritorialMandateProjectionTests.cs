@@ -13,6 +13,38 @@ namespace Demotrack.Tests;
 public sealed class TerritorialMandateProjectionTests
 {
     [PostgreSqlFact]
+    public Task StableExportsPublishMandatesOnceAtTheirEffectiveDate() => WithDatabase(async (data, db) =>
+    {
+        var clock = new TestClock(new DateTimeOffset(2031, 7, 1, 12, 0, 0, TimeSpan.Zero));
+        using var regional = new Export("""
+            [{"id":1,"mandature":"2031-2037","prenom":"Lou","nom":"Exemple","date_debut_mandat":"2031-07-02"}]
+            """, clock.Now);
+        using var national = new Export("""
+            Code de la région;Libellé de la région;Code de la section départementale;Nom de l'élu;Prénom de l'élu;Date de début du mandat;Libellé de la fonction;Date de début de la fonction
+            11;Île-de-France;75;Exemple;Lou;2031-07-02;;
+            """, clock.Now);
+        var register = new RneRegionalCouncillorObservations(national, clock);
+        var directory = new IleDeFranceCouncillorObservations(regional, clock);
+        var store = new SnapshotStore(data);
+        var projection = new IdentityProjection(data);
+        var planned = await register.ReadAsync(default);
+        await PublishCouncilEditionAsync(store, projection, planned);
+        await PublishCouncilEditionAsync(store, projection, await directory.ReadAsync(default));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
+
+        clock.Now = clock.Now.AddHours(12);
+        await PublishCouncilEditionAsync(store, projection, await register.ReadAsync(default));
+        await PublishCouncilEditionAsync(store, projection, await directory.ReadAsync(default));
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.territorial_mandate_identity"));
+        clock.Now = clock.Now.AddDays(1);
+        Assert.Equal("unchanged", (await store.AcceptAsync(await register.ReadAsync(default), default)).Outcome);
+        Assert.Equal("unchanged", (await store.AcceptAsync(planned, default)).Outcome);
+        Assert.Equal(4, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.batch"));
+        await projection.RebuildAsync(planned.Source, default);
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.territorial_mandate_identity"));
+    });
+
+    [PostgreSqlFact]
     public Task RegionalMandateMatchesByAuthorityAndDayAndRetainsIndependentProofs() => WithDatabase(async (data, db) =>
     {
         var now = DateTimeOffset.UtcNow;

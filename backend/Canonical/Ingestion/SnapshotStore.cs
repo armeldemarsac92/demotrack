@@ -157,7 +157,32 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
               ))
             """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256, snapshot.ReviewOnly, snapshot.TrackDocumentCorrections, ObservationSnapshot.ContractVersion, scope, lobbying, overlapping }));
         if (existing is not null)
-            return existing;
+        {
+            if (!snapshot.TrackDocumentCorrections || !await PositionStatusChangedAsync(existing.BatchId!.Value))
+                return existing;
+            correctedRevision = existing.Revision;
+        }
+
+        // A start or end date can change what the same export attests. Compare
+        // the normalized statuses, including planned positions kept private.
+        async Task<bool> PositionStatusChangedAsync(Guid batchId)
+        {
+            if (!snapshot.Observations.Any(o => o is PositionObservation))
+                return false;
+            var previousPositions = await connection.QueryAsync<(string Id, string Status)>(Command("""
+                SELECT o.external_id, p.temporal_status
+                FROM ingestion.batch b
+                JOIN ingestion.document d ON d.id = b.document_id
+                JOIN ingestion.observation o ON o.batch_id = b.id AND o.kind = 'position'
+                JOIN ingestion.position_observation p ON p.observation_id = o.id
+                WHERE b.id = @batchId AND d.collected_at < @CollectedAt
+                  AND (b.last_confirmed_at IS NULL OR b.last_confirmed_at <= @CollectedAt)
+                  AND (d.provider_updated_at IS NULL OR d.provider_updated_at <= @ProviderUpdatedAt)
+                """, new { batchId, CollectedAt = document.CollectedAt.UtcDateTime, ProviderUpdatedAt = document.ProviderUpdatedAt?.UtcDateTime }));
+            var statuses = previousPositions.ToDictionary(p => p.Id, p => p.Status, StringComparer.Ordinal);
+            return snapshot.Observations.OfType<PositionObservation>()
+                .Any(p => statuses.TryGetValue(p.Evidence.ExternalId, out var former) && former != p.TemporalStatus);
+        }
 
         var previous = (await connection.QueryAsync<PreviousCoverage>(Command("""
             SELECT batch.id AS "BatchId", batch.revision AS "Revision", document.external_id AS "ExternalId",
