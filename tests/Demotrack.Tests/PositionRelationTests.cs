@@ -36,6 +36,56 @@ public sealed class PositionRelationTests
     }
 
     [Fact]
+    public void MissingEvidenceBlocksOnlyCorrectionsThatCouldApplyToTheUnseenExercise()
+    {
+        var missing = new PriorPosition(7, "other", Role, Organization, "2011", "2012", 7, "sha", null);
+        var repair = Assert.Single(PositionRelation.Check(Context, [Repair], [Repair]));
+        var pending = PositionAdmission.Resolve(repair, [repair], [missing], []);
+        Assert.Null(pending.Rectification);
+        Assert.Equal("couverture incomplète", pending.Motif);
+
+        // A corrected end in 2013 cannot apply to an exercise starting in 2020.
+        Assert.Equal(repair, PositionAdmission.Resolve(repair, [repair], [missing with { Start = "2020", End = "2022" }], []));
+    }
+
+    [Fact]
+    public void AnExplicitProposalCannotExcludeACompetingDesignationWithoutAProposal()
+    {
+        var proposal = new PositionRelationProposal(1, Role, Organization, "2010", "2013");
+        var explicitRepair = Repair with { Proposition = 1 };
+        var context = Context with { Propositions = [proposal] };
+        var identified = Assert.Single(PositionRelation.Check(context, [explicitRepair], [explicitRepair]));
+        var missing = new PriorPosition(7, "other", Role, Organization, "2011", "2012", 7, "sha", null);
+        Assert.NotNull(identified.Rectification);
+        Assert.Null(PositionAdmission.Resolve(identified, [identified], [missing], [proposal]).Rectification);
+    }
+
+    [Fact]
+    public void AnEllipticalCorrectionCannotRestoreAContradictedProposalFromAnotherBatch()
+    {
+        var proposed = new PositionRelationProposal(1, Role, Organization, "2010", "2013");
+        var context = Context with { Propositions = [proposed] };
+        var objection = Repair with
+        {
+            Candidat = 2,
+            Verdict = "contradiction",
+            Proposition = 1,
+            Portee = [],
+            Renvoi = null,
+            Fin = null,
+            AncienDebut = new("2020", "2020"),
+            AncienneFin = new("2022", "2022"),
+            PreuvesHistoriques = [new(1, Holder), new(2, Second.Passages[1])]
+        };
+        var correction = Assert.Single(PositionRelation.Check(context, [Repair], [Repair]));
+        var contested = Assert.Single(PositionRelation.Check(context, [objection], [objection]));
+        Assert.NotNull(correction.Rectification);
+        Assert.Equal("contradiction", contested.Verdict);
+        Assert.Null(PositionAdmission.Resolve(correction, [correction, contested], [], [proposed]).Rectification);
+        Assert.Null(PositionAdmission.Resolve(correction, [contested, correction], [], [proposed]).Rectification);
+    }
+
+    [Fact]
     public void AnEllipticalCorrectionRetainsTheAttributesOfThePreciselyIdentifiedExercise()
     {
         // Cite different literal spans for the relation in the independent response.
@@ -126,19 +176,19 @@ public sealed class PositionRelationTests
     [Fact]
     public void OverlappingDesignationsOfTheSameCorrectionCannotReferToTwoExercises()
     {
-        const string correction = "Pour cet exercice, lire 2023 au lieu de la date de fin publiée.";
+        const string correction = "Pour l’exercice de direction indiqué, lire 2023 au lieu de la date de fin publiée.";
         var context = Context with { Passages = [Holder, correction] };
         var first = Repair with
         {
             Lien = correction,
-            Renvoi = "Pour cet exercice",
+            Renvoi = "Pour l’exercice de direction",
             Fin = new("2023", "2023"),
             Preuves = [new(1, Holder), new(2, correction)]
         };
         var second = first with
         {
             Candidat = 2,
-            Renvoi = "cet exercice",
+            Renvoi = "l’exercice de direction indiqué",
             AncienDebut = new("2020", "2020"),
             AncienneFin = new("2022", "2022"),
             PreuvesHistoriques = [new(1, Holder), new(2, Second.Passages[1])]

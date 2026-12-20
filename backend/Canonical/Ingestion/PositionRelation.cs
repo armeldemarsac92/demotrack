@@ -19,9 +19,17 @@ internal sealed record PositionRelationJudgment(int Candidat, int? Proposition, 
     CitedDate? Debut, CitedDate? Fin, CitedDate? AncienDebut, CitedDate? AncienneFin,
     RawCitation[] Preuves, RawCitation[] PreuvesHistoriques);
 
-internal sealed record PositionRelationReading(PositionRelationJudgment Jugement, string? Motif);
+internal sealed record PositionRelationReading(PositionRelationJudgment Jugement, string? Motif)
+{
+    internal CitedSpan[] Designation { get; init; } = [];
+    internal PositionRelationReplacement? Proposed { get; init; }
+}
 
-internal sealed record PositionRelationReplacement(string Fonction, string Organisme, string? Debut, string? Fin);
+internal sealed record PositionRelationReplacement(string Fonction, string Organisme, string? Debut, string? Fin)
+{
+    internal bool Matches(PositionRelationProposal proposal) =>
+        (Fonction, Organisme, Debut, Fin) == (proposal.Fonction, proposal.Organisme, proposal.Debut, proposal.Fin);
+}
 
 internal sealed record PositionRelationAssessment(int Candidat, int? Proposition, PositionRelationReading[] Premiere,
     PositionRelationReading[] Seconde, string? Verdict, string? Motif, PositionRelationReplacement? Rectification);
@@ -57,15 +65,17 @@ internal static class PositionRelation
         var first = premiere.ToLookup(j => (j.Candidat, j.Proposition));
         var second = seconde.ToLookup(j => (j.Candidat, j.Proposition));
         var keys = first.Select(g => g.Key).Union(second.Select(g => g.Key));
-        return Arbitrate(keys.Select(key => Assess(context, key, first[key], second[key])).ToArray());
+        var assessments = keys.Select(key => Assess(context, key, first[key], second[key])).ToArray();
+        return assessments.Select(a => Arbitrate(a, assessments, context.Propositions)).ToArray();
     }
 
-    internal static PositionRelationAssessment[] Arbitrate(PositionRelationAssessment[] assessments)
+    internal static PositionRelationAssessment Arbitrate(PositionRelationAssessment item,
+        PositionRelationAssessment[] assessments, PositionRelationProposal[] proposals)
     {
         // A second reading can identify the same proposal with another exercise, or attach a
         // different proposal to a rectification. Keep the competing readings with their own keys.
-        return assessments.Select(a => a.Rectification is not null && assessments.Any(other => other != a &&
-            Competes(a, other)) ? a with { Verdict = null, Rectification = null, Motif = "cible concurrente" } : a).ToArray();
+        return item.Rectification is not null && assessments.Any(other => other != item && Competes(item, other, proposals))
+            ? item with { Verdict = null, Rectification = null, Motif = "cible concurrente" } : item;
     }
 
     private static PositionRelationAssessment Assess(PositionRelationContext context, (int Candidat, int? Proposition) key,
@@ -77,8 +87,17 @@ internal static class PositionRelation
         var proposal = proposals is [var current] ? current : null;
         var firstJudgments = first.ToArray();
         var secondJudgments = second.ToArray();
-        PositionRelationReading Read(PositionRelationJudgment j, PositionRelationJudgment[] other) =>
-            new(j, Validate(context, candidate, proposal, j, other is [var corroborating] ? corroborating : null));
+        PositionRelationReading Read(PositionRelationJudgment j, PositionRelationJudgment[] other)
+        {
+            var reason = Validate(context, candidate, proposal, j, other is [var corroborating] ? corroborating : null);
+            return new(j, reason)
+            {
+                Proposed = reason is null && j.Verdict == "rectification" ? Replace(candidate!, j) : null,
+                Designation = reason is null && j.Renvoi is { } text
+                    ? DocumentNormalization.Locate(context.Passages, j.Preuves, text).ToArray() : []
+            };
+        }
+
         var a = firstJudgments.Select(j => Read(j, secondJudgments)).ToArray();
         var b = secondJudgments.Select(j => Read(j, firstJudgments)).ToArray();
         var result = new PositionRelationAssessment(key.Candidat, key.Proposition, a, b, null, null, null);
@@ -97,32 +116,30 @@ internal static class PositionRelation
         return result with
         {
             Verdict = left.Verdict,
-            Rectification = left.Verdict == "rectification" ? Replace(candidate!, left) : null
+            Rectification = a[0].Proposed
         };
     }
 
-    private static bool Competes(PositionRelationAssessment repair, PositionRelationAssessment other)
+    private static bool Competes(PositionRelationAssessment repair, PositionRelationAssessment other,
+        PositionRelationProposal[] proposals)
     {
-        var judgments = other.Premiere.Concat(other.Seconde).Where(r => r.Motif is null).Select(r => r.Jugement);
-        return judgments.Any(j =>
-            // Competing identifications of the same current proposal.
-            (repair.Proposition is not null && repair.Proposition == j.Proposition &&
-                j.Verdict is "rectification" or "repetition" or "contradiction") ||
-            // A rectification of this episode attached to a different proposal.
-            (repair.Candidat == j.Candidat && j.Verdict is "rectification" or "contradiction") ||
-            // Without a proposal the literal designation must not be assigned to two candidates.
-            (j.Verdict == "rectification" && repair.Candidat != j.Candidat &&
-                repair.Premiere.Concat(repair.Seconde).Any(r => SameDesignation(r.Jugement, j))));
-    }
-
-    private static bool SameDesignation(PositionRelationJudgment first, PositionRelationJudgment second)
-    {
-        if (first.Renvoi is null || second.Renvoi is null ||
-            DocumentNormalization.Literal([new(2, first.Renvoi)], second.Renvoi) is null &&
-            DocumentNormalization.Literal([new(2, second.Renvoi)], first.Renvoi) is null)
-            return false;
-        return first.Preuves.Any(c => c.Passage > 1 && DocumentNormalization.Literal([c], first.Renvoi) is not null &&
-            second.Preuves.Any(d => d.Passage == c.Passage && DocumentNormalization.Literal([d], second.Renvoi) is not null));
+        foreach (var reading in other.Premiere.Concat(other.Seconde).Where(r => r.Motif is null))
+        {
+            var j = reading.Jugement;
+            if (reading.Proposed == repair.Rectification)
+                return true;
+            // An elliptical correction can produce the exact exercise another
+            // batch disputes even when the correction names no proposal number.
+            if (j.Proposition is { } n && j.Verdict is "rectification" or "repetition" or "contradiction" &&
+                (n == repair.Proposition || proposals.Any(p => p.N == n && repair.Rectification!.Matches(p))))
+                return true;
+            if (repair.Candidat == j.Candidat && j.Verdict is "rectification" or "contradiction")
+                return true;
+            if (j.Verdict == "rectification" && repair.Premiere.Concat(repair.Seconde)
+                .SelectMany(r => r.Designation).Any(span => reading.Designation.Any(span.Overlaps)))
+                return true;
+        }
+        return false;
     }
 
     private static string? Validate(PositionRelationContext context, PositionRelationCandidate? candidate,

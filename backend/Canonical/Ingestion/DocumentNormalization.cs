@@ -24,6 +24,11 @@ internal sealed record NormalizedFact(int N, string? Nature = null, string? Moda
     }
 }
 
+internal readonly record struct CitedSpan(int Passage, int Start, int End)
+{
+    internal bool Overlaps(CitedSpan other) => Passage == other.Passage && Start < other.End && other.Start < End;
+}
+
 internal static class DocumentNormalization
 {
     // Local conversion revisions are independent from the version of the paid question.
@@ -133,22 +138,46 @@ internal static class DocumentNormalization
         if (value.Length == 0)
             return false;
         var comparison = unique ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        var found = false;
-        for (var start = quote.IndexOf(value, comparison); start >= 0;
+        var first = LiteralIndex(quote, value, 0, comparison);
+        return first >= 0 && (!unique || LiteralIndex(quote, value, first + 1, comparison) < 0);
+    }
+
+    private static int LiteralIndex(string quote, string value, int offset, StringComparison comparison)
+    {
+        for (var start = quote.IndexOf(value, offset, comparison); start >= 0;
              start = quote.IndexOf(value, start + 1, comparison))
         {
             var end = start + value.Length;
             if (start > 0 && Connected(quote[start - 1]) || end < quote.Length && Connected(quote[end]))
                 continue;
-            if (!unique)
-                return true;
-            if (found)
-                return false;
-            found = true;
+            return start;
         }
-        return found;
+        return -1;
 
         static bool Connected(char c) => char.IsLetterOrDigit(c) || c is '-' or '‐' or '‑';
+    }
+
+    // Offsets are comparable within the same passage after the whitespace
+    // normalization used by Literal. The original quotation stays unchanged.
+    internal static IEnumerable<CitedSpan> Locate(string[] passages, RawCitation[] proofs, string text)
+    {
+        var value = Regex.Replace(text, @"\s+", " ");
+        if (string.IsNullOrWhiteSpace(value))
+            yield break;
+        foreach (var proof in proofs)
+        {
+            if (proof.Passage <= 1 || proof.Passage > passages.Length || string.IsNullOrEmpty(proof.Quote))
+                continue;
+            var quote = Regex.Replace(proof.Quote, @"\s+", " ");
+            var passage = Regex.Replace(passages[proof.Passage - 1], @"\s+", " ");
+            for (var start = LiteralIndex(quote, value, 0, StringComparison.Ordinal); start >= 0;
+                 start = LiteralIndex(quote, value, start + 1, StringComparison.Ordinal))
+            {
+                for (var offset = passage.IndexOf(quote, StringComparison.Ordinal); offset >= 0;
+                     offset = passage.IndexOf(quote, offset + 1, StringComparison.Ordinal))
+                    yield return new(proof.Passage, offset + start, offset + start + value.Length);
+            }
+        }
     }
 
     internal static CitedDate? CheckDate(RawCitation[] citations, CitedDate? date)
