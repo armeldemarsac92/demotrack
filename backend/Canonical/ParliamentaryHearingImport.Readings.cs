@@ -245,8 +245,8 @@ internal sealed partial class ParliamentaryHearingImport
                 GrantRight(source, id, hash) is not null)
             .ToArray();
         await RefreshAuthorizedAsync(source, grants, token);
-        // A release can be extended after extraction. Reopen this exact
-        // edition only when the reviewed fields or the approved split change.
+        // Re-evaluate only this authorized edition when the admission rules,
+        // the reviewed fields or the approved split change.
         foreach (var grant in grants.Where(g => HearingRelease.ValidFields(g["PublishFields"]) &&
                      bool.TryParse(g["MayPublish"], out var mayPublish) && mayPublish))
             await RecheckReleaseAsync(db, source, grant, token);
@@ -313,7 +313,7 @@ internal sealed partial class ParliamentaryHearingImport
         CancellationToken token)
     {
         var fields = grant["PublishFields"];
-        var fingerprint = DocumentExtraction.Digest(JsonSerializer.Serialize(new { version = 1, fields, split = grant["ReviewedSplit"] }));
+        var fingerprint = DocumentExtraction.Digest(JsonSerializer.Serialize(new { version = 2, fields, split = grant["ReviewedSplit"] }));
         return db.ExecuteAsync(new CommandDefinition("""
             UPDATE knowledge.enrichment_request q
             SET admission_fingerprint = @fingerprint,
