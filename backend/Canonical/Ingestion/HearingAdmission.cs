@@ -101,27 +101,26 @@ internal static class HearingAdmission
             first.AnchoredHearing(passages) && second.AnchoredHearing(passages) && split.Confirms(first, second);
 
         List<DocumentPublication> result = [];
-        foreach (var witness in witnesses)
+        foreach (var witness in witnesses.OrderBy(w => w.N))
         {
             var index = witness.N!.Value;
             var fact = facts[index - 1];
             if (!witness.AnchoredHearing(passages) || witness.PassageTitulaire is not { } row ||
-                fact is not { Nature: "exercice", Modalite: "affirme", Debut: null, Fin: null, Representant: null } ||
+                fact is not { Modalite: "affirme", Debut: null, Fin: null, Representant: null } ||
+                fact.Nature != "exercice" && !(hearing is null && fact.Nature == "autre") ||
+                fact.N <= 0 || fact.N > raw.Length ||
                 fact.Titulaire != witness.Titulaire || fact.Fonction != witness.Fonction || fact.Organisme != witness.Organisme)
                 continue;
 
             var splitMember = splitVerified && row == splitRow;
             if (row == splitRow && !splitMember || !splitMember && witness.Scission is not null)
                 continue;
-            var expectedCount = splitMember ? 2 : 1;
             var cited = fact.Citations(raw);
             var occurrence = raw[fact.N - 1].Citations.Where(c => c.Passage == row).ToArray();
             if (DocumentNormalization.Literal(occurrence, fact.Titulaire) is null ||
                 DocumentNormalization.Literal(occurrence, fact.Fonction) is null ||
                 DocumentNormalization.Literal(occurrence, fact.Organisme) is null ||
-                facts.Where(f => f.Titulaire is not null && f.Fonction is not null)
-                    .Count(f => f.Citations(raw).Any(c => c.Passage == row)) != expectedCount ||
-                witnesses.Count(w => w.PassageTitulaire == row) != expectedCount)
+                !Unambiguous(row, passages[row - 1], witness.Titulaire!, facts, raw, witnesses, hearing is null, splitMember))
                 continue;
             var numbers = cited.Select(c => c.Passage).Distinct().Order().ToArray();
             if (!numbers.SequenceEqual(witness.Preuves.Select(c => c.Passage).Distinct().Order()))
@@ -130,7 +129,7 @@ internal static class HearingAdmission
             var subject = hearing?.Reference(annex.Url) ?? (page is null ? annex.Url + "#" + annex.Locators[row - 1] :
                 $"{page.HtmlUrl}@{page.Paragraphs[row - 1]}");
             var kind = hearing is null ? "hearing_list" : "hearing";
-            var check = new PositionVerification(index, numbers, "exercice", witness.Fonction, witness.Organisme,
+            var check = new PositionVerification(index, numbers, fact.Nature, witness.Fonction, witness.Organisme,
                 PositionKind: "professional_affiliation")
             { Review = review };
             if (hearing is null && page is null && edition is not null && fields == HearingRelease.DatedAffiliation && witness.PassageAudition is { } datePassage &&
@@ -154,6 +153,29 @@ internal static class HearingAdmission
         if (result.Count(p => p.ReviewedSplit is not null) != 2)
             result.RemoveAll(p => p.ReviewedSplit is not null);
         return result.ToArray();
+    }
+
+    // A list can name several people in one paragraph. A speaker label and an
+    // explicitly reviewed split still have to account for the entire row.
+    private static bool Unambiguous(int row, string passage, string holder, NormalizedFact[] facts, RawFact[] raw,
+        PositionReview[] witnesses, bool list, bool split)
+    {
+        var name = ObservationNames.Normalize(holder);
+        var spans = DocumentNormalization.Occurrences(row, passage, holder).ToArray();
+        bool Competes(string? other)
+        {
+            if (!list || split || string.IsNullOrWhiteSpace(other) || ObservationNames.Normalize(other) == name)
+                return true;
+            // A shorter reading of the same words does not establish a second person.
+            var otherSpans = DocumentNormalization.Occurrences(row, passage, other).ToArray();
+            return otherSpans.Length == 0 || otherSpans.Any(candidate => spans.Any(candidate.Overlaps));
+        }
+
+        var expected = split ? 2 : 1;
+        return name.Length > 0 && spans.Length > 0 &&
+            witnesses.Count(w => w.PassageTitulaire == row && Competes(w.Titulaire)) == expected &&
+            facts.Count(f => f.Fonction is not null && f.Citations(raw).Any(c => c.Passage == row) &&
+                Competes(f.Titulaire)) == expected;
     }
 
     internal static bool Matches(DocumentPublication supplied, DocumentPublication expected) =>

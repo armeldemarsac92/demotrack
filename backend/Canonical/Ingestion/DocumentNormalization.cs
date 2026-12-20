@@ -170,14 +170,25 @@ internal static class DocumentNormalization
                 continue;
             var quote = Regex.Replace(proof.Quote, @"\s+", " ");
             var passage = Regex.Replace(passages[proof.Passage - 1], @"\s+", " ");
-            for (var start = LiteralIndex(quote, value, 0, StringComparison.Ordinal); start >= 0;
-                 start = LiteralIndex(quote, value, start + 1, StringComparison.Ordinal))
+            foreach (var span in LiteralSpans(proof.Passage, quote, value))
             {
                 for (var offset = passage.IndexOf(quote, StringComparison.Ordinal); offset >= 0;
                      offset = passage.IndexOf(quote, offset + 1, StringComparison.Ordinal))
-                    yield return new(proof.Passage, offset + start, offset + start + value.Length);
+                    yield return new(proof.Passage, offset + span.Start, offset + span.End);
             }
         }
+    }
+
+    internal static IEnumerable<CitedSpan> Occurrences(int row, string passage, string text) =>
+        LiteralSpans(row, Regex.Replace(passage, @"\s+", " "), Regex.Replace(text, @"\s+", " "));
+
+    private static IEnumerable<CitedSpan> LiteralSpans(int row, string quote, string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            yield break;
+        for (var start = LiteralIndex(quote, value, 0, StringComparison.Ordinal); start >= 0;
+             start = LiteralIndex(quote, value, start + 1, StringComparison.Ordinal))
+            yield return new(row, start, start + value.Length);
     }
 
     internal static CitedDate? CheckDate(RawCitation[] citations, CitedDate? date)
