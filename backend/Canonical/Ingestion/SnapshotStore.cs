@@ -328,7 +328,12 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
 
         var history = snapshot.RetainPositionHistory
             ? new PositionHistoryRepository(connection, transaction, cancellationToken) : null;
-        var admitted = history is null || previous.Count == 0 ? [] : await history.ReadAsync(snapshot, keys);
+        var admitted = history is null || previous.Count == 0 ? [] : await history.ReadAsync(snapshot, previous[0].BatchId, keys);
+        if (admitted.Count > 0)
+        {
+            var retained = await history!.RestoreAsync(admitted);
+            snapshot = snapshot with { Observations = [.. snapshot.Observations, .. retained] };
+        }
         var batchDocument = admitted.Count == 0 ? documentId
             : await history!.ManifestAsync(documentId, nextRevision, admitted.Keys);
         var batchId = Guid.NewGuid();

@@ -1029,8 +1029,6 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             WHERE binding.observation_id = key.id AND identity.source = key.source
               AND (identity.kind = @Kind OR @Kind = 'entity')
               AND (identity.observation_id = key.id
-                  OR EXISTS (SELECT FROM ingestion.position_history h
-                      WHERE (h.observation_id, h.origin_id) = (identity.observation_id, key.id))
                   OR (@Kind = 'entity' AND key.publication_scope <> '' AND key.source <> 'entreprises'))
               AND (@Kind <> 'entity' OR identity.kind <> 'organization'
                   OR identity.source NOT IN ('hatvp', 'biographies', 'ecologie-biographies', 'bercy-biographies'))
@@ -1052,6 +1050,16 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                   ) AS unit WHERE unit.observation_id = key.id
               ))
         )
+        UNION ALL
+        -- A complete intermediate edition need never have been projected.
+        -- Only its explicitly admitted participant can resolve this link.
+        SELECT h.observation_id, linked.document_id
+        FROM observation_key original
+        JOIN ingestion.position_history h ON h.origin_id = original.id
+        JOIN ingestion.observation_document linked ON linked.observation_id = h.observation_id
+        JOIN read_model.published_identity i ON i.observation_id = h.observation_id AND i.source = original.source
+        WHERE (i.kind = @Kind OR @Kind = 'entity')
+          AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = original.id)
         """;
 
     private const string RelationshipObservationKey = ObservationKey + """
