@@ -108,6 +108,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
     {
         await MandateSummaryProjection.RefreshAsync(connection, transaction, change, operation, token);
         await DocumentCitations.RefreshAsync(connection, transaction, change, operation, token);
+        await OfficialAffiliationProjection.RefreshAsync(connection, transaction, change, operation, token);
+        await ReviewedHearingProjection.RefreshAsync(connection, transaction, change, operation, token);
     }
 
     // A withdrawn roster may have provided the shared participant of a
@@ -174,7 +176,9 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         // Cross-scope proofs must see all editions, including the last one.
         var careers = scope is null && await connection.QuerySingleAsync<bool>(new CommandDefinition(
             "SELECT knowledge.rebuild_lobbying_proofs(@source)", new { source }, transaction, cancellationToken: token));
-        if (editions.Count != 0 || careers)
+        var retained = scope is null && await new PositionProofRecovery(connection, transaction, token).RepairAsync(source);
+        var rebuilt = editions.Count != 0 || careers || retained;
+        if (rebuilt)
         {
             var batches = editions.Select(edition => edition.ImportId).ToArray();
             if (batches.Length != 0)
@@ -185,7 +189,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             await RecheckDocumentaryLinksAsync(connection, transaction, change, "rebuild_repair", token);
         }
         await transaction.CommitAsync(token);
-        return editions.Count != 0 || careers;
+        return rebuilt;
     }
 
     private sealed record PublishedEdition(Guid ImportId, string Source, long Revision, string Scope, Guid? PreviousImport)

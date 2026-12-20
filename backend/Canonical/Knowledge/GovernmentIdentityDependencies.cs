@@ -23,12 +23,7 @@ internal sealed class GovernmentIdentityDependencies(NpgsqlConnection db, Npgsql
             // Every counted representative can affect the overflow limit, even
             // if it cannot be one of the three proofs. Serialize those changes
             // by exact block, without spending advisory lock slots on large lots.
-            // ON CONFLICT locks the existing row even when no update is needed.
-            await db.ExecuteAsync(new CommandDefinition("""
-                INSERT INTO knowledge.government_block_lock(key)
-                SELECT key FROM unnest(@Blocks) key ORDER BY key
-                ON CONFLICT (key) DO UPDATE SET key = excluded.key WHERE false
-                """, dependencies, tx, cancellationToken: token));
+            await ProjectionLocks.LockRowsAsync(db, tx, dependencies.Blocks, token);
             await db.ExecuteAsync(new CommandDefinition("""
                 SELECT pg_advisory_xact_lock(key)
                 FROM (SELECT DISTINCT hashtextextended(name, 517) AS key FROM unnest(@Names) name) keys

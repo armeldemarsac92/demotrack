@@ -9,7 +9,7 @@ namespace Demotrack.Canonical.Ingestion;
 // Supplied by an independent reviewer, never by the extraction or by a candidate match.
 internal sealed record DocumentPublication(Guid AttemptId, string FactsSha256, string SubjectReference,
     string GivenName, string FamilyName, string AssertionKind, PositionVerification[] Facts, bool MayPublish,
-    byte[]? OriginalDocument = null);
+    byte[]? OriginalDocument = null, string? ReviewedSplit = null);
 
 internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
 {
@@ -85,10 +85,19 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
             """, new { keys = ids.Select(id => id.ToString(CultureInfo.InvariantCulture)).ToArray(), outcome, eventId, pending = pending ?? [] },
             tx, cancellationToken: token));
 
-    internal async Task<SnapshotResult?> AcceptAsync(DocumentApproval document, DocumentPublication publication,
-        CancellationToken token, Func<string, bool>? releaseDeclaration = null)
+    internal Task<SnapshotResult?> AcceptAsync(DocumentApproval document, DocumentPublication publication,
+        CancellationToken token, Func<string, bool>? releaseDeclaration = null) =>
+        AcceptCoreAsync(document, publication, token, releaseDeclaration, null);
+
+    internal Task<SnapshotResult?> AcceptHearingAsync(DocumentApproval document, DocumentPublication publication,
+        HearingRelease release, CancellationToken token) => AcceptCoreAsync(document, publication, token, null, release);
+
+    private async Task<SnapshotResult?> AcceptCoreAsync(DocumentApproval document, DocumentPublication publication,
+        CancellationToken token, Func<string, bool>? releaseDeclaration, HearingRelease? releaseHearing)
     {
-        if (!publication.MayPublish || publication.Facts is not { Length: > 0 } ||
+        if (publication.ReviewedSplit is not null && (releaseHearing?.ReviewedSplit is null ||
+                publication.ReviewedSplit != publication.SubjectReference) ||
+            !publication.MayPublish || publication.Facts is not { Length: > 0 } ||
             string.IsNullOrWhiteSpace(publication.SubjectReference) || string.IsNullOrWhiteSpace(publication.GivenName) ||
             string.IsNullOrWhiteSpace(publication.FamilyName))
             return null;
@@ -101,9 +110,13 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
             FROM ingestion.document d JOIN ingestion.source s ON s.key = d.source
             WHERE d.id = @DocumentId AND (@release OR starts_with(current_database(), 'demotrack_qualification_'))
             FOR NO KEY UPDATE OF s
-            """, new { document.DocumentId, release = releaseDeclaration is not null }));
+            """, new { document.DocumentId, release = releaseDeclaration is not null || releaseHearing is not null }));
+        var hearingProof = source is null ? null : SourceCatalog.Find(source)?.HearingProof;
         if (source is null || releaseDeclaration is not null &&
-            (!structured || publication.AssertionKind != "declaration" || !releaseDeclaration(source)))
+            (!structured || publication.AssertionKind != "declaration" || !releaseDeclaration(source)) ||
+            releaseHearing is not null && (structured || hearingProof is null ||
+                releaseHearing.ReviewedSplit is not null && !hearingProof.AcceptsReviewedSplit ||
+                publication.AssertionKind is not ("hearing_list" or "hearing") || !releaseHearing.Permitted()))
             return null;
 
         var capture = await db.QuerySingleOrDefaultAsync<Capture>(Command("""
@@ -111,8 +124,12 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
                    (d.analysis_input->'Passages')::text AS "Passages", d.producer AS "Producer",
                    d.external_id AS "ExternalId", d.version AS "Version", d.license AS "License",
                    d.url AS "Url", (d.analysis_input->'Hearing')::text AS "Hearing",
-                   (d.analysis_input->'ReportPage')::text AS "Page",
-                   least(d.published_on, (d.collected_at AT TIME ZONE 'Europe/Paris')::date)::text AS "KnownBy"
+                   (d.analysis_input->'ReportPage')::text AS "Page", (d.analysis_input->'HearingAnnex')::text AS "Annex",
+                   least(d.published_on, (d.collected_at AT TIME ZONE 'Europe/Paris')::date)::text AS "KnownBy",
+                   d.analysis_input->>'HearingGrantId' AS "GrantId", d.analysis_input->>'HearingGrantSha256' AS "GrantHash",
+                   d.analysis_input->>'Authorization' AS "Authorization", d.analysis_input->>'Destination' AS "Destination",
+                   d.published_on::timestamp AS "PublishedOn", d.provider_updated_at AS "ProviderUpdatedAt", d.title AS "Title",
+                   (d.analysis_input->'Locators')::text AS "Locators"
             FROM knowledge.document_normalized_facts n
             JOIN ingestion.document d ON d.id = n.document_id
             JOIN knowledge.document_analysis_binding b ON (b.input_document_id, b.request_key, b.attempt_id) =
@@ -131,6 +148,10 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
                       'document:' || d.external_id, 'document:' || d.url, 'document:' || split_part(d.url, '#', 1),
                       'document:' || (d.analysis_input->'ReportPage'->>'HtmlUrl'),
                       'document:' || split_part(d.analysis_input->'ReportPage'->>'HtmlUrl', '#', 1)]))
+              AND (NOT d.analysis_input ? 'HearingAnnex' OR (
+                  d.analysis_input ? 'HearingCatalogueDocumentId' AND (d.analysis_input->'Aliases') ?& ARRAY[
+                      'document:' || d.url, 'document:' || (d.analysis_input->'HearingAnnex'->>'Cover'),
+                      'document:' || (d.analysis_input->'HearingAnnex'->>'Scope')]))
               AND b.reconciliation IS NOT NULL AND b.withdrawn_at IS NULL
             FOR SHARE OF d, b, a, raw
             """, new { document.DocumentId, document.Sha256, document.InputSha256, publication.AttemptId, publication.FactsSha256 }));
@@ -192,23 +213,67 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
         var passages = JsonSerializer.Deserialize<string[]>(capture.Passages)!;
         var holder = $"{publication.GivenName} {publication.FamilyName}";
         var hearing = capture.Hearing is null ? null : JsonSerializer.Deserialize<HearingReference>(capture.Hearing);
-        if (hearing is not null || source == SenateHearingAnalysisEnrichment.Kind || publication.AssertionKind == "hearing")
+        var annex = capture.Annex is null ? null : JsonSerializer.Deserialize<HearingAnnexProof>(capture.Annex);
+        var page = capture.Page is null ? null : JsonSerializer.Deserialize<ReportPage>(capture.Page);
+        HearingPassage[] fullEdition = [];
+        if (releaseHearing is not null)
         {
-            if (source != SenateHearingAnalysisEnrichment.Kind || publication.AssertionKind != "hearing" || hearing is null ||
+            if (capture.Locators is null || JsonSerializer.Deserialize<string[]>(capture.Locators) is not { } locators ||
+                (hearing is not null && hearingProof?.AcceptsMinutes != true) || (page is not null && hearingProof?.AcceptsReportPage != true) ||
+                !releaseHearing.Matches(annex, hearing, page, capture.Version, capture.Url, document.Sha256, passages, locators,
+                    capture.GrantId, capture.GrantHash,
+                    capture.Authorization, capture.Destination, capture.PublishedOn, capture.ProviderUpdatedAt,
+                    capture.Title, capture.Producer, capture.License) || publication.Facts is not [{ Review: { } hearingReview }])
+                return null;
+            var edition = releaseHearing.Edition;
+            fullEdition = edition.Passages;
+            var proof = annex ?? new HearingAnnexProof(edition.Scope, edition.Document.Url, edition.Cover, locators, edition.DepositedOn);
+            var witnesses = await db.ExecuteScalarAsync<string>(Command("""
+                SELECT a.anchored_facts::text FROM knowledge.document_analysis_binding b
+                JOIN knowledge.document_analysis_attempt a ON a.id = b.attempt_id
+                JOIN knowledge.enrichment_request q ON (q.kind, q.request_key, q.input_revision) =
+                    ('document-facts', substr(b.request_key, 9), b.input_document_id)
+                WHERE b.input_document_id = @DocumentId AND a.id = @hearingReview AND b.withdrawn_at IS NULL
+                  AND a.contract_version = 'verified-positions-v1' AND a.prompt_version = @prompt
+                  AND a.status = 'response_received' AND a.payload_redacted_at IS NULL
+                  AND q.outcome = 'verified' AND q.documentary_generation = a.conversion_generation
+                FOR SHARE OF b, a, q
+                """, new { document.DocumentId, hearingReview, prompt = releaseHearing.ReviewedSplit is null ? "5" : "6" }));
+            if (witnesses is null || !HearingAdmission.Publications(publication.AttemptId, publication.FactsSha256, hearingReview,
+                    facts, raw, JsonSerializer.Deserialize<PositionReview[]>(witnesses, Fields)!, proof, passages,
+                    DateOnly.ParseExact(capture.KnownBy, "yyyy-MM-dd", CultureInfo.InvariantCulture), releaseHearing.Fields, releaseHearing.ReviewedSplit,
+                    edition, hearing, page)
+                .Any(expected => HearingAdmission.Matches(publication, expected)))
+                return null;
+        }
+        else if (annex is not null)
+        {
+            if (hearingProof is null || hearing is not null || page is not null || publication.AssertionKind != "hearing_list" ||
+                publication.OriginalDocument is not { } original || !annex.Matches(hearingProof, capture.Url, document.Sha256, original, passages, out fullEdition))
+                return null;
+        }
+        else if (hearing is not null)
+        {
+            if (hearingProof?.AcceptsMinutes != true || page is not null || publication.AssertionKind != "hearing" ||
                 publication.OriginalDocument is not { } html ||
                 !hearing.Matches(html, document.Sha256, capture.Url, passages, holder,
                     DateOnly.ParseExact(capture.KnownBy, "yyyy-MM-dd", CultureInfo.InvariantCulture)) ||
                 publication.SubjectReference != hearing.Reference(capture.Url))
                 return null;
         }
-        var page = capture.Page is null ? null : JsonSerializer.Deserialize<ReportPage>(capture.Page);
-        if (page is not null || source == "assemblee-hearings" || publication.AssertionKind == "hearing_list")
+        else if (page is not null)
         {
-            if (source != "assemblee-hearings" || publication.AssertionKind != "hearing_list" || page is null ||
+            if (hearingProof?.AcceptsReportPage != true || publication.AssertionKind != "hearing_list" ||
                 publication.OriginalDocument is not { } pdf || !page.Matches(pdf, document.Sha256, capture.Url, passages))
                 return null;
         }
-        var scope = Scope(source, publication, releaseDeclaration is not null, hearing is null ? null : passages[1]);
+        else if (hearingProof is not null || publication.AssertionKind is "hearing" or "hearing_list")
+            return null;
+        var label = hearing is null ? null : passages[1];
+        if (publication.ReviewedSplit is not null && publication.Facts is [var successor] &&
+            successor.Organization is { } splitOrganization)
+            label = HearingSplitApproval.Successor(holder, successor.Title, splitOrganization);
+        var scope = Scope(source, publication, releaseDeclaration is not null || releaseHearing is not null, label);
         var person = scope + ":person";
         var changed = false;
         var verified = false;
@@ -218,7 +283,13 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
             if (check is null || !check.Matches(holder, publication.AssertionKind, facts, raw, passages, declarant is not null))
                 continue;
 
-            if (page is not null && !page.Identifies(publication.SubjectReference, raw[facts[check.Index - 1].N - 1], holder, check.Title))
+            if (page is not null && (!page.Identifies(publication.SubjectReference, raw[facts[check.Index - 1].N - 1], holder, check.Title) ||
+                    check.HearingOn is not null || check.HearingDatePassage is not null))
+                continue;
+            if (annex is not null && (!annex.Identifies(publication.SubjectReference, raw[facts[check.Index - 1].N - 1], holder, check.Title) ||
+                    hearingProof?.RequiredAnnexPositionKind is { } requiredKind && check.PositionKind != requiredKind ||
+                    !annex.MatchesDate(check, publication.SubjectReference, passages,
+                        DateOnly.ParseExact(capture.KnownBy, "yyyy-MM-dd", CultureInfo.InvariantCulture), fullEdition)))
                 continue;
 
             if (releaseDeclaration is not null && check.Review is null)
@@ -226,16 +297,27 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
             var organization = check.Organization is null ? null : scope + ":organization:" + Digest(check.Organization);
             var fact = PositionKey(scope, check.Title, check.Organization, check.StartsOn, check.EndsOn);
             var version = releaseDeclaration is null ? capture.Version : "reviewed";
-            var key = "support:" + Digest(JsonSerializer.Serialize(new { capture.ExternalId, Version = version, document.Sha256, fact }));
+            string SupportKey(string factKey) => "support:" + Digest(annex is null
+                ? JsonSerializer.Serialize(new { capture.ExternalId, Version = version, document.Sha256, fact = factKey })
+                : JsonSerializer.Serialize(new { capture.ExternalId, Version = version, document.Sha256, fact = factKey, check.HearingOn }));
+            // Preserve an already admitted support (including a withdrawn one) and its historic keys.
+            // New dated sessions have a separate fact key from an undated reading or another session.
+            if (annex is not null && check.HearingOn is { } hearingOn && !await db.ExecuteScalarAsync<bool>(Command("""
+                SELECT EXISTS (SELECT FROM knowledge.document_support prior
+                    WHERE prior.external_id = @oldKey OR ((prior.source, prior.scope, prior.fact_key) = (@source, @scope, @fact)
+                        AND (prior.approved->>'HearingOn')::date = @hearingOn AND prior.withdrawn_at IS NULL))
+                """, new { oldKey = SupportKey(fact), source, scope, fact, hearingOn = hearingOn.ToDateTime(TimeOnly.MinValue) })))
+                fact = PositionKey(scope, check.Title, check.Organization, check.StartsOn, check.EndsOn, hearingOn);
+            var key = SupportKey(fact);
             var normalized = facts[check.Index - 1];
             var support = new Support(key, fact, organization, check.Title, check.Organization,
-                declarant?.Locator ?? hearing?.Locator ?? page?.Locator(check.Passages) ?? "passages " + string.Join(", ", check.Passages.Order()),
+                declarant?.Locator ?? hearing?.Locator ?? page?.Locator(check.Passages) ?? annex?.Locator(check.Passages) ?? "passages " + string.Join(", ", check.Passages.Order()),
                 check.StartsOn, check.EndsOn,
-                page is not null ? check.PositionKind : hearing is null ? declarant?.Kind : "professional_affiliation",
-                declarant is null ? page?.HtmlUrl : capture.ExternalId, declarant?.Record,
+                page is not null || annex is not null ? check.PositionKind : hearing is null ? declarant?.Kind : "professional_affiliation",
+                declarant is null ? page?.HtmlUrl ?? annex?.Url : capture.ExternalId, declarant?.Record,
                 RawDate(check.StartsOn, check.FieldStart, normalized.Debut),
                 RawDate(check.EndsOn, check.FieldEnd, normalized.Fin), check.AdditionalField, check.Retained,
-                check.FieldStart is not null, check.FieldEnd is not null, check.Conflict, check.Review);
+                check.FieldStart is not null, check.FieldEnd is not null, check.Conflict, check.Review, check.HearingOn);
             var decision = await db.QuerySingleOrDefaultAsync<string>(Command("""
                 WITH review AS (
                     SELECT EXISTS (SELECT FROM ingestion.withdrawal WHERE source = @source AND scope = 'observation'
@@ -243,10 +325,10 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
                 )
                 INSERT INTO knowledge.document_support AS prior
                     (external_id, source, scope, fact_key, person_key, organization_key, document_id,
-                     attempt_id, facts_sha256, ordinal, aliases, approved, withdrawn_at, original_observation_id, reviewed_field_id)
+                     attempt_id, facts_sha256, ordinal, aliases, approved, withdrawn_at, original_observation_id, reviewed_field_id, hearing_review_id, reviewed_split_reference)
                 SELECT @key, @source, @scope, @fact, @person, @organization, @DocumentId,
                        @AttemptId, @FactsSha256, @Index, @aliases, CASE WHEN NOT revoked THEN @payload::jsonb END,
-                       CASE WHEN revoked THEN transaction_timestamp() END, @origin, @field
+                       CASE WHEN revoked THEN transaction_timestamp() END, @origin, @field, @hearingReviewId, @ReviewedSplit
                 FROM review
                 WHERE @Replaces::text IS NULL OR (@Replaces <> @key AND EXISTS (
                     SELECT FROM knowledge.document_support WHERE (source, scope, external_id) = (@source, @scope, @Replaces)
@@ -275,7 +357,10 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
                 check.Index,
                 check.Replaces,
                 origin = declarant?.Origin,
-                aliases = page is null ? check.Aliases ?? [] : (check.Aliases ?? []).Append(capture.ExternalId).ToArray(),
+                hearingReviewId = releaseHearing is null ? null : check.Review,
+                publication.ReviewedSplit,
+                aliases = page is null && annex is null && hearing is null ? check.Aliases ?? [] :
+                    (check.Aliases ?? []).Concat([capture.ExternalId, publication.SubjectReference]).Distinct(StringComparer.Ordinal).ToArray(),
                 payload = JsonSerializer.Serialize(support)
             }));
             if (decision is null or "withdrawn")
@@ -299,7 +384,7 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
         }
         var result = await PublishAsync(db, tx, source, scope, publication, capture.Producer, capture.License,
             declarant?.HolderLocator, declarant?.HolderRecord, changed, token);
-        if (result is null || releaseDeclaration?.Invoke(source) is false)
+        if (result is null || releaseDeclaration?.Invoke(source) is false || releaseHearing?.Permitted() is false)
             return null;
         await tx.CommitAsync(token);
         return result;
@@ -316,14 +401,11 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
             publication.AssertionKind
         }));
 
-    internal static string PositionKey(string scope, string title, string? organization, string? startsOn, string? endsOn) =>
-        scope + ":position:" + Digest(JsonSerializer.Serialize(new
-        {
-            Title = title,
-            Organization = organization,
-            StartsOn = startsOn,
-            EndsOn = endsOn
-        }));
+    internal static string PositionKey(string scope, string title, string? organization, string? startsOn, string? endsOn,
+        DateOnly? hearingOn = null) =>
+        scope + ":position:" + Digest(hearingOn is null
+            ? JsonSerializer.Serialize(new { Title = title, Organization = organization, StartsOn = startsOn, EndsOn = endsOn })
+            : JsonSerializer.Serialize(new { Title = title, Organization = organization, StartsOn = startsOn, EndsOn = endsOn, HearingOn = hearingOn }));
 
     internal static async Task<SnapshotResult?> PublishAsync(NpgsqlConnection db, NpgsqlTransaction tx, string source,
         string scope, DocumentPublication publication, string producer, string license, string? holderLocator,
@@ -400,9 +482,11 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
     private sealed record Declaration(string Kind, string Locator, string HolderLocator, string Record, string HolderRecord, long Origin, long Document);
 
     private sealed record Capture(string Facts, string Raw, string Passages, string Producer, string ExternalId, string Version,
-        string License, string Url, string? Hearing, string? Page, string KnownBy);
+        string License, string Url, string? Hearing, string? Page, string? Annex, string KnownBy,
+        string? GrantId, string? GrantHash, string? Authorization, string? Destination,
+        DateTime? PublishedOn, DateTime? ProviderUpdatedAt, string Title, string? Locators);
     internal sealed record Support(string Key, string Fact, string? OrganizationKey, string Title, string? Organization,
         string Locator, string? StartsOn, string? EndsOn, string? Kind = null, string? Field = null, string? Record = null,
         string? StartText = null, string? EndText = null, string? AdditionalField = null, bool? Retained = null,
-        bool HasStart = false, bool HasEnd = false, bool Conflict = false, Guid? Review = null);
+        bool HasStart = false, bool HasEnd = false, bool Conflict = false, Guid? Review = null, DateOnly? HearingOn = null);
 }

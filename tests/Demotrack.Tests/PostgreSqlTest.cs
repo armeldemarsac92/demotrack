@@ -35,7 +35,7 @@ internal static class PostgreSqlTest
         Assert.Equal(locator, proof.GetProperty("locator").GetString());
     }
 
-    internal static async Task WithDatabase(Func<NpgsqlDataSource, NpgsqlConnection, Task> test)
+    internal static async Task WithDatabase(Func<NpgsqlDataSource, NpgsqlConnection, Task> test, bool qualification = true)
     {
         var settings = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(DatabaseVariable)!)
         {
@@ -44,7 +44,7 @@ internal static class PostgreSqlTest
         };
         await using var admin = new NpgsqlConnection(settings.ConnectionString);
         await admin.OpenAsync();
-        settings.Database = $"demotrack_qualification_test_{Guid.NewGuid():N}";
+        settings.Database = $"{(qualification ? "demotrack_qualification_test" : "demotrack_test")}_{Guid.NewGuid():N}";
         await admin.ExecuteAsync($"CREATE DATABASE {settings.Database}");
         try
         {

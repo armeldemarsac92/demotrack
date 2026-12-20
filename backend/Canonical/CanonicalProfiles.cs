@@ -263,6 +263,7 @@ internal sealed partial class CanonicalReads
         dateConflict = row.TemporalConflict,
         observedAt = row.ObservedOn ?? row.PublishedOn,
         row.Hearing,
+        row.AffiliationRole,
         row.DeclaredRetained,
         row.CorporateMandate,
         row.CorporateMandateOrganization,

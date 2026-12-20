@@ -17,7 +17,7 @@ export const documentarySourceLabels: Record<string, string> = {
   decp: "Données essentielles de la commande publique",
 };
 
-const canonicalId = /^pg1:(?:person|organization|relationship|institutional_attachment|entity|position|decision|official_holder_attestation|declaration|interest|ballot|vote|amendment|amendment-author|declared-employment|lobbying_activity|lobbying_exercise|lobbying_client|public_contract|edge-[1-9]\d{0,18}):[a-z0-9-]{1,64}:[1-9]\d{0,18}:[a-zA-Z0-9_-]{1,2048}$/;
+const canonicalId = /^pg1:(?:person|organization(?:-via-[1-9]\d{0,18})?|relationship|institutional_attachment|entity|position|decision|official_holder_attestation|declaration|interest|ballot|vote|amendment|amendment-author|declared-employment|lobbying_activity|lobbying_exercise|lobbying_client|public_contract|edge-[1-9]\d{0,18}):[a-z0-9-]{1,64}:[1-9]\d{0,18}:[a-zA-Z0-9_-]{1,2048}$/;
 
 export function readSourceSegment(segment: string) {
   try {

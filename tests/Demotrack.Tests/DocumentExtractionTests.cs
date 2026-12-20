@@ -63,14 +63,14 @@ public sealed class DocumentExtractionTests
             Row(10, "2018-05-01").Replace("\"fin\":null", "\"debut\":null,\"fin\":null"),
             Row(11, new CitedDate("mai 2018", "2018-05"))));
 
-        var reviews = DocumentExtraction.ReadPositionReviews(body, passages, documentPositions: true, legacyPositionDates: true);
+        var reviews = DocumentExtraction.ReadPositionReviews(body, passages, PositionReviewKind.Document, legacyPositionDates: true);
         Assert.Equal([1, 2, 3], reviews.Select(r => r.N));
         Assert.Equal(new CitedDate("1er mai 2018", "2018-05-01"), reviews[0].Debut);
         Assert.Equal(new CitedDate("septembre 2020", "2020-09"), reviews[0].Fin);
         Assert.Equal(reviews[0].Debut, reviews[1].Debut);
         Assert.Null(reviews[2].Debut);
         Assert.Equal(proof, reviews[0].Preuves);
-        Assert.Equal([2, 3], DocumentExtraction.ReadPositionReviews(body, passages, documentPositions: true).Select(r => r.N));
+        Assert.Equal([2, 3], DocumentExtraction.ReadPositionReviews(body, passages, PositionReviewKind.Document).Select(r => r.N));
     }
 
     [Theory]
@@ -100,8 +100,8 @@ public sealed class DocumentExtractionTests
         }, JsonSerializerOptions.Web);
         var body = Response(string.Join('\n', Row(1, value), Row(2, literal), Row(3, new CitedDate(literal, value))));
 
-        var legacy = DocumentExtraction.ReadPositionReviews(body, passages, documentPositions: true, legacyPositionDates: true);
-        var current = DocumentExtraction.ReadPositionReviews(body, passages, documentPositions: true);
+        var legacy = DocumentExtraction.ReadPositionReviews(body, passages, PositionReviewKind.Document, legacyPositionDates: true);
+        var current = DocumentExtraction.ReadPositionReviews(body, passages, PositionReviewKind.Document);
         Assert.Equal(valid ? [1, 2, 3] : Array.Empty<int>(), legacy.Select(r => r.N!.Value));
         Assert.Equal(valid ? [3] : Array.Empty<int>(), current.Select(r => r.N!.Value));
         Assert.All(legacy, review => Assert.Equal(value, review.Debut?.Valeur));
@@ -118,7 +118,7 @@ public sealed class DocumentExtractionTests
         var opposed = review with { Affirmee = false, Debut = date with { Valeur = "2024-03-15" } };
         var body = Response(string.Join('\n', new[] { review, opposed, review with { N = 2 } }
             .Select(r => JsonSerializer.Serialize(r, JsonSerializerOptions.Web))));
-        Assert.Equal(2, Assert.Single(DocumentExtraction.ReadPositionReviews(body, passages, documentPositions: true)).N);
+        Assert.Equal(2, Assert.Single(DocumentExtraction.ReadPositionReviews(body, passages, PositionReviewKind.Document)).N);
     }
 
     [Fact]
@@ -132,7 +132,7 @@ public sealed class DocumentExtractionTests
         var sibling = JsonSerializer.Serialize(review with { N = 2 }, JsonSerializerOptions.Web);
         var body = Response(invalid + "\n" + sibling);
         Assert.Equal(2, Assert.Single(DocumentExtraction.ReadPositionReviews(body, passages,
-            documentPositions: true, legacyPositionDates: true)).N);
+            PositionReviewKind.Document, legacyPositionDates: true)).N);
     }
 
     [PostgreSqlFact]
@@ -195,7 +195,7 @@ public sealed class DocumentExtractionTests
                 await new SnapshotStore(source).WithdrawAsync("minutes", "observation", "legacy-position", token);
                 Assert.True(await db.ExecuteScalarAsync<bool>("SELECT payload_redacted_at IS NOT NULL FROM knowledge.document_analysis_attempt"));
                 var compatible = await Capture(db, luna, "another-edition", passages);
-                var check = await new DocumentExtraction(source, luna).VerifyAsync(compatible, question, true, () => true, token, documentPositions: true);
+                var check = await new DocumentExtraction(source, luna).VerifyAsync(compatible, question, PositionReviewKind.Document, () => true, token);
                 Assert.Equal(0, reply.Calls);
                 Assert.Equal("Unknown", check.Outcome);
                 Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
@@ -209,7 +209,7 @@ public sealed class DocumentExtractionTests
                 """, new { attempt.Id });
 
             var date = new CitedDate("14 mars 2024", "2024-03-14");
-            var offline = await new DocumentExtraction(source, null).VerifyAsync(approval, question, true, () => true, token, documentPositions: true);
+            var offline = await new DocumentExtraction(source, null).VerifyAsync(approval, question, PositionReviewKind.Document, () => true, token);
             Assert.Equal("verified", offline.Outcome);
             Assert.Equal(attempt.Id, offline.Attempt);
             Assert.Equal(date, Assert.Single(offline.Witnesses).Debut);
@@ -220,7 +220,7 @@ public sealed class DocumentExtractionTests
 
             var next = await Capture(db, luna, "new-position", [.. passages, "Autre texte."]);
             reply.Text = Row(date);
-            var fresh = await new DocumentExtraction(source, luna).VerifyAsync(next, question, true, () => true, token, documentPositions: true);
+            var fresh = await new DocumentExtraction(source, luna).VerifyAsync(next, question, PositionReviewKind.Document, () => true, token);
             Assert.Equal("verified", fresh.Outcome);
             Assert.Equal(date, Assert.Single(fresh.Witnesses).Debut);
             Assert.Equal(2, reply.Calls);

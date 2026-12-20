@@ -5,7 +5,8 @@ import { canonicalEvidence, type CanonicalFact } from "@/lib/source-evidence";
 export type CanonicalGraphSummary = {
   title: string | null;
   assertionKind?: string;
-  hearing?: Hearing;
+  hearing?: Hearing | null;
+  affiliationRole?: string | null;
   observedOn: string | null;
   effectiveFrom: string | null;
   effectiveTo: string | null;

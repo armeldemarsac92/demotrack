@@ -68,12 +68,6 @@ internal sealed class RegistryFollowup(NpgsqlDataSource dataSource, ILogger<Regi
                     "SELECT knowledge.request_registry_employers(@Batch, @EventId)", job)))
                 return false;
 
-            if (job.Kind == "careers")
-            {
-                var change = ProjectionChange.Publication(job.Batch);
-                await IdentityProjection.RecheckDocumentaryLinksAsync(connection, transaction, change, "deferred_recheck", token);
-            }
-
             // Acceptance can advance during a recheck. Take the source lock only for settlement.
             if (!await connection.ExecuteScalarAsync<bool>(Command(
                     "SELECT true FROM ingestion.source WHERE key = 'lobbying' FOR SHARE SKIP LOCKED")) ||
@@ -82,6 +76,14 @@ internal sealed class RegistryFollowup(NpgsqlDataSource dataSource, ILogger<Regi
                     WHERE job.kind = @Kind AND job.event_id = @EventId AND job.event_id = active.event_id
                     """, job)) != 1)
                 return false;
+
+            // The final read must observe settlement of this job. A failure
+            // rolls back its deletion and the preceding changes together.
+            if (job.Kind == "careers")
+            {
+                var change = ProjectionChange.Publication(job.Batch);
+                await IdentityProjection.RecheckDocumentaryLinksAsync(connection, transaction, change, "deferred_recheck", token);
+            }
         }
         catch (Exception error) when (!token.IsCancellationRequested)
         {

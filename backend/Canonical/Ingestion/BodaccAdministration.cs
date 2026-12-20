@@ -120,7 +120,7 @@ internal static partial class BodaccAdministration
         (string Outcome, Guid? Attempt, PositionReview[] Witnesses) verification;
         try
         {
-            verification = await extraction.VerifyAsync(approval, question, repeated: true, Permitted, token, documentRelations: true);
+            verification = await extraction.VerifyAsync(approval, question, PositionReviewKind.Relation, Permitted, token);
         }
         catch (HttpRequestException) when (!token.IsCancellationRequested)
         {

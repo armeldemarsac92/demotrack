@@ -23,9 +23,13 @@ internal sealed record SourceAdapter(string Source, string MappingVersion, TimeS
     internal Func<IServiceProvider, IConfiguration, DateTimeOffset, CancellationToken, Task<(TimeSpan Delay, string? Outcome)>>? Collect { get; init; }
     internal Func<IConfiguration, bool>? Enabled { get; init; }
     internal bool AcceptsArchive { get; init; }
+    internal HearingProofAdapter? HearingProof { get; init; }
+
     internal Func<IServiceProvider, DocumentBatchSource>? DocumentBatch { get; init; }
 
     internal bool RecheckProviderLinks { get; init; }
+    internal Func<string, bool>? ValidArchive { get; init; }
+
 
     internal bool IsEnabled(IConfiguration config) =>
         Enabled?.Invoke(config) ?? config.GetValue($"Sync:Sources:{Source}", true);
@@ -163,6 +167,8 @@ internal static class SourceCatalog
             Enabled = config => config.GetValue<bool>(SenatAgasConnector.EnabledKey) &&
                 config.GetValue($"Sync:Sources:{SenatAgasConnector.Source}", true)
         },
+        Hearings(ParliamentaryHearingImport.AssembleeSource, HearingProofAdapter.Assemblee),
+        Hearings(ParliamentaryHearingImport.SenateSource, HearingProofAdapter.Senate),
         Amendments(AmendmentsConnector.AssembleeSource, AmendmentsConnector.AssembleeUrl),
         Amendments(AmendmentsConnector.SenatSource, AmendmentsConnector.SenatUrl)
     ];
@@ -227,6 +233,18 @@ internal static class SourceCatalog
             services.TryAddSingleton<AssembleeObservations>();
         }, async (services, _, token) => await services.GetRequiredService<AssembleeObservations>().ImportAsync(source, token))
         { RecheckProviderLinks = true };
+
+    private static SourceAdapter Hearings(string source, HearingProofAdapter proof) =>
+        new(source, "", Daily, ParliamentaryHearingImport.Register,
+            (services, selection, token) => services.GetRequiredService<ParliamentaryHearingImport>()
+                .ImportAsync(source, selection.Archive ?? "auto", token))
+        {
+            AcceptsArchive = true,
+            ValidArchive = selector => ParliamentaryHearingImport.IsSelector(source, selector),
+            HearingProof = proof,
+            Collect = (services, config, _, token) => services.GetRequiredService<ParliamentaryHearingImport>()
+                .CollectAsync(source, config, Daily, token)
+        };
 
     private static SourceAdapter Amendments(string source, string url) =>
         new(source, Path.GetFileName(url) + ":", TwiceDaily, services => services.TryAddSingleton<AmendmentsConnector>(),

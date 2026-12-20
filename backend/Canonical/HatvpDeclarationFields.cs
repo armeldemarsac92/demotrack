@@ -389,7 +389,8 @@ internal static class HatvpDeclarationFields
 
             var repeated = roles.DistinctBy(x => x.Fact.Fonction).Count() != roles.Length;
             var question = PositionReview.Question(roles, raw, repeated);
-            var (state, review, witnesses) = await extraction.VerifyAsync(approval, question, repeated, Permitted, token);
+            var (state, review, witnesses) = await extraction.VerifyAsync(approval, question,
+                repeated ? PositionReviewKind.Repeated : PositionReviewKind.Single, Permitted, token);
             if (review is null)
             {
                 if (state is "BudgetDeferred" or "openai-daily-budget" or "rate-limited")
