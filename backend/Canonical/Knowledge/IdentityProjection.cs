@@ -78,8 +78,9 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 new PublishedEdition(edition.ImportId, edition.Source, edition.Revision, edition.Scope, previousImport), token);
             if (scope.Length == 0)
                 await RecusalProjection.RefreshAsync(connection, transaction, message.Source, token);
-            await DocumentCitations.RefreshAsync(connection, transaction,
-                CitationChange.Publication(edition.ImportId, previousImport), "observation_batch", token);
+            var change = ProjectionChange.Publication(edition.ImportId, previousImport);
+            await RegionalCouncilProjection.RefreshAsync(connection, transaction, change, "observation_batch", token);
+            await DocumentCitations.RefreshAsync(connection, transaction, change, "observation_batch", token);
         }
 
         await connection.ExecuteAsync(Command("""
@@ -129,8 +130,15 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         var careers = scope is null && await connection.QuerySingleAsync<bool>(new CommandDefinition(
             "SELECT knowledge.rebuild_lobbying_proofs(@source)", new { source }, transaction, cancellationToken: token));
         if (editions.Count != 0 || careers)
-            await DocumentCitations.RefreshAsync(connection, transaction,
-                CitationChange.Rebuild(source), "rebuild_repair", token);
+        {
+            var batches = editions.Select(edition => edition.ImportId).ToArray();
+            if (batches.Length != 0)
+                await connection.ExecuteAsync(new CommandDefinition(
+                    "SELECT knowledge.refresh_dated_mandate_members(@batches)", new { batches }, transaction, cancellationToken: token));
+            var change = scope is null ? ProjectionChange.Rebuild(source) : new ProjectionChange(batches);
+            await RegionalCouncilProjection.RefreshAsync(connection, transaction, change, "rebuild_repair", token);
+            await DocumentCitations.RefreshAsync(connection, transaction, change, "rebuild_repair", token);
+        }
         await transaction.CommitAsync(token);
         return editions.Count != 0 || careers;
     }

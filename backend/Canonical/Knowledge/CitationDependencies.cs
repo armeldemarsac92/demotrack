@@ -3,21 +3,6 @@ using Npgsql;
 
 namespace Demotrack.Canonical.Knowledge;
 
-// Batches include both sides of an edition replacement. A recheck can also
-// move an independent anchor without importing a new document.
-internal sealed record CitationChange(Guid[] Batches, string? Source = null, string? Scope = null, string? Key = null)
-{
-    internal static CitationChange Anchors { get; } = new([]);
-
-    internal static CitationChange Publication(Guid batch, Guid? previous = null) =>
-        new(previous is { } old && old != batch ? [batch, old] : [batch]);
-
-    internal static CitationChange Withdrawal(string source, string scope, string key) =>
-        new([], source, scope, key);
-
-    internal static CitationChange Rebuild(string source) => new([], source);
-}
-
 internal sealed class CitationDependencies(NpgsqlConnection connection, NpgsqlTransaction transaction)
 {
     private sealed record Dependency(long? Observation, long Block);
@@ -25,7 +10,7 @@ internal sealed class CitationDependencies(NpgsqlConnection connection, NpgsqlTr
     // An act registration and a holder requiring it share one key even
     // before the first holder exists. Act/role keys still protect citations.
     // Reacquire the complete set in order if a concurrent commit expands it.
-    public async Task<long[]> LockAsync(CitationChange change, CancellationToken token)
+    public async Task<long[]> LockAsync(ProjectionChange change, CancellationToken token)
     {
         async Task<Dependency[]> ReadAsync() =>
             (await connection.QueryAsync<Dependency>(new CommandDefinition(Find, change, transaction,
@@ -65,37 +50,9 @@ internal sealed class CitationDependencies(NpgsqlConnection connection, NpgsqlTr
         WITH RECURSIVE inputs AS NOT MATERIALIZED (
             SELECT observation_id, batch_id FROM ingestion.named_act
             UNION ALL SELECT observation_id, batch_id FROM ingestion.act_registration
-        ), editions AS MATERIALIZED (
-            SELECT id, document_id FROM ingestion.batch WHERE id = ANY(@Batches) OR source = @Source
-        ), changed AS MATERIALIZED (
-            SELECT i.observation_id AS id FROM inputs i JOIN editions b ON b.id = i.batch_id
-            WHERE @Scope::text IS NULL
-            UNION ALL
-            SELECT o.id FROM editions b JOIN ingestion.observation o ON o.batch_id = b.id
-            WHERE @Scope = 'observation' AND o.external_id = @Key
-            UNION ALL
-            SELECT k.observation_id FROM ingestion.observation_withdrawal_key k
-            JOIN ingestion.observation o ON o.id = k.observation_id
-            JOIN editions b ON b.id = o.batch_id
-            WHERE k.scope = @Scope AND k.external_id = @Key
-            UNION ALL
-            SELECT i.observation_id FROM editions b JOIN ingestion.document d ON d.id = b.document_id
-            JOIN inputs i ON i.batch_id = b.id
-            WHERE @Scope = 'document' AND @Key = ANY(d.withdrawal_keys)
-            UNION ALL
-            SELECT i.observation_id FROM inputs i JOIN editions b ON b.id = i.batch_id
-            JOIN ingestion.observation_document linked ON linked.observation_id = i.observation_id
-            JOIN ingestion.document d ON d.id = linked.document_id
-            WHERE @Scope = 'document' AND @Key = ANY(d.withdrawal_keys)
-            UNION ALL
-            SELECT i.observation_id FROM knowledge.document_analysis_binding binding
-            JOIN ingestion.batch admitted ON admitted.id = binding.admitted_batch_id
-            JOIN ingestion.batch edition ON edition.source = admitted.source
-                AND edition.publication_scope = admitted.publication_scope
-                AND (edition.id = admitted.id OR (admitted.publication_scope <> '' AND edition.revision > admitted.revision))
-            JOIN inputs i ON i.batch_id = edition.id
-            WHERE binding.changed_in = pg_current_xact_id_if_assigned()
-        ), owners AS (
+        ),
+        """ + "\n" + ProjectionChange.ChangedObservations + "\n" + """
+        , owners AS (
             SELECT DISTINCT endpoint.id AS entity_id FROM knowledge.identity_candidate d
             CROSS JOIN LATERAL (VALUES (d.claimant_id), (d.subject_id)) endpoint(id)
             WHERE d.changed_in = pg_current_xact_id_if_assigned() AND d.method <> 'named_document_citation'

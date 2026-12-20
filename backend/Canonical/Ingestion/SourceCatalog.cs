@@ -37,6 +37,12 @@ internal static class SourceCatalog
 
     private static readonly SourceAdapter[] Adapters =
     [
+        Snapshot<IleDeFranceCouncillorObservations>(IleDeFranceCouncillorObservations.Source,
+            IleDeFranceCouncillorObservations.MappingVersion, Daily),
+        Snapshot<RneRegionalCouncillorObservations>(RneRegionalCouncillorObservations.Source,
+            RneRegionalCouncillorObservations.MappingVersion, Weekly),
+        Snapshot<MorbihanEnergiesCommitteeObservations>(MorbihanEnergiesCommitteeObservations.Source,
+            MorbihanEnergiesCommitteeObservations.MappingVersion, Weekly),
         Snapshot<LobbyingPeopleObservations>(LobbyingConnector.Source, LobbyingPeopleObservations.MappingVersion,
             Daily, services => services.TryAddSingleton<LobbyingConnector>()),
         Snapshot<RecusalObservations>(RecusalConnector.Source, RecusalObservations.MappingVersion,

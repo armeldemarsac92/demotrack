@@ -19,6 +19,7 @@ internal sealed record ObservationSnapshot(
     public const int ContractVersion = 1;
     public bool ReviewOnly { get; init; }
     public bool Overlapping { get; init; }
+    public bool TrackDocumentCorrections { get; init; }
     public Guid? SupplementOf { get; init; }
     public IReadOnlySet<string>? ChangedDocuments { get; init; }
     public IReadOnlyList<AssignmentProof> AssignmentProofs { get; init; } = [];
@@ -165,7 +166,8 @@ internal sealed record OrganizationObservation(
     ObservationEvidence Evidence, string SourceEntityId, string DisplayName, string OrganizationKind,
     string Sector, string? OriginalType, string[] FormerNames, string[] RegistryIdentifiers, bool? InvalidSiret = null,
     SirenEvidence? SirenEvidence = null, string? Acronym = null, string? Mission = null, string? Website = null,
-    string? UsageName = null, string[]? LobbyingSectors = null, string[]? LobbyingCategories = null, string[]? LobbyingLocators = null)
+    string? UsageName = null, string[]? LobbyingSectors = null, string[]? LobbyingCategories = null, string[]? LobbyingLocators = null,
+    bool RegistryAuthority = false)
     : Observation(Evidence);
 
 internal sealed record LobbyingExerciseObservation(

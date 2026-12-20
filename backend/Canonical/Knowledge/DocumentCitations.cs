@@ -36,7 +36,7 @@ internal static class DocumentCitations
     }
 
     internal static async Task RefreshAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        CitationChange change, string operation, CancellationToken token)
+        ProjectionChange change, string operation, CancellationToken token)
     {
         var affected = await new CitationDependencies(connection, transaction).LockAsync(change, token);
         if (affected.Length == 0)
@@ -63,8 +63,10 @@ internal static class DocumentCitations
         var confirmedPieces = confirmed.Select(Pieces).ToHashSet();
         var links = current.Select(p => (p.ClaimantId, p.SubjectId)).Concat(anchors).ToHashSet();
         var decisions = current.Where(p => !rebuilding || confirmedPieces.Contains(Pieces(p)))
-            .Select(p => (p, Conflicts(p, links) ? "ambiguous" : "confirmed"));
-        await repository.SaveAsync(decisions, operation, rebuilding);
+            .Select(p => new IdentityDecision(p.ClaimantId, p.SubjectId, p.ClaimObservationId, p.DecisionObservationId,
+                p.ReferenceId, Conflicts(p, links) ? "ambiguous" : "confirmed"));
+        await new IdentityDecisionRepository(connection, transaction).SaveAsync(
+            "named_document_citation", affected, decisions, operation, token, rebuilding);
     }
 
     private static Guid? IndependentRoot(Guid id, HashSet<(Guid Root, Guid Alias)> anchors)
