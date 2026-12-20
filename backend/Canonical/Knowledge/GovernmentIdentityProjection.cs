@@ -50,8 +50,21 @@ internal static class GovernmentIdentityProjection
                         .Order(StringComparer.Ordinal).First())))
             .DistinctBy(dossier => (dossier.Appointment.Id, dossier.Assignment.Id, dossier.Mandate.Id, dossier.Mandate.FilingId))
             .ToArray();
-        var decisions = dossiers.Select(dossier => new Decision(dossier,
-            dossiers.Any(other => other != dossier && Competes(dossier, other)) ? "ambiguous" : "confirmed"));
+        // Episodes retain all of their evidence. They only propose two
+        // directed memberships, irrespective of how often each is attested.
+        var directions = new IdentityDirections(dossiers.SelectMany(d => new[]
+        {
+            (d.Assignment.PersonId, d.Appointment.PersonId),
+            (d.Assignment.PersonId, d.Mandate.PersonId)
+        }).ToHashSet());
+        var byAssignment = dossiers.ToLookup(d => d.Assignment.Id);
+        var decisions = dossiers.Select(dossier =>
+        {
+            var (root, appointed, declarant) = dossier.Endpoints;
+            var ambiguous = directions.Conflicts(root, appointed) || directions.Conflicts(root, declarant) ||
+                byAssignment[dossier.Assignment.Id].Any(dossier.CompetesForAssignment);
+            return new Decision(dossier, ambiguous ? "ambiguous" : "confirmed");
+        });
         return (await repository.SaveAsync(decisions, names, origin), holders);
     }
 
@@ -79,6 +92,13 @@ internal static class GovernmentIdentityProjection
     {
         internal (Guid CanonicalId, Guid AppointedId, Guid DeclarantId) Endpoints =>
             (Assignment.PersonId, Appointment.PersonId, Mandate.PersonId);
+
+        // A filing cannot disambiguate the cited appointment. One edition
+        // can carry several distinct filings for that same appointment.
+        internal bool CompetesForAssignment(Dossier other) =>
+            Appointment.Id != other.Appointment.Id ||
+            Mandate.PersonId != other.Mandate.PersonId &&
+            (Mandate.BatchId != other.Mandate.BatchId || Mandate.FilingId == other.Mandate.FilingId);
     }
 
     internal sealed record Decision(Dossier Dossier, string State);
@@ -115,20 +135,4 @@ internal static class GovernmentIdentityProjection
         string firstDigest, string? secondDigest) => firstSource != secondSource &&
         !string.IsNullOrWhiteSpace(firstProducer) && !string.IsNullOrWhiteSpace(secondProducer) && firstProducer != secondProducer &&
         !string.IsNullOrWhiteSpace(firstDigest) && !string.IsNullOrWhiteSpace(secondDigest) && firstDigest != secondDigest;
-
-    private static bool Competes(Dossier first, Dossier second)
-    {
-        var (canonical, appointed, declarant) = first.Endpoints;
-        var (otherCanonical, otherAppointed, otherDeclarant) = second.Endpoints;
-        // A single edition can contain several independent filings for the
-        // same exact appointment. Preserve each filing and its own locator.
-        if (first.Appointment.Id == second.Appointment.Id && first.Assignment.Id == second.Assignment.Id &&
-            first.Mandate.BatchId == second.Mandate.BatchId && first.Mandate.FilingId != second.Mandate.FilingId)
-            return false;
-        return first.Appointment.Id == second.Appointment.Id || first.Assignment.Id == second.Assignment.Id ||
-            declarant == otherDeclarant || otherCanonical == appointed || otherCanonical == declarant ||
-            canonical == otherAppointed || canonical == otherDeclarant ||
-            canonical != otherCanonical && (appointed == otherAppointed || appointed == otherDeclarant ||
-                declarant == otherAppointed || declarant == otherDeclarant);
-    }
 }

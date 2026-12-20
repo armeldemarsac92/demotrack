@@ -14,7 +14,16 @@ namespace Demotrack.Tests;
 public sealed class GovernmentIdentityTests
 {
     [PostgreSqlFact]
-    public Task PublishedDossiersKeepTheirDatesAndAllFourPieces() => WithDatabase(async (dataSource, db) =>
+    public Task PublishedDossiersKeepTheirDatesAndAllFourPieces() => CheckPublishedDossiersAsync(repeated: false);
+
+    [PostgreSqlFact]
+    public Task RepeatedGovernmentDossiersSurviveWithdrawalOfFirstFiling() => CheckPublishedDossiersAsync(repeated: true);
+
+    [PostgreSqlFact]
+    public Task RepeatedGovernmentDossiersSurviveWithdrawalOfFirstActInReverseOrder() =>
+        CheckPublishedDossiersAsync(repeated: true, reverse: true);
+
+    private static Task CheckPublishedDossiersAsync(bool repeated, bool reverse = false) => WithDatabase(async (dataSource, db) =>
     {
         const string role = "Ministre des archives";
         const string ministry = "Ministère des archives";
@@ -28,6 +37,7 @@ public sealed class GovernmentIdentityTests
         string Text(int episode) => $"JORFTEXT99999999999{episode}";
         string Article(int episode) => $"JORFARTI99999999999{episode}";
         string Reference(int episode) => "https://www.legifrance.gouv.fr/jorf/id/" + Text(episode);
+        string DossierReference(int episode) => $"{Text(episode)}#{Article(episode)}";
         PersonObservation Person(ObservationEvidence evidence, string key = "person") =>
             new(evidence with { ExternalId = key }, key, "Alix", "Exemple");
         OrganizationObservation Office(ObservationEvidence evidence) => new(evidence with { ExternalId = "office" },
@@ -51,73 +61,189 @@ public sealed class GovernmentIdentityTests
                     person, "office", role, "public_mandate", "unknown", day, EffectiveFromPrecision: "day")];
         }
 
-        await Publish("register", 'a', [Person(register), Office(register), Assignment(1, first), Assignment(2, second)]);
-        await Publish("official", 'b', [Person(act), Appointment(1, first), Appointment(2, second)], scoped: true);
-        await Publish("declarations", 'c', [Person(filing, "first"), Person(filing, "other"), Person(filing, "second"), Office(filing),
-            .. Declaration(1, "first", first), .. Declaration(2, "other", first), .. Declaration(3, "second", second)]);
-        var dossiers = (await db.QueryAsync<(Guid Canonical, Guid Appointed, Guid Declarant, long Assignment, long Appointment,
-            long Mandate, long Filing, DateOnly Day, string Reference)>("""
+        var episodes = new[] { (Number: 1, Day: first), (Number: 2, Day: second) };
+        if (reverse)
+            Array.Reverse(episodes);
+        await Publish("register", 'a', [Person(register), Office(register), .. episodes.Select(e => Assignment(e.Number, e.Day))]);
+        await Publish("official", 'b', [Person(act), .. episodes.Select(e => Appointment(e.Number, e.Day))], scoped: true);
+        await using var app = await StartApiAsync(dataSource);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        if (repeated)
+        {
+            var initial = episodes[0];
+            await Publish("declarations", 'd', [Person(filing), Office(filing), .. Declaration(initial.Number, "person", initial.Day)]);
+            var firstDossier = Assert.Single(await Dossiers());
+            Assert.Equal((initial.Day, DossierReference(initial.Number)), (firstDossier.Day, firstDossier.Reference));
+            await AssertPublished([firstDossier]);
+            await Publish("declarations", 'c', [Person(filing), Office(filing),
+                .. episodes.SelectMany(e => Declaration(e.Number, "person", e.Day))], publishedOn: second.AddDays(2));
+            var both = await Dossiers();
+            Assert.Equal(2, both.Length);
+            Assert.Equal([first, second], both.Select(d => d.Day));
+            Assert.Equal([DossierReference(1), DossierReference(2)], both.Select(d => d.Reference));
+            Assert.All(both, d => Assert.Equal((firstDossier.Canonical, firstDossier.Appointed, firstDossier.Declarant),
+                (d.Canonical, d.Appointed, d.Declarant)));
+            Assert.Equal(3, new[] { firstDossier.Canonical, firstDossier.Appointed, firstDossier.Declarant }.Distinct().Count());
+            await AssertPublished(both);
+            if (!reverse)
+                await AssertArchivedAssignments(both[0].Appointment, both[1].Appointment);
+
+            if (reverse)
+                await store.WithdrawAsync("official", "document", Article(1), default);
+            else
+                await store.WithdrawAsync("declarations", "observation", "filing-1", default);
+            Assert.Equal([both[1]], await Dossiers());
+            await AssertPublished([both[1]]);
+
+            if (reverse)
+                await store.WithdrawAsync("declarations", "observation", "filing-2", default);
+            else
+                await store.WithdrawAsync("official", "document", Article(2), default);
+            await AssertAbsent(firstDossier.Canonical, firstDossier.Appointed, firstDossier.Declarant);
+            Assert.True(await projection.RebuildAsync("declarations", default));
+            Assert.True(await projection.RebuildAsync("official", default));
+            await AssertAbsent(firstDossier.Canonical, firstDossier.Appointed, firstDossier.Declarant);
+        }
+        else
+        {
+            await Publish("declarations", 'c', [Person(filing, "first"), Person(filing, "other"), Person(filing, "second"), Office(filing),
+                .. Declaration(1, "first", first), .. Declaration(2, "other", first), .. Declaration(3, "second", second)]);
+            var dossiers = await Dossiers();
+            Assert.Equal(3, dossiers.Length);
+            Assert.Equal([first, first, second], dossiers.Select(d => d.Day));
+            var canonical = Assert.Single(dossiers.Select(d => d.Canonical).Distinct());
+            var appointed = Assert.Single(dossiers.Select(d => d.Appointed).Distinct());
+            Assert.Equal(4, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.current_person_link"));
+            Assert.Equal(12, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.government_pieces(@canonical, @appointed)",
+                new { canonical, appointed }));
+            await AssertProfiles(dossiers);
+            await store.WithdrawAsync("declarations", "observation", "filing-2", default);
+            await AssertProfiles([dossiers[0], dossiers[2]]);
+            await store.WithdrawAsync("official", "document", Article(2), default);
+            await AssertProfiles([dossiers[0]]);
+            await store.WithdrawAsync("register", "observation", "canonical:person:person", default);
+            Assert.False(await db.ExecuteScalarAsync<bool>("SELECT EXISTS (SELECT FROM read_model.current_person_link)"));
+            Assert.False(await db.ExecuteScalarAsync<bool>("SELECT EXISTS (SELECT FROM knowledge.government_dossier_resolution WHERE retired_at IS NULL)"));
+            Assert.True(await projection.RebuildAsync("register", default));
+            Assert.False(await db.ExecuteScalarAsync<bool>("SELECT EXISTS (SELECT FROM read_model.current_person_link)"));
+        }
+
+        async Task<(Guid Canonical, Guid Appointed, Guid Declarant, long Assignment, long Appointment,
+            long Mandate, long Filing, DateOnly Day, string Reference)[]> Dossiers() => (await db.QueryAsync<(Guid, Guid, Guid, long,
+            long, long, long, DateOnly, string)>("""
             SELECT canonical_id, appointed_id, declarant_id, assignment_id, appointment_id, mandate_id, filing_id, starts_on, reference_id
             FROM knowledge.government_dossier_resolution WHERE retired_at IS NULL AND state = 'confirmed'
             ORDER BY starts_on, filing_id
             """)).ToArray();
-        Assert.Equal(3, dossiers.Length);
-        Assert.Equal([first, first, second], dossiers.Select(d => d.Day));
-        var canonical = Assert.Single(dossiers.Select(d => d.Canonical).Distinct());
-        var appointed = Assert.Single(dossiers.Select(d => d.Appointed).Distinct());
-        Assert.Equal(4, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.current_person_link"));
-        Assert.Equal(12, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.government_pieces(@canonical, @appointed)",
-            new { canonical, appointed }));
 
-        await using var app = await StartApiAsync(dataSource);
-        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
-        await AssertProfiles(dossiers);
-        await store.WithdrawAsync("declarations", "observation", "filing-2", default);
-        await AssertProfiles([dossiers[0], dossiers[2]]);
-        await store.WithdrawAsync("official", "document", Article(2), default);
-        await AssertProfiles([dossiers[0]]);
-        await store.WithdrawAsync("register", "observation", "canonical:person:person", default);
-        Assert.False(await db.ExecuteScalarAsync<bool>("SELECT EXISTS (SELECT FROM read_model.current_person_link)"));
-        Assert.False(await db.ExecuteScalarAsync<bool>("SELECT EXISTS (SELECT FROM knowledge.government_dossier_resolution WHERE retired_at IS NULL)"));
-        Assert.True(await projection.RebuildAsync("register", default));
-        Assert.False(await db.ExecuteScalarAsync<bool>("SELECT EXISTS (SELECT FROM read_model.current_person_link)"));
+        async Task AssertPublished((Guid Canonical, Guid Appointed, Guid Declarant, long Assignment, long Appointment,
+            long Mandate, long Filing, DateOnly Day, string Reference)[] expected)
+        {
+            var (canonical, appointed, declarant, _, _, _, _, _, _) = expected[0];
+            Assert.Equal(new[] { (canonical, appointed), (canonical, declarant) }.Order(),
+                (await db.QueryAsync<(Guid, Guid)>("SELECT canonical_id, alias_id FROM read_model.current_person_link")).Order());
+            var observations = expected.SelectMany(d => new[] { d.Assignment, d.Appointment, d.Mandate, d.Filing }).Order().ToArray();
+            Assert.Equal(expected.Length * 4, observations.Distinct().Count());
+            foreach (var member in new[] { appointed, declarant })
+                Assert.Equal(observations, await db.QueryAsync<long>("""
+                    SELECT observation_id FROM read_model.government_pieces(@canonical, @member) ORDER BY observation_id
+                    """, new { canonical, member }));
+            var members = new[] { canonical, appointed, declarant };
+            foreach (var member in members)
+            {
+                Assert.Equal(canonical, await Resolve(member));
+                var incidence = await db.QueryAsync<Guid>("""
+                    SELECT unnest(incidence.members) FROM read_model.resolve_public_graph_node(@member) root
+                    CROSS JOIN LATERAL read_model.graph_incidence(root.entity_id, root.kind, 0) incidence
+                    """, new { member });
+                Assert.Equal(members.Order(), incidence.Order());
+            }
+            await AssertProfiles(expected);
+        }
+
+        // Exercise both contracts of the retained adapter without copying a
+        // historical database. The live decisions are left in the publication index.
+        async Task AssertArchivedAssignments(long firstAct, long secondAct)
+        {
+            await using var tx = await db.BeginTransactionAsync();
+            await db.ExecuteAsync("""
+                CREATE TABLE archived_episode AS
+                SELECT * FROM read_model.government_dossier WHERE appointment_id = @firstAct;
+                UPDATE archived_episode SET rule_version = 1;
+                CREATE OR REPLACE VIEW read_model.archived_government_support AS SELECT * FROM archived_episode;
+                """, new { firstAct }, tx);
+            Task<long[]> CurrentActs() => db.QuerySingleAsync<long[]>("""
+                SELECT coalesce(array_agg(appointment_id), '{}'::bigint[])
+                FROM read_model.government_dossier WHERE rule_version = 2
+                """, transaction: tx);
+            Assert.Equal([secondAct, secondAct], await CurrentActs());
+
+            // The archive pairs the first assignment with the second act.
+            // Neither pairing is then unique across both generations.
+            await db.ExecuteAsync("UPDATE archived_episode SET appointment_id = @secondAct", new { secondAct }, tx);
+            Assert.Empty(await CurrentActs());
+            await tx.RollbackAsync();
+        }
+
+        async Task AssertAbsent(Guid canonical, Guid appointed, Guid declarant)
+        {
+            Assert.False(await db.ExecuteScalarAsync<bool>("SELECT EXISTS (SELECT FROM read_model.current_person_link)"));
+            Assert.False(await db.ExecuteScalarAsync<bool>("SELECT EXISTS (SELECT FROM knowledge.government_dossier_resolution WHERE retired_at IS NULL AND state = 'confirmed')"));
+            foreach (var member in new[] { canonical, appointed, declarant })
+            {
+                Assert.Equal(member, await Resolve(member));
+                Assert.Empty(await db.QueryAsync<long>("SELECT observation_id FROM read_model.government_pieces(@canonical, @member)",
+                    new { canonical, member }));
+                var profile = await client.GetFromJsonAsync<JsonElement>($"/api/canonical/entities/{member}/identity");
+                Assert.Equal(member, profile.GetProperty("canonicalId").GetGuid());
+                Assert.Empty(profile.GetProperty("links").EnumerateArray());
+                using var legacy = await client.GetAsync($"/api/persons/{member}/verified-identity");
+                Assert.Equal(System.Net.HttpStatusCode.NotFound, legacy.StatusCode);
+            }
+        }
+
+        Task<Guid> Resolve(Guid member) => db.QuerySingleAsync<Guid>("SELECT entity_id FROM read_model.resolve_public_graph_node(@member)", new { member });
 
         async Task AssertProfiles((Guid Canonical, Guid Appointed, Guid Declarant, long Assignment, long Appointment,
             long Mandate, long Filing, DateOnly Day, string Reference)[] expected)
         {
-            foreach (var route in new[] { $"/api/canonical/entities/{appointed}/identity", $"/api/persons/{appointed}/verified-identity" })
-            {
-                var profile = await client.GetFromJsonAsync<JsonElement>(route);
-                Assert.Equal(expected.Select(d => d.Declarant).Append(canonical).Append(appointed).Distinct().Count(),
-                    profile.GetProperty("identities").GetArrayLength());
-                var links = profile.GetProperty("links").EnumerateArray().ToArray();
-                Assert.Equal(expected.Length * 2, links.Length);
-                Assert.Equal(links.Select(l => l.GetProperty("comparisonDate").Deserialize<DateOnly>()).Order(),
-                    links.Select(l => l.GetProperty("comparisonDate").Deserialize<DateOnly>()));
-                foreach (var dossier in expected)
+            var canonical = Assert.Single(expected.Select(d => d.Canonical).Distinct());
+            var appointed = Assert.Single(expected.Select(d => d.Appointed).Distinct());
+            var members = expected.Select(d => d.Declarant).Append(canonical).Append(appointed).Distinct().ToArray();
+            foreach (var member in repeated ? members : [appointed])
+                foreach (var route in new[] { $"/api/canonical/entities/{member}/identity", $"/api/persons/{member}/verified-identity" })
                 {
-                    var matches = links.Where(l => l.GetProperty("governmentDossier").GetProperty("filingId").GetInt64() == dossier.Filing).ToArray();
-                    Assert.Equal(new[] { dossier.Appointed, dossier.Declarant }.Order(),
-                        matches.Select(l => l.GetProperty("aliasId").GetGuid()).Order());
-                    foreach (var link in matches)
+                    var profile = await client.GetFromJsonAsync<JsonElement>(route);
+                    Assert.Equal(members.Length, profile.GetProperty("identities").GetArrayLength());
+                    var links = profile.GetProperty("links").EnumerateArray().ToArray();
+                    Assert.Equal(expected.Length * 2, links.Length);
+                    Assert.Equal(links.Select(l => l.GetProperty("comparisonDate").Deserialize<DateOnly>()).Order(),
+                        links.Select(l => l.GetProperty("comparisonDate").Deserialize<DateOnly>()));
+                    foreach (var dossier in expected)
                     {
-                        Assert.Equal(dossier.Reference, link.GetProperty("referenceId").GetString());
-                        Assert.Equal(dossier.Day, link.GetProperty("comparisonDate").Deserialize<DateOnly>());
-                        var proofs = link.GetProperty("documentaryProofs").EnumerateArray().ToArray();
-                        Assert.Equal(["assignment", "appointment", "declared_mandate", "declaration"],
-                            proofs.Select(p => p.GetProperty("kind").GetString()));
-                        Assert.Equal([dossier.Assignment, dossier.Appointment, dossier.Mandate, dossier.Filing],
-                            proofs.Select(p => p.GetProperty("observationId").GetInt64()));
-                        Assert.Equal(4, link.GetProperty("sources").GetArrayLength());
+                        var matches = links.Where(l => l.GetProperty("governmentDossier").GetProperty("filingId").GetInt64() == dossier.Filing).ToArray();
+                        Assert.Equal(new[] { dossier.Appointed, dossier.Declarant }.Order(),
+                            matches.Select(l => l.GetProperty("aliasId").GetGuid()).Order());
+                        foreach (var link in matches)
+                        {
+                            Assert.Equal(dossier.Reference, link.GetProperty("referenceId").GetString());
+                            Assert.Equal(dossier.Day, link.GetProperty("comparisonDate").Deserialize<DateOnly>());
+                            var proofs = link.GetProperty("documentaryProofs").EnumerateArray().ToArray();
+                            Assert.Equal(["assignment", "appointment", "declared_mandate", "declaration"],
+                                proofs.Select(p => p.GetProperty("kind").GetString()));
+                            Assert.Equal([dossier.Assignment, dossier.Appointment, dossier.Mandate, dossier.Filing],
+                                proofs.Select(p => p.GetProperty("observationId").GetInt64()));
+                            Assert.Equal(4, link.GetProperty("sources").GetArrayLength());
+                        }
                     }
                 }
-            }
         }
 
-        async Task Publish(string source, char digest, Observation[] rows, bool scoped = false)
+        async Task Publish(string source, char digest, Observation[] rows, bool scoped = false, DateOnly? publishedOn = null)
         {
             var document = new ObservationDocument(source, "1", source, "Pièce fictive", "https://example.test/" + source,
-                "Test", DateTimeOffset.UtcNow, second.AddDays(1), new string(digest, 64));
+                "Test", DateTimeOffset.UtcNow, publishedOn ?? second.AddDays(1), new string(digest, 64));
             var snapshot = new ObservationSnapshot(source, document, rows, rows.Length, 0, new Dictionary<string, int>())
             { Overlapping = scoped };
             var accepted = await store.AcceptAsync(snapshot, default, scope: scoped ? source : "");
