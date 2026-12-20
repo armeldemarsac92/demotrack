@@ -292,6 +292,7 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
         CROSS JOIN LATERAL (
             SELECT DISTINCT ON (candidate.EdgeId) candidate.*
             FROM read_model.graph_incidence(root.id, root.kind, @after) AS scope
+            CROSS JOIN LATERAL read_model.territorial_graph_supports(root.kind, scope.members, @after) AS office
             CROSS JOIN LATERAL unnest(scope.members) AS member(id)
             CROSS JOIN LATERAL (
                 {{branches}}
@@ -330,13 +331,18 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
                  AND (@NeighborKind::text IS NULL OR @NeighborKind = (
                      SELECT kind FROM knowledge.identity WHERE id = edge.{{other}}))
                 """;
+        const string visibleSupport = """
+            AND (edge.edge_id <> ALL(scope.hidden) OR NOT edge.corroborates)
+            AND edge.edge_id <> ALL(office.supporting)
+            """;
         return $$"""
             (SELECT edge.edge_id AS EdgeId, {{(outgoing ? "root.id" : "neighbor.entity_id")}} AS FromId,
                     {{(outgoing ? "neighbor.entity_id" : "root.id")}} AS ToId, neighbor.kind AS NeighborKind, {{type}} AS RelationshipType
              FROM {{source}} AS edge
-             CROSS JOIN LATERAL read_model.resolve_public_graph_node(edge.{{other}}) AS neighbor
+             CROSS JOIN LATERAL read_model.resolve_public_graph_node(
+                 coalesce(office.anchors[array_position(office.aliases, edge.{{other}})], edge.{{other}})) AS neighbor
              WHERE {{match}} AND edge.edge_id > @after AND edge.edge_id <> ALL(@excluded::bigint[])
-               {{(related ? "" : "AND (edge.edge_id <> ALL(scope.hidden) OR NOT edge.corroborates)")}}
+               {{(related ? "" : visibleSupport)}}
                AND neighbor.entity_id <> root.id
                AND (@RelationshipType::text IS NULL OR {{type}} = @RelationshipType)
                AND (@NeighborKind::text IS NULL OR neighbor.kind = @NeighborKind)

@@ -146,7 +146,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             JOIN ingestion.batch AS batch ON batch.document_id = document.id
             WHERE document.source = @Source AND document.external_id = @ExternalId
               AND document.sha256 = @Sha256 AND (document.version = @Version
-                  OR (@ReviewOnly AND starts_with(document.version, @Version || ':review:')))
+                  OR (@ReviewOnly AND starts_with(document.version, @Version || ':review:'))
+                  OR (@TrackDocumentCorrections AND starts_with(document.version, @Version || ':correction:')))
               AND batch.contract_version = @ContractVersion AND batch.publication_scope = @scope
               AND (batch.publication_mode = 'overlapping') = @overlapping
               AND (@lobbying OR NOT EXISTS (
@@ -154,15 +155,41 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                   WHERE newer.source = batch.source AND newer.publication_scope = batch.publication_scope
                     AND newer.revision > batch.revision
               ))
-            """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256, snapshot.ReviewOnly, ObservationSnapshot.ContractVersion, scope, lobbying, overlapping }));
+            """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256, snapshot.ReviewOnly, snapshot.TrackDocumentCorrections, ObservationSnapshot.ContractVersion, scope, lobbying, overlapping }));
         if (existing is not null)
-            return existing;
+        {
+            if (!snapshot.TrackDocumentCorrections || !await PositionStatusChangedAsync(existing.BatchId!.Value))
+                return existing;
+            correctedRevision = existing.Revision;
+        }
+
+        // A start or end date can change what the same export attests. Compare
+        // the normalized statuses, including planned positions kept private.
+        async Task<bool> PositionStatusChangedAsync(Guid batchId)
+        {
+            if (!snapshot.Observations.Any(o => o is PositionObservation))
+                return false;
+            var previousPositions = await connection.QueryAsync<(string Id, string Status)>(Command("""
+                SELECT o.external_id, p.temporal_status
+                FROM ingestion.batch b
+                JOIN ingestion.document d ON d.id = b.document_id
+                JOIN ingestion.observation o ON o.batch_id = b.id AND o.kind = 'position'
+                JOIN ingestion.position_observation p ON p.observation_id = o.id
+                WHERE b.id = @batchId AND d.collected_at < @CollectedAt
+                  AND (b.last_confirmed_at IS NULL OR b.last_confirmed_at <= @CollectedAt)
+                  AND (d.provider_updated_at IS NULL OR d.provider_updated_at <= @ProviderUpdatedAt)
+                """, new { batchId, CollectedAt = document.CollectedAt.UtcDateTime, ProviderUpdatedAt = document.ProviderUpdatedAt?.UtcDateTime }));
+            var statuses = previousPositions.ToDictionary(p => p.Id, p => p.Status, StringComparer.Ordinal);
+            return snapshot.Observations.OfType<PositionObservation>()
+                .Any(p => statuses.TryGetValue(p.Evidence.ExternalId, out var former) && former != p.TemporalStatus);
+        }
 
         var previous = (await connection.QueryAsync<PreviousCoverage>(Command("""
             SELECT batch.id AS "BatchId", batch.revision AS "Revision", document.external_id AS "ExternalId",
                    document.version AS "Version", document.sha256 AS "Sha256",
                    document.published_on::timestamp AS "PublishedOn",
-                   document.provider_updated_at AT TIME ZONE 'UTC' AS "ProviderUpdatedAt", document.collected_at AS "CollectedAt",
+                   document.provider_updated_at AT TIME ZONE 'UTC' AS "ProviderUpdatedAt",
+                   greatest(document.collected_at, batch.last_confirmed_at) AS "CollectedAt",
                    batch.publication_mode = 'overlapping' AS "Overlapping",
                    coverage.kind AS "Kind", coalesce(coverage.observed, 0) AS "Observed"
             FROM ingestion.batch AS batch
@@ -252,6 +279,12 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         if (snapshot.ReviewOnly && previous.FirstOrDefault()?.PublishedOn is { } reviewed &&
             reviewed == document.PublishedOn?.ToDateTime(TimeOnly.MinValue))
             document = document with { Version = FormattableString.Invariant($"{document.Version}:review:{nextRevision}") };
+
+        if (snapshot.TrackDocumentCorrections && await connection.QuerySingleAsync<bool>(Command("""
+            SELECT EXISTS (SELECT FROM ingestion.document WHERE
+                (source, external_id, version, sha256) = (@Source, @ExternalId, @Version, @Sha256))
+            """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256 })))
+            document = document with { Version = FormattableString.Invariant($"{document.Version}:correction:{nextRevision}") };
 
         if (lobbying && previous.FirstOrDefault() is { } former && RemapsSameEdition(document, former)
             && former.ProviderUpdatedAt is { } knownUpdate
@@ -381,7 +414,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                         WHERE EXISTS (SELECT FROM ingestion.withdrawal WHERE source = @Source AND scope = 'observation')
                         """, rows));
                 count += await connection.QuerySingleAsync<int>(Command(writeObservations, rows));
-                if (group.Any(item => HasCitationRecord(item) || item.Evidence is { WithdrawalAliases.Length: > 0 } or
+                if (group.Any(item => HasProjectionKey(item) || item.Evidence is { WithdrawalAliases.Length: > 0 } or
                     { DocumentAliases.Length: > 0 } or { WithdrawalGroup: not null } or
                     { WithdrawalMember: not null } or { MemberAliases.Length: > 0 }))
                     await connection.ExecuteAsync(Command(WriteWithdrawalKeys, rows));
@@ -422,6 +455,10 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             INSERT INTO ingestion.withdrawal (source, scope, external_id)
             VALUES (@source, @scope, @key) ON CONFLICT DO NOTHING;
             INSERT INTO ingestion.withdrawal (source, scope, external_id)
+            SELECT source, 'observation', record_key FROM ingestion.former_record_key
+            WHERE @scope = 'observation' AND source = @source AND former_key = @key
+            ON CONFLICT DO NOTHING;
+            INSERT INTO ingestion.withdrawal (source, scope, external_id)
             SELECT @source, k.scope, k.external_id
             FROM ingestion.batch b
             JOIN ingestion.observation o ON o.batch_id = b.id AND o.external_id = @key
@@ -434,8 +471,9 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             """, new { source, scope, key, recheckReferences = SourceCatalog.Find(source)?.RecheckProviderLinks == true },
             transaction, cancellationToken: token));
         await RecusalProjection.RefreshAsync(connection, transaction, source, token);
-        await DocumentCitations.RefreshAsync(connection, transaction,
-            CitationChange.Withdrawal(source, scope, key), "withdrawal", token);
+        var change = ProjectionChange.Withdrawal(source, scope, key);
+        await RegionalCouncilProjection.RefreshAsync(connection, transaction, change, "withdrawal", token);
+        await DocumentCitations.RefreshAsync(connection, transaction, change, "withdrawal", token);
         await transaction.CommitAsync(token);
     }
 
@@ -477,8 +515,10 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 (lobbying || current.ProviderUpdatedAt is null || providerUpdate >= current.ProviderUpdatedAt);
             var correctsEdition = current.Revision == correctedRevision && current.ExternalId == incoming.ExternalId;
             var laterReview = snapshot.ReviewOnly && incoming.CollectedAt.UtcDateTime > current.CollectedAt;
-            if (current.PublishedOn == publication && !providerAdvanced && !remapsSameEdition && !correctsEdition && !laterReview &&
-                supersedes is not true)
+            var laterCollection = snapshot.TrackDocumentCorrections && incoming.ExternalId == current.ExternalId &&
+                current.ProviderUpdatedAt is null && providerUpdate is null && incoming.CollectedAt.UtcDateTime > current.CollectedAt;
+            if (current.PublishedOn == publication && !providerAdvanced && !remapsSameEdition && !correctsEdition &&
+                !laterReview && !laterCollection && supersedes is not true)
                 return "Deux photographies de la même édition ne peuvent pas être ordonnées.";
         }
 
@@ -518,9 +558,10 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
     };
 
     // Make source-wide record withdrawals addressable by the same index as
-    // other proof aliases, even for an act carried by a different observation.
-    private static bool HasCitationRecord(Observation observation) =>
-        (observation is PersonObservation { NamedAct: not null } || observation.Registration is not null) &&
+    // other proof aliases, including acts and registered organizations.
+    private static bool HasProjectionKey(Observation observation) =>
+        (observation is PersonObservation { NamedAct: not null } or OrganizationObservation { RegistryIdentifiers.Length: > 0 }
+            || observation.Registration is not null) &&
         observation.Evidence.SourceRecordId is { Length: > 0 } key && key != observation.Evidence.ExternalId;
 
     private static string SerializeObservations(IReadOnlyList<Observation> observations) =>
@@ -579,7 +620,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 needs_registration = named?.RequiresRegistration,
                 proof_id = evidence.Capture?.Approval.DocumentId,
                 recusal = observation is RecusalObservation item ? RecusalFields(item) : null,
-                withdrawal_aliases = HasCitationRecord(observation)
+                withdrawal_aliases = HasProjectionKey(observation)
                     ? (evidence.WithdrawalAliases ?? []).Append(evidence.SourceRecordId!).Distinct()
                     : evidence.WithdrawalAliases,
                 document_aliases = evidence.DocumentAliases,
@@ -603,6 +644,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 original_type = organization?.OriginalType,
                 former_names = organization?.FormerNames,
                 registry_identifiers = organization?.RegistryIdentifiers,
+                registry_authority = organization?.RegistryAuthority,
                 siren_evidence = organization?.SirenEvidence?.ToString(),
                 invalid_siret = organization?.InvalidSiret,
                 published_acronym = organization?.Acronym,
@@ -759,7 +801,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 employer_person_key text, employer_position_key text,
                 identifier_authority text, profile_url text, given_name text, family_name text, normalized_name_parts text[], display_name text, title text, normalized_label text,
                 institution_key text, organization_kind text, sector text, original_type text, former_names text[],
-                registry_identifiers text[], siren_evidence text, invalid_siret boolean, person_key text, organization_key text,
+                registry_identifiers text[], registry_authority boolean, siren_evidence text, invalid_siret boolean, person_key text, organization_key text,
                 published_acronym text, mission text, website text, usage_name text,
                 lobbying_sectors text[], lobbying_categories text[], lobbying_locators text[],
                 subject_key text, object_key text, relationship_type text,
@@ -829,10 +871,10 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         ), organizations AS (
             INSERT INTO ingestion.organization_observation (
                 observation_id, batch_id, source_entity_id, display_name, normalized_name, institution_key, organization_kind,
-                sector, original_type, former_names, registry_identifiers, siren_evidence, invalid_siret, published_acronym,
+                sector, original_type, former_names, registry_identifiers, registry_authority, siren_evidence, invalid_siret, published_acronym,
                 mission, website, usage_name, lobbying_sectors, lobbying_categories, lobbying_locators)
             SELECT observed.id, @BatchId, source_entity_id, display_name, normalized_label, institution_key, organization_kind,
-                   sector, original_type, former_names, registry_identifiers, siren_evidence, invalid_siret, published_acronym,
+                   sector, original_type, former_names, registry_identifiers, coalesce(registry_authority, false), siren_evidence, invalid_siret, published_acronym,
                    mission, website, usage_name, lobbying_sectors, lobbying_categories, lobbying_locators
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'organization'
