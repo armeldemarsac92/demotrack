@@ -16,9 +16,6 @@ internal sealed class CitationRepository(NpgsqlConnection connection, NpgsqlTran
     internal async Task<HashSet<Proof>> ConfirmedAsync() =>
         (await connection.QueryAsync<Proof>(Command(ConfirmedProofs, new { affected }))).ToHashSet();
 
-    internal async Task<HashSet<(Guid Root, Guid Alias)>> AnchorsAsync(Guid[] ids) =>
-        ids.Length == 0 ? [] : (await connection.QueryAsync<(Guid, Guid)>(Command(Anchors, new { ids }))).ToHashSet();
-
     private const string CurrentProofs = """
         WITH blocks AS MATERIALIZED (
             SELECT act_id, role, array_agg(DISTINCT entity_id) AS holders
@@ -43,8 +40,4 @@ internal sealed class CitationRepository(NpgsqlConnection connection, NpgsqlTran
           AND (claim_observation_id = ANY(@affected) OR decision_observation_id = ANY(@affected))
         """;
 
-    private const string Anchors = """
-        SELECT canonical_id, alias_id FROM read_model.named_act_independent_anchor
-        WHERE canonical_id = ANY(@ids) OR alias_id = ANY(@ids)
-        """;
 }

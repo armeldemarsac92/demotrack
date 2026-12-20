@@ -31,6 +31,10 @@ internal sealed record ProjectionChange(Guid[] Batches, string? Source = null, s
             JOIN ingestion.observation o ON o.batch_id = b.id AND o.external_id = w.external_id
             WHERE w.scope = 'observation'
             UNION ALL
+            SELECT o.id FROM withdrawals w JOIN ingestion.batch b ON b.source = w.source
+            JOIN ingestion.observation o ON o.batch_id = b.id AND o.source_record_id = w.external_id
+            WHERE w.scope = 'observation' AND o.source_record_id <> o.external_id
+            UNION ALL
             SELECT k.observation_id FROM withdrawals w
             JOIN ingestion.observation_withdrawal_key k ON (k.scope, k.external_id) = (w.scope, w.external_id)
             JOIN ingestion.observation o ON o.id = k.observation_id

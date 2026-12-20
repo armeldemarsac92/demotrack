@@ -32,17 +32,19 @@ internal static class MandateSummaryProjection
             return;
 
         var current = await repository.WitnessesAsync(names);
-        var pairs = Resolve(current);
+        var decisions = new IdentityDecisionRepository(db, tx);
+        var pairs = await ResolveAsync(current, decisions, token);
         var affected = (await repository.PreviousObservationsAsync(names))
             .Concat(pairs.SelectMany(p => new[] { p.Decision.ClaimObservationId, p.Decision.DecisionObservationId })).Distinct().ToArray();
         if (affected.Length == 0)
             return;
 
         await repository.SaveSupportsAsync(pairs.Select(p => p.Proof));
-        await new IdentityDecisionRepository(db, tx).SaveAsync("mandate_summary", affected, pairs.Select(p => p.Decision), operation, token);
+        await decisions.SaveAsync("mandate_summary", affected, pairs.Select(p => p.Decision), operation, token);
     }
 
-    private static (IdentityDecision Decision, Support Proof)[] Resolve(List<Witness> current)
+    private static async Task<(IdentityDecision Decision, Support Proof)[]> ResolveAsync(List<Witness> current,
+        IdentityDecisionRepository decisions, CancellationToken token)
     {
         // Every term in the register must be coherent. The two outer bounds
         // corroborate the summary without inferring continuous exercise.
@@ -59,13 +61,25 @@ internal static class MandateSummaryProjection
                            Contains(summary.Starts!.Value, summary.StartPrecision, first.Starts!.Value) &&
                            Contains(summary.Ends!.Value, summary.EndPrecision, lastEnd)
                      select (first, summary, terms)).ToArray();
-        var canonical = pairs.ToLookup(p => p.first.Entity);
-        var aliases = pairs.ToLookup(p => p.summary.Entity);
-        return pairs.Select(p =>
+        // The independently established identities compete, while every admissible
+        // pair of observations retains its own decision and documentary support.
+        var ids = pairs.SelectMany(p => new[] { p.first.Entity, p.summary.Entity }).Distinct().ToArray();
+        var anchors = await decisions.AnchorsAsync(ids, token);
+        var roots = ids.ToDictionary(id => id, anchors.Root);
+        var compatible = pairs.Select(p => (p.first, p.summary, p.terms,
+            Canonical: roots[p.first.Entity], Alias: roots[p.summary.Entity])).ToArray();
+        var identities = compatible.Select(p => (p.Canonical, p.Alias)).Distinct().ToArray();
+        var canonical = identities.ToLookup(p => p.Canonical);
+        var aliases = identities.ToLookup(p => p.Alias);
+        return compatible.Select(p =>
         {
-            var (first, summary, terms) = p;
-            var state = canonical[first.Entity].Count() == 1 && aliases[summary.Entity].Count() == 1 ? "confirmed" : "ambiguous";
-            var decision = new IdentityDecision(first.Entity, summary.Entity, first.Observation, summary.Observation, "", state, first.Name);
+            var (first, summary, terms, root, alias) = p;
+            var direction = anchors.Orient(root, alias);
+            var unique = direction.HasValue && canonical[root].Count() == 1 && aliases[alias].Count() == 1;
+            // Keep the register and the summary in their documentary roles,
+            // regardless of which identity is the established representative.
+            var decision = new IdentityDecision(direction?.Root ?? first.Entity, direction?.Alias ?? summary.Entity,
+                first.Observation, summary.Observation, "", unique ? "confirmed" : "ambiguous", first.Name);
             var proof = new Support(first.Observation, summary.Observation, first.Holder, summary.Holder, first.Employer, summary.Employer,
                 [.. terms.Select(w => w.Observation), first.Employer, summary.Employer, summary.Observation]);
             return (decision, proof);

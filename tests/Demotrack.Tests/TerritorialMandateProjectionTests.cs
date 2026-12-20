@@ -78,6 +78,8 @@ public sealed partial class TerritorialMandateProjectionTests
         Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.mandate_identity WHERE same_episode"));
         var pair = await db.QuerySingleAsync<(Guid Canonical, Guid Alias)>("SELECT canonical_id, alias_id FROM read_model.territorial_mandate_link_evidence");
         Assert.Equal(pair.Canonical, await db.ExecuteScalarAsync<Guid>("SELECT entity_id FROM read_model.resolve_public_graph_node(@Alias)", new { pair.Alias }));
+        Assert.Equal(pair.Canonical, await db.ExecuteScalarAsync<Guid>(
+            "SELECT DISTINCT canonical_id FROM read_model.independent_person_anchor WHERE alias_id = @Alias", new { pair.Alias }));
         var council = await db.QuerySingleAsync<(Guid Canonical, Guid Alias)>("SELECT canonical_id, alias_id FROM read_model.regional_council_identity_link_evidence");
         Assert.Equal(council.Canonical, await db.ExecuteScalarAsync<Guid>("SELECT entity_id FROM read_model.resolve_public_graph_node(@Alias)", new { council.Alias }));
         Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT cardinality(members) FROM read_model.graph_incidence(@Canonical, 'organization', 0)", new { council.Canonical }));

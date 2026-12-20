@@ -121,7 +121,7 @@ internal static class CanonicalIdentityReads
             ), links AS MATERIALIZED (
                 SELECT d.claimant_id AS canonical_id, d.subject_id AS alias_id, d.method, d.rule_version, d.reference_id,
                        d.claim_observation_id AS canonical_observation_id, d.decision_observation_id AS alias_observation_id,
-                       false AS is_documentary
+                       false AS is_documentary, NULL::bigint[] AS mandate_pieces
                 FROM root
                 JOIN knowledge.identity_candidate AS d ON d.claimant_id = root.canonical_id
                     AND d.method IN ('exact_provider_id', 'exact_hatvp_parliament_declaration')
@@ -129,22 +129,20 @@ internal static class CanonicalIdentityReads
                 WHERE NOT root.conflict
                 UNION ALL
                 SELECT d.canonical_id, d.alias_id, d.method, d.rule_version, d.reference_id,
-                       d.canonical_observation_id, d.alias_observation_id, true
+                       d.canonical_observation_id, d.alias_observation_id, true, d.mandate_pieces
                 FROM root
                 CROSS JOIN LATERAL (
-                    SELECT * FROM read_model.career_identity WHERE canonical_id = root.canonical_id
+                    SELECT *, NULL::bigint[] AS mandate_pieces FROM read_model.career_identity WHERE canonical_id = root.canonical_id
                     UNION ALL
-                    SELECT * FROM read_model.cited_identity WHERE canonical_id = root.canonical_id
+                    SELECT *, NULL::bigint[] FROM read_model.cited_identity WHERE canonical_id = root.canonical_id
                     UNION ALL
-                    SELECT * FROM read_model.holder_identity WHERE canonical_id = root.canonical_id
+                    SELECT *, NULL::bigint[] FROM read_model.holder_identity WHERE canonical_id = root.canonical_id
                     UNION ALL
                     SELECT canonical_id, alias_id, method, rule_version, reference_id,
-                           canonical_observation_id, alias_observation_id
+                           canonical_observation_id, alias_observation_id, NULL::bigint[]
                     FROM read_model.territorial_mandate_identity WHERE canonical_id = root.canonical_id
                     UNION ALL
-                    SELECT canonical_id, alias_id, method, rule_version, reference_id,
-                           canonical_observation_id, alias_observation_id
-                    FROM read_model.mandate_summary_identity WHERE canonical_id = root.canonical_id
+                    SELECT * FROM read_model.mandate_summary_documents WHERE canonical_id = root.canonical_id
                     OFFSET 0
                 ) d
                 WHERE NOT root.conflict
@@ -162,12 +160,12 @@ internal static class CanonicalIdentityReads
                 CROSS JOIN LATERAL (
                     SELECT * FROM read_model.projected_identity
                     WHERE entity_id = link.canonical_id
-                      AND (link.method IN ('official_holder_attestation', 'named_document_citation') OR observation_id = link.canonical_observation_id) LIMIT 1
+                      AND (link.method IN ('official_holder_attestation', 'named_document_citation', 'mandate_summary') OR observation_id = link.canonical_observation_id) LIMIT 1
                 ) AS actor
                 CROSS JOIN LATERAL (
                     SELECT * FROM read_model.projected_identity
                     WHERE entity_id = link.alias_id
-                      AND (link.method IN ('official_holder_attestation', 'named_document_citation') OR observation_id = link.alias_observation_id) LIMIT 1
+                      AND (link.method IN ('official_holder_attestation', 'named_document_citation', 'mandate_summary') OR observation_id = link.alias_observation_id) LIMIT 1
                 ) AS author
                 LEFT JOIN ingestion.person_observation AS roster ON roster.observation_id = actor.observation_id
                 JOIN ingestion.observation AS a ON a.id = link.canonical_observation_id
@@ -260,7 +258,7 @@ internal static class CanonicalIdentityReads
                 UNION ALL
                 SELECT 'mandate', NULL, NULL, NULL, NULL, piece.observation_id, piece.ordinal::integer,
                        NULL, NULL, NULL, NULL, NULL, NULL, NULL
-                FROM read_model.mandate_summary_pieces(p.canonical_id, p.alias_id) piece
+                FROM unnest(p.mandate_pieces) WITH ORDINALITY piece(observation_id, ordinal)
                 WHERE p.method = 'mandate_summary'
             ) AS piece ON true
             LEFT JOIN LATERAL (
