@@ -344,16 +344,248 @@ public sealed class BiographyNoticesTests
             });
     }
 
+    [PostgreSqlFact]
+    public Task UncorroboratedCareerCorrectionDoesNotBlockIndependentExercises() =>
+        UncorroboratedCareerCorrection(BiographyNotices.Ecologie, reverse: false);
+
+    [PostgreSqlFact]
+    public Task UncorroboratedCareerCorrectionDoesNotBlockIndependentExercisesForAnotherProducer() =>
+        UncorroboratedCareerCorrection(BiographyNotices.Ecologie with
+        {
+            Publication = new("career-fixture", "https://example.test/notices", BiographyEpisodeAnchor.CareerEntry),
+            Corroborate = null
+        }, reverse: true);
+
+    private static Task UncorroboratedCareerCorrection(BiographyNotices.ReadingAdapter adapter, bool reverse) => WithDatabase(async (database, db) =>
+    {
+        var settings = ReadingSettings();
+        var source = adapter.Source;
+        var projection = new IdentityProjection(database);
+        var original = Notice(Reference, Holder, Hash, ("2010", "2012"));
+        var challenged = Notice(Reference, Holder, new string('b', 64), ("2010", "2013"), ("2020", "2022"));
+        var other = Notice("notice-independent", "Morgan Exemple", new string('c', 64), ("2015", "2018"));
+        var confirmed = Notice(Reference, Holder, new string('d', 64), ("2010", "2013"));
+        BiographyCaptureNotice[] approved = [original, challenged, other, confirmed];
+        for (var i = 0; i < approved.Length; i++)
+        {
+            var notice = approved[i];
+            Permit(settings, notice.Id, notice.Document.Sha256, i, source);
+        }
+        settings[BiographyCapture.Authorizations + ":1:Passages:1"] = "2";
+        var first = await Publish([original], ExerciseReplies(original, "2010", "2010", "2012", "2012"), 0);
+        await AssertEpisodes(("2010", "2012", Hash));
+        var firstProof = CanonicalReads.Reference("position", source, first.Revision, ExerciseKey("2010", "2012"));
+
+        CorrectFirstExercise(settings, challenged.Document.Sha256, source);
+        var replacementReplies = ExerciseReplies(challenged, "2010", "2010", "2013", "2013");
+        var independentReplies = ExerciseReplies(challenged, "2020", "2020", "2022", "2022", index: 2);
+        var challengedReplies = new[] { replacementReplies[0] + "\n" + independentReplies[0],
+            replacementReplies[1] + "\n" + independentReplies[1], independentReplies[2] };
+        var otherReplies = ExerciseReplies(other, "2015", "2015", "2018", "2018");
+        var notices = reverse ? new[] { other, challenged } : [challenged, other];
+        var next = await Publish(notices, reverse ? [.. otherReplies, .. challengedReplies] : [.. challengedReplies, .. otherReplies], 1);
+        var pending = await db.QuerySingleAsync<(string Reason, string Reference, string ObsoleteKey, string ReplacementKey, long Previous, int Answers)>("""
+            SELECT reason, correction->>'Reference', correction->>'ObsoleteKey', correction->>'ReplacementKey',
+                obsolete_observation_id, cardinality(attempts)
+            FROM knowledge.position_correction_review WHERE state = 'pending'
+            """);
+        Assert.Equal("replacement-unverified", pending.Reason);
+        Assert.Equal(settings["Canonical:PositionCorrections:0:Reference"], pending.Reference);
+        Assert.Equal(ExerciseKey("2010", "2012"), pending.ObsoleteKey);
+        Assert.Equal(ExerciseKey("2010", "2013"), pending.ReplacementKey);
+        Assert.True(pending.Previous > 0);
+        Assert.Equal(3, pending.Answers);
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.position_snapshot WHERE corrections <> '[]'::jsonb"));
+        var attemptCount = await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt");
+        Assert.Equal("unchanged", (await BiographyCapture.StageAsync(database, settings, adapter, notices, [], 2,
+            new string('b', 64), Acquired.AddMinutes(2), default)).Outcome);
+        Assert.Null(await BiographyNotices.ResumeAsync(database, settings, adapter, new DocumentExtraction(database, null), default));
+        settings["Canonical:PositionCorrections:0:Reference"] = "Précision sur le rectificatif en attente";
+        Assert.Equal("analysis-queued", (await BiographyCapture.StageAsync(database, settings, adapter, notices, [], 2,
+            new string('b', 64), Acquired.AddMinutes(2), default)).Outcome);
+        Assert.Equal("unchanged", (await BiographyNotices.ResumeAsync(database, settings, adapter, new DocumentExtraction(database, null), default))?.Outcome);
+        Assert.Equal(attemptCount, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+        await AssertEpisodes(("2010", "2012", Hash), ("2015", "2018", other.Document.Sha256), ("2020", "2022", challenged.Document.Sha256));
+        await using var api = await StartApiAsync(database);
+        using var http = new HttpClient { BaseAddress = new Uri(api.Urls.Single()) };
+        var independentProof = CanonicalReads.Reference("position", source, next.Revision, ExerciseKey("2020", "2022"));
+        var otherProof = CanonicalReads.Reference("position", source, next.Revision, ExerciseKey("2015", "2018", other.Id));
+        const string firstLocator = "Parcours professionnel, élément 1";
+        await AssertPublishedProofAsync(http, firstProof, Hash, firstLocator);
+        await AssertPublishedProofAsync(http, independentProof, challenged.Document.Sha256, "Parcours professionnel, élément 2");
+        await AssertPublishedProofAsync(http, otherProof, other.Document.Sha256, firstLocator);
+        var unverifiedProof = CanonicalReads.Reference("position", source, next.Revision, ExerciseKey("2010", "2013"));
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/api/canonical/sources/" + unverifiedProof)).StatusCode);
+
+        await AssertApiEpisodes("2010", [("2010", "2012"), ("2020", "2022")]);
+        await AssertApiEpisodes("2015", [("2015", "2018")]);
+
+        CorrectFirstExercise(settings, confirmed.Document.Sha256, source);
+        var replacement = await Publish([confirmed], ExerciseReplies(confirmed, "2010", "2010", "2013", "2013"), 2);
+        var replacementProof = CanonicalReads.Reference("position", source, replacement.Revision, ExerciseKey("2010", "2013"));
+        await AssertEpisodes(("2010", "2013", confirmed.Document.Sha256), ("2015", "2018", other.Document.Sha256), ("2020", "2022", challenged.Document.Sha256));
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/api/canonical/sources/" + firstProof)).StatusCode);
+        await AssertPublishedProofAsync(http, replacementProof, confirmed.Document.Sha256, firstLocator);
+        await AssertPublishedProofAsync(http, independentProof, challenged.Document.Sha256, "Parcours professionnel, élément 2");
+        await AssertPublishedProofAsync(http, otherProof, other.Document.Sha256, firstLocator);
+
+        var attempts = await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt");
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.position_correction_review WHERE state = 'confirmed'"));
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.position_correction_review WHERE state = 'pending'"));
+        Assert.True(await projection.RebuildAsync(source, default));
+        await AssertEpisodes(("2010", "2013", confirmed.Document.Sha256), ("2015", "2018", other.Document.Sha256), ("2020", "2022", challenged.Document.Sha256));
+
+        await AssertApiEpisodes("2010", [("2010", "2013"), ("2020", "2022")]);
+        await AssertApiEpisodes("2015", [("2015", "2018")]);
+
+        // The former edition can be replayed after the replacement without restoring the obsolete exercise.
+        Assert.Equal("analysis-queued", (await BiographyCapture.StageAsync(database, settings, adapter, [original], [], 1,
+            new string('e', 64), Acquired.AddMinutes(4), default)).Outcome);
+        var old = await BiographyNotices.ResumeAsync(database, settings, adapter, new DocumentExtraction(database, null), default);
+        Assert.NotNull(old);
+        if (old.BatchId is { } oldBatch && old.Outcome == "accepted")
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(oldBatch, source, old.Revision), default);
+        Assert.Equal(attempts, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+        await AssertEpisodes(("2010", "2013", confirmed.Document.Sha256), ("2015", "2018", other.Document.Sha256), ("2020", "2022", challenged.Document.Sha256));
+        Assert.True(await projection.RebuildAsync(source, default));
+        await AssertApiEpisodes("2010", [("2010", "2013"), ("2020", "2022")]);
+
+        async Task AssertApiEpisodes(string year, (string? Start, string? End)[] expected)
+        {
+            var person = await db.QuerySingleAsync<Guid>("SELECT person_id FROM read_model.position WHERE effective_from = @day::date",
+                new { day = year + "-01-01" });
+            var chronology = (await http.GetFromJsonAsync<JsonElement>($"/api/canonical/entities/{person}/chronology"))
+                .GetProperty("items").EnumerateArray().Select(p => (p.GetProperty("effectiveFrom").GetString(), p.GetProperty("effectiveTo").GetString())).OrderBy(p => p.Item1);
+            var legacy = (await http.GetFromJsonAsync<JsonElement>($"/api/persons/{person}"))
+                .GetProperty("positions").EnumerateArray().Select(p => (p.GetProperty("startDate").GetString(), p.GetProperty("endDate").GetString())).OrderBy(p => p.Item1);
+            Assert.Equal(expected, chronology);
+            Assert.Equal(expected, legacy);
+        }
+
+        BiographyCaptureNotice Notice(string id, string holder, string sha, params (string Start, string End)[] episodes) => new(id,
+            Document(id, $"https://example.test/{id}") with { Id = id + ":" + sha, Title = holder, Sha256 = sha },
+            "2026-10-25", holder, "Parcours professionnel",
+            [holder, .. episodes.Select(e => $"{holder} a exercé comme directrice au Conseil fictif de {e.Start} à {e.End}.")],
+            Enumerable.Range(0, episodes.Length + 1).ToArray());
+
+        async Task<SnapshotResult> Publish(BiographyCaptureNotice[] notices, string[] replies, int edition)
+        {
+            Assert.Equal("analysis-queued", (await BiographyCapture.StageAsync(database, settings, adapter, notices, [], notices.Length,
+                new string((char)('a' + edition), 64), Acquired.AddMinutes(edition), default)).Outcome);
+            using var provider = new HttpClient(new Replies(replies));
+            var result = await BiographyNotices.ResumeAsync(database, settings, adapter,
+                new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false)), default);
+            Assert.Equal("accepted", result?.Outcome);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(result!.BatchId!.Value, source, result.Revision), default);
+            return result;
+        }
+
+        async Task AssertEpisodes(params (string Start, string End, string Sha)[] expected) =>
+            Assert.Equal(expected.Select(e => (e.Start + "-01-01", e.End + "-01-01", e.Sha)),
+                await db.QueryAsync<(string, string, string)>("""
+                    SELECT p.effective_from::text, p.effective_to::text, d.sha256 FROM read_model.position p
+                    JOIN ingestion.observation_document l USING (observation_id) JOIN ingestion.document d ON d.id = l.document_id
+                    ORDER BY p.effective_from
+                    """));
+    });
+
+    [PostgreSqlFact]
+    public Task CorrectionForAnotherHolderLeavesBothNoticesAdmissible() => WithDatabase(async (database, db) =>
+    {
+        var settings = ReadingSettings();
+        var projection = new IdentityProjection(database);
+        await projection.ProjectAsync(await PublishExercise(database, settings, ("2010", "2012", Hash), 0), default);
+        const string id = "notice-challenged";
+        const string holder = "Morgan Exemple";
+        var sha = new string('b', 64);
+        var challenged = new BiographyCaptureNotice(id, Document(id, $"https://example.test/{id}") with { Sha256 = sha, Title = holder },
+            "2026-10-25", holder, "Parcours professionnel",
+            [holder, $"{holder} a exercé comme directrice au Conseil fictif de 2010 à 2013.",
+                $"{holder} a exercé comme directrice au Conseil fictif de 2020 à 2022."], [0, 1, 2]);
+        var independent = new BiographyCaptureNotice(Reference, Document(Reference, Url) with { Sha256 = new string('c', 64) },
+            "2026-10-25", Holder, "Parcours professionnel", [Holder, $"{Holder} a exercé comme directrice au Conseil fictif de 2015 à 2018."], [0, 1]);
+        Permit(settings, id, sha, 1, Source);
+        settings[BiographyCapture.Authorizations + ":1:Passages:1"] = "2";
+        Permit(settings, Reference, independent.Document.Sha256, 2, Source);
+        CorrectFirstExercise(settings, sha);
+        settings["Canonical:PositionCorrections:0:ReplacementKey"] = ExerciseKey("2010", "2013", id);
+        var first = ExerciseReplies(challenged, "2010", "2010", "2013", "2013");
+        var second = ExerciseReplies(challenged, "2020", "2020", "2022", "2022", index: 2);
+        var third = ExerciseReplies(independent, "2015", "2015", "2018", "2018");
+        Assert.Equal("analysis-queued", (await BiographyCapture.StageAsync(database, settings, BiographyNotices.Ecologie,
+            [challenged, independent], [], 2, sha, Acquired.AddMinutes(1), default)).Outcome);
+        using var provider = new HttpClient(new Replies([first[0] + "\n" + second[0], first[1] + "\n" + second[1],
+            first[2] + "\n" + second[2], .. third]));
+        var result = await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Ecologie,
+            new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false)), default);
+        Assert.Equal("accepted", result?.Outcome);
+        await projection.ProjectAsync(ObservationBatchAccepted.Create(result!.BatchId!.Value, Source, result.Revision), default);
+        Assert.Equal("incompatible-exercise", await db.QuerySingleAsync<string>("SELECT reason FROM knowledge.position_correction_review"));
+        Assert.Equal(new[] { "2012-01-01", "2018-01-01", "2022-01-01" },
+            await db.QueryAsync<string>("SELECT effective_to::text FROM read_model.position ORDER BY effective_from"));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.position_snapshot WHERE corrections <> '[]'::jsonb"));
+    });
+
+    [PostgreSqlFact]
+    public Task CorrectionCannotReviveAWithdrawnSpellingOfTheOldExercise() => WithDatabase(async (database, db) =>
+    {
+        var settings = ReadingSettings();
+        var projection = new IdentityProjection(database);
+        await projection.ProjectAsync(await PublishExercise(database, settings, ("2010", "2012", Hash), 0), default);
+        await new SnapshotStore(database).WithdrawAsync(Source, "observation", ExerciseKey("2010", "2012"), default);
+        var sha = new string('b', 64);
+        CorrectFirstExercise(settings, sha);
+        Permit(settings, Reference, sha, 1, Source);
+        settings[BiographyCapture.Authorizations + ":1:Passages:1"] = "2";
+        var notice = new BiographyCaptureNotice(Reference, Document(Reference, Url) with { Sha256 = sha },
+            "2026-10-25", Holder, "Parcours professionnel",
+            [Holder, $"{Holder} a exercé comme directrice au Conseil fictif de 2010 à 2013.",
+                $"{Holder} a exercé comme Directrice au Conseil fictif de 2010 à 2012."], [0, 1, 2]);
+        var replacement = ExerciseReplies(notice, "2010", "2010", "2013", "2013");
+        var variant = ExerciseReplies(notice, "2010", "2010", "2012", "2012", index: 2, title: "Directrice");
+        Assert.Equal("analysis-queued", (await BiographyCapture.StageAsync(database, settings, BiographyNotices.Ecologie,
+            [notice], [], 1, sha, Acquired.AddMinutes(1), default)).Outcome);
+        using var provider = new HttpClient(new Replies(replacement.Zip(variant, (a, b) => a + "\n" + b)));
+        var result = await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Ecologie,
+            new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false)), default);
+        Assert.Equal("accepted", result?.Outcome);
+        await projection.ProjectAsync(ObservationBatchAccepted.Create(result!.BatchId!.Value, Source, result.Revision), default);
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
+        Assert.True(await projection.RebuildAsync(Source, default));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
+    });
+
+    [PostgreSqlFact]
+    public Task TypographicCorrectionKeepsItsConfirmedDecisionOnReplay() => WithDatabase(async (database, db) =>
+    {
+        var settings = ReadingSettings();
+        var projection = new IdentityProjection(database);
+        await projection.ProjectAsync(await PublishExercise(database, settings, ("2010", "2012", Hash), 0), default);
+        var sha = new string('c', 64);
+        CorrectFirstExercise(settings, sha);
+        settings["Canonical:PositionCorrections:0:ReplacementKey"] = ExerciseKey("2010", "2012", title: "Directrice");
+        await projection.ProjectAsync(await PublishExercise(database, settings, ("2010", "2012", sha), 1, "Directrice"), default);
+        Assert.Equal("Directrice", await db.QuerySingleAsync<string>("SELECT title FROM read_model.position"));
+
+        // Exercise the admission again against the same recorded inputs.
+        await db.ExecuteAsync("UPDATE ingestion.biography_capture SET completed = false WHERE source = @source", new { source = Source });
+        var result = await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Ecologie, new DocumentExtraction(database, null), default);
+        Assert.Equal("unchanged", result?.Outcome);
+        Assert.Equal("confirmed", await db.QuerySingleAsync<string>("SELECT state FROM knowledge.position_correction_review"));
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.batch"));
+        Assert.Equal(6, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+    });
+
     private static ConfigurationManager ReadingSettings() => new()
     {
         ["Canonical:DocumentAnalysis:Region"] = "Global",
         ["Canonical:DocumentAnalysis:ProjectId"] = "qualification"
     };
 
-    private static void CorrectFirstExercise(IConfiguration settings, string sha)
+    private static void CorrectFirstExercise(IConfiguration settings, string sha, string source = Source)
     {
         const string prefix = "Canonical:PositionCorrections:0:";
-        settings[prefix + "Source"] = Source;
+        settings[prefix + "Source"] = source;
         settings[prefix + "DocumentSha256"] = sha;
         settings[prefix + "ObsoleteKey"] = ExerciseKey("2010", "2012");
         settings[prefix + "ReplacementKey"] = ExerciseKey("2010", "2013");
@@ -361,41 +593,41 @@ public sealed class BiographyNoticesTests
     }
 
     private static async Task<ObservationBatchAccepted> PublishExercise(NpgsqlDataSource database, IConfiguration settings,
-        (string Start, string End, string Sha) episode, int ordinal)
+        (string Start, string End, string Sha) episode, int ordinal, string title = "directrice")
     {
         Permit(settings, Reference, episode.Sha, ordinal, Source);
         var document = Document(Reference, Url) with { Id = Reference + ":" + episode.Sha, Sha256 = episode.Sha };
         var capture = new BiographyCaptureNotice(Reference, document, "2026-10-25", Holder,
-            "Parcours professionnel", [Holder, $"{Holder} a exercé comme directrice au Conseil fictif de {episode.Start} à {episode.End}."], [0, 1]);
+            "Parcours professionnel", [Holder, $"{Holder} a exercé comme {title} au Conseil fictif de {episode.Start} à {episode.End}."], [0, 1]);
         Assert.Equal("analysis-queued", (await BiographyCapture.StageAsync(database, settings, BiographyNotices.Ecologie,
             [capture], [], 1, episode.Sha, Acquired.AddMinutes(ordinal), default)).Outcome);
-        using var provider = new HttpClient(new Replies(ExerciseReplies(capture, episode.Start, episode.Start, episode.End, episode.End)));
+        using var provider = new HttpClient(new Replies(ExerciseReplies(capture, episode.Start, episode.Start, episode.End, episode.End, title: title)));
         var result = await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Ecologie,
             new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false)), default);
         Assert.Equal("accepted", result?.Outcome);
         return ObservationBatchAccepted.Create(result!.BatchId!.Value, Source, result.Revision);
     }
 
-    private static string ExerciseKey(string start, string end) => "biographies:position:" + Reference + ":" + BiographyValues.Digest(new
+    private static string ExerciseKey(string start, string end, string id = Reference, string title = "directrice") => "biographies:position:" + id + ":" + BiographyValues.Digest(new
     {
-        Title = "directrice",
+        Title = title,
         Organization = "Conseil fictif",
         Start = start,
         End = end
     })[..32];
 
     private static string[] ExerciseReplies(BiographyCaptureNotice notice, string startText = "juin 2021", string start = "2021-06",
-        string endText = "août 2022", string end = "2022-08")
+        string endText = "août 2022", string end = "2022-08", int index = 1, string title = "directrice")
     {
-        var passage = notice.Passages[1];
-        var evidence = new[] { new { passage = 2, citation = passage } };
+        var passage = notice.Passages[index];
+        var evidence = new[] { new { passage = index + 1, citation = passage } };
         var debut = new { texte = startText, valeur = start };
         var fin = new { texte = endText, valeur = end };
         return [
             JsonSerializer.Serialize(new { fait = passage, preuves = evidence }),
-            JsonSerializer.Serialize(new { n = 1, nature = "exercice", modalite = "affirme", titulaire = notice.Subject,
-                fonction = "directrice", organisme = "Conseil fictif", debut, fin }),
-            JsonSerializer.Serialize(new { n = 1, nature = "exercice", titulaire = notice.Subject, fonction = "directrice",
+            JsonSerializer.Serialize(new { n = index, nature = "exercice", modalite = "affirme", titulaire = notice.Subject,
+                fonction = title, organisme = "Conseil fictif", debut, fin }),
+            JsonSerializer.Serialize(new { n = index, nature = "exercice", titulaire = notice.Subject, fonction = title,
                 organisme = "Conseil fictif", debut, fin, affirmee = true, seule = true, preuves = evidence })
         ];
     }

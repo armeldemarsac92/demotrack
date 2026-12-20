@@ -4,10 +4,11 @@ namespace Demotrack.Canonical.Ingestion;
 // A passage number, a missing row or an amended document cannot do that on its own.
 internal static class PositionCorrections
 {
-    internal static PositionCorrection[] Read(IConfiguration configuration, string source, string sha256) =>
+    internal static PositionCorrection[] Read(IConfiguration configuration, string source, string? sha256 = null) =>
         configuration.GetSection("Canonical:PositionCorrections").GetChildren()
-            .Where(item => item["Source"] == source && item["DocumentSha256"] == sha256)
-            .Select(item => item.Get<PositionCorrection>() ?? throw new InvalidDataException("Rectificatif incomplet."))
+            .Where(item => item["Source"] == source && (sha256 is null || item["DocumentSha256"] == sha256))
+            .Select(item => new PositionCorrection(source, item["DocumentSha256"] ?? "", item["ObsoleteKey"] ?? "",
+                item["ReplacementKey"] ?? "", item["Reference"] ?? ""))
             .Distinct().ToArray();
 
     internal static void Validate(string source, string sha256, PositionCorrection[] corrections, IEnumerable<string> incoming)
@@ -15,13 +16,19 @@ internal static class PositionCorrections
         var received = incoming.ToHashSet(StringComparer.Ordinal);
         var replaced = new HashSet<string>(StringComparer.Ordinal);
         foreach (var correction in corrections)
-        {
-            if (correction.Source != source || correction.DocumentSha256 != sha256 ||
-                string.IsNullOrWhiteSpace(correction.Reference) || string.IsNullOrWhiteSpace(correction.ObsoleteKey) ||
-                !received.Contains(correction.ReplacementKey) || received.Contains(correction.ObsoleteKey) ||
-                !replaced.Add(correction.ObsoleteKey))
+            if (InvalidReason(source, sha256, correction, received, !replaced.Add(correction.ObsoleteKey)) is not null)
                 throw new InvalidDataException("Le rectificatif doit identifier une fonction remplacée et son remplacement attesté.");
-        }
+    }
+
+    internal static string? InvalidReason(string source, string sha256, PositionCorrection correction, HashSet<string> received, bool ambiguous)
+    {
+        if (correction.Source != source || correction.DocumentSha256 != sha256 ||
+            string.IsNullOrWhiteSpace(correction.Reference) || string.IsNullOrWhiteSpace(correction.ObsoleteKey) ||
+            string.IsNullOrWhiteSpace(correction.ReplacementKey))
+            return "invalid-reference";
+        if (ambiguous || received.Contains(correction.ObsoleteKey))
+            return "ambiguous-correction";
+        return received.Contains(correction.ReplacementKey) ? null : "replacement-unverified";
     }
 
     // Withdrawal of an episode follows every cited change of key, even when

@@ -57,20 +57,6 @@ internal static class BiographyPublicationRepository
         return rows.ToArray();
     }
 
-    internal static Task<bool> HasPendingCorrectionAsync(NpgsqlConnection db, NpgsqlTransaction tx, string source, PositionCorrection[] changes,
-        CancellationToken token) =>
-        db.ExecuteScalarAsync<bool>(new CommandDefinition("""
-            WITH latest AS (
-                SELECT s.corrections FROM ingestion.batch b LEFT JOIN ingestion.position_snapshot s ON s.batch_id = b.id
-                WHERE b.source = @source AND b.publication_scope = '' ORDER BY b.revision DESC LIMIT 1
-            )
-            SELECT EXISTS (SELECT FROM latest, jsonb_array_elements(@changes::jsonb) item
-                WHERE NOT coalesce(latest.corrections, '[]'::jsonb) @> jsonb_build_array(item)
-                  AND EXISTS (SELECT FROM ingestion.batch b JOIN ingestion.observation o ON o.batch_id = b.id
-                      WHERE b.source = @source AND b.publication_scope = '' AND o.kind = 'position'
-                        AND o.external_id = item ->> 'ObsoleteKey'))
-            """, new { source, changes = JsonSerializer.Serialize(changes) }, tx, cancellationToken: token));
-
     internal static async Task SaveEvidenceAsync(NpgsqlConnection db, NpgsqlTransaction tx, Guid accepted, BiographyFact[] rows,
         Dictionary<string, long> links, CancellationToken token)
     {

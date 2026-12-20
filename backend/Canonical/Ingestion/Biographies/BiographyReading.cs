@@ -40,7 +40,7 @@ internal static class BiographyReading
             try
             {
                 if (await ReadNoticeAsync(db, adapter, extraction, notice, input, Allowed, token) is { } facts)
-                    resolved.Add(new(notice.Id, facts));
+                    resolved.Add(new(notice.Id, notice.Sha256, facts));
             }
             catch (HttpRequestException) when (!token.IsCancellationRequested)
             {
@@ -72,18 +72,15 @@ internal static class BiographyReading
             return null;
 
         var factsToPublish = candidates.Where(f => permitted.Contains(f.DocumentId)).ToList();
-        var corrections = new List<PositionCorrection>();
-        foreach (var edition in factsToPublish.GroupBy(f => f.Sha256))
-        {
-            var documented = PositionCorrections.Read(configuration, source, edition.Key);
-            PositionCorrections.Validate(source, edition.Key, documented, edition.Select(f => f.RoleKey));
-            corrections.AddRange(documented);
-        }
+        var correctionFingerprint = BiographyCapture.CorrectionFingerprint(configuration, source);
+        var corrections = resolved.Where(n => permitted.Contains(n.DocumentId))
+            .SelectMany(n => PositionCorrections.Read(configuration, source, n.Sha256)
+                .Select(c => new BiographyCorrection(n.DocumentId, n.Sha256, c))).ToArray();
         var result = await BiographyPublication.PublishAsync(db, tx, adapter.Publication, current.Fingerprint, current.Received, factsToPublish, current.Gone,
-            new DateTimeOffset(current.CapturedAt, TimeSpan.Zero), today, token, [.. corrections]);
+            new DateTimeOffset(current.CapturedAt, TimeSpan.Zero), today, token, corrections, correctionFingerprint);
         if (result.Outcome is "accepted" or "unchanged")
         {
-            await BiographyCaptureRepository.FinishPublicationAsync(db, tx, source, result.BatchId, !pending, token);
+            await BiographyCaptureRepository.FinishPublicationAsync(db, tx, source, result.BatchId, !pending, correctionFingerprint, token);
             var receipt = result.BatchId is { } batch ? ObservationBatchAccepted.Create(batch, source, result.Revision).EventId : (Guid?)null;
             var admitted = factsToPublish.Select(f => f.DocumentId).Distinct().ToArray();
             await DocumentAdmission.FinishAsync(db, tx, admitted, "admitted", token, eventId: receipt);
@@ -169,5 +166,5 @@ internal static class BiographyReading
         };
     }
 
-    private sealed record NoticeReading(long DocumentId, BiographyFact[] Facts);
+    private sealed record NoticeReading(long DocumentId, string Sha256, BiographyFact[] Facts);
 }

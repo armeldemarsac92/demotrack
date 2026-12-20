@@ -25,25 +25,44 @@ internal sealed record BiographyPublicationMapping(string Source, string Collect
         fact.Start is { Length: 10 } ? Day(fact.Start) : null;
 }
 
+internal sealed record BiographyCorrection(long DocumentId, string Sha256, PositionCorrection Correction);
+
 internal static class BiographyPublication
 {
     internal static async Task<SnapshotResult> PublishAsync(NpgsqlConnection db, NpgsqlTransaction tx, BiographyPublicationMapping mapping, string fingerprint,
         int received, List<BiographyFact> facts, string[] gone, DateTimeOffset collectedAt, DateOnly currentDay, CancellationToken token,
-        PositionCorrection[]? corrections = null)
+        BiographyCorrection[]? corrections = null, string correctionFingerprint = "")
     {
         var source = mapping.Source;
         var (batch, revision) = await BiographyPublicationRepository.ReadLatestBatchAsync(db, tx, source, token);
         var history = await BiographyPublicationRepository.PreviousFactsAsync(db, tx, source, batch, facts.Select(f => f.PersonKey).Distinct().ToArray(), token);
-        var previous = history.Where(p => p.BatchId == batch && p.WasPublic).ToArray();
+        var repository = new PositionHistoryRepository(db, tx, token);
+        var recorded = await repository.ReadCorrectionsAsync(source);
+        var changes = await ConfirmCorrectionsAsync(repository, source, facts, history, recorded, corrections ?? [], correctionFingerprint);
+        var allChanges = changes.Concat(recorded).ToArray();
+        var invalidated = allChanges.Select(c => c.ObsoleteKey).ToHashSet(StringComparer.Ordinal);
+        var replacements = allChanges.Select(c => c.ReplacementKey).Except(invalidated).ToHashSet(StringComparer.Ordinal);
+        if (invalidated.Count != 0)
+        {
+            // Apply the same decision to incoming and retained spellings. Only the
+            // exact replacement may legitimately differ in typography alone.
+            var obsolete = history.Where(p => invalidated.Contains(p.RoleKey)).ToArray();
+            bool Superseded(BiographyFact f) => invalidated.Contains(f.RoleKey) || !replacements.Contains(f.RoleKey) &&
+                obsolete.Any(p => p.PersonKey == f.PersonKey &&
+                ObservationNames.Normalize(p.GivenName + " " + p.FamilyName) == ObservationNames.Normalize(f.GivenName + " " + f.FamilyName) &&
+                p.SameFunction(f) && p.Start == f.Start && p.End == f.End);
+            facts.RemoveAll(Superseded);
+            history = history.Where(p => !Superseded(p)).ToArray();
+        }
         // A short reading cannot erase a former function. Reuse an old key only when
         // the notice, the holder, and an attested episode identify it unambiguously.
+        var previous = history.Where(p => p.BatchId == batch && p.WasPublic).ToArray();
         List<BiographyFact> merged = [.. facts];
-        var changes = ConfirmCorrections(facts, history, corrections ?? []);
-        var used = changes.Select(c => c.ObsoleteKey).ToHashSet(StringComparer.Ordinal);
+        var used = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < merged.Count; i++)
         {
             var fact = merged[i];
-            if (changes.Any(c => c.ReplacementKey == fact.RoleKey))
+            if (replacements.Contains(fact.RoleKey))
                 continue;
             var samePublication = history.Where(p => mapping.SamePublication(p, fact) && !used.Contains(p.RoleKey))
                 .DistinctBy(p => p.RoleKey).ToArray();
@@ -172,8 +191,7 @@ internal static class BiographyPublication
             "Attribution selon chaque notice", collectedAt, null, fingerprint);
         var snapshot = new ObservationSnapshot(source, manifest, observations, received, 0, new Dictionary<string, int>())
         { TrackDocumentCorrections = true };
-        var repository = new PositionHistoryRepository(db, tx, token);
-        snapshot = await repository.BindWithdrawalsAsync(snapshot, changes);
+        snapshot = PositionCorrections.BindWithdrawals(snapshot, allChanges);
         var result = await SnapshotStore.AcceptAsync(db, tx, snapshot, "", batch is null ? null : revision, token);
         if (result is not { Outcome: "accepted", BatchId: { } accepted })
             return result;
@@ -186,22 +204,44 @@ internal static class BiographyPublication
     private static bool Covers(string? prior, string? incoming) =>
         incoming is null || prior == incoming || prior?.StartsWith(incoming + "-", StringComparison.Ordinal) == true;
 
-    private static PositionCorrection[] ConfirmCorrections(List<BiographyFact> facts, BiographyFact[] history, PositionCorrection[] corrections)
+    private static async Task<PositionCorrection[]> ConfirmCorrectionsAsync(PositionHistoryRepository repository, string source,
+        List<BiographyFact> facts, BiographyFact[] history, PositionCorrection[] recorded, BiographyCorrection[] corrections,
+        string configurationFingerprint)
     {
-        var changes = new Dictionary<string, PositionCorrection>(StringComparer.Ordinal);
-        foreach (var correction in corrections)
+        var changes = new List<PositionCorrection>();
+        var blocked = new HashSet<(long Document, string Key)>();
+        foreach (var candidate in corrections)
         {
-            // The target may have been withdrawn. Its key still restricts any
-            // replacement, without making the old episode eligible for display.
+            var correction = candidate.Correction;
+            var edition = facts.Where(f => f.DocumentId == candidate.DocumentId).ToArray();
+            var received = edition.Select(f => f.RoleKey).ToHashSet(StringComparer.Ordinal);
+            var ambiguous = corrections.Any(other => other != candidate &&
+                (other.Correction.ObsoleteKey == correction.ObsoleteKey || other.Correction.ReplacementKey == correction.ReplacementKey));
+            var reason = PositionCorrections.InvalidReason(source, candidate.Sha256, correction, received, ambiguous);
+            // The target may have been withdrawn. Its key still restricts any replacement.
             var former = history.FirstOrDefault(p => p.RoleKey == correction.ObsoleteKey);
-            if (former is null)
-                continue;
-            var current = facts.Single(p => p.RoleKey == correction.ReplacementKey && p.Sha256 == correction.DocumentSha256);
-            if (former.PersonKey != current.PersonKey || former.GivenName != current.GivenName || former.FamilyName != current.FamilyName ||
-                facts.Any(p => p.RoleKey == former.RoleKey) || !changes.TryAdd(current.RoleKey, correction))
-                throw new InvalidDataException("Le rectificatif ne cible pas un exercice unique de la même personne.");
+            var replacements = edition.Where(p => p.RoleKey == correction.ReplacementKey && p.Sha256 == correction.DocumentSha256).ToArray();
+            if (reason is null)
+            {
+                if (former is null)
+                    reason = "obsolete-not-found";
+                else if (replacements is not [var current] || former.PersonKey != current.PersonKey ||
+                    former.GivenName != current.GivenName || former.FamilyName != current.FamilyName ||
+                    facts.Any(p => p.RoleKey == former.RoleKey))
+                    reason = "incompatible-exercise";
+                else if (recorded.Any(c => c.ObsoleteKey == correction.ReplacementKey ||
+                    c.ObsoleteKey == correction.ObsoleteKey && c.ReplacementKey != correction.ReplacementKey))
+                    reason = "superseded-correction";
+            }
+            await repository.RecordReviewAsync(candidate.DocumentId, correction, configurationFingerprint,
+                former?.OriginId ?? former?.PriorObservationId, reason);
+            if (reason is null)
+                changes.Add(correction);
+            else
+                blocked.Add((candidate.DocumentId, correction.ReplacementKey));
         }
-        return changes.Values.OrderBy(c => c.ReplacementKey, StringComparer.Ordinal).ToArray();
+        facts.RemoveAll(f => blocked.Contains((f.DocumentId, f.RoleKey)));
+        return changes.OrderBy(c => c.ReplacementKey, StringComparer.Ordinal).ToArray();
     }
 
     internal static string? AttestationDigest(BiographyOrganizationAttestation? attestation) => attestation?.IsEligible() != true ? null :
