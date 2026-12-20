@@ -16,6 +16,10 @@ Connecteurs → extraction → normalisation → observations canoniques typées
 
 ### Contrôle des changements
 
+Avant chaque étape, identifier la capacité partagée, le type d’entité et les candidats compatibles. Vérifier la séparation du transport, de l’adaptation, de l’orchestration, des décisions, de la persistance et des requêtes SQL. Quand une famille de sources est créée ou étendue, démontrer avec un producteur supplémentaire sur les mêmes types que son adaptateur, son mapping et sa configuration suffisent. Couvrir les droits, la panne isolée, la reprise, la réconciliation par type, les preuves révisables et le retrait. Corriger immédiatement les dérives confirmées dans le périmètre, avant toute extension qui en dépend, sans attendre 18.09. La lisibilité se vérifie sur le chemin complet, sans cible de lignes.
+
+Une fenêtre de contemporanéité sert à comparer deux pièces datées. Réexaminer ensuite la décision sur ces pièces exactes, leurs droits et les appuis concurrents. Le renouvellement d’une référence, un changement de fonction, une interruption ou une omission ne suffisent pas à révoquer une preuve. La publication d’une pièce historique reste limitée aux observations nécessaires et autorisées.
+
 Pour chaque anomalie, reproduire le cas, identifier la règle commune et rechercher les autres chemins exposés, SQL compris. Partager la politique et les scénarios de régression quand les besoins coïncident. Vérifier les deux ordres, l’appui concurrent, la correction ciblée, le retrait d’un appui puis du dernier et les preuves restituées. Distinguer les cas acceptés, écartés et ambigus.
 
 Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline, la réutilisation, la reconstruction et la maintenabilité. Relire synthèse du bot, avis, conversation et fils de toutes les révisions après changement et avant fusion. Pendant le travail, contrôler les PR intégrées à la reprise, au moins une fois par heure et avant clôture. Rattacher chaque conclusion au signalement. Vérifier l’intégration avant la livraison suivante.
@@ -31,7 +35,7 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 
 ## Travaux ponctuels
 
-**Reprise du 20 décembre 2026.** Poursuivre les employeurs, leurs publications et la recherche d’affiliations, avec vérification distincte du site, de l’éditeur et des preuves de fonction. La [demande de #255](https://github.com/armeldemarsac92/demotrack/pull/255#issuecomment-7885551142) est qualifiée sur trois notices fictives avec réponses Luna réelles. La mesure sur corpus indépendant reste ouverte.
+**Reprise du 20 décembre 2026.** Démontrer l’ajout d’un troisième producteur d’auditions sans modifier le traitement commun, puis poursuivre les employeurs, leurs publications et la recherche d’affiliations, avec vérification distincte du site, de l’éditeur et des preuves de fonction. La [demande de #255](https://github.com/armeldemarsac92/demotrack/pull/255#issuecomment-7885551142) est qualifiée sur trois notices fictives avec réponses Luna réelles. La mesure sur corpus indépendant reste ouverte.
 
 | Parcours | Preuve disponible et limite |
 |---|---|
@@ -55,6 +59,7 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 | 18.08-44 à 47, auditions | Collecte partielle, 27 rapports de l’Assemblée et 30 du Sénat. Sur copie de V, 17 rapprochements DILA et Assemblée, 61 pièces. Reconstruction d’une fonction et de ses participants. Le retrait d’une ligne laisse 16 liens, celui du rapport en laisse 12. Scission, formats alternatifs et reprise des recherches sur scénarios. |
 | 18.08-23 et 44 à 47, lectures de carrière | Quinze liens avec les pièces du Sénat en qualification, treize hors de ce périmètre. Sur la copie de qualification, 46 lectures d’identité et 79 pièces après le regroupement des contrôles. Le débit reste à vérifier en 19. |
 | 18.08-44 à 47, listes collectives | Sur copie, les trois réponses conservées d’une annexe réelle de l’Assemblée donnent cinq fonctions vérifiées et une abstention. Cinq fiches et leurs pièces ouvertes aux deux largeurs. Quatre fonctions après retrait individuel, aucune après retrait du rapport. |
+| 18.08-44 à 47, historique des annuaires | Sur copie de V, le renouvellement réel de DILA faisait passer 17 rapprochements à zéro. Les 17 sont rétablis après reprise et reconstruction, avec leurs 61 pièces. Les deux contrats et Chrome aux deux largeurs sont contrôlés. |
 | 18.08-48 à 66, 18.09 et 19 | Employeurs, pièces privées, identités, carrières, recherche, exports, graphe, exploitation, bascule et charge. Les mandats, votes, amendements, collaborations, intérêts, marchés et activités de lobbying restent dans le bilan global. |
 
 Distinguer contrôles simulés, archives réelles restaurées, accès au fournisseur, code intégré, déploiement et exploitation. Mesurer les parcours utilisables et les croisements de producteurs distincts. Deux flux du même producteur ne démontrent pas ce dernier point.

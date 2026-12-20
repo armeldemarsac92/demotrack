@@ -4,6 +4,21 @@ namespace Demotrack.Canonical.Ingestion;
 // snapshot store. Only a public roster can opt into historical admission.
 internal static class PositionHistory
 {
+    // A reference carries its own dated evidence. Other items in that export
+    // (for instance the directory hierarchy) need no historical republication.
+    internal static bool TracksDirectoryEvidence(ObservationSnapshot input, string scope) =>
+        scope.Length == 0 && !input.Overlapping && !input.ReviewOnly &&
+        (input.Corrections.Length != 0 || input.Observations.OfType<PositionObservation>().Any(p => p.AffiliationReference && IsAttested(p)));
+
+    private static bool IsAttested(PositionObservation position) =>
+        position is
+        {
+            OrganizationKey: not null, EmployerPersonKey: null, TemporalConflict: false,
+            Evidence: { IsPublic: true, AssertionKind: "official_record", Capture: null, ObservedOn: not null }
+        }
+        && (position is { AffiliationReference: true, TemporalStatus: "observed_current" }
+            or { TemporalStatus: "ended", PositionKind: "administrative_assignment" });
+
     internal sealed class Episode
     {
         public long Id { get; init; }
@@ -23,7 +38,19 @@ internal static class PositionHistory
         if (!input.RetainPositionHistory)
         {
             if (input.Corrections.Length != 0)
-                throw new InvalidDataException("La correction exige un annuaire à historique.");
+            {
+                if (streamed || !TracksDirectoryEvidence(input, scope))
+                    throw new InvalidDataException("La correction exige un annuaire à historique.");
+                // A correction may end the assignment, so the successor need
+                // not be a current reference. The old key must be absent in
+                // every status, including ended and private observations.
+                var positions = input.Observations.OfType<PositionObservation>().ToArray();
+                PositionCorrections.Validate(input.Source, input.Document.Sha256, input.Corrections,
+                    positions.Select(p => p.Evidence.ExternalId));
+                var attested = positions.Where(IsAttested).Select(p => p.Evidence.ExternalId).ToHashSet(StringComparer.Ordinal);
+                if (input.Corrections.Any(c => !attested.Contains(c.ReplacementKey)))
+                    throw new InvalidDataException("Le remplacement doit être une fonction attestée dans cet annuaire.");
+            }
             return;
         }
 

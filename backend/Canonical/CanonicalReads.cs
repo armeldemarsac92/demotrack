@@ -285,11 +285,14 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         var prefix = $"canonical:{kind}:";
         var key = sourceId.StartsWith(prefix, StringComparison.Ordinal) ? sourceId[prefix.Length..] : sourceId;
         return (await CanonicalDirectoryReads.ReadRowsAsync<Guid?>(dataSource, """
-            SELECT (array_agg(DISTINCT target.entity_id))[1]
+            SELECT (array_agg(DISTINCT coalesce(target.entity_id, historical.entity_id)))[1]
             FROM knowledge.identity AS registered
-            CROSS JOIN LATERAL read_model.resolve_public_graph_node(registered.id) AS target
-            WHERE registered.source_entity_id = @key AND registered.kind = @kind AND target.kind = @kind
-            HAVING count(DISTINCT target.entity_id) = 1
+            LEFT JOIN LATERAL read_model.resolve_public_graph_node(registered.id) AS target ON true
+            LEFT JOIN LATERAL read_model.detailed_identity(CASE WHEN target.entity_id IS NULL AND registered.kind = 'person'
+                THEN registered.id END) historical ON true
+            WHERE registered.source_entity_id = @key AND registered.kind = @kind
+              AND coalesce(target.kind, historical.kind) = @kind
+            HAVING count(DISTINCT coalesce(target.entity_id, historical.entity_id)) = 1
             """, new { key, kind }, token)).SingleOrDefault();
     }
 
@@ -329,11 +332,14 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
 
     private async Task<EntityDetail?> EntityAsync(Guid id, CancellationToken token, bool observed = false)
     {
-        return (await CanonicalDirectoryReads.ReadRowsAsync<EntityDetail>(dataSource, EntityQuery + "\n" + """
-            WHERE entry.entity_id = (
-                SELECT CASE WHEN @observed AND kind = 'person' THEN @id ELSE entity_id END
-                FROM read_model.resolve_public_graph_node(@id)) AND
-            """ + "\n" + VisibleIdentityConditions, new { id, observed }, token)).SingleOrDefault();
+        const string target = """
+            WITH requested AS (
+                SELECT coalesce((SELECT CASE WHEN @observed AND kind = 'person' THEN @id ELSE entity_id END
+                    FROM read_model.resolve_public_graph_node(@id)), @id) AS id
+            )
+            """;
+        return (await CanonicalDirectoryReads.ReadRowsAsync<EntityDetail>(dataSource,
+            target + "\n" + EntityQuery + "\nWHERE " + VisibleIdentityConditions, new { id, observed }, token)).SingleOrDefault();
     }
 
     private const string EntityQuery = $$"""
@@ -394,7 +400,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                            WHERE p.person_id = ANY(links.members)
                        )
                    ) END AS ParliamentaryData
-            FROM read_model.published_identity AS entry
+            FROM requested CROSS JOIN LATERAL read_model.detailed_identity(requested.id) AS entry
             """ + "\n" + EntryEvidence + "\n" + """
             LEFT JOIN LATERAL (
                 SELECT * FROM ingestion.organization_observation WHERE observation_id = entry.observation_id LIMIT 1
@@ -1209,6 +1215,8 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             return await ReadAsync(ObservationKey + "\n" + SupportedParticipant, reference);
 
         var evidence = await ReadAsync(publication, reference);
+        if (evidence is null && reference.EdgeId is null && reference.Kind is "person" or "organization" or "position")
+            evidence = await ReadAsync(DirectoryReference, reference);
         if (evidence is null && reference.Kind == "organization")
             evidence = await ReadAsync(legalUnitKey + "\n" + selectProof + VisibleLegalUnit, reference);
 
@@ -1221,6 +1229,21 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         }
         return evidence;
     }
+
+    private const string DirectoryReference = ObservationKey + """
+
+        SELECT key.id, key.document_id
+        FROM observation_key key
+        JOIN ingestion.observation observation ON observation.id = key.id AND observation.kind = @Kind
+        JOIN ingestion.official_hearing_affiliation_input role ON role.batch_id = observation.batch_id AND role.reference
+            AND key.id IN (role.observation_id, role.holder_id, role.employer_id)
+        JOIN knowledge.identity_candidate pair ON pair.claim_observation_id = role.observation_id
+            AND (pair.method, pair.rule_version, pair.state) = ('official_position_affiliation', 1, 'confirmed')
+        WHERE EXISTS (
+            SELECT FROM read_model.official_affiliations_for_pair(pair.claimant_id, pair.subject_id) link
+            WHERE (link.claim_observation_id, link.decision_observation_id) = (role.observation_id, pair.decision_observation_id))
+        LIMIT 1
+        """;
 
     private const string SupportedParticipant = """
         SELECT DISTINCT piece.support_observation_id AS id, piece.document_id

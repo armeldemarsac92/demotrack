@@ -55,8 +55,7 @@ internal sealed partial class CanonicalReads
             var matches = (await connection.QueryAsync<(Guid Id, string Source)>(new CommandDefinition("""
                 SELECT registered.id, registered.source FROM knowledge.identity AS registered
                 CROSS JOIN LATERAL (
-                    SELECT FROM read_model.published_identity
-                    WHERE entity_id = registered.id LIMIT 1
+                    SELECT FROM read_model.detailed_identity(registered.id) LIMIT 1
                 ) AS active
                 WHERE registered.kind = @kind AND registered.source_entity_id = @key
                 ORDER BY registered.source LIMIT 3
@@ -68,7 +67,7 @@ internal sealed partial class CanonicalReads
         }
 
         var entry = await connection.QuerySingleOrDefaultAsync<EntityDetail>(new CommandDefinition(
-            EntityQuery + "\nWHERE entry.kind = @kind AND entry.entity_id = @first AND " + VisibleIdentityConditions,
+            "WITH requested AS (SELECT @first AS id)\n" + EntityQuery + "\nWHERE entry.kind = @kind AND " + VisibleIdentityConditions,
             new { kind, first = members[0] }, transaction, commandTimeout: 2, cancellationToken: token));
         return (entry, members);
     }

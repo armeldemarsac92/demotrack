@@ -208,19 +208,9 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
     private static readonly string[] Projection =
     [
         """
-        WITH identity_keys AS (
-            SELECT kind, source_entity_id,
-                   left(encode(sha256(convert_to(jsonb_build_array(
-                       'demotrack.identity.v1', @Source, kind, source_entity_id
-                   )::text, 'UTF8')), 'hex'), 32) AS uuid_hex
-            FROM knowledge.identity_observation
-            WHERE batch_id = @ImportId
-        )
         INSERT INTO knowledge.identity (id, source, kind, source_entity_id)
-        -- Retain the stable version 8 UUID for the same source identity.
-        SELECT overlay(overlay(uuid_hex placing '8' from 13) placing '8' from 17)::uuid,
-               @Source, kind, source_entity_id
-        FROM identity_keys
+        SELECT knowledge.source_identity_uuid(@Source, kind, source_entity_id), @Source, kind, source_entity_id
+        FROM knowledge.identity_observation WHERE batch_id = @ImportId
         ON CONFLICT (source, kind, source_entity_id) DO NOTHING;
 
         -- Match each accepted key once, even when the new source is absent from table statistics.
