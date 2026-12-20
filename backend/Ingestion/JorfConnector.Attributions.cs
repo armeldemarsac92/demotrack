@@ -15,7 +15,6 @@ internal sealed partial class JorfConnector
 {
     private const string AttributionTitleMarker = " relatif aux attributions ";
     private const string InitialJorfDate = "2999-01-01";
-    private enum AttributionEntry { Article, Structure, Version }
 
     internal static bool HasValidAttributionIdentifiers(JorfAttributionProof proof) =>
         proof.TextId is { } textId && TextId().IsMatch(textId) &&
@@ -27,12 +26,11 @@ internal sealed partial class JorfConnector
         private readonly Dictionary<long, AttributionVersion> versions = [];
         private readonly Dictionary<long, AttributionStructure> structures = [];
         private readonly Dictionary<long, AttributionArticle> articles = [];
-        private readonly Dictionary<long, ulong> seen = [];
-        private readonly HashSet<long> repeated = [];
+        private readonly EntryPresence presence = new(retention);
 
         public void ObserveVersion(XElement xml, XElement common, string id, string path)
         {
-            if (!Observe(id, AttributionEntry.Version) || Field(common, "NATURE") != "DECRET")
+            if (!presence.Observe(NumericId(id), JorfEntry.Version) || Field(common, "NATURE") != "DECRET")
                 return;
 
             var specification = Unique(common.Parent, "META_SPEC");
@@ -57,7 +55,7 @@ internal sealed partial class JorfConnector
 
         public void ObserveStructure(XElement xml, XElement common, string id, string path)
         {
-            if (!Observe(id, AttributionEntry.Structure) || !HasCommonIdentity(xml, common, "DECRET") ||
+            if (!presence.Observe(NumericId(id), JorfEntry.Structure) || !HasCommonIdentity(xml, common, "DECRET") ||
                 ReadIdentity(Unique(common.Parent, "META_SPEC"), id, window) is not { } identity ||
                 Unique(xml, "STRUCT") is not { } structure)
                 return;
@@ -74,7 +72,7 @@ internal sealed partial class JorfConnector
 
         public void ObserveArticle(XElement xml, XElement common, string id, string path)
         {
-            if (!Observe(id, AttributionEntry.Article) ||
+            if (!presence.Observe(NumericId(id), JorfEntry.Article) ||
                 Unique(Unique(xml, "CONTEXTE"), "TEXTE") is not { } context || Attribute(context, "nature") != "DECRET" ||
                 Attribute(context, "cid") is not { } textId || !TextId().IsMatch(textId) ||
                 Attribute(context, "nor") is not { } nor ||
@@ -106,8 +104,8 @@ internal sealed partial class JorfConnector
                 if (!structures.TryGetValue(key, out var structure) || structure.Identity != version.Identity ||
                     !articles.TryGetValue(NumericId(structure.ArticleId), out var article) || article.Identity != version.Identity ||
                     !AttributionText(article.Title).Equals(AttributionText(version.Title), StringComparison.OrdinalIgnoreCase) ||
-                    repeated.Contains(EntryKey(id, AttributionEntry.Version)) || repeated.Contains(EntryKey(id, AttributionEntry.Structure)) ||
-                    repeated.Contains(EntryKey(structure.ArticleId, AttributionEntry.Article)) ||
+                    presence.Repeated(key, JorfEntry.Version) || presence.Repeated(key, JorfEntry.Structure) ||
+                    presence.Repeated(NumericId(structure.ArticleId), JorfEntry.Article) ||
                     !MatchesAttributionSubject(article.Excerpt, version))
                     continue;
 
@@ -122,27 +120,6 @@ internal sealed partial class JorfConnector
             return proofs.ToArray();
         }
 
-        private bool Observe(string id, AttributionEntry entry)
-        {
-            // Track even entries that do not qualify. Nearby provider IDs share a word.
-            var key = EntryKey(id, entry);
-            var block = key / 64;
-            var bit = 1UL << (int)(key % 64);
-            if (!seen.TryGetValue(block, out var bits))
-                retention.Add(48);
-
-            if ((bits & bit) == 0)
-            {
-                seen[block] = bits | bit;
-                return true;
-            }
-
-            if (repeated.Add(key))
-                retention.Add(32);
-            return false;
-        }
-
-        private static long EntryKey(string id, AttributionEntry entry) => NumericId(id) * 3 + (int)entry;
     }
 
     private static XElement? Unique(XElement? parent, string name) =>

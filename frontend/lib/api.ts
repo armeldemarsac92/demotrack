@@ -233,6 +233,27 @@ type CanonicalPosition = {
   } | null;
 };
 
+export type TimingEvidence = {
+  id: string;
+  origin: "corroborated" | "archived";
+  documentKey: string;
+  version: string;
+  sha256: string;
+  url: string;
+  license: string;
+  collectedAt: string;
+  observedAt: string;
+  sections: {
+    id: string;
+    recordUrl: string;
+    locator: string;
+    sha256?: string | null;
+    reading?: string | null;
+    verification?: string | null;
+    citations: { passage: number; citation: string }[];
+  }[];
+};
+
 export type Decision = {
   contextExcerpt?: string | null;
   extractedRoleTitle?: string | null;
@@ -244,6 +265,8 @@ export type Decision = {
   publishedAt?: string | null;
   signedAt?: string | null;
   effectiveAt?: string | null;
+  silentActArticles?: string[] | null;
+  timingEvidence?: TimingEvidence | null;
   excerpt?: string | null;
   sources: Evidence[];
 };

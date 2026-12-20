@@ -33,7 +33,7 @@ internal sealed record ArchivedDocumentAnalysis(Guid AttemptId, JsonElement Inpu
         }
     }
 
-    private static string? ReadCompletedText(string responseJson)
+    internal static string? ReadCompletedText(string responseJson)
     {
         using var response = JsonDocument.Parse(responseJson, new JsonDocumentOptions { AllowDuplicateProperties = false });
         var root = response.RootElement;

@@ -134,6 +134,41 @@ const decisionLabels: Partial<Record<string, string>> = {
   maintien_detachement: "Maintien en détachement",
 };
 
+function TimingProof({ proof }: { proof: NonNullable<Decision["timingEvidence"]> }) {
+  const archive = externalLink(proof.url);
+  return (
+    <details className="timing-proof">
+      <summary>Articles vérifiés ({proof.sections.length})</summary>
+      <p>{proof.origin === "archived"
+        ? "Le registre historique indique les articles contrôlés. Il ne contient pas les citations intégrales ni une seconde lecture indépendante."
+        : "Deux lectures indépendantes concordent pour chaque article de cette édition."}</p>
+      <p>{archive ? <a href={archive}>Édition consultée</a> : "Édition consultée"} · {proof.documentKey} · {proof.version}</p>
+      <p>Collectée le {formatDate(proof.collectedAt)} · {proof.license}</p>
+      <p>SHA-256 de l’édition <code>{proof.sha256}</code></p>
+      <p>Attestation du {formatDate(proof.observedAt)} · <code>{proof.id}</code></p>
+      <ol>
+        {proof.sections.map((part) => {
+          const record = externalLink(part.recordUrl);
+          return (
+            <li key={part.id}>
+              {record ? <a href={record}>{part.id}</a> : part.id}
+              {part.locator !== part.id && <p>{part.locator}</p>}
+              {part.citations.map((line) => <blockquote key={line.passage}>
+                <small>Passage {line.passage}</small> {line.citation}
+              </blockquote>)}
+              {part.sha256 && <p>SHA-256 des passages <code>{part.sha256}</code></p>}
+              {part.reading && part.verification && <>
+                <p>Lecture <code>{part.reading}</code></p>
+                <p>Vérification <code>{part.verification}</code></p>
+              </>}
+            </li>
+          );
+        })}
+      </ol>
+    </details>
+  );
+}
+
 export function Decisions({ decisions, heading: Heading = "h3" }: { decisions: Decision[]; heading?: "h2" | "h3" }) {
   return (
     <ol className="timeline">
@@ -150,9 +185,16 @@ export function Decisions({ decisions, heading: Heading = "h3" }: { decisions: D
           <dl className="position-dates">
             <div><dt>Signature</dt><dd>{formatDate(decision.signedAt)}</dd></div>
             <div><dt>Publication</dt><dd>{formatDate(decision.publishedAt)}</dd></div>
-            <div><dt>Prise d’effet</dt><dd>{formatDate(decision.effectiveAt)}</dd></div>
+            <div><dt>Prise d’effet</dt><dd>
+              {!decision.effectiveAt && decision.timingEvidence
+                ? decision.timingEvidence.origin === "corroborated"
+                  ? "Aucune date précisée dans l’acte"
+                  : "Aucune date signalée dans le registre historique"
+                : formatDate(decision.effectiveAt)}
+            </dd></div>
             {decision.nor && <div><dt>NOR</dt><dd>{decision.nor}</dd></div>}
           </dl>
+          {!decision.effectiveAt && decision.timingEvidence && <TimingProof proof={decision.timingEvidence} />}
           <EvidenceList sources={decision.sources} />
         </li>
       ))}

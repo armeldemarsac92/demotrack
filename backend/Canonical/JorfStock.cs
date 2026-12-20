@@ -393,6 +393,7 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
             : [];
         Dictionary<string, Guid>? coveredReadings = window is null ? null : new(StringComparer.Ordinal);
         List<JorfReading.Denial> denials = [];
+        List<(long Document, Guid Batch, long Revision)> admittedTiming = [];
         // A refusal is independent of the creation of a new positive receipt.
         // Validate the selection before retiring any of its native observations.
         async Task<SnapshotResult> CompleteAsync(SnapshotResult outcome)
@@ -417,6 +418,12 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                     var receipt = ObservationBatchAccepted.Create(outcome.BatchId!.Value, JorfConnector.Source, outcome.Revision);
                     await DocumentAdmission.FinishAsync(db, tx, admitted, "admitted", token, receipt.EventId,
                         prepared.Where(i => i.Partial).Select(i => i.Approval.DocumentId).ToArray());
+                }
+                foreach (var group in admittedTiming.GroupBy(i => (i.Batch, i.Revision)))
+                {
+                    var receipt = ObservationBatchAccepted.Create(group.Key.Batch, JorfConnector.Source, group.Key.Revision);
+                    await DocumentAdmission.FinishAsync(db, tx, group.Select(i => i.Document).ToArray(), "admitted", token,
+                        receipt.EventId, prepared.Where(i => i.Partial).Select(i => i.Approval.DocumentId).ToArray());
                 }
                 // A receipt for an earlier successful sibling survives the last abstention.
                 var closed = prepared.Where(i => !i.Partial).Select(i => i.Approval.DocumentId).ToArray();
@@ -444,10 +451,12 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                     }
                 }
             }
-            foreach (var (key, reading) in await JorfReading.VerifiedAsync(db, tx, prepared, coveredReadings, denials, token))
+            foreach (var (key, reading) in await JorfReading.VerifiedAsync(db, tx, prepared, coveredReadings, denials, admittedTiming, token))
                 if (reading.Review is not null || !readings.ContainsKey(key))
                     readings[key] = reading;
             queued?.UnionWith(denials.Select(d => d.Article));
+            queued?.UnionWith(prepared.Where(i => admittedTiming.Any(t => t.Document == i.Approval.DocumentId))
+                .Select(i => i.Article.ArticleId));
             if (selection is null && readings.Count == 0)
                 return await CompleteAsync(new(null, revision, "unverified", 0));
         }
@@ -622,7 +631,18 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         if (window is not null && selected is null && prepared is null)
             changes = StockCitations(snapshot);
         if (changes is not null && prepared is null)
+        {
             await changes.SaveAsync(db, tx, result.BatchId!.Value, token);
+            // A daily issue can change the register without supplying every body.
+            var structures = snapshot.Acts.Where(a => a.DeclaredArticleIds is not null || a.CompleteArticleIds is not null)
+                .Select(a => new { text = a.JorfText, articles = a.DeclaredArticleIds ?? a.CompleteArticleIds }).ToArray();
+            if (structures.Length > 0)
+                await db.ExecuteAsync(Command("""
+                    UPDATE ingestion.nominal_text_scope scope SET act_articles = structure.articles
+                    FROM json_to_recordset(@structures::json) structure(text text, articles text[])
+                    WHERE scope.batch_id = @BatchId AND scope.text_id = structure.text
+                    """, new { result.BatchId, structures = JsonSerializer.Serialize(structures) }));
+        }
         await db.ExecuteAsync(Command("SELECT ingestion.apply_jorf_changes(@BatchId)", new { result.BatchId }));
 
         if (await SelectionWithdrawnAsync())
@@ -632,23 +652,26 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
     }
 
     // A later stock can contradict a pending answer. Keep the same fingerprints
-    // as a daily issue, only for articles actually read in this edition.
+    // as a daily issue for authorized readings and structural evidence of the act.
     private static JorfChanges? StockCitations(JorfSnapshot snapshot)
     {
-        List<JorfArticleScope> articles = [];
+        List<JorfArticleScope> articles = [.. snapshot.ReplacedArticles ?? []];
+        var recorded = articles.Select(a => a.ArticleId).ToHashSet(StringComparer.Ordinal);
         List<JorfTextScope> texts = [];
         foreach (var act in snapshot.Acts)
         {
-            if (act.Readings is not { Count: > 0 } readings)
+            var readings = act.Readings ?? [];
+            if (readings.Count == 0 && !act.GovernmentAppointment)
                 continue;
             foreach (var article in readings)
-                articles.Add(article with { Segments = article.Segments?.Select(JorfConnector.CabinetLine).ToArray() });
+                if (recorded.Add(article.ArticleId))
+                    articles.Add(article with { Segments = article.Segments?.Select(JorfConnector.CabinetLine).ToArray() });
             var issuer = readings.Select(r => r.Issuer).FirstOrDefault(i => i is not null);
-            texts.Add(new(act.JorfText, readings[0].PublishedOn, act.Title,
+            texts.Add(new(act.JorfText, DateOnly.ParseExact(act.PublishedAt, "yyyy-MM-dd", CultureInfo.InvariantCulture), act.Title,
                 act.SignedAt is null ? null : DateOnly.ParseExact(act.SignedAt, "yyyy-MM-dd", CultureInfo.InvariantCulture),
                 act.Nor, issuer is null ? null : JorfConnector.CabinetLine(issuer.AuthorityExcerpt + " " + issuer.SignatureExcerpt)));
         }
-        return articles.Count == 0 ? null : new(articles, texts, []);
+        return articles.Count == 0 && texts.Count == 0 ? null : new(articles, texts, []);
     }
 
     private static (List<Observation>, List<AssignmentProof>) Decisions(JorfSnapshot snapshot, HashSet<string>? selected,

@@ -61,6 +61,8 @@ type CanonicalDecision = CanonicalFact & {
   publishedOn: string | null;
   signedOn: string | null;
   effectiveOn: string | null;
+  silentActArticles?: string[] | null;
+  timingEvidence?: Decision["timingEvidence"];
   sourceReference: string;
   nor: string | null;
   governmentRole: string | null;
@@ -86,6 +88,8 @@ export function canonicalDecision(decision: CanonicalDecision): Decision {
     publishedAt: decision.publishedOn,
     signedAt: decision.signedOn,
     effectiveAt: decision.effectiveOn,
+    silentActArticles: decision.silentActArticles,
+    timingEvidence: decision.timingEvidence,
     sources: [decision, ...(decision.supplements ?? [])].map(proof => ({
       ...canonicalEvidence(proof),
       references: proof.otherReferences,
