@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using Demotrack.Ingestion;
 
 namespace Demotrack.Canonical;
@@ -20,6 +21,10 @@ internal sealed record ObservationSnapshot(
     public bool ReviewOnly { get; init; }
     public bool Overlapping { get; init; }
     public bool TrackDocumentCorrections { get; init; }
+    // A complete directory can replace its current roster without retracting
+    // previously attested episodes. A correction can also change the record key.
+    public bool RetainPositionHistory { get; init; }
+    public PositionCorrection[] Corrections { get; init; } = [];
     public Guid? SupplementOf { get; init; }
     public IReadOnlySet<string>? ChangedDocuments { get; init; }
     public IReadOnlyList<AssignmentProof> AssignmentProofs { get; init; } = [];
@@ -75,6 +80,9 @@ internal sealed record ObservationSnapshot(
 // the key. An institution, when stated, still needs independent evidence.
 internal sealed record AssignmentProof(string ExternalId, int Version, string Office, string[] References,
     string? Institution = null, string? RecordUrl = null);
+
+internal sealed record PositionCorrection(string Source, string DocumentSha256, string ObsoleteKey,
+    string ReplacementKey, string Reference);
 
 internal sealed record CapturedStatement(Ingestion.DocumentApproval Approval, string[] References,
     Ingestion.RawCitation[] Citations);
@@ -193,6 +201,14 @@ internal enum MandateBasis { Appointment, Register, Exercise }
 
 internal sealed record MandateEvidence(MandateBasis Basis, string Role, string[] Authorities);
 
+// An attested mandate interval is separate from the function it contextualizes.
+internal sealed record AttestedPeriod(DateOnly? StartsOn, DateOnly? EndsOn, string? StartRaw, string? EndRaw,
+    string? StartPrecision, string? EndPrecision, string? StartLocator, string? EndLocator)
+{
+    internal static AttestedPeriod? FromJson(string? value) => value is null ? null :
+        JsonSerializer.Deserialize<AttestedPeriod>(value, JsonSerializerOptions.Web);
+}
+
 internal sealed record PositionObservation(
     ObservationEvidence Evidence, string PersonKey, string? OrganizationKey, string Title,
     string PositionKind, string TemporalStatus, DateOnly? EffectiveFrom = null, DateOnly? EffectiveTo = null,
@@ -201,7 +217,8 @@ internal sealed record PositionObservation(
     string? EmployerPersonKey = null, string? EmployerPositionKey = null,
     bool TemporalConflict = false, DateOnly? ElectedAt = null, string? SourceStatus = null,
     string? EffectiveFromRaw = null, string? EffectiveToRaw = null, bool? DeclaredRetained = null,
-    string? MunicipalityCode = null, string? MunicipalityCodeLocator = null)
+    string? MunicipalityCode = null, string? MunicipalityCodeLocator = null,
+    AttestedPeriod? MandatePeriod = null, string? FunctionStartLocator = null, string? FunctionEndLocator = null)
     : Observation(Evidence);
 
 internal static class ObservationNames

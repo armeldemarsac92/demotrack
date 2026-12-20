@@ -11,7 +11,7 @@ internal sealed record SnapshotResult(Guid? BatchId, long Revision, string Outco
 
 internal enum PrivateAdmission { IndependentFacts, Restriction }
 
-internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
+internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfiguration? configuration = null)
 {
     private const int WriteBatchSize = 2_048;
 
@@ -19,6 +19,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         IAsyncEnumerator<ParliamentaryBallot>? ballots = null, IAsyncEnumerator<ParliamentaryAmendment>? amendments = null,
         string scope = "", PublicContracts? contracts = null)
     {
+        if (snapshot.RetainPositionHistory && configuration is not null)
+            snapshot = PositionHistory.WithCorrections(snapshot, configuration);
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
@@ -45,6 +47,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(snapshot.Source);
         var streamed = ballots is not null || amendments is not null || contracts is not null;
+        PositionHistory.Validate(snapshot, scope, streamed);
         var overlapping = snapshot.Overlapping;
         if (overlapping && (string.IsNullOrWhiteSpace(scope) || streamed || snapshot.ReviewOnly ||
             privateAdmission is not null || correctedRevision is not null ||
@@ -143,7 +146,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
         var existing = await connection.QuerySingleOrDefaultAsync<SnapshotResult>(Command("""
             SELECT batch.id AS "BatchId", batch.revision AS "Revision", 'unchanged' AS "Outcome", 0 AS "Observations"
             FROM ingestion.document AS document
-            JOIN ingestion.batch AS batch ON batch.document_id = document.id
+            JOIN ingestion.snapshot_receipt AS batch ON batch.document_id = document.id
             WHERE document.source = @Source AND document.external_id = @ExternalId
               AND document.sha256 = @Sha256 AND (document.version = @Version
                   OR (@ReviewOnly AND starts_with(document.version, @Version || ':review:'))
@@ -158,20 +161,26 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256, snapshot.ReviewOnly, snapshot.TrackDocumentCorrections, ObservationSnapshot.ContractVersion, scope, lobbying, overlapping }));
         if (existing is not null)
         {
-            if (!snapshot.TrackDocumentCorrections || !await PositionStatusChangedAsync(existing.BatchId!.Value))
+            if (!snapshot.TrackDocumentCorrections || !await PositionChangedAsync(existing.BatchId!.Value))
                 return existing;
             correctedRevision = existing.Revision;
         }
 
         // A start or end date can change what the same export attests. Compare
         // the normalized statuses, including planned positions kept private.
-        async Task<bool> PositionStatusChangedAsync(Guid batchId)
+        async Task<bool> PositionChangedAsync(Guid batchId)
         {
+            if (snapshot.Corrections.Length > 0 && await connection.ExecuteScalarAsync<bool>(Command("""
+                SELECT NOT EXISTS (
+                    SELECT FROM ingestion.position_snapshot WHERE batch_id = @batchId AND corrections @> @corrections::jsonb
+                )
+                """, new { batchId, corrections = JsonSerializer.Serialize(snapshot.Corrections) })))
+                return true;
             if (!snapshot.Observations.Any(o => o is PositionObservation))
                 return false;
             var previousPositions = await connection.QueryAsync<(string Id, string Status)>(Command("""
                 SELECT o.external_id, p.temporal_status
-                FROM ingestion.batch b
+                FROM ingestion.snapshot_receipt b
                 JOIN ingestion.document d ON d.id = b.document_id
                 JOIN ingestion.observation o ON o.batch_id = b.id AND o.kind = 'position'
                 JOIN ingestion.position_observation p ON p.observation_id = o.id
@@ -192,7 +201,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                    greatest(document.collected_at, batch.last_confirmed_at) AS "CollectedAt",
                    batch.publication_mode = 'overlapping' AS "Overlapping",
                    coverage.kind AS "Kind", coalesce(coverage.observed, 0) AS "Observed"
-            FROM ingestion.batch AS batch
+            FROM ingestion.snapshot_receipt AS batch
             JOIN ingestion.document AS document ON document.id = batch.document_id
             LEFT JOIN ingestion.batch_coverage AS coverage ON coverage.batch_id = batch.id
             WHERE batch.source = @Source AND batch.publication_scope = @scope
@@ -317,6 +326,11 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             ProviderUpdatedAt = document.ProviderUpdatedAt?.ToUniversalTime()
         }));
 
+        var history = snapshot.RetainPositionHistory
+            ? new PositionHistoryRepository(connection, transaction, cancellationToken) : null;
+        var admitted = history is null || previous.Count == 0 ? [] : await history.ReadAsync(snapshot, keys);
+        var batchDocument = admitted.Count == 0 ? documentId
+            : await history!.ManifestAsync(documentId, nextRevision, admitted.Keys);
         var batchId = Guid.NewGuid();
         await connection.ExecuteAsync(Command("""
             INSERT INTO ingestion.batch (id, source, revision, document_id, contract_version, received, rejected,
@@ -339,7 +353,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             overlapping,
             snapshot.Source,
             Revision = nextRevision,
-            DocumentId = documentId,
+            DocumentId = batchDocument,
             ObservationSnapshot.ContractVersion,
             snapshot.Received,
             snapshot.Rejected,
@@ -425,6 +439,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             || await DocumentWithdrawnAsync())
             return new SnapshotResult(null, revision, "withdrawn", 0);
 
+        if (history is not null)
+            await history.SaveAsync(batchId, documentId, snapshot, admitted);
         await SaveAssignmentsAsync(connection, transaction, batchId, snapshot.AssignmentProofs, cancellationToken);
         await connection.ExecuteAsync(Command("UPDATE ingestion.source SET revision = @Revision WHERE key = @Source",
             new { snapshot.Source, Revision = nextRevision }));
@@ -471,6 +487,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
             """, new { source, scope, key, recheckReferences = SourceCatalog.Find(source)?.RecheckProviderLinks == true },
             transaction, cancellationToken: token));
         await RecusalProjection.RefreshAsync(connection, transaction, source, token);
+        await IdentityProjection.RecheckPositionHistoryAsync(connection, transaction, source, token);
         var change = ProjectionChange.Withdrawal(source, scope, key);
         await RegionalCouncilProjection.RefreshAsync(connection, transaction, change, "withdrawal", token);
         await DocumentCitations.RefreshAsync(connection, transaction, change, "withdrawal", token);
@@ -717,6 +734,9 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 mandate_basis = position?.Mandate?.Basis.ToString(),
                 mandate_role = position?.Mandate?.Role,
                 mandate_authorities = position?.Mandate?.Authorities,
+                mandate_period = position?.MandatePeriod,
+                function_start_locator = position?.FunctionStartLocator,
+                function_end_locator = position?.FunctionEndLocator,
                 lobbying_exercise_id = exercise?.ExerciseId ?? lobbyingActivity?.ExerciseId,
                 lobbying_activity_id = lobbyingActivity?.ActivityId,
                 lobbying_subject = lobbyingActivity?.Subject,
@@ -797,6 +817,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                 provider_id text, provider_version text, declaration_kind text, filed_value text, filed_precision text,
                 effective_from_raw text, effective_to_raw text, declared_retained boolean,
                 municipality_code text, municipality_code_locator text,
+                mandate_period jsonb, function_start_locator text, function_end_locator text,
                 proof_id bigint, recusal jsonb, withdrawal_aliases text[], group_key text, member_key text, member_aliases text[],
                 employer_person_key text, employer_position_key text,
                 identifier_authority text, profile_url text, given_name text, family_name text, normalized_name_parts text[], display_name text, title text, normalized_label text,
@@ -945,6 +966,20 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
                    affiliation_role, employer_person_key, employer_position_key
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'position'
+            RETURNING observation_id
+        ), mandate_periods AS (
+            INSERT INTO ingestion.mandate_period (
+                observation_id, starts_on, ends_on, start_raw, end_raw, start_precision, end_precision,
+                start_locator, end_locator, function_start_locator, function_end_locator)
+            SELECT observed.id, period."StartsOn", period."EndsOn", period."StartRaw", period."EndRaw",
+                   period."StartPrecision", period."EndPrecision", period."StartLocator", period."EndLocator",
+                   function_start_locator, function_end_locator
+            FROM observed JOIN retained USING (external_id)
+            JOIN positions ON positions.observation_id = observed.id
+            CROSS JOIN LATERAL jsonb_to_record(mandate_period) AS period(
+                "StartsOn" date, "EndsOn" date, "StartRaw" text, "EndRaw" text,
+                "StartPrecision" text, "EndPrecision" text, "StartLocator" text, "EndLocator" text)
+            WHERE mandate_period IS NOT NULL
         )
         """;
 

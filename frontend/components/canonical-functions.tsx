@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Empty, Pagination } from "@/components/directory";
-import { DeclaredDate, DeclaredRetention, EvidenceList } from "@/components/evidence";
+import { AttestedPeriodDetails, DeclaredDate, DeclaredRetention, EvidenceList } from "@/components/evidence";
 import { entityPath, externalLink, readCanonicalChronology, readCanonicalPositions, sourcePath, withQuery, type Entity } from "@/lib/api";
 import { bodaccEvidence } from "@/lib/canonical-graph";
 import { displayStatus, formatCivilDate } from "@/lib/format";
@@ -96,13 +96,15 @@ export async function CanonicalFunctions({ entity, path, chronology = false, aft
                 )}
                 {showDates && <dl className="position-dates">
                   {hearing && <div><dt>Date de l’audition</dt><dd>{formatCivilDate(hearingOn)}</dd></div>}
-                  {(showUndatedBounds || from) && <div>
+                  {position.mandatePeriod && <AttestedPeriodDetails period={position.mandatePeriod} label="du mandat" />}
+                  {position.functionPeriod && <AttestedPeriodDetails period={position.functionPeriod} label="de la fonction" />}
+                  {!position.functionPeriod && (showUndatedBounds || from) && <div>
                     <dt>{declared ? "Début déclaré" : "Début"}</dt>
                     <dd>{declared
                       ? <DeclaredDate value={position.effectiveFrom} raw={position.effectiveFromRaw} precision={position.effectiveFromPrecision} />
                       : formatCivilDate(position.effectiveFrom, position.effectiveFromPrecision)}</dd>
                   </div>}
-                  {(showUndatedBounds || to) && <div>
+                  {!position.functionPeriod && (showUndatedBounds || to) && <div>
                     <dt>{declared ? "Fin déclarée" : "Fin"}</dt>
                     <dd>{declared
                       ? <DeclaredDate value={position.effectiveTo} raw={position.effectiveToRaw} precision={position.effectiveToPrecision} />

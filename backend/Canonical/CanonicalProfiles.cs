@@ -258,6 +258,8 @@ internal sealed partial class CanonicalReads
         startPrecision = row.EffectiveFromPrecision,
         endDate = row.EffectiveTo,
         endPrecision = row.EffectiveToPrecision,
+        row.MandatePeriod,
+        row.FunctionPeriod,
         dateConflict = row.TemporalConflict,
         observedAt = row.ObservedOn ?? row.PublishedOn,
         row.Hearing,
@@ -325,7 +327,9 @@ internal sealed partial class CanonicalReads
         row.FiledPrecision,
         row.DeclarationReference,
         row.OriginalSourceReference,
-        row.IsDeclarationReading
+        row.IsDeclarationReading,
+        row.MandatePeriod,
+        row.FunctionPeriod
     };
 
     private sealed record Declarant(Guid Id, string Name, string Kind);
@@ -518,6 +522,8 @@ internal sealed partial class CanonicalReads
             JOIN ingestion.document AS doc ON doc.id = coalesce(linked.document_id, role.document_id)
             WHERE {membership}
               AND (@documentId::bigint IS NULL OR (doc.id, role.source, role.revision) = (@documentId, @source, @revision)
+                   OR (role.source = @source AND EXISTS (
+                       SELECT FROM ingestion.position_history h WHERE h.observation_id = role.observation_id))
                    {otherOrganization})
             ORDER BY {order}, role.observation_id
             """, new { members, documentId = members.Length == 1 ? preview?.DocumentId : null, source = preview?.Source, revision = preview?.Revision },

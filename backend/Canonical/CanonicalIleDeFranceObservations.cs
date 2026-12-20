@@ -84,7 +84,7 @@ internal sealed class IleDeFranceCouncillorObservations(IHttpClientFactory clien
             { PublicKey = $"{Source}:{digest}" },
             observations, rows.Length, 0,
             new Dictionary<string, int> { ["person"] = 1, ["organization"] = 1, ["elected_mandate"] = 1 })
-        { TrackDocumentCorrections = true };
+        { TrackDocumentCorrections = true, RetainPositionHistory = true };
     }
 
     private sealed record CouncillorRow(

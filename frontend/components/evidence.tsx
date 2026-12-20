@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowUpRight, ChevronDown, FileText } from "lucide-react";
-import { externalLink, sourcePath, type Evidence } from "@/lib/api";
+import { externalLink, sourcePath, type AttestedPeriod, type Evidence } from "@/lib/api";
 import { displayStatus, formatCivilDate, formatDate, formatNumber } from "@/lib/format";
 import { documentarySourceLabels, sourcePermalink } from "@/lib/source-evidence";
 
@@ -48,6 +48,23 @@ export function DeclaredRetention({ value }: { value?: boolean | null }) {
   </div>;
 }
 
+export function AttestedPeriodDetails({ period, label, showLocators = false }: {
+  period: AttestedPeriod;
+  label: "du mandat" | "de la fonction";
+  showLocators?: boolean;
+}) {
+  return <>
+    <div><dt>Début {label}</dt><dd>
+      <DeclaredDate value={period.startsOn} raw={period.startRaw} precision={period.startPrecision} />
+      {showLocators && period.startLocator && <span className="muted"> · {period.startLocator}</span>}
+    </dd></div>
+    <div><dt>Fin {label}</dt><dd>
+      {period.endsOn || period.endRaw ? <DeclaredDate value={period.endsOn} raw={period.endRaw} precision={period.endPrecision} /> : "Non renseignée"}
+      {showLocators && period.endLocator && <span className="muted"> · {period.endLocator}</span>}
+    </dd></div>
+  </>;
+}
+
 function SourceLink({ value }: { value: string }) {
   if (!value?.trim()) return "Indisponible";
   const url = externalLink(value);
@@ -86,6 +103,8 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
           <dt>Fin déclarée</dt>
           <dd><DeclaredDate value={evidence.declaredEndDate} raw={evidence.declaredEndDateRaw} precision={evidence.declaredEndDatePrecision} /></dd>
         </div>}
+        {evidence.mandatePeriod && <AttestedPeriodDetails period={evidence.mandatePeriod} label="du mandat" showLocators />}
+        {evidence.functionPeriod && <AttestedPeriodDetails period={evidence.functionPeriod} label="de la fonction" showLocators />}
         {evidence.version && <div><dt>{evidence.declarationVersion ? "Version du document" : "Version"}</dt><dd>{evidence.version}</dd></div>}
         {evidence.sha256 && <div className="metadata-full"><dt>Empreinte SHA-256 du document</dt><dd><code>{evidence.sha256}</code></dd></div>}
         {evidence.revision != null && <div><dt>Révision</dt><dd>{evidence.revision}</dd></div>}

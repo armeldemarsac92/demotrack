@@ -97,7 +97,14 @@ internal sealed partial class CanonicalGraph
     private sealed record Proof(long EvidenceId, string FactKind, string Source, long Revision, string? Title, string? ObservedOn,
         string? EffectiveFrom, string? EffectiveTo, string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict,
         string AssertionKind, string Locator, string ObservationKey, string Document, string DocumentKey, string DocumentVersion,
-        string DocumentUrl, string DocumentSha256, string Producer, string License, Array OtherReferences);
+        string DocumentUrl, string DocumentSha256, string Producer, string License, Array OtherReferences,
+        [property: JsonIgnore] string? MandatePeriodData, [property: JsonIgnore] string? FunctionPeriodData)
+    {
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public AttestedPeriod? MandatePeriod => AttestedPeriod.FromJson(MandatePeriodData);
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public AttestedPeriod? FunctionPeriod => AttestedPeriod.FromJson(FunctionPeriodData);
+    }
 
     private readonly record struct Cursor(bool IsNotice, long Id)
     {
@@ -145,23 +152,27 @@ internal sealed partial class CanonicalGraph
             )
         )
         SELECT candidate.edge_id AS EdgeId, proof.id AS EvidenceId, coalesce(edge.fact_kind, proof.kind) AS FactKind,
-               proof.source, proof.revision, edge.title,
+               proof.source, coalesce(origin.revision, proof.revision) AS revision, edge.title,
                CASE WHEN candidate.unit THEN proof.observed_on ELSE edge.observed_on END::text AS ObservedOn,
                {{DateBounds}},
                proof.assertion_kind AS AssertionKind, proof.locator, proof.external_id AS ObservationKey,
                document.title AS Document, document.external_id AS DocumentKey, document.version AS DocumentVersion,
                document.url AS DocumentUrl, document.sha256 AS DocumentSha256, document.producer, document.license,
-               proof.document_references AS OtherReferences
+               proof.document_references AS OtherReferences,
+               period.mandate_period::text AS MandatePeriodData, period.function_period::text AS FunctionPeriodData
         FROM candidates AS candidate
         CROSS JOIN LATERAL (
             SELECT * FROM read_model.graph_proof_document WHERE id = candidate.observation_id LIMIT 1
         ) AS proof
         JOIN ingestion.document AS document ON (document.source, document.id) = (proof.source, proof.document_id)
+        LEFT JOIN read_model.admitted_origin origin ON origin.observation_id = proof.id
         LEFT JOIN LATERAL read_model.graph_descriptions(
             CASE WHEN NOT candidate.unit THEN ARRAY[candidate.edge_id] END
         ) AS edge ON edge.observation_id = proof.id
         LEFT JOIN read_model.graph_position_time AS detail
             ON edge.fact_kind = 'position' AND detail.observation_id = proof.id
+        LEFT JOIN read_model.position_period AS period
+            ON edge.fact_kind = 'position' AND period.observation_id = proof.id
         ORDER BY candidate.priority, candidate.observation_id
         """;
 

@@ -201,7 +201,8 @@ internal static class CanonicalIdentityReads
                    piece.role, doc.id AS DocumentId, doc.external_id AS DocumentKey, doc.source AS Dataset, doc.producer,
                    doc.title, piece.title AS ActTitle,
                    doc.url, doc.version, doc.sha256, doc.license, doc.collected_at AS CollectedAt,
-                   coalesce(piece.locator, observation.locator) AS Locator, coalesce(piece.revision, batch.revision) AS Revision,
+                   coalesce(piece.locator, observation.locator) AS Locator,
+                   coalesce(piece.revision, origin.revision, batch.revision) AS Revision,
                    coalesce(piece.external_id, observation.external_id) AS ObservationKey,
                    coalesce(p.is_documentary, false) AS IsDocumentary, observation.id AS ObservationId,
                    observation.kind AS ObservationKind, observation.assertion_kind AS AssertionKind,
@@ -258,6 +259,7 @@ internal static class CanonicalIdentityReads
                 FROM ingestion.public_observation WHERE id = piece.observation_id LIMIT 1
             ) AS observation ON true
             LEFT JOIN ingestion.batch AS batch ON batch.id = observation.batch_id
+            LEFT JOIN read_model.admitted_origin origin ON origin.observation_id = observation.id
             LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = observation.id
             LEFT JOIN ingestion.document AS doc ON doc.id = coalesce(piece.document_id, linked.document_id, batch.document_id)
                 AND (NOT p.is_documentary OR NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = doc.id OFFSET 0))

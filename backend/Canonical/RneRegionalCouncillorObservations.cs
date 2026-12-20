@@ -142,7 +142,7 @@ internal sealed class RneRegionalCouncillorObservations(IHttpClientFactory clien
             { PublicKey = $"{Source}:{digest}" },
             observations, rowCount, 0,
             new Dictionary<string, int> { ["person"] = 1, ["organization"] = 1, ["elected_mandate"] = 1 })
-        { TrackDocumentCorrections = true };
+        { TrackDocumentCorrections = true, RetainPositionHistory = true };
     }
 
     private static bool ValidLabel(string text) => text.Length > 0 && !text.Any(char.IsControl);
