@@ -72,8 +72,15 @@ internal static class BiographyReading
             return null;
 
         var factsToPublish = candidates.Where(f => permitted.Contains(f.DocumentId)).ToList();
+        var corrections = new List<PositionCorrection>();
+        foreach (var edition in factsToPublish.GroupBy(f => f.Sha256))
+        {
+            var documented = PositionCorrections.Read(configuration, source, edition.Key);
+            PositionCorrections.Validate(source, edition.Key, documented, edition.Select(f => f.RoleKey));
+            corrections.AddRange(documented);
+        }
         var result = await BiographyPublication.PublishAsync(db, tx, adapter.Publication, current.Fingerprint, current.Received, factsToPublish, current.Gone,
-            new DateTimeOffset(current.CapturedAt, TimeSpan.Zero), today, token);
+            new DateTimeOffset(current.CapturedAt, TimeSpan.Zero), today, token, [.. corrections]);
         if (result.Outcome is "accepted" or "unchanged")
         {
             await BiographyCaptureRepository.FinishPublicationAsync(db, tx, source, result.BatchId, !pending, token);

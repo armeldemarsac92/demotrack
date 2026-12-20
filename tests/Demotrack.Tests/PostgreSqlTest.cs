@@ -1,3 +1,5 @@
+using System.Net.Http.Json;
+using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical;
 using Microsoft.AspNetCore.Builder;
@@ -23,6 +25,14 @@ internal static class PostgreSqlTest
         app.Urls.Add("http://127.0.0.1:0");
         await app.StartAsync();
         return app;
+    }
+
+    internal static async Task AssertPublishedProofAsync(HttpClient client, string? reference, string sha256, string locator)
+    {
+        Assert.NotEmpty(reference!);
+        var proof = await client.GetFromJsonAsync<JsonElement>("/api/canonical/sources/" + reference);
+        Assert.Equal(sha256, proof.GetProperty("sha256").GetString());
+        Assert.Equal(locator, proof.GetProperty("locator").GetString());
     }
 
     internal static async Task WithDatabase(Func<NpgsqlDataSource, NpgsqlConnection, Task> test)

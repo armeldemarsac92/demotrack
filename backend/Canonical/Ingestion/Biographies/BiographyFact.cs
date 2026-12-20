@@ -37,6 +37,7 @@ internal sealed record BiographyFact
     public string? PriorTemporalStatus { get; init; }
     public string? PriorAttestationDigest { get; init; }
     public long? PriorObservationId { get; init; }
+    public long? OriginId { get; init; }
     public BiographyOrganizationAttestation? Attestation { get; init; }
     public Guid? ReadingAttempt { get; init; }
     public Guid? ReviewAttempt { get; init; }

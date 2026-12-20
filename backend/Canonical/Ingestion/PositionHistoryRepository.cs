@@ -9,6 +9,18 @@ internal sealed class PositionHistoryRepository(NpgsqlConnection db, NpgsqlTrans
 {
     private CommandDefinition Command(string sql, object args) => new(sql, args, tx, cancellationToken: token);
 
+    internal async Task<ObservationSnapshot> BindWithdrawalsAsync(ObservationSnapshot input, PositionCorrection[] changes)
+    {
+        var recorded = await db.QueryAsync<string>(Command("""
+            SELECT DISTINCT correction::text
+            FROM ingestion.position_snapshot s JOIN ingestion.batch b ON b.id = s.batch_id
+            CROSS JOIN LATERAL jsonb_array_elements(s.corrections) correction
+            WHERE b.source = @Source AND s.corrections <> '[]'::jsonb
+            """, new { input.Source }));
+        return PositionCorrections.BindWithdrawals(input,
+            changes.Concat(recorded.Select(row => JsonSerializer.Deserialize<PositionCorrection>(row)!)));
+    }
+
     internal async Task<Dictionary<long, string?>> ReadAsync(ObservationSnapshot input, Guid previous, HashSet<string> incoming)
     {
         incoming.UnionWith(input.Corrections.Select(c => c.ObsoleteKey));
@@ -136,20 +148,27 @@ internal sealed class PositionHistoryRepository(NpgsqlConnection db, NpgsqlTrans
             FROM ingestion.document WHERE id = @input RETURNING id
             """, new { input, revision, origins = admitted.Order().ToArray() }));
 
-    internal async Task SaveAsync(Guid batchId, long documentId, ObservationSnapshot input,
-        Dictionary<long, string?> admitted)
+    internal async Task SaveAsync(Guid batchId, long? documentId, PositionCorrection[] changes, long[] ids)
     {
         await db.ExecuteAsync(Command("""
             INSERT INTO ingestion.position_snapshot(batch_id, input_document_id, corrections)
-            VALUES (@batchId, @documentId, @corrections::jsonb)
-            """, new { batchId, documentId, corrections = JsonSerializer.Serialize(input.Corrections) }));
-        if (admitted.Count == 0)
+            SELECT id, coalesce(@documentId, document_id), @corrections::jsonb FROM ingestion.batch WHERE id = @batchId
+            """, new { batchId, documentId, corrections = JsonSerializer.Serialize(changes) }));
+        if (ids.Length == 0)
             return;
 
-        await db.ExecuteAsync(Command(AttachOrigins, new { batchId, documentId, ids = admitted.Keys.ToArray() }));
+        await db.ExecuteAsync(Command(AttachOrigins, new { batchId, documentId, ids }));
     }
 
     private const string AttachOrigins = """
+        -- An already approved individual document can predate the history index.
+        INSERT INTO ingestion.position_snapshot(batch_id, input_document_id, corrections)
+        SELECT DISTINCT b.id, b.document_id, '[]'::jsonb
+        FROM ingestion.observation o JOIN ingestion.batch b ON b.id = o.batch_id
+        JOIN ingestion.observation_document l ON l.observation_id = o.id
+        WHERE o.id = ANY(@ids)
+        ON CONFLICT DO NOTHING;
+
         WITH history AS (
             INSERT INTO ingestion.position_history(observation_id, batch_id, origin_id, origin_batch)
             SELECT admitted.id, @batchId, origin.id, origin.batch_id
@@ -173,7 +192,7 @@ internal sealed class PositionHistoryRepository(NpgsqlConnection db, NpgsqlTrans
         LEFT JOIN history h ON h.observation_id = o.id
         LEFT JOIN ingestion.batch origin ON origin.id = h.origin_batch
         LEFT JOIN ingestion.observation_document linked ON linked.observation_id = h.origin_id
-        WHERE o.batch_id = @batchId;
+        WHERE o.batch_id = @batchId AND @documentId::bigint IS NOT NULL;
 
         -- The original source visibility contract also checks linked files
         -- on restored installations whose snapshot checks predate attachments.

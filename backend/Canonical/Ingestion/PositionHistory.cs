@@ -18,14 +18,6 @@ internal static class PositionHistory
         public required string[] Identifiers { get; init; }
     }
 
-    internal static ObservationSnapshot WithCorrections(ObservationSnapshot input, IConfiguration configuration)
-    {
-        var corrections = configuration.GetSection("Canonical:PositionCorrections").GetChildren()
-            .Where(item => item["Source"] == input.Source && item["DocumentSha256"] == input.Document.Sha256)
-            .Select(item => item.Get<PositionCorrection>() ?? throw new InvalidDataException("Rectificatif incomplet."));
-        return input with { Corrections = [.. input.Corrections.Concat(corrections).Distinct()] };
-    }
-
     internal static void Validate(ObservationSnapshot input, string scope, bool streamed)
     {
         if (!input.RetainPositionHistory)
@@ -44,16 +36,8 @@ internal static class PositionHistory
 
         if (input.Corrections.Length == 0)
             return;
-        var received = input.Observations.OfType<PositionObservation>().Select(p => p.Evidence.ExternalId).ToHashSet();
-        var replaced = new HashSet<string>();
-        foreach (var correction in input.Corrections)
-        {
-            if (correction.Source != input.Source || correction.DocumentSha256 != input.Document.Sha256 ||
-                string.IsNullOrWhiteSpace(correction.Reference) || string.IsNullOrWhiteSpace(correction.ObsoleteKey) ||
-                !received.Contains(correction.ReplacementKey) || received.Contains(correction.ObsoleteKey) ||
-                !replaced.Add(correction.ObsoleteKey))
-                throw new InvalidDataException("Le rectificatif doit identifier une fonction remplacée et son remplacement attesté.");
-        }
+        PositionCorrections.Validate(input.Source, input.Document.Sha256, input.Corrections,
+            input.Observations.OfType<PositionObservation>().Select(p => p.Evidence.ExternalId));
     }
 
     internal static Dictionary<long, string?> Admit(ObservationSnapshot input, IEnumerable<Episode> previous)
