@@ -82,10 +82,15 @@ internal static class CanonicalSourceDocuments
                 WHERE projected.document_id = document.id
                 UNION ALL
                 SELECT linked.observation_id FROM ingestion.observation_document AS linked
-                WHERE linked.document_id = document.id
+                JOIN ingestion.observation AS observed ON observed.id = linked.observation_id
+                WHERE linked.document_id = document.id AND observed.kind NOT IN ('recusal', 'ethics_opinion')
                 UNION ALL
-                SELECT record.observation_id FROM read_model.prevention_record record
-                WHERE record.document_id = document.id
+                -- A linked file may be shared by multiple revisions of the same
+                -- catalogue. Select only retained decisions before testing visibility.
+                SELECT record.observation_id FROM read_model.prevention_record AS record
+                LEFT JOIN ingestion.observation_document AS attached ON attached.observation_id = record.observation_id
+                WHERE record.source = document.source
+                  AND (record.document_id = document.id OR attached.document_id = document.id)
                 UNION ALL
                 SELECT proof.id FROM ingestion.batch AS batch
                 JOIN LATERAL (
