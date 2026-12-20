@@ -21,6 +21,7 @@ internal static class CanonicalHost
 
         var runApi = args is [] or ["api"];
         var verifyAgas = args is ["verify", SenatAgasConnector.Source];
+        var verifyRecusals = args is ["verify", "recusals-archives"];
         var importProofs = args is ["import", HatvpParliamentChecks.Source] or ["import", HatvpParliamentChecks.Source, _];
         var collectLegalUnit = args is ["import", EntrepriseConnector.Source or InpiConnector.Source, _] or ["enrich", EntrepriseConnector.Source];
         if (args is ["import" or "rebuild", EntrepriseConnector.Source or InpiConnector.Source, var siren] && !EntrepriseConnector.IsSiren(siren))
@@ -57,11 +58,10 @@ internal static class CanonicalHost
             Console.Error.WriteLine("Indiquer une période DECP au format AAAA ou AAAA-MM.");
             return 2;
         }
-        var importSource = verifyAgas || importProofs || importContracts || jorf || directoryArchive || args is ["import", DilaConnector.Source or LobbyingConnector.Source or AssembleeConnector.Source or AssembleeConnector.ArchiveSource
-            or HatvpConnector.Source or HatvpMunicipalChecks.Source or SenatConnector.Source or SenatAgasConnector.Source or AssembleeVotes.Source or SenatVotes.Source
-            or AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource]
-            or ["import", JorfAttributions.Source] or ["import", JorfAttributions.Source, "stock"]
-            or ["import", AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource, _]
+        var importSource = verifyAgas || importProofs || importContracts || jorf || directoryArchive ||
+            args is ["import", var simple] && SourceCatalog.SupportsImport(simple) ||
+            args is ["import", HatvpMunicipalChecks.Source] or ["import", JorfAttributions.Source, "stock"]
+                or ["import", AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource, _]
             ? args[1] : null;
         int? amendmentYear = null;
         if (args is ["import", AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource, var selector])
@@ -74,12 +74,12 @@ internal static class CanonicalHost
             }
             amendmentYear = year;
         }
-        if (!runApi && importSource is null && !collectLegalUnit && (args is not (["migrate"] or ["enrich", HatvpConnector.Source or BodaccMandates.Source]
+        if (!runApi && importSource is null && !verifyRecusals && !collectLegalUnit && (args is not (["migrate"] or ["enrich", HatvpConnector.Source or BodaccMandates.Source]
             or ["qualify-mobility"] or ["qualify-document"] or ["rebuild", _] or ["rebuild", EntrepriseConnector.Source, _]
             or ["retry-registry-followup", "directory" or "careers"] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import dila [AAAA-MM-JJ]|import <hatvp|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import jorf [auto|stock|stock:AAAA[-AAAA]|stock:articles:JORFARTI…|JORF_aaaaMMdd-HHmmss.tar.gz]|import jorf-attributions [stock]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|verify senat-agas|enrich <hatvp|bodacc|entreprises>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import dila [AAAA-MM-JJ]|import <hatvp|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import jorf [auto|stock|stock:AAAA[-AAAA]|stock:articles:JORFARTI…|JORF_aaaaMMdd-HHmmss.tar.gz]|import jorf-attributions [stock]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|import recusals|import recusals-stock|verify recusals-archives|verify senat-agas|enrich <hatvp|bodacc|entreprises>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
             return 2;
         }
 
@@ -92,6 +92,8 @@ internal static class CanonicalHost
         Configure(builder, "demotrack-canonical", 32, prepareReads: runApi);
         if (importSource is not null)
             RegisterImports(builder.Services, [importSource]);
+        if (verifyRecusals)
+            RegisterImports(builder.Services, [RecusalArchiveObservations.Source]);
         if (args is ["enrich", BodaccMandates.Source])
             RegisterImports(builder.Services, [BodaccMandates.Source]);
         if (collectLegalUnit)
@@ -115,6 +117,8 @@ internal static class CanonicalHost
         await using var app = builder.Build();
         if (verifyAgas)
             return await VerifySenatAgasAsync(app, requireUniqueMandate: true);
+        if (verifyRecusals)
+            return await VerifyRecusalsAsync(app);
         var token = app.Lifetime.ApplicationStopping;
         if (args is ["qualify-mobility" or "qualify-document"])
             return await QualifyAsync(app.Services,
@@ -216,6 +220,24 @@ internal static class CanonicalHost
         }
     }
 
+    private static async Task<int> VerifyRecusalsAsync(WebApplication app)
+    {
+        try
+        {
+            var verified = await app.Services.GetRequiredService<RecusalConnector>().ReadHistoricalAsync(app.Lifetime.ApplicationStopping);
+            foreach (var measure in verified.Measures)
+                Console.WriteLine($"Décret n° {measure.ActNumber} du {measure.SignedAt}. {measure.Locator}. {measure.ReferenceUrl}");
+            Console.WriteLine($"{verified.Measures.Count}/{verified.RegisteredEligible} articles vérifiés, {verified.Missing} absents, " +
+                $"{verified.Ambiguous} ambigus, {verified.Unsupported} sans preuve exploitable.");
+            return verified.Measures.Count > 0 ? 0 : 1;
+        }
+        catch (Exception error) when (!app.Lifetime.ApplicationStopping.IsCancellationRequested)
+        {
+            Console.Error.WriteLine($"Vérification des déports interrompue ({error.GetType().Name}).");
+            return 1;
+        }
+    }
+
     private static async Task<int> RunHatvpProofImportAsync(IServiceProvider services, string source, int limit, CancellationToken token)
     {
         try
@@ -291,35 +313,8 @@ internal static class CanonicalHost
         DateTimeOffset? modifiedSince = null, int? amendmentYear = null, string? contractPeriod = null, string? archive = null)
     {
         await services.GetRequiredService<JournalRecovery>().RecoverAsync(source, token, importing: true);
-        return source switch
-        {
-            JorfAttributions.Source when archive is null or "stock" => await JorfAttributions.AcceptAsync(
-                services.GetRequiredService<NpgsqlDataSource>(),
-                await services.GetRequiredService<JorfConnector>().ReadAttributionsAsync(token), token),
-            JorfConnector.Source => await services.GetRequiredService<JorfStock>().ImportAsync(archive, token),
-            HatvpConnector.Source => await HatvpDeclarationFields.ImportAsync(services, token),
-            LobbyingConnector.Source => await services.GetRequiredService<SnapshotStore>().AcceptAsync(
-                await services.GetRequiredService<LobbyingPeopleObservations>().ReadAsync(token), token),
-            DecpConnector.Source => await PublicContracts.ImportAsync(services.GetRequiredService<NpgsqlDataSource>(),
-                services.GetRequiredService<DecpConnector>(), services.GetRequiredService<TimeProvider>(),
-                services.GetRequiredService<ILogger<PostgreSqlOutbox>>(), contractPeriod, token),
-            DilaConnector.Source when archive is not null => await services.GetRequiredService<DilaObservations>()
-                .ImportAttachmentsAsync(DateOnly.ParseExact(archive, "yyyy-MM-dd", CultureInfo.InvariantCulture), token),
-            DilaConnector.Source => await services.GetRequiredService<DilaObservations>().ImportAsync(token, modifiedSince),
-            AssembleeConnector.Source or AssembleeConnector.ArchiveSource =>
-                await services.GetRequiredService<AssembleeObservations>().ImportAsync(source, token),
-            AssembleeVotes.Source => await ParliamentBallots.ImportAsync(services.GetRequiredService<SnapshotStore>(),
-                source, services.GetRequiredService<AssembleeVotes>().ReadAsync(token), token),
-            AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource => await ParliamentAmendments.ImportAsync(
-                services.GetRequiredService<SnapshotStore>(), services.GetRequiredService<AmendmentsConnector>(), source,
-                amendmentYear ?? services.GetRequiredService<TimeProvider>().GetUtcNow().Year, token),
-            SenatConnector.Source => await services.GetRequiredService<SenatObservations>().ImportAsync(token),
-            SenatAgasConnector.Source => await SenatAgasReview.AcceptAsync(services.GetRequiredService<NpgsqlDataSource>(),
-                await services.GetRequiredService<SenatAgasConnector>().ReadAsync(token), token),
-            SenatVotes.Source => await ParliamentBallots.ImportAsync(services.GetRequiredService<SnapshotStore>(),
-                source, services.GetRequiredService<SenatVotes>().ReadAsync(token), token),
-            _ => throw new ArgumentOutOfRangeException(nameof(source))
-        };
+        var import = SourceCatalog.Get(source).Import ?? throw new ArgumentOutOfRangeException(nameof(source));
+        return await import(services, new ImportSelection(archive, modifiedSince, amendmentYear, contractPeriod), token);
     }
 
     internal static void RegisterImports(IServiceCollection services, IEnumerable<string> sources)
@@ -329,78 +324,11 @@ internal static class CanonicalHost
         var clients = new HashSet<string>(StringComparer.Ordinal);
         foreach (var source in sources)
         {
-            var client = source switch
-            {
-                JorfAttributions.Source => JorfConnector.Source,
-                AssembleeVotes.Source => AssembleeConnector.Source,
-                HatvpParliamentChecks.Source => HatvpParliamentReferences.ClientName,
-                SenatVotes.Source or SenatAgasConnector.Source => SenatConnector.Source,
-                _ => source
-            };
+            var adapter = SourceCatalog.Get(source);
+            var client = adapter.Client ?? adapter.Source;
             if (clients.Add(client))
                 RegisterSourceClient(services, client);
-
-            switch (source)
-            {
-                case JorfAttributions.Source:
-                case JorfConnector.Source:
-                    services.TryAddSingleton<JorfConnector>();
-                    services.TryAddSingleton<JorfCatalogueReader>();
-                    services.TryAddSingleton<JorfStock>();
-                    break;
-                case HatvpConnector.Source:
-                    services.AddSingleton<HatvpConnector>();
-                    break;
-                case BodaccMandates.Source:
-                    services.AddSingleton<BodaccMandates>();
-                    break;
-                case HatvpMunicipalChecks.Source:
-                    services.AddSingleton<HatvpMunicipalRegistryConnector>();
-                    services.AddSingleton<HatvpMunicipalChecks>();
-                    break;
-                case HatvpParliamentChecks.Source:
-                    services.TryAddSingleton<HatvpParliamentReferences>();
-                    services.TryAddSingleton<HatvpParliamentChecks>();
-                    break;
-                case LobbyingConnector.Source:
-                    services.AddSingleton<LobbyingConnector>();
-                    services.AddSingleton<LobbyingPeopleObservations>();
-                    break;
-                case DecpConnector.Source:
-                    services.AddSingleton<DecpConnector>();
-                    break;
-                case DilaConnector.Source:
-                    services.AddSingleton<DilaConnector>();
-                    services.AddSingleton<DilaObservations>();
-                    break;
-                case SenatConnector.Source:
-                    services.TryAddSingleton<SenatConnector>();
-                    services.AddSingleton<SenatObservations>();
-                    break;
-                case SenatAgasConnector.Source:
-                    services.TryAddSingleton<SenatConnector>();
-                    services.AddSingleton<SenatAgasConnector>();
-                    break;
-                case SenatVotes.Source:
-                    services.TryAddSingleton<SenatConnector>();
-                    services.AddSingleton<SenatVotes>();
-                    break;
-                case AssembleeVotes.Source:
-                    services.TryAddSingleton<AssembleeConnector>();
-                    services.AddSingleton<AssembleeVotes>();
-                    break;
-                case AmendmentsConnector.AssembleeSource:
-                case AmendmentsConnector.SenatSource:
-                    services.TryAddSingleton<AmendmentsConnector>();
-                    break;
-                case AssembleeConnector.Source:
-                case AssembleeConnector.ArchiveSource:
-                    services.TryAddSingleton<AssembleeConnector>();
-                    services.TryAddSingleton<AssembleeObservations>();
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(sources), source, "Source d’import inconnue.");
-            }
+            adapter.Register(services);
         }
     }
 

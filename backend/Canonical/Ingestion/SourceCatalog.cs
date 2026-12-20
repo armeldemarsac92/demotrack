@@ -1,0 +1,179 @@
+using System.Globalization;
+using Demotrack.Canonical.Messaging;
+using Demotrack.Ingestion;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql;
+
+namespace Demotrack.Canonical.Ingestion;
+
+internal interface ISnapshotReader
+{
+    Task<ObservationSnapshot> ReadAsync(CancellationToken token);
+}
+
+internal sealed record ImportSelection(string? Archive, DateTimeOffset? ModifiedSince, int? Year, string? Period);
+
+internal sealed record SourceAdapter(string Source, string MappingVersion, TimeSpan? Interval,
+    Action<IServiceCollection> Register,
+    Func<IServiceProvider, ImportSelection, CancellationToken, Task<SnapshotResult?>>? Import = null,
+    string? Client = null)
+{
+    internal Func<ObservationDocument, string, DateTime?, bool>? Supersedes { get; init; }
+    internal Func<IServiceProvider, IConfiguration, DateTimeOffset, CancellationToken, Task<(TimeSpan Delay, string? Outcome)>>? Collect { get; init; }
+    internal Func<IConfiguration, bool>? Enabled { get; init; }
+
+    internal bool IsEnabled(IConfiguration config) =>
+        Enabled?.Invoke(config) ?? config.GetValue($"Sync:Sources:{Source}", true);
+}
+
+// Manual and scheduled collections must resolve the same adapter, mapping and HTTP client.
+internal static class SourceCatalog
+{
+    private static readonly TimeSpan Daily = TimeSpan.FromDays(1);
+    private static readonly TimeSpan Weekly = TimeSpan.FromDays(7);
+    private static readonly TimeSpan TwiceDaily = TimeSpan.FromHours(12);
+
+    private static readonly SourceAdapter[] Adapters =
+    [
+        Snapshot<LobbyingPeopleObservations>(LobbyingConnector.Source, LobbyingPeopleObservations.MappingVersion,
+            Daily, services => services.TryAddSingleton<LobbyingConnector>()),
+        Snapshot<RecusalObservations>(RecusalConnector.Source, RecusalObservations.MappingVersion,
+            Daily, services => services.TryAddSingleton<RecusalConnector>()),
+        Snapshot<RecusalArchiveObservations>(RecusalArchiveObservations.Source, RecusalArchiveObservations.MappingVersion,
+            Weekly, services => services.TryAddSingleton<RecusalConnector>(), RecusalConnector.Source)
+            with
+            {
+                Supersedes = RecusalArchiveObservations.Supersedes,
+                Enabled = config => config.GetValue($"Sync:Sources:{RecusalArchiveObservations.Source}",
+                    config.GetValue($"Sync:Sources:{RecusalConnector.Source}", true))
+            },
+
+        new(DilaConnector.Source, DilaObservations.MappingVersion, Daily, services =>
+        {
+            services.TryAddSingleton<DilaConnector>();
+            services.TryAddSingleton<DilaObservations>();
+        }, async (services, selection, token) =>
+        {
+            var directory = services.GetRequiredService<DilaObservations>();
+            return selection.Archive is { } day
+                ? await directory.ImportAttachmentsAsync(DateOnly.ParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture), token)
+                : await directory.ImportAsync(token, selection.ModifiedSince);
+        }),
+        new(JorfConnector.Source, JorfStock.MappingVersion, Daily, RegisterJournal,
+            async (services, selection, token) => await services.GetRequiredService<JorfStock>().ImportAsync(selection.Archive, token))
+        {
+            Enabled = JorfStock.IsEnabled,
+            Collect = (services, config, now, token) => services.GetRequiredService<JorfStock>().CollectAsync(config, now, token)
+        },
+        new(JorfAttributions.Source, "", null, RegisterJournal, async (services, selection, token) =>
+        {
+            if (selection.Archive is not (null or "stock"))
+                throw new ArgumentOutOfRangeException(nameof(selection));
+            return await JorfAttributions.AcceptAsync(services.GetRequiredService<NpgsqlDataSource>(),
+                await services.GetRequiredService<JorfConnector>().ReadAttributionsAsync(token), token);
+        }, JorfConnector.Source),
+        new(DecpConnector.Source, "", Daily, services => services.TryAddSingleton<DecpConnector>(),
+            async (services, selection, token) => await PublicContracts.ImportAsync(
+                services.GetRequiredService<NpgsqlDataSource>(), services.GetRequiredService<DecpConnector>(),
+                services.GetRequiredService<TimeProvider>(), services.GetRequiredService<ILogger<PostgreSqlOutbox>>(),
+                selection.Period, token)),
+
+        new(HatvpConnector.Source, HatvpObservations.MappingVersion, Daily, services => services.TryAddSingleton<HatvpConnector>(),
+            async (services, _, token) => await HatvpDeclarationFields.ImportAsync(services, token)),
+        new(HatvpParliamentChecks.Source, "", TimeSpan.FromHours(1), services =>
+        {
+            services.TryAddSingleton<HatvpParliamentReferences>();
+            services.TryAddSingleton<HatvpParliamentChecks>();
+        }, Client: HatvpParliamentReferences.ClientName) { Enabled = config => HatvpEnabled(config, HatvpParliamentChecks.Source) },
+        new(HatvpMunicipalChecks.Source, "", TimeSpan.FromMinutes(15), services =>
+        {
+            services.TryAddSingleton<HatvpMunicipalRegistryConnector>();
+            services.TryAddSingleton<HatvpMunicipalChecks>();
+        }) { Enabled = config => HatvpEnabled(config, HatvpMunicipalChecks.Source) },
+        new(BodaccMandates.Source, "", TimeSpan.FromHours(1), services => services.TryAddSingleton<BodaccMandates>())
+        {
+            Enabled = config => config.GetValue($"Sync:Sources:{BodaccMandates.Source}", HatvpEnabled(config, "hatvp-bodacc"))
+        },
+
+        Assembly(AssembleeConnector.Source, AssembleeObservations.MappingVersion, TwiceDaily),
+        Assembly(AssembleeConnector.ArchiveSource,
+            AssembleeObservations.ArchiveVersion(Path.GetFileName(AssembleeConnector.ArchiveUrl)), Weekly),
+        new(AssembleeVotes.Source, Path.GetFileName(AssembleeConnector.VotesUrl) + ":", TwiceDaily, services =>
+        {
+            services.TryAddSingleton<AssembleeConnector>();
+            services.TryAddSingleton<AssembleeVotes>();
+        }, async (services, _, token) => await ParliamentBallots.ImportAsync(services.GetRequiredService<SnapshotStore>(),
+            AssembleeVotes.Source, services.GetRequiredService<AssembleeVotes>().ReadAsync(token), token), AssembleeConnector.Source),
+        new(SenatConnector.Source, SenatObservations.MappingVersion, TwiceDaily, services =>
+        {
+            services.TryAddSingleton<SenatConnector>();
+            services.TryAddSingleton<SenatObservations>();
+        }, async (services, _, token) => await services.GetRequiredService<SenatObservations>().ImportAsync(token)),
+        new(SenatVotes.Source, "dosleg.sql:", TwiceDaily, services =>
+        {
+            services.TryAddSingleton<SenatConnector>();
+            services.TryAddSingleton<SenatVotes>();
+        }, async (services, _, token) => await ParliamentBallots.ImportAsync(services.GetRequiredService<SnapshotStore>(),
+            SenatVotes.Source, services.GetRequiredService<SenatVotes>().ReadAsync(token), token), SenatConnector.Source),
+        new(SenatAgasConnector.Source, "", Daily, services =>
+        {
+            services.TryAddSingleton<SenatConnector>();
+            services.TryAddSingleton<SenatAgasConnector>();
+        }, async (services, _, token) => await SenatAgasReview.AcceptAsync(services.GetRequiredService<NpgsqlDataSource>(),
+            await services.GetRequiredService<SenatAgasConnector>().ReadAsync(token), token), SenatConnector.Source)
+        {
+            Enabled = config => config.GetValue<bool>(SenatAgasConnector.EnabledKey) &&
+                config.GetValue($"Sync:Sources:{SenatAgasConnector.Source}", true)
+        },
+        Amendments(AmendmentsConnector.AssembleeSource, AmendmentsConnector.AssembleeUrl),
+        Amendments(AmendmentsConnector.SenatSource, AmendmentsConnector.SenatUrl)
+    ];
+
+    private static readonly Dictionary<string, SourceAdapter> BySource = Adapters.ToDictionary(a => a.Source, StringComparer.Ordinal);
+
+    internal static IEnumerable<SourceAdapter> Scheduled => Adapters.Where(a => a.Interval.HasValue);
+
+    private static bool HatvpEnabled(IConfiguration config, string source) =>
+        config.GetValue($"Sync:Sources:{source}", config.GetValue($"Sync:Sources:{HatvpConnector.Source}", true));
+
+    internal static bool SupportsImport(string source) => BySource.TryGetValue(source, out var adapter) && adapter.Import is not null;
+
+    internal static SourceAdapter? Find(string source) => BySource.GetValueOrDefault(source);
+
+    internal static SourceAdapter Get(string source) => Find(source)
+        ?? throw new ArgumentOutOfRangeException(nameof(source), source, "Source d’import inconnue.");
+
+    private static SourceAdapter Snapshot<T>(string source, string mapping, TimeSpan interval,
+        Action<IServiceCollection>? register = null, string? client = null) where T : class, ISnapshotReader =>
+        new(source, mapping, interval, services =>
+        {
+            register?.Invoke(services);
+            services.TryAddSingleton<T>();
+        }, async (services, _, token) =>
+        {
+            var snapshot = await services.GetRequiredService<T>().ReadAsync(token);
+            if (snapshot.Source != source)
+                throw new InvalidDataException("La source du lot diffère de celle de l’adaptateur.");
+            return await services.GetRequiredService<SnapshotStore>().AcceptAsync(snapshot, token);
+        }, client);
+
+    private static void RegisterJournal(IServiceCollection services)
+    {
+        services.TryAddSingleton<JorfConnector>();
+        services.TryAddSingleton<JorfCatalogueReader>();
+        services.TryAddSingleton<JorfStock>();
+    }
+
+    private static SourceAdapter Assembly(string source, string mapping, TimeSpan interval) =>
+        new(source, mapping, interval, services =>
+        {
+            services.TryAddSingleton<AssembleeConnector>();
+            services.TryAddSingleton<AssembleeObservations>();
+        }, async (services, _, token) => await services.GetRequiredService<AssembleeObservations>().ImportAsync(source, token));
+
+    private static SourceAdapter Amendments(string source, string url) =>
+        new(source, Path.GetFileName(url) + ":", TwiceDaily, services => services.TryAddSingleton<AmendmentsConnector>(),
+            async (services, selection, token) => await ParliamentAmendments.ImportAsync(
+                services.GetRequiredService<SnapshotStore>(), services.GetRequiredService<AmendmentsConnector>(), source,
+                selection.Year ?? services.GetRequiredService<TimeProvider>().GetUtcNow().Year, token));
+}

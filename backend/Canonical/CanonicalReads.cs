@@ -37,6 +37,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         DecisionEndpoints.Map(app, routes);
         MapProfiles(app);
         CanonicalProcurementReads.Map(app, routes);
+        CanonicalPreventionReads.Map(app, routes);
         MapBodaccReads(routes);
         routes.MapGet("/search/organization", async (string? identity, CanonicalReads reads, CancellationToken token) =>
         {

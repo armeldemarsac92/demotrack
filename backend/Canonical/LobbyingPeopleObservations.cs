@@ -1,9 +1,10 @@
 using System.Globalization;
+using Demotrack.Canonical.Ingestion;
 using Demotrack.Ingestion;
 
 namespace Demotrack.Canonical;
 
-internal sealed class LobbyingPeopleObservations(LobbyingConnector connector)
+internal sealed class LobbyingPeopleObservations(LobbyingConnector connector) : ISnapshotReader
 {
     internal const string MappingVersion = "agora_repertoire_opendata.json:lobbying-facts-v6";
     private const string MappingRevisionMarker = ":lobbying-facts-v";

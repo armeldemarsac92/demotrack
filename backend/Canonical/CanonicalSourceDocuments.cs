@@ -60,6 +60,8 @@ internal static class CanonicalSourceDocuments
                document.license AS License, document.sha256 AS Sha256, document.collected_at AS CollectedAt,
                document.published_on::text AS PublishedAt, document.provider_updated_at AS UpdatedAt,
                CASE WHEN document.source = 'senat-amendments' THEN '{AmendmentsConnector.AmeliEntry}'
+                    WHEN document.source = 'recusals-stock' AND document.external_id ~ '^JORFARTI[0-9]+$'
+                        THEN split_part(document.version, ':', 1)
                     WHEN document.external_id ~ '^[^:/]+\.(json|rdf|zip|xml|csv|pdf|tar\.gz)$' THEN document.external_id
                     ELSE substring(document.url FROM '/([^/?#]+\.(?:json|rdf|zip|xml|csv|pdf|tar\.gz))$') END AS Filename
         FROM ingestion.document AS document
@@ -82,6 +84,9 @@ internal static class CanonicalSourceDocuments
                 SELECT linked.observation_id FROM ingestion.observation_document AS linked
                 WHERE linked.document_id = document.id
                 UNION ALL
+                SELECT record.observation_id FROM read_model.recusal_record record
+                WHERE record.document_id = document.id
+                UNION ALL
                 SELECT proof.id FROM ingestion.batch AS batch
                 JOIN LATERAL (
                     SELECT WHERE EXISTS (
@@ -98,7 +103,7 @@ internal static class CanonicalSourceDocuments
                 JOIN LATERAL (
                     SELECT observed.id FROM ingestion.observation AS observed
                     WHERE observed.batch_id = batch.id AND observed.visibility = 'public'
-                      AND observed.kind NOT IN ('person', 'organization', 'position', 'relationship', 'nominal_decision') OFFSET 0
+                      AND observed.kind NOT IN ('person', 'organization', 'position', 'relationship', 'nominal_decision', 'recusal') OFFSET 0
                 ) AS proof ON true
                 WHERE batch.document_id = document.id
             ) AS candidate
@@ -109,7 +114,7 @@ internal static class CanonicalSourceDocuments
                        CASE WHEN batch.publication_scope = '' THEN EXISTS (
                            SELECT FROM knowledge.source_projection AS current
                            WHERE current.source = batch.source AND (current.revision = batch.revision OR
-                               (observed.kind IN ('person','organization','position','relationship','nominal_decision')
+                               (observed.kind IN ('person','organization','position','relationship','nominal_decision','recusal')
                                 AND current.revision > batch.revision))
                        ) ELSE EXISTS (
                            SELECT FROM knowledge.published_revision AS current

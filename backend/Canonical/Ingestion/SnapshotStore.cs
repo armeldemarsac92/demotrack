@@ -10,7 +10,7 @@ internal sealed record SnapshotResult(Guid? BatchId, long Revision, string Outco
 
 internal enum PrivateAdmission { IndependentFacts, Restriction }
 
-internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
+internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource)
 {
     private const int WriteBatchSize = 2_048;
 
@@ -22,7 +22,17 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
         var result = await AcceptAsync(connection, transaction, snapshot, scope, null, cancellationToken, ballots, amendments, contracts);
-        if (result.Outcome == "accepted")
+        if (result.Outcome == "unchanged" && scope.Length == 0 && !snapshot.ReviewOnly)
+        {
+            // A successful collection confirms this exact edition. Replaying a
+            // stored receipt cannot advance its clock or create another event.
+            await connection.ExecuteAsync(new CommandDefinition("""
+                UPDATE ingestion.batch SET last_confirmed_at = @CollectedAt
+                WHERE id = @BatchId AND greatest(accepted_at, last_confirmed_at) < @CollectedAt
+                """, new { result.BatchId, snapshot.Document.CollectedAt }, transaction, cancellationToken: cancellationToken));
+            await transaction.CommitAsync(cancellationToken);
+        }
+        else if (result.Outcome == "accepted")
             await transaction.CommitAsync(cancellationToken);
         return result;
     }
@@ -357,7 +367,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                         SELECT ingestion.restrict_members(@Source, NULL, CAST(@Rows AS jsonb))
                         WHERE EXISTS (SELECT FROM ingestion.withdrawal WHERE source = @Source AND scope = 'observation')
                         """, rows));
-                count += await connection.QuerySingleAsync<int>(Command(register ? WriteLobbyingObservations : WriteObservations, rows));
+                count += await connection.QuerySingleAsync<int>(Command(register ? WriteLobbyingObservations : counts.ContainsKey("recusal") ? WriteRecusalObservations : WriteObservations, rows));
                 if (group.Any(item => item.Evidence is { WithdrawalAliases.Length: > 0 } or
                     { DocumentAliases.Length: > 0 } or { WithdrawalGroup: not null } or
                     { WithdrawalMember: not null } or { MemberAliases.Length: > 0 }))
@@ -433,6 +443,10 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
             if (current.PublishedOn is { } publishedOn && (publication is null || publication < publishedOn))
                 return "La photographie est antérieure à la dernière version validée.";
 
+            var supersedes = SourceCatalog.Find(snapshot.Source)?.Supersedes?.Invoke(incoming, current.Version, current.ProviderUpdatedAt);
+            if (supersedes == false)
+                return "Les références de cette édition contredisent la version validée.";
+
             var providerUpdate = incoming.ProviderUpdatedAt?.UtcDateTime;
             var providerAdvanced = providerUpdate is { } updated &&
                 (current.ProviderUpdatedAt is null || updated > current.ProviderUpdatedAt);
@@ -444,7 +458,8 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 (lobbying || current.ProviderUpdatedAt is null || providerUpdate >= current.ProviderUpdatedAt);
             var correctsEdition = current.Revision == correctedRevision && current.ExternalId == incoming.ExternalId;
             var laterReview = snapshot.ReviewOnly && incoming.CollectedAt.UtcDateTime > current.CollectedAt;
-            if (current.PublishedOn == publication && !providerAdvanced && !remapsSameEdition && !correctsEdition && !laterReview)
+            if (current.PublishedOn == publication && !providerAdvanced && !remapsSameEdition && !correctsEdition && !laterReview &&
+                supersedes is not true)
                 return "Deux photographies de la même édition ne peuvent pas être ordonnées.";
         }
 
@@ -478,6 +493,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
         RegistryObservation registry => registry.Kind,
         NominalDecisionObservation => "nominal_decision",
         OfficialHolderAttestationObservation => "official_holder_attestation",
+        RecusalObservation => "recusal",
         _ => throw new InvalidDataException("Type d’observation non pris en charge.")
     };
 
@@ -507,7 +523,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 LobbyingActivityObservation activity => $"{activity.Subject} {string.Join(' ', activity.Domains)}",
                 LobbyingClientObservation mention => $"{mention.Name} {mention.Identifier}",
                 RelationshipObservation or DeclarationObservation or InterestObservation or LobbyingExerciseObservation
-                    or RegistryObservation or NominalDecisionObservation => "",
+                    or RegistryObservation or NominalDecisionObservation or RecusalObservation => "",
                 _ => throw new InvalidDataException("Type d’observation non pris en charge.")
             };
             return new
@@ -523,6 +539,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 observed_on = evidence.ObservedOn,
                 document_references = evidence.References,
                 proof_id = evidence.Capture?.Approval.DocumentId,
+                recusal = observation is RecusalObservation item ? RecusalFields(item) : null,
                 withdrawal_aliases = evidence.WithdrawalAliases,
                 document_aliases = evidence.DocumentAliases,
                 carry_withdrawal = evidence.CarryWithdrawal,
@@ -687,7 +704,7 @@ internal sealed class SnapshotStore(NpgsqlDataSource dataSource)
                 provider_id text, provider_version text, declaration_kind text, filed_value text, filed_precision text,
                 effective_from_raw text, effective_to_raw text, declared_retained boolean,
                 municipality_code text, municipality_code_locator text,
-                proof_id bigint, withdrawal_aliases text[], group_key text, member_key text, member_aliases text[],
+                proof_id bigint, recusal jsonb, withdrawal_aliases text[], group_key text, member_key text, member_aliases text[],
                 employer_person_key text, employer_position_key text,
                 identifier_authority text, profile_url text, given_name text, family_name text, normalized_name_parts text[], display_name text, title text, normalized_label text,
                 institution_key text, organization_kind text, sector text, original_type text, former_names text[],

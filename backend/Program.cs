@@ -162,7 +162,7 @@ if (args.Length != 0)
     if (args is ["verify", "recusals-archives"])
     {
         var verified = await app.Services.GetRequiredService<RecusalConnector>().ReadHistoricalAsync(command.Token);
-        foreach (var measure in verified)
+        foreach (var measure in verified.Measures)
         {
             Console.WriteLine($"Décret n° {measure.ActNumber} du {measure.SignedAt}. {measure.Locator}. {measure.ReferenceUrl}");
         }
