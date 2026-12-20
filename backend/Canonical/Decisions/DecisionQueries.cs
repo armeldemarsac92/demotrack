@@ -40,8 +40,6 @@ internal static class DecisionQueries
                document.title AS Document, document.url AS DocumentUrl, document.version AS DocumentVersion,
                document.license, proof.assertion_kind AS AssertionKind, proof.document_references AS OtherReferences,
                decision.extracted_role_title AS ExtractedRoleTitle, decision.nor, decision.government_role AS GovernmentRole,
-               CASE WHEN decision.decision_kind = 'nomination' AND decision.effective_on IS NULL
-                    THEN ingestion.silent_act_articles(decision.observation_id) END AS SilentActArticles,
                CASE WHEN decision.article_id ~ '^JORFARTI[0-9]{12}$'
                     THEN 'https://www.legifrance.gouv.fr/jorf/article_jo/' || decision.article_id
                     WHEN decision.text_id ~ '^JORFTEXT[0-9]{12}$'

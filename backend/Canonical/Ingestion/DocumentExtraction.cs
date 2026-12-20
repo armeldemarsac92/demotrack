@@ -136,7 +136,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
     {
         if (!permitted())
             return ("transfer-pending", null);
-        if (nature == "temporalite" ? holder is not null || passage is not null :
+        if (DecisionReview.IsTiming(nature) ? holder is not null || passage is not null :
             string.IsNullOrWhiteSpace(nature) || string.IsNullOrWhiteSpace(holder) || passage is not > 0)
             return ("no-anchored-fact", null);
 
@@ -193,7 +193,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         }
 
         var generation = raw is null ? 0 : DocumentNormalization.Generation;
-        var timing = decision?.Nature == "temporalite";
+        var timing = DecisionReview.IsTiming(decision?.Nature);
         if (decision is not null)
         {
             if (!timing && (decision.Titulaire is not { } holder || decision.Passage is not { } passage ||

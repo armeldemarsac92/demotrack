@@ -68,6 +68,8 @@ internal sealed record JorfFact(
 internal sealed partial class JorfConnector(IHttpClientFactory clients, TimeProvider clock)
 {
     public const string Source = "jorf";
+    internal static string ArticleUrl(string id) =>
+        "https://www.legifrance.gouv.fr/jorf/article_jo/" + Uri.EscapeDataString(id);
     public const string ExportBaseUrl = "https://echanges.dila.gouv.fr/OPENDATA/JORF/";
     internal const int ExtractionVersion = 8;
     private const string Dataset = "JORF – Lois et décrets";

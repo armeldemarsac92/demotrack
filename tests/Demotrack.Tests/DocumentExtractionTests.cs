@@ -234,13 +234,41 @@ public sealed class DocumentExtractionTests
     [PostgreSqlFact]
     public Task WholeActTimingCannotReuseSilenceAcrossADissentingReview() => CheckWholeActTiming(ActCase.NewReview);
 
-    private enum ActCase { Withdrawal, ChangedArticle, ShorterRegister, Mention, NewArticle, Abstention, Rejection, TimingRejection, NewReview }
+    [PostgreSqlFact]
+    public Task WholeActTimingRequiresIndependentAgreementOnRelativeEffect() => CheckWholeActTiming(ActCase.RelativeEffect);
+
+    [PostgreSqlFact]
+    public Task WholeActTimingWithdrawalOfOnlyTheCheckLeavesTheAppointment() => CheckWholeActTiming(ActCase.CheckWithdrawn);
+
+    [PostgreSqlFact]
+    public Task WholeActTimingRechecksTheFirstGrantAfterReviewingTheLastArticle() => CheckWholeActTiming(ActCase.GrantRevoked);
+
+    [PostgreSqlFact]
+    public Task WholeActTimingCannotSubstituteAnOlderEditionAfterWithdrawal() => CheckWholeActTiming(ActCase.OlderEdition);
+
+    [Fact]
+    public void AnOrderFromAnotherProducerRequiresTwoReadingsOfEverySectionInOneEdition()
+    {
+        SectionTiming Answer(string section, long document, string question) =>
+            new(section, document, Guid.NewGuid(), Guid.NewGuid(), DecisionReview.Question(question).Generation,
+                "sans_mention", "qualification", "test");
+        string[] register = ["clause", "annexe"];
+        SectionTiming[] readings = [Answer("clause", 1, "temporalite"), Answer("clause", 1, "controle-temporalite"),
+            Answer("annexe", 2, "temporalite"), Answer("annexe", 2, "controle-temporalite")];
+        Assert.Equal(register, DocumentTiming.ConfirmAbsence(register, readings)?.Sections);
+        Assert.Null(DocumentTiming.ConfirmAbsence(register, readings[..3]));
+        Assert.Null(DocumentTiming.ConfirmAbsence(register, [.. readings[..3], readings[3] with { Document = 3 }]));
+        Assert.Null(DocumentTiming.ConfirmAbsence(register, [.. readings[..3], readings[3] with { Verdict = "mention" }]));
+    }
+
+    private enum ActCase { RelativeEffect, GrantRevoked, OlderEdition, CheckWithdrawn, Withdrawal, ChangedArticle, ShorterRegister, Mention, NewArticle, Abstention, Rejection, TimingRejection, NewReview }
 
     private static Task CheckWholeActTiming(ActCase scenario) =>
         WithDatabase(async (source, db) =>
         {
-            var mention = scenario == ActCase.Mention;
-            var (clients, filename) = JorfRemovalManifestTests.GovernmentTimingStock(mention: mention);
+            var mention = scenario is ActCase.Mention or ActCase.RelativeEffect;
+            var (clients, filename) = JorfRemovalManifestTests.GovernmentTimingStock(mention: scenario == ActCase.Mention,
+                relative: scenario == ActCase.RelativeEffect);
             var connector = new JorfConnector(clients, TimeProvider.System);
             var snapshot = await connector.ReadStockAsync(filename, recent: false, default,
                 new HashSet<string> { "JORFARTI000000000001", "JORFARTI000000000004" });
@@ -262,12 +290,14 @@ public sealed class DocumentExtractionTests
                 config[grant + "Reference"] = "qualification";
                 config[grant + "MayPublish"] = "true";
                 if (i == 1 && scenario == ActCase.Rejection)
-                    reply.RejectAt = 3;
-                else
-                    reply.Answers.Enqueue("{}"); // No anchored nominative proposal.
-                if (i == 1 && scenario == ActCase.TimingRejection)
                 {
                     reply.RejectAt = 4;
+                    continue;
+                }
+                reply.Answers.Enqueue("{}"); // No anchored nominative proposal.
+                if (i == 1 && scenario == ActCase.TimingRejection)
+                {
+                    reply.RejectAt = 5;
                     continue;
                 }
                 var verdict = i == 0 ? "sans_mention" : scenario switch
@@ -276,8 +306,13 @@ public sealed class DocumentExtractionTests
                     ActCase.Abstention => "incertain",
                     _ => "sans_mention"
                 };
-                reply.Answers.Enqueue(JsonSerializer.Serialize(new TimingReview(verdict,
-                    articles[i].Segments!.Select((line, at) => new RawCitation(at + 2, line)).ToArray()), JsonSerializerOptions.Web));
+                var citations = articles[i].Segments!.Select((line, at) => new RawCitation(at + 2, line)).ToArray();
+                reply.Answers.Enqueue(JsonSerializer.Serialize(new TimingReview(verdict, citations), JsonSerializerOptions.Web));
+                if (verdict != "incertain")
+                {
+                    var second = i == 1 && scenario == ActCase.RelativeEffect ? "mention" : verdict;
+                    reply.Answers.Enqueue(JsonSerializer.Serialize(new TimingReview(second, citations), JsonSerializerOptions.Web));
+                }
             }
             var stock = new JorfStock(source, connector, new JorfCatalogueReader(clients), config, new DocumentExtraction(source, luna));
             var native = await stock.ImportSnapshotAsync(snapshot with { Acts = [act with { Readings = [articles[0]] }] }, default);
@@ -287,17 +322,24 @@ public sealed class DocumentExtractionTests
             var observation = await db.QuerySingleAsync<long>("SELECT observation_id FROM read_model.jorf_decision");
             Task<string[]?> Silence() => db.ExecuteScalarAsync<string[]?>("SELECT ingestion.silent_act_articles(@observation)", new { observation });
             Assert.Null(await Silence());
+            if (scenario == ActCase.GrantRevoked)
+                reply.BeforeReply = () =>
+                {
+                    if (reply.Calls == 6)
+                        config[$"{JorfStock.Authorizations}:0:MayPublish"] = "false";
+                    return Task.CompletedTask;
+                };
 
             var selection = (native.BatchId!.Value, new[] { articles[1].ArticleId });
             var sibling = snapshot with { Acts = [act with { Readings = [articles[1]] }] };
             Assert.Equal("unchanged", (await stock.ImportSnapshotAsync(sibling, default, selection)).Outcome);
-            if (scenario is ActCase.Abstention or ActCase.Rejection or ActCase.TimingRejection)
+            if (scenario is ActCase.Abstention or ActCase.Rejection or ActCase.TimingRejection or ActCase.GrantRevoked)
             {
                 Assert.Equal(0, await db.ExecuteScalarAsync<int>("""
                     SELECT count(*) FROM knowledge.enrichment_request
                     WHERE kind = 'document-admission' AND next_attempt_at IS NOT NULL
                     """));
-                Assert.Equal(scenario == ActCase.Rejection ? act.CompleteArticleIds : null, await Silence());
+                Assert.Null(await Silence());
                 Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.jorf_decision"));
                 return;
             }
@@ -306,11 +348,35 @@ public sealed class DocumentExtractionTests
             var page = await DecisionReads.PageAsync(source, subject, 0, 10, default);
             var result = JsonSerializer.SerializeToElement(page, JsonSerializerOptions.Web).GetProperty("items")[0];
             if (mention)
+            {
                 Assert.False(result.TryGetProperty("silentActArticles", out _));
+                Assert.False(result.TryGetProperty("timingEvidence", out _));
+            }
             else
+            {
                 Assert.Equal(act.CompleteArticleIds, result.GetProperty("silentActArticles").Deserialize<string[]>());
+                var timing = result.GetProperty("timingEvidence");
+                Assert.Equal(snapshot.Document.Sha256, timing.GetProperty("sha256").GetString());
+                Assert.Equal("corroborated", timing.GetProperty("origin").GetString());
+                var sections = timing.GetProperty("sections").EnumerateArray().ToArray();
+                Assert.Equal(act.CompleteArticleIds, sections.Select(section => section.GetProperty("id").GetString()));
+                foreach (var section in sections)
+                {
+                    var article = articles.Single(a => a.ArticleId == section.GetProperty("id").GetString());
+                    Assert.Equal(article.Path, section.GetProperty("locator").GetString());
+                    Assert.EndsWith(article.ArticleId, section.GetProperty("recordUrl").GetString());
+                    Assert.NotEqual(section.GetProperty("reading").GetGuid(), section.GetProperty("verification").GetGuid());
+                    Assert.Equal(article.Segments, section.GetProperty("citations").EnumerateArray()
+                        .Select(line => line.GetProperty("citation").GetString()));
+                }
+                await using var tx = await db.BeginTransactionAsync();
+                var profile = Assert.Single(await DecisionReads.ProfileAsync(db, tx, [subject], default));
+                Assert.Equal(timing.GetRawText(), JsonSerializer.SerializeToElement(profile, JsonSerializerOptions.Web)
+                    .GetProperty("timingEvidence").GetRawText());
+                await tx.CommitAsync();
+            }
             Assert.Equal(JsonValueKind.Null, result.GetProperty("effectiveOn").ValueKind);
-            Assert.Equal(4, reply.Calls);
+            Assert.Equal(6, reply.Calls);
             Assert.Equal(2, await db.ExecuteScalarAsync<int>("""
                 SELECT count(*) FROM knowledge.enrichment_request
                 WHERE kind = 'document-admission' AND outcome = 'admitted' AND admission_event_id IS NOT NULL
@@ -325,8 +391,8 @@ public sealed class DocumentExtractionTests
             var offline = new JorfStock(source, connector, new JorfCatalogueReader(clients), config, new DocumentExtraction(source, null));
             Assert.Equal("unchanged", (await offline.ImportSnapshotAsync(sibling, default, selection)).Outcome);
             Assert.Equal(act.CompleteArticleIds, await Silence());
-            Assert.Equal(4, reply.Calls);
-            if (scenario == ActCase.NewReview)
+            Assert.Equal(6, reply.Calls);
+            if (scenario is ActCase.NewReview or ActCase.OlderEdition)
             {
                 var (nextClients, edition) = JorfRemovalManifestTests.GovernmentTimingStock(later: true, samePassages: true);
                 var next = await new JorfConnector(nextClients, TimeProvider.System).ReadStockAsync(edition, recent: false, default,
@@ -336,13 +402,34 @@ public sealed class DocumentExtractionTests
                     config[$"{JorfStock.Authorizations}:{i}:Reference"] = "qualification-nouvelle";
                     config[$"{JorfStock.Authorizations}:{i}:Sha256"] = next.Document.Sha256;
                     reply.Answers.Enqueue("{}");
-                    reply.Answers.Enqueue(JsonSerializer.Serialize(new TimingReview(i == 1 ? "mention" : "sans_mention",
-                        articles[i].Segments!.Select((line, at) => new RawCitation(at + 2, line)).ToArray()), JsonSerializerOptions.Web));
+                    var answer = JsonSerializer.Serialize(new TimingReview(i == 1 && scenario == ActCase.NewReview ? "mention" : "sans_mention",
+                        articles[i].Segments!.Select((line, at) => new RawCitation(at + 2, line)).ToArray()), JsonSerializerOptions.Web);
+                    reply.Answers.Enqueue(answer);
+                    reply.Answers.Enqueue(answer);
                 }
                 var change = await stock.ImportSnapshotAsync(next, default);
                 Assert.Equal("accepted", change.Outcome);
                 await projection.ProjectAsync(ObservationBatchAccepted.Create(change.BatchId!.Value, "jorf", change.Revision), default);
-                Assert.Equal(8, reply.Calls);
+                Assert.Equal(12, reply.Calls);
+                if (scenario == ActCase.OlderEdition)
+                {
+                    observation = await db.QuerySingleAsync<long>("SELECT observation_id FROM ingestion.nominal_decision_observation WHERE batch_id = @BatchId",
+                        new { change.BatchId });
+                    Assert.Equal(act.CompleteArticleIds, await Silence());
+                    Assert.Equal(1, await db.ExecuteAsync("""
+                        UPDATE knowledge.document_analysis_binding SET withdrawn_at = transaction_timestamp()
+                        WHERE binding_id = (SELECT checks[2] FROM knowledge.document_timing WHERE batch_id = @BatchId)
+                        """, new { change.BatchId }));
+                }
+            }
+            else if (scenario == ActCase.CheckWithdrawn)
+            {
+                Assert.Equal(1, await db.ExecuteAsync("""
+                    UPDATE knowledge.document_analysis_binding SET withdrawn_at = transaction_timestamp()
+                    WHERE binding_id = (SELECT checks[2] FROM knowledge.document_timing)
+                    """));
+                Assert.Null(await Silence());
+                await offline.ImportSnapshotAsync(sibling, default, selection);
             }
             else if (scenario != ActCase.Withdrawal)
             {
@@ -361,6 +448,9 @@ public sealed class DocumentExtractionTests
             Assert.True(await projection.RebuildAsync("jorf", default));
             Assert.Null(await Silence());
             Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(DISTINCT external_id) FROM read_model.jorf_decision"));
+            var rebuilt = await DecisionReads.PageAsync(source, subject, 0, 10, default);
+            Assert.False(JsonSerializer.SerializeToElement(rebuilt, JsonSerializerOptions.Web)
+                .GetProperty("items")[0].TryGetProperty("timingEvidence", out _));
         });
 
     [PostgreSqlFact]

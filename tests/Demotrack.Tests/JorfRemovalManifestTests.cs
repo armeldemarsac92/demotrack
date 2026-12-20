@@ -435,7 +435,7 @@ public sealed class JorfRemovalManifestTests
         Article("DECRET", GovernmentTitle, "<p>Le présent décret sera publié au Journal officiel.</p>", id: OmittedArticleId));
 
     internal static (IHttpClientFactory Clients, string Filename) GovernmentTimingStock(bool later = false,
-        bool omit = false, bool mention = false, bool samePassages = false)
+        bool omit = false, bool mention = false, bool samePassages = false, bool relative = false)
     {
         var filename = later ? "Freemium_jorf_global_20261211-114907.tar.gz" : "Freemium_jorf_global_20261210-080000.tar.gz";
         var entries = new List<(string Path, byte[] Bytes)>
@@ -445,6 +445,7 @@ public sealed class JorfRemovalManifestTests
         };
         if (!omit)
             entries.Add(Article("DECRET", GovernmentTitle,
+                relative ? "<p>Les dispositions du présent décret prennent effet le lendemain de la notification à l’intéressé.</p>" :
                 later && !samePassages || mention ? PublicationClause : "<p>Le présent décret sera publié au Journal officiel.</p>", id: OmittedArticleId));
         if (samePassages)
             entries.Reverse();
