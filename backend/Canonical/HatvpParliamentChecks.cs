@@ -85,7 +85,7 @@ internal sealed class HatvpParliamentChecks(
     {
         await connection.ExecuteAsync(new CommandDefinition("SELECT knowledge.recheck_provider_links(@origin)",
             new { origin }, transaction, cancellationToken: token));
-        await DocumentCitations.RefreshAsync(connection, transaction,
+        await DocumentCitations.RefreshAsync(connection, transaction, CitationChange.Anchors,
             origin == "rebuild_repair" ? origin : "deferred_recheck", token);
     }
 

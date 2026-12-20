@@ -1,4 +1,5 @@
 using Dapper;
+using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
 using Npgsql;
@@ -77,7 +78,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 new PublishedEdition(edition.ImportId, edition.Source, edition.Revision, edition.Scope, previousImport), token);
             if (scope.Length == 0)
                 await RecusalProjection.RefreshAsync(connection, transaction, message.Source, token);
-            await DocumentCitations.RefreshAsync(connection, transaction, "observation_batch", token);
+            await DocumentCitations.RefreshAsync(connection, transaction,
+                CitationChange.Publication(edition.ImportId, previousImport), "observation_batch", token);
         }
 
         await connection.ExecuteAsync(Command("""
@@ -127,12 +129,16 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         var careers = scope is null && await connection.QuerySingleAsync<bool>(new CommandDefinition(
             "SELECT knowledge.rebuild_lobbying_proofs(@source)", new { source }, transaction, cancellationToken: token));
         if (editions.Count != 0 || careers)
-            await DocumentCitations.RefreshAsync(connection, transaction, "rebuild_repair", token);
+            await DocumentCitations.RefreshAsync(connection, transaction,
+                CitationChange.Rebuild(source), "rebuild_repair", token);
         await transaction.CommitAsync(token);
         return editions.Count != 0 || careers;
     }
 
-    private sealed record PublishedEdition(Guid ImportId, string Source, long Revision, string Scope, Guid? PreviousImport);
+    private sealed record PublishedEdition(Guid ImportId, string Source, long Revision, string Scope, Guid? PreviousImport)
+    {
+        public bool RecheckReferences => Scope.Length == 0 && SourceCatalog.Find(Source)?.RecheckProviderLinks == true;
+    }
 
     private static async Task PublishAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         PublishedEdition edition, CancellationToken token)
@@ -346,7 +352,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         """,
         """
         SELECT knowledge.reconcile_provider_people(@Source) WHERE @Scope = '';
-        SELECT knowledge.recheck_provider_links('observation_batch') WHERE @Scope = '';
+        SELECT knowledge.recheck_provider_links('observation_batch') WHERE @RecheckReferences;
         SELECT knowledge.index_candidates(@ImportId);
         SELECT knowledge.index_named_acts(@ImportId);
         SELECT knowledge.index_assignments(@ImportId, @PreviousImport);
