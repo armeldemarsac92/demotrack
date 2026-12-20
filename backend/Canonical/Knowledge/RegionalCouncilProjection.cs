@@ -36,13 +36,11 @@ internal static class RegionalCouncilProjection
                      join peer in current on register.Code equals peer.Code
                      where !peer.Authority && register.IndependentOf(peer)
                      select (register, peer)).ToList();
-        var anchors = pairs.ToLookup(p => p.peer.Entity, p => p.register.Entity);
+        var directions = new IdentityDirections(pairs.Select(p => (p.register.Entity, p.peer.Entity)).ToHashSet());
         var aliases = pairs.ToLookup(p => (p.register.Entity, p.peer.Source), p => p.peer.Entity);
-        var registers = pairs.Select(p => p.register.Entity).ToHashSet();
         foreach (var (register, peer) in pairs)
         {
-            var unique = !anchors.Contains(register.Entity) && !registers.Contains(peer.Entity)
-                && anchors[peer.Entity].All(id => id == register.Entity)
+            var unique = !directions.Conflicts(register.Entity, peer.Entity)
                 && aliases[(register.Entity, peer.Source)].All(id => id == peer.Entity);
             yield return new IdentityDecision(register.Entity, peer.Entity, register.Observation, peer.Observation,
                 register.Code, unique ? "confirmed" : "ambiguous", peer.Source);
