@@ -342,6 +342,212 @@ public sealed class BiographyMandateSummaryTests
         }
     });
 
+    [PostgreSqlFact]
+    public Task ReciprocalMandateSummariesKeepOneIdentityAndBothSupports() => CheckReciprocalProofsAsync(reverse: false);
+
+    [PostgreSqlFact]
+    public Task ReciprocalMandateSummariesKeepOneIdentityInReverseDelivery() => CheckReciprocalProofsAsync(reverse: true);
+
+    private static Task CheckReciprocalProofsAsync(bool reverse) => WithDatabase(async (database, db) =>
+    {
+        var store = new SnapshotStore(database);
+        var projection = new IdentityProjection(database);
+        var now = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        var edition = new DateOnly(2026, 12, 1);
+        var sources = reverse ? new[] { "registre-b", "registre-a" } : new[] { "registre-a", "registre-b" };
+        const string third = "registre-c";
+        const string copy = "copie-registre-a";
+        var revisions = new Dictionary<string, long>();
+        foreach (var source in sources)
+            await Publish(source, source[^1], includeSummary: true);
+        var ids = await db.QueryAsync<(string Source, Guid Id)>("SELECT source, id FROM knowledge.identity WHERE kind = 'person'");
+        var holders = ids.ToDictionary(row => row.Source, row => row.Id);
+        Assert.Equal(2, holders.Count);
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.independent_person_anchor"));
+        await using var api = await StartApiAsync(database);
+        using var http = new HttpClient { BaseAddress = new Uri(api.Urls.Single()) };
+        var allReferences = sources.SelectMany(source => new[] { Reference(source, "term"), Reference(source, "summary") }).Order().ToArray();
+        var representative = await CheckLinked(2, allReferences);
+
+        Assert.Equal(holders.Values.Min(), representative);
+        await RecoverPreviousDirections(holders["registre-b"]);
+        Assert.Equal(representative, await CheckLinked(2, allReferences));
+        await Rebuild();
+        Assert.Equal(representative, await CheckLinked(2, allReferences));
+
+        if (reverse)
+        {
+            // An independently identified copy also proves A's own summary.
+            // It is additional evidence for A, never its competitor.
+            await Publish(copy, 'd', includeSummary: false);
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.independent_person_anchor"));
+            Assert.Equal(3, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.mandate_summary_identity_support"));
+            Assert.Equal(holders["registre-a"], await db.QuerySingleAsync<Guid>("SELECT canonical_id FROM read_model.mandate_summary_identity"));
+            await store.WithdrawAsync(copy, "document", copy, default);
+            Assert.Equal(representative, await CheckLinked(2, allReferences));
+        }
+
+        // C fits the year in A's summary, but not the exact date in B's.
+        await Publish(third, 'c', includeSummary: false);
+        holders[third] = await db.QuerySingleAsync<Guid>("SELECT id FROM knowledge.identity WHERE kind = 'person' AND source = @third", new { third });
+        Assert.Equal(3, await db.ExecuteScalarAsync<int>("""
+            SELECT count(*) FROM knowledge.identity_candidate WHERE method = 'mandate_summary' AND state = 'ambiguous'
+            """));
+
+        await RecoverPreviousDirections(reverse ? holders[third] : null);
+        Assert.Equal(3, await db.ExecuteScalarAsync<int>("""
+            SELECT count(*) FROM knowledge.identity_candidate WHERE method = 'mandate_summary' AND state = 'ambiguous'
+            """));
+        await CheckUnlinked(holders.Values, ambiguous: true);
+        await Rebuild(third);
+        await CheckUnlinked(holders.Values, ambiguous: true);
+        await store.WithdrawAsync(third, "observation", "term", default);
+        Assert.Equal(representative, await CheckLinked(2, allReferences));
+        await Rebuild(third);
+        Assert.Equal(representative, await CheckLinked(2, allReferences));
+
+        // The surviving support fixes the register's documentary direction.
+        await store.WithdrawAsync(sources[0], "observation", "summary", default);
+        var surviving = new[] { Reference(sources[0], "term"), Reference(sources[1], "summary") }.Order().ToArray();
+        Assert.Equal(holders[sources[0]], await CheckLinked(1, surviving));
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/api/canonical/sources/" + Reference(sources[0], "summary"))).StatusCode);
+        await Rebuild(third);
+        Assert.Equal(holders[sources[0]], await CheckLinked(1, surviving));
+
+        await store.WithdrawAsync(sources[1], "observation", "summary", default);
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/api/canonical/sources/" + Reference(sources[1], "summary"))).StatusCode);
+        await CheckUnlinked(holders.Values, ambiguous: false);
+        await Rebuild(third);
+        await CheckUnlinked(holders.Values, ambiguous: false);
+
+        async Task Publish(string source, char digest, bool includeSummary)
+        {
+            var authority = source is "registre-a" or copy ? "registre-a" : null;
+            var actor = (authority ?? source) + ":person:88";
+            ObservationEvidence Proof(string key) => new(key, "Repère " + key, "official_record", edition, []);
+            PositionObservation Position(string key, string kind, string organization) => new(Proof(key), actor, organization,
+                "Mandat", kind, "ended", new DateOnly(2001, source == third ? 2 : 1, 1), new DateOnly(2012, 1, 1),
+                EffectiveFromPrecision: source == "registre-a" && key == "summary" ? "year" : "day", EffectiveToPrecision: "day");
+            var result = await store.AcceptAsync(new(source,
+                new(source, "v1", source, "Registre et parcours fictifs", "https://example.test/" + source, "Licence ouverte", now, edition,
+                    new string(digest, 64), now),
+                [new PersonObservation(Proof(actor) with { SourceRecordId = "88" }, actor, "Camille", "Exemple", IdentifierAuthority: authority),
+                 new OrganizationObservation(Proof("register-chamber"), "register-chamber", "Chambre fictive",
+                     "parliamentary_chamber", "public", "Chamber", [], [], RegistryAuthority: true),
+                 Position("term", "parliamentary_mandate", "register-chamber"),
+                 .. (includeSummary ? new Observation[] {
+                     new OrganizationObservation(Proof("summary-chamber"), "summary-chamber", "Chambre fictive",
+                         "documented_organization", "public", "Chamber", [], []),
+                     Position("summary", "parliamentary_mandate_summary", "summary-chamber") } : [])],
+                includeSummary ? 5 : 3, 0, new Dictionary<string, int>()), default);
+            Assert.Equal("accepted", result.Outcome);
+            revisions[source] = result.Revision;
+            await db.ExecuteAsync("""
+                INSERT INTO ingestion.observation_document (observation_id, document_id)
+                SELECT o.id, b.document_id FROM ingestion.observation o JOIN ingestion.batch b ON b.id = o.batch_id
+                WHERE b.id = @BatchId
+                """, new { result.BatchId });
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, source, result.Revision), default);
+        }
+
+        async Task Rebuild(params string[] additional)
+        {
+            foreach (var source in sources.Reverse().Concat(additional))
+                Assert.True(await projection.RebuildAsync(source, default));
+        }
+
+        async Task RecoverPreviousDirections(Guid? other)
+        {
+            // The old rule could keep A→B alone despite the two competing claims,
+            // or persist two directions B→A→B or C→A→B.
+            await db.ExecuteAsync("""
+                UPDATE knowledge.identity_candidate d SET state = 'confirmed', claimant_id = register.entity_id, subject_id = summary.entity_id
+                FROM knowledge.mandate_summary_support proof
+                JOIN knowledge.identity_evidence register ON register.observation_id = proof.canonical_observation_id
+                JOIN knowledge.identity_evidence summary ON summary.observation_id = proof.alias_observation_id
+                WHERE d.method = 'mandate_summary' AND d.rule_version = 1
+                  AND (d.claim_observation_id, d.decision_observation_id) = (proof.claim_observation_id, proof.decision_observation_id)
+                  AND ((register.entity_id, summary.entity_id) = (@left, @right) OR (register.entity_id, summary.entity_id) = (@other, @left))
+                """, new { left = holders["registre-a"], right = holders["registre-b"], other });
+            // Some historical schemas already hide conflicting directions on read.
+            // Recovery must repair the stored decisions on every schema.
+            Assert.Equal(other is null ? 1 : 2, await db.ExecuteScalarAsync<int>("""
+                SELECT count(DISTINCT (claimant_id, subject_id)) FROM knowledge.identity_candidate
+                WHERE method = 'mandate_summary' AND state = 'confirmed'
+                """));
+            await db.ExecuteAsync("""
+                INSERT INTO operations.mandate_summary_recovery (batch_id)
+                SELECT DISTINCT batch_id FROM ingestion.mandate_summary_input WHERE summary
+                """);
+            await MandateSummaryProjection.RecoverAsync(database, default);
+            var transitions = await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.identity_resolution_transition");
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM operations.mandate_summary_recovery"));
+            await MandateSummaryProjection.RecoverAsync(database, default);
+            Assert.Equal(transitions, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.identity_resolution_transition"));
+        }
+
+        string Reference(string source, string key) => CanonicalReads.Reference("position", source, revisions[source], key)!;
+
+        async Task<Guid> CheckLinked(int count, string[] references)
+        {
+            var decisions = (await db.QueryAsync<(Guid Canonical, Guid Alias)>("""
+                SELECT claimant_id, subject_id FROM knowledge.identity_candidate WHERE method = 'mandate_summary' AND state = 'confirmed'
+                """)).ToArray();
+            Assert.Equal(count, decisions.Length);
+            var pair = Assert.Single(decisions.Distinct());
+            Assert.Equal(sources.Select(source => holders[source]).Order(), new[] { pair.Canonical, pair.Alias }.Order());
+            Assert.Equal(count, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.mandate_summary_identity_support"));
+            Assert.Equal(pair, Assert.Single(await db.QueryAsync<(Guid, Guid)>("SELECT canonical_id, alias_id FROM read_model.mandate_summary_identity")));
+            Assert.Equal(pair, Assert.Single(await db.QueryAsync<(Guid, Guid)>("SELECT canonical_id, alias_id FROM read_model.current_person_link")));
+            foreach (var id in new[] { pair.Canonical, pair.Alias })
+            {
+                Assert.Equal(pair.Canonical, await db.ExecuteScalarAsync<Guid>("SELECT entity_id FROM read_model.resolve_public_graph_node(@id)", new { id }));
+                var current = await http.GetFromJsonAsync<JsonElement>($"/api/canonical/entities/{id}/identity");
+                Assert.Equal(pair.Canonical, current.GetProperty("canonicalId").GetGuid());
+                Assert.Equal("corroborated", current.GetProperty("state").GetString());
+                CheckReferences(current);
+                CheckReferences(await http.GetFromJsonAsync<JsonElement>($"/api/persons/{id}/verified-identity"));
+            }
+            var members = await db.ExecuteScalarAsync<Guid[]>("SELECT members FROM read_model.graph_incidence(@Canonical, 'person', 0)", new { pair.Canonical });
+            Assert.NotNull(members);
+            Assert.Equal(new[] { pair.Canonical, pair.Alias }.Order(), members.Order());
+            foreach (var reference in references)
+                Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/api/canonical/sources/" + reference)).StatusCode);
+            return pair.Canonical;
+
+            void CheckReferences(JsonElement profile)
+            {
+                var link = Assert.Single(profile.GetProperty("links").EnumerateArray());
+                Assert.Equal("mandate_summary", link.GetProperty("method").GetString());
+                Assert.Equal(pair.Canonical, link.GetProperty("canonicalId").GetGuid());
+                Assert.Equal(pair.Alias, link.GetProperty("aliasId").GetGuid());
+                var pieces = link.GetProperty("documentaryProofs").EnumerateArray().ToArray();
+                Assert.Equal(4 * count, pieces.Length);
+                Assert.Equal(pieces.Length, pieces.Select(piece => piece.GetProperty("observationId").GetInt64()).Distinct().Count());
+                Assert.Equal(references, link.GetProperty("sources").EnumerateArray().Select(piece => piece.GetProperty("id").GetString()!)
+                    .Where(id => id.StartsWith("pg1:position:", StringComparison.Ordinal)).Distinct().Order());
+            }
+        }
+
+        async Task CheckUnlinked(IEnumerable<Guid> unlinked, bool ambiguous)
+        {
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.identity_candidate WHERE method = 'mandate_summary' AND state = 'confirmed'"));
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.mandate_summary_identity_support"));
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.current_person_link"));
+            foreach (var id in unlinked)
+            {
+                Assert.Equal(id, await db.ExecuteScalarAsync<Guid>("SELECT entity_id FROM read_model.resolve_public_graph_node(@id)", new { id }));
+                Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT cardinality(members) FROM read_model.graph_incidence(@id, 'person', 0)", new { id }));
+                var current = await http.GetFromJsonAsync<JsonElement>($"/api/canonical/entities/{id}/identity");
+                Assert.Equal(id, current.GetProperty("canonicalId").GetGuid());
+                if (ambiguous)
+                    Assert.Equal("ambiguous", current.GetProperty("state").GetString());
+                Assert.Empty(current.GetProperty("links").EnumerateArray());
+                Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync($"/api/persons/{id}/verified-identity")).StatusCode);
+            }
+        }
+    });
+
     private sealed class SenatePages : HttpMessageHandler, IHttpClientFactory
     {
         internal const string ProfileUrl = "https://www.senat.fr/senateur/exemple12345x.html";
