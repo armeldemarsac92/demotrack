@@ -23,6 +23,16 @@ internal static class MandateSummaryProjection
     internal sealed record Support(long ClaimObservationId, long DecisionObservationId, long CanonicalObservationId,
         long AliasObservationId, long RegisterOrganizationId, long SummaryOrganizationId, long[] SupportIds);
 
+    internal static async Task RecoverAsync(NpgsqlDataSource dataSource, CancellationToken token)
+    {
+        await using var db = await dataSource.OpenConnectionAsync(token);
+        await using var tx = await db.BeginTransactionAsync(token);
+        var batches = await new MandateSummaryRepository(db, tx, token).TakeRecoveryBatchesAsync();
+        if (batches.Length != 0)
+            await IdentityProjection.RecheckDocumentaryLinksAsync(db, tx, new ProjectionChange(batches), "rebuild_repair", token);
+        await tx.CommitAsync(token);
+    }
+
     internal static async Task RefreshAsync(NpgsqlConnection db, NpgsqlTransaction tx, ProjectionChange change,
         string operation, CancellationToken token)
     {
@@ -67,15 +77,17 @@ internal static class MandateSummaryProjection
         var anchors = await decisions.AnchorsAsync(ids, token);
         var roots = ids.ToDictionary(id => id, anchors.Root);
         var compatible = pairs.Select(p => (p.first, p.summary, p.terms,
-            Canonical: roots[p.first.Entity], Alias: roots[p.summary.Entity])).ToArray();
-        var identities = compatible.Select(p => (p.Canonical, p.Alias)).Distinct().ToArray();
-        var canonical = identities.ToLookup(p => p.Canonical);
-        var aliases = identities.ToLookup(p => p.Alias);
+            Canonical: roots[p.first.Entity], Alias: roots[p.summary.Entity]))
+            .Where(p => p.Canonical is null || p.Canonical != p.Alias).ToArray();
+        var roles = compatible.Select(p => (p.Canonical, p.Alias)).ToHashSet();
+        // An identity can supply both a register entry and a summary. Count
+        // distinct neighbors in either role, never the number of supporting rows.
+        var neighbors = roles.Concat(roles.Select(p => (p.Alias, p.Canonical))).Distinct().ToLookup(p => p.Item1);
         return compatible.Select(p =>
         {
             var (first, summary, terms, root, alias) = p;
-            var direction = anchors.Orient(root, alias);
-            var unique = direction.HasValue && canonical[root].Count() == 1 && aliases[alias].Count() == 1;
+            var direction = anchors.Orient(root, alias, roles.Contains((alias, root)));
+            var unique = direction.HasValue && neighbors[root].Count() == 1 && neighbors[alias].Count() == 1;
             // Keep the register and the summary in their documentary roles,
             // regardless of which identity is the established representative.
             var decision = new IdentityDecision(direction?.Root ?? first.Entity, direction?.Alias ?? summary.Entity,

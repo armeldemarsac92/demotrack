@@ -60,10 +60,10 @@ internal static class DocumentCitations
         var proofs = candidates.Select(candidate => candidate.Resolve(roots)).OfType<Proof>().ToHashSet();
         var current = Orient(proofs, confirmed, anchors);
         var confirmedPieces = confirmed.Select(Pieces).ToHashSet();
-        var links = current.Select(p => (p.ClaimantId, p.SubjectId)).Concat(anchors).ToHashSet();
+        var links = new IdentityDirections(current.Select(p => (p.ClaimantId, p.SubjectId)).Concat(anchors).ToHashSet());
         var decisions = current.Where(p => !rebuilding || confirmedPieces.Contains(Pieces(p)))
             .Select(p => new IdentityDecision(p.ClaimantId, p.SubjectId, p.ClaimObservationId, p.DecisionObservationId,
-                p.ReferenceId, Conflicts(p, links) ? "ambiguous" : "confirmed"));
+                p.ReferenceId, links.Conflicts(p.ClaimantId, p.SubjectId) ? "ambiguous" : "confirmed"));
         await decisionsStore.SaveAsync(
             "named_document_citation", affected, decisions, operation, token, rebuilding);
     }
@@ -86,8 +86,4 @@ internal static class DocumentCitations
                 ? reverse : proof;
         }).ToHashSet();
     }
-
-    internal static bool Conflicts(Proof proof, IEnumerable<(Guid Root, Guid Alias)> links) =>
-        links.Any(link => link.Alias == proof.ClaimantId || link.Root == proof.SubjectId ||
-            link.Alias == proof.SubjectId && link.Root != proof.ClaimantId);
 }

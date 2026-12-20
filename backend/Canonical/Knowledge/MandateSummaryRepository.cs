@@ -10,6 +10,12 @@ internal sealed class MandateSummaryRepository(NpgsqlConnection db, NpgsqlTransa
     private static readonly JsonSerializerOptions Fields = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
     private CommandDefinition Command(string sql, object args) => new(sql, args, tx, cancellationToken: token);
 
+    // The marker is consumed in the same transaction as the recheck.
+    internal async Task<Guid[]> TakeRecoveryBatchesAsync() =>
+        (await db.QueryAsync<Guid>(new CommandDefinition("""
+            DELETE FROM operations.mandate_summary_recovery RETURNING batch_id
+            """, transaction: tx, cancellationToken: token))).ToArray();
+
     internal async Task<string[]> LockAsync(ProjectionChange change)
     {
         // Ordinary unrelated batches have no typed inputs and no derived
