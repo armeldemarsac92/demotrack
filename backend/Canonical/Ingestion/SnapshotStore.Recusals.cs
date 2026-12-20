@@ -18,7 +18,7 @@ internal sealed partial class SnapshotStore
         item.Article
     };
 
-    private const string WriteRecusalObservations = WriteObservationRows + """
+    private const string WriteRecusalDetails = """
         , members AS (
             INSERT INTO ingestion.recusal_edition_member(batch_id, act_number, signed_on, reference_key, text_id, nor, article_id)
             SELECT @BatchId, recusal ->> 'ActNumber',
@@ -82,5 +82,5 @@ internal sealed partial class SnapshotStore
                 ORDER BY batch.revision DESC LIMIT 1
             ) AS prior ON true
         )
-        """ + CountObserved;
+        """;
 }

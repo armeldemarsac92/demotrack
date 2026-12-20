@@ -54,6 +54,55 @@ public sealed class RecusalConnectorTests
     }
 
     [PostgreSqlFact]
+    public Task MixedFactsRetainTheirOwnDetailsDocumentsAndWithdrawalKeys() => WithDatabase(async (dataSource, db) =>
+    {
+        using var provider = new Provider();
+        var article = await new RecusalArchiveObservations(new RecusalConnector(provider, TimeProvider.System),
+            dataSource).ReadAsync(default);
+        var measure = Assert.IsType<RecusalObservation>(Assert.Single(article.Observations));
+        var snapshot = article with
+        {
+            Source = "public-register",
+            Observations =
+            [
+                new OrganizationObservation(new("party", "Row 1", "declaration", null, []), "party",
+                    "Collectif", "registered_interest_organization", "unknown", null, [], []),
+                new LobbyingExerciseObservation(new("exercise", "Row 2", "declaration", null, []), "party",
+                    1, new(2025, 1, 1), new(2025, 12, 31), null, null, null),
+                measure
+            ],
+            Received = 3,
+            Rejected = 0
+        };
+        var store = new SnapshotStore(dataSource);
+        var projection = new IdentityProjection(dataSource);
+        var accepted = await store.AcceptAsync(snapshot, default);
+        Assert.Equal("accepted", accepted.Outcome);
+        Assert.Equal(3, accepted.Observations);
+        var message = ObservationBatchAccepted.Create(accepted.BatchId!.Value, snapshot.Source, accepted.Revision);
+        await projection.ProjectAsync(message, default);
+        Assert.Equal((1, 1, 1, 1), await db.QuerySingleAsync<(int, int, int, int)>("""
+            SELECT (SELECT count(*)::int FROM ingestion.recusal_observation),
+                   (SELECT count(*)::int FROM ingestion.recusal_edition_member),
+                   (SELECT count(*)::int FROM ingestion.observation_document linked
+                    JOIN ingestion.document article ON article.id = linked.document_id WHERE article.external_id = @ArticleId),
+                   (SELECT count(*)::int FROM ingestion.lobbying_exercise_observation)
+            """, new { ArticleId }));
+        async Task<(int, int)> Visibility() => await db.QuerySingleAsync<(int, int)>("""
+            SELECT (SELECT count(*)::int FROM read_model.prevention_proof),
+                   (SELECT count(*)::int FROM read_model.lobbying_exercise WHERE locator = 'Row 2')
+            """);
+        Assert.Equal((1, 1), await Visibility());
+        await store.WithdrawAsync(snapshot.Source, "document", ArticleId, default);
+        Assert.Equal((0, 1), await Visibility());
+        await projection.ProjectAsync(message, default);
+        Assert.True(await projection.RebuildAsync(snapshot.Source, default));
+        Assert.Equal((0, 1), await Visibility());
+        await store.WithdrawAsync(snapshot.Source, "observation", "exercise", default);
+        Assert.Equal((0, 0), await Visibility());
+    });
+
+    [PostgreSqlFact]
     public Task OmissionKeepsTheOriginalRegisterAndAnExplicitWithdrawalHidesIt() => WithDatabase(async (dataSource, db) =>
     {
         using var provider = new Provider();
@@ -93,6 +142,139 @@ public sealed class RecusalConnectorTests
         Assert.Equal(2, result.GetProperty("items").GetArrayLength());
     });
 
+    [Fact]
+    public void NumberAndDayAloneDoNotAttachAnArticleToAnUnrelatedNor()
+    {
+        var day = new DateOnly(2026, 4, 2);
+        var article = new RecusalActReference(1, "2026-101", day, "number:2026-101",
+            $"{Legifrance}/jorf/article_jo/{ArticleId}", "JORFTEXT000000000001", ArticleId: ArticleId);
+        var notice = new RecusalActReference(2, "2026-101", day, "nor:DEMO2600001D",
+            $"{Legifrance}/eli/decret/2026/4/2/DEMO2600001D/jo/texte");
+        Assert.False(article.Matches(notice));
+        Assert.False(notice.Matches(article));
+    }
+
+    [PostgreSqlFact]
+    public Task ABlockedConflictCannotHideAnIndependentArticle() => WithDatabase(async (dataSource, db) =>
+    {
+        using var provider = new Provider();
+        var connector = new RecusalConnector(provider, TimeProvider.System);
+        var register = await new RecusalObservations(connector, dataSource).ReadAsync(default);
+        var article = await new RecusalArchiveObservations(connector, dataSource).ReadAsync(default);
+        var original = Assert.IsType<RecusalObservation>(Assert.Single(article.Observations));
+        var store = new SnapshotStore(dataSource);
+        var projection = new IdentityProjection(dataSource);
+        var blocked = article with
+        {
+            Source = "revoked-notice",
+            Observations = [original with { TextId = "JORFTEXT000000000099", Article = null, Excerpt = null, EffectiveOn = null }]
+        };
+        await store.WithdrawAsync(blocked.Source, "observation", original.Evidence.ExternalId, default);
+        await store.WithdrawAsync(register.Source, "observation", "recusals:" + ArticleId, default);
+        foreach (var snapshot in new[] { blocked, register, article })
+        {
+            var accepted = await store.AcceptAsync(snapshot, default);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(accepted.BatchId!.Value,
+                snapshot.Source, accepted.Revision), default);
+        }
+        await using var app = await StartApiAsync(dataSource);
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        var result = await http.GetFromJsonAsync<JsonElement>("/api/canonical/prevention");
+        var measure = result.GetProperty("items").EnumerateArray().Single(item => item.GetProperty("number").GetString() == original.ActNumber);
+        Assert.Equal(article.Source, Assert.Single(measure.GetProperty("sources").EnumerateArray()).GetProperty("source").GetString());
+    });
+
+    [PostgreSqlFact]
+    public async Task VerifiedActJoinsOnlyWhileTheArticleConfirmsBothReferences()
+    {
+        foreach (var articleFirst in new[] { true, false })
+        {
+            await WithDatabase(async (dataSource, db) =>
+            {
+                using var provider = new Provider();
+                var connector = new RecusalConnector(provider, TimeProvider.System);
+                var register = await new RecusalObservations(connector, dataSource).ReadAsync(default);
+                var article = await new RecusalArchiveObservations(connector, dataSource).ReadAsync(default);
+                var original = Assert.IsType<RecusalObservation>(Assert.Single(article.Observations));
+                var store = new SnapshotStore(dataSource);
+                var projection = new IdentityProjection(dataSource);
+                const string third = "independent-register";
+
+                ObservationSnapshot Edition(int revision, string text, string? nor = null)
+                {
+                    var url = $"{Legifrance}/jorf/id/{text}";
+                    var detail = new RecusalObservation(new("independent-act", "Notice", "official_record", null, [url]),
+                        original.ActNumber, "Mandat", original.SignedOn, url, "cid:" + text, TextId: text, Nor: nor);
+                    return new(third, register.Document with
+                    {
+                        ExternalId = "decisions",
+                        Producer = "Registre local",
+                        Version = revision.ToString(),
+                        ProviderUpdatedAt = DateTimeOffset.UnixEpoch.AddDays(revision),
+                        Sha256 = PreventionDocuments.Digest(new { text, revision })
+                    }, [detail], 1, 0, new Dictionary<string, int>());
+                }
+
+                async Task Publish(ObservationSnapshot snapshot)
+                {
+                    var accepted = await store.AcceptAsync(snapshot, default);
+                    Assert.Equal("accepted", accepted.Outcome);
+                    await projection.ProjectAsync(ObservationBatchAccepted.Create(accepted.BatchId!.Value,
+                        snapshot.Source, accepted.Revision), default);
+                }
+
+                var notice = Edition(1, original.TextId!);
+                await Publish(articleFirst ? article : notice);
+                await Publish(register);
+                await Publish(articleFirst ? notice : article);
+                await using var app = await StartApiAsync(dataSource);
+                using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+                async Task CheckGroups(params int[] sizes)
+                {
+                    foreach (var route in new[] { "/api/canonical/prevention", "/api/prevention" })
+                    {
+                        var response = await http.GetFromJsonAsync<JsonElement>(route);
+                        var groups = response.GetProperty("items").EnumerateArray()
+                            .Where(item => item.GetProperty("number").GetString() == original.ActNumber).ToArray();
+                        Assert.Equal(sizes, groups.Select(item => item.GetProperty("sources").GetArrayLength()).Order());
+                        Assert.Equal(groups.Length, groups.Select(item => item.GetProperty("id").GetString()).Distinct().Count());
+                    }
+                }
+
+                await CheckGroups(3);
+                Assert.True(await db.ExecuteScalarAsync<bool>("""
+                    SELECT EXISTS (
+                        SELECT FROM knowledge.recusal_resolution d
+                        JOIN knowledge.recusal_alias_evidence a ON a.resolution_id = d.id
+                        JOIN ingestion.observation target ON target.id = a.observation_id
+                        JOIN ingestion.recusal_observation witness ON witness.batch_id = a.witness_batch_id
+                            AND witness.act_number = a.act_number
+                        WHERE target.external_id = 'independent-act' AND a.external_id = @key
+                          AND d.retired_at IS NULL AND witness.observation_id = ANY(d.proof_ids)
+                          AND target.id = ANY(d.proof_ids)
+                    )
+                    """, new { key = "recusals:" + ArticleId }));
+
+                const string different = "JORFTEXT000000000099";
+                await Publish(Edition(2, different));
+                await CheckGroups(1, 2);
+                // The NOR-only notice cannot choose between two incompatible legal text IDs.
+                await Publish(Edition(3, different, original.Nor));
+                await CheckGroups(1, 1, 1);
+                Assert.DoesNotContain(await RecusalRepository.ReferencesAsync(dataSource, default),
+                    candidate => candidate.ActNumber == original.ActNumber);
+                await Publish(Edition(4, original.TextId!));
+                await CheckGroups(3);
+                await store.WithdrawAsync(article.Source, "document", ArticleId, default);
+                Assert.True(await projection.RebuildAsync(third, default));
+                await CheckGroups(1, 1);
+                await store.WithdrawAsync(third, "observation", "recusals:" + ArticleId, default);
+                await CheckGroups(1, 1);
+            });
+        }
+    }
+
     [PostgreSqlFact]
     public Task MeasuresShowIndependentProofsAndWithdrawTheMatchingArticleOnly() => WithDatabase(async (dataSource, db) =>
     {
@@ -128,12 +310,16 @@ public sealed class RecusalConnectorTests
         var items = (await Get("/api/canonical/prevention")).GetProperty("items").EnumerateArray().ToArray();
         Assert.Equal(2, items.Length);
         var linked = items.Single(item => item.GetProperty("number").GetString() == "2026-101");
+        Assert.Equal("Ministre chargée des fonctions de démonstration", linked.GetProperty("title").GetString());
         Assert.Equal(Excerpt, linked.GetProperty("excerpt").GetString());
         Assert.Equal("le Premier ministre", linked.GetProperty("transferTo").GetString());
         Assert.Equal("2026-04-04", linked.GetProperty("effectiveAt").GetString());
         var sources = linked.GetProperty("sources").EnumerateArray().ToArray();
         Assert.Equal(2, sources.Length);
         var archivedSource = sources.Single(source => source.GetProperty("source").GetString() == "recusals-stock");
+        Assert.Equal(linked.GetProperty("locator").GetString(), archivedSource.GetProperty("locator").GetString());
+        Assert.Equal(linked.GetProperty("title").GetString(), sources.Single(source =>
+            source.GetProperty("source").GetString() == register.Source).GetProperty("role").GetString());
         var documentKey = archivedSource.GetProperty("id").GetString();
         Assert.Equal($"{Legifrance}/jorf/article_jo/{ArticleId}", (await Get($"/api/sources/{documentKey}")).GetProperty("url").GetString());
         var first = await Get("/api/canonical/prevention?limit=1");

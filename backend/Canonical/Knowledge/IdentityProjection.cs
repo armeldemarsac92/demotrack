@@ -72,8 +72,12 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 WHERE published.source = @Source AND published.scope = @Scope)
             """, edition));
         if (apply)
+        {
             await PublishAsync(connection, transaction,
                 new PublishedEdition(edition.ImportId, edition.Source, edition.Revision, edition.Scope, previousImport), token);
+            if (scope.Length == 0)
+                await RecusalProjection.RefreshAsync(connection, transaction, message.Source, token);
+        }
 
         await connection.ExecuteAsync(Command("""
             INSERT INTO events.consumer_receipts (consumer_name, event_id, applied_projection_generation)
@@ -114,6 +118,9 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             """, new { source, scope }, transaction, cancellationToken: token))).AsList();
         foreach (var edition in editions)
             await PublishAsync(connection, transaction, edition, token);
+
+        if (scope is null)
+            await RecusalProjection.RefreshAsync(connection, transaction, source, token);
 
         // Cross-scope proofs must see all editions, including the last one.
         var (careers, citations) = scope is not null ? (false, false) : await connection.QuerySingleAsync<(bool, bool)>(new CommandDefinition("""
