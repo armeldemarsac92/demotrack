@@ -22,12 +22,14 @@ internal static class CitedAppointment
             static string[] Terms(string? text) => text?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
         });
 
-    internal static DecisionReview? Confirm(DecisionReview review, IEnumerable<NormalizedFact> proposals, RawFact[] raw)
+    internal static DecisionReview? Confirm(DecisionReview review, IEnumerable<NormalizedFact> proposals, RawFact[] raw,
+        string? passage = null)
     {
         if (review.Verdict != "confirmed" || Key(review.Fonction) is not { } role || !review.Preuves.Any(Personal))
             return null;
 
         List<(RawCitation[] Proof, string? Date)> support = [];
+        string? assignment = null;
         foreach (var fact in proposals)
         {
             if (fact is not { Nature: "nomination", Modalite: "affirme" } || fact.Titulaire != review.Titulaire ||
@@ -35,11 +37,17 @@ internal static class CitedAppointment
                 continue;
             var cited = fact.Citations(raw);
             if (cited.Length == 0 || !raw[fact.N - 1].Citations.Any(Personal) ||
-                !Agrees(fact, review, raw[fact.N - 1]) ||
+                !Agrees(fact, review, raw[fact.N - 1], passage) ||
                 !Shared(review, review.Qualite, cited) || !Shared(review, review.Portee, cited) ||
                 !Evidence(review, fact, raw[fact.N - 1], role, label))
                 continue;
 
+            if (fact.Objet is { } component)
+            {
+                if (assignment is not null && Key(assignment) != Key(component))
+                    return null;
+                assignment = component;
+            }
             support.Add((cited, DocumentNormalization.CheckDate(cited, fact.Date)?.Valeur));
         }
         if (support.Count == 0)
@@ -59,7 +67,9 @@ internal static class CitedAppointment
             review.References?.Any(v => p.Quote.Contains(v, StringComparison.Ordinal)) == true).ToArray();
         if (agreed?.Texte is { } text && !evidence.Any(c => c.Quote.Contains(text, StringComparison.Ordinal)))
             agreed = null;
-        return review with { Date = agreed, Preuves = evidence };
+        // Keep the original excerpt in the independent receipt. The decision
+        // uses the complete component identified by both readings.
+        return review with { Objet = assignment ?? review.Objet, Date = agreed, Preuves = evidence };
 
         bool Personal(RawCitation c) => c.Passage == review.Passage && DocumentNormalization.ContainsLiteral(c.Quote, review.Titulaire)
             && (review.Objet is null || DocumentNormalization.ContainsLiteral(c.Quote, review.Objet));
@@ -111,7 +121,7 @@ internal static class CitedAppointment
         return string.Join(' ', new string(rest).Split(' ', StringSplitOptions.RemoveEmptyEntries));
     }
 
-    internal static bool Agrees(NormalizedFact fact, DecisionReview review, RawFact? direct = null)
+    internal static bool Agrees(NormalizedFact fact, DecisionReview review, RawFact? direct = null, string? passage = null)
     {
         if (fact.Qualite is not null && Key(fact.Qualite) != Key(review.Qualite) ||
             fact.Portee is not null && Key(fact.Portee) != Key(review.Portee))
@@ -122,14 +132,14 @@ internal static class CitedAppointment
         // A shorter excerpt can support the very same complete title when
         // both readers actually quote the longer assignment with its holder.
         return direct is not null && Key(fact.Fonction) == Key(review.Fonction) &&
-            Key(review.Objet) is { } part && Key(fact.Objet)?.Contains(part, StringComparison.Ordinal) == true &&
+            review.Objet is { } excerpt && DocumentNormalization.ContainsLiteral(fact.Objet, excerpt) &&
+            (passage is null || DocumentNormalization.ContainsLiteral(passage, excerpt, unique: true)) &&
             direct.Citations.Any(Full) && review.Preuves.Any(Full);
 
         bool Full(RawCitation c) => c.Passage == review.Passage &&
             DocumentNormalization.ContainsLiteral(c.Quote, review.Titulaire) &&
             DocumentNormalization.ContainsLiteral(c.Quote, fact.Objet) &&
-            Key(c.Quote) is { } line && Key(review.Objet) is { } excerpt &&
-            line.IndexOf(excerpt, StringComparison.Ordinal) == line.LastIndexOf(excerpt, StringComparison.Ordinal);
+            DocumentNormalization.ContainsLiteral(c.Quote, excerpt, unique: true);
     }
 
     internal static bool Shared(DecisionReview review, string? text, RawCitation[] cited) =>

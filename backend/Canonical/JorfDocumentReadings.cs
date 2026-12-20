@@ -425,6 +425,12 @@ internal sealed partial record JorfReading
         });
     }
 
+    internal static DecisionReview? ConfirmAppointment(DecisionReview review, string line, List<NormalizedFact> labels, RawFact[] raw) =>
+        JorfConnector.OwnAppointment(line, review.Titulaire, review.Objet)
+            ? CitedAppointment.Confirm(review, labels.Where(f => f.Objet is null || f.Objet == review.Objet ||
+                JorfConnector.OwnAppointment(line, review.Titulaire, f.Objet)), raw, line)
+            : null;
+
     internal static async Task<Dictionary<string, JorfReading>> VerifiedAsync(NpgsqlConnection db, NpgsqlTransaction tx,
         List<Input> prepared, Dictionary<string, Guid>? covered, List<Denial> denials, CancellationToken token)
     {
@@ -500,12 +506,12 @@ internal sealed partial record JorfReading
             if (!item.Permitted())
                 continue;
             var raw = JsonSerializer.Deserialize<RawFact[]>(row.Raw)!;
-            void Add(JorfFact decision, Guid? review = null)
+            void Add(JorfFact decision, Guid? review = null, string? assignment = null)
             {
                 if (row.Existing.Contains("jorf:decision:" + decision.Id + review?.ToString("D")))
                     covered!.TryAdd(decision.ArticleId, row.Binding);
                 else
-                    readings.TryAdd(decision.Id, new(row.Binding, item.Act with { Facts = [decision] }, decision, null, review));
+                    readings.TryAdd(decision.Id, new(row.Binding, item.Act with { Facts = [decision] }, decision, null, review, assignment));
             }
 
             var article = item.Article;
@@ -542,12 +548,13 @@ internal sealed partial record JorfReading
                             appointment ? proof + ":" + answer.Binding : proof, answer.Binding));
                         continue;
                     }
+                    string? assignment = null;
                     if (appointment)
                     {
-                        if (!JorfConnector.OwnAppointment(passages[passage - 1], holder, review.Objet) ||
-                            CitedAppointment.Confirm(review, labels.Where(f => f.Objet is null || f.Objet == review.Objet ||
-                                JorfConnector.OwnAppointment(passages[passage - 1], holder, f.Objet)), raw) is not { } supported)
+                        if (ConfirmAppointment(review, passages[passage - 1], labels, raw) is not { } supported)
                             continue;
+                        if (review.Objet != supported.Objet && supported.Objet is { } component)
+                            assignment = JorfConnector.CabinetLine(component);
                         // A cited cross-reference can span headings omitted by normalization.
                         // Preserve that chain without importing a neighbour's clause.
                         if (supported.Date is not null && supported.References is { Length: > 0 })
@@ -565,7 +572,7 @@ internal sealed partial record JorfReading
                         JorfAppointmentEvidence.SameName(f.PersonName, holder));
                     if (original is not null)
                         decision = decision with { Id = original.Id };
-                    Add(decision, answer.Binding);
+                    Add(decision, answer.Binding, assignment);
                 }
                 if (!appointment)
                     continue;

@@ -604,8 +604,10 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
         if (readings.Count > 0)
         {
             await db.ExecuteAsync(Command("""
-                UPDATE ingestion.nominal_decision_observation n SET analysis_binding_id = r.binding, review_binding_id = r.review
-                FROM unnest(@keys, @bindings, @reviews) r(key, binding, review)
+                UPDATE ingestion.nominal_decision_observation n
+                SET analysis_binding_id = r.binding, review_binding_id = r.review,
+                    assignment_span = ingestion.cited_span(n.excerpt, r.assignment)
+                FROM unnest(@keys, @bindings, @reviews, @assignments::text[]) r(key, binding, review, assignment)
                 JOIN ingestion.observation o ON o.external_id = r.key AND o.batch_id = @BatchId
                 WHERE n.observation_id = o.id
                 """, new
@@ -613,7 +615,8 @@ internal sealed class JorfStock(NpgsqlDataSource dataSource, JorfConnector conne
                 result.BatchId,
                 keys = readings.Keys.Select(id => "jorf:decision:" + id).ToArray(),
                 bindings = readings.Values.Select(r => r.Binding).ToArray(),
-                reviews = readings.Values.Select(r => r.Review).ToArray()
+                reviews = readings.Values.Select(r => r.Review).ToArray(),
+                assignments = readings.Values.Select(r => r.Assignment).ToArray()
             }));
         }
         if (window is not null && selected is null && prepared is null)
