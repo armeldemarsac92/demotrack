@@ -472,9 +472,12 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
         if (EnrichmentCatalog.Find(source)?.Source is { } catalogue && catalogue != source)
             await LockSourceAsync(connection, transaction, catalogue, token);
         await LockSourceAsync(connection, transaction, source, token);
+        var adapter = SourceCatalog.Find(source);
+        var alias = scope == "document" ? adapter?.DocumentWithdrawalAlias?.Invoke(key) : null;
+        string[] keys = alias is null ? [key] : [key, alias];
         await connection.ExecuteAsync(new CommandDefinition("""
             INSERT INTO ingestion.withdrawal (source, scope, external_id)
-            VALUES (@source, @scope, @key) ON CONFLICT DO NOTHING;
+            SELECT @source, @scope, value FROM unnest(@keys) value ON CONFLICT DO NOTHING;
             INSERT INTO ingestion.withdrawal (source, scope, external_id)
             SELECT source, 'observation', record_key FROM ingestion.former_record_key
             WHERE @scope = 'observation' AND source = @source AND former_key = @key
@@ -489,12 +492,13 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             SELECT ingestion.restrict_members(@source, @key, NULL) WHERE @scope = 'observation';
             SELECT knowledge.reconcile_provider_people(@source, CASE WHEN @scope = 'observation' THEN @key END);
             SELECT knowledge.recheck_provider_links('withdrawal') WHERE @recheckReferences;
-            """, new { source, scope, key, recheckReferences = SourceCatalog.Find(source)?.RecheckProviderLinks == true },
+            """, new { source, scope, key, keys, recheckReferences = adapter?.RecheckProviderLinks == true },
             transaction, cancellationToken: token));
         await RecusalProjection.RefreshAsync(connection, transaction, source, token);
         await IdentityProjection.RecheckPositionHistoryAsync(connection, transaction, source, token);
         var change = ProjectionChange.Withdrawal(source, scope, key);
         await RegionalCouncilProjection.RefreshAsync(connection, transaction, change, "withdrawal", token);
+        await MandateSummaryProjection.RefreshAsync(connection, transaction, change, "withdrawal", token);
         await DocumentCitations.RefreshAsync(connection, transaction, change, "withdrawal", token);
         await transaction.CommitAsync(token);
     }

@@ -77,6 +77,8 @@ internal static class CanonicalSourceDocuments
         AND document.url !~ '^urn:demotrack:'
         AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = document.id OFFSET 0)
         AND CASE WHEN {{JorfStockDocument}} THEN read_model.jorf_stock_is_public(document.id) ELSE EXISTS (
+            SELECT FROM read_model.biography_attachment AS attachment WHERE attachment.document_id = document.id OFFSET 0
+        ) OR EXISTS (
             SELECT FROM (
                 SELECT projected.observation_id FROM read_model.source_document_projected_proof AS projected
                 WHERE projected.document_id = document.id

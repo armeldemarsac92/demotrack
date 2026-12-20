@@ -19,8 +19,11 @@ internal sealed record SourceAdapter(string Source, string MappingVersion, TimeS
     string? Client = null)
 {
     internal Func<ObservationDocument, string, DateTime?, bool>? Supersedes { get; init; }
+    internal Func<string, string?>? DocumentWithdrawalAlias { get; init; }
     internal Func<IServiceProvider, IConfiguration, DateTimeOffset, CancellationToken, Task<(TimeSpan Delay, string? Outcome)>>? Collect { get; init; }
     internal Func<IConfiguration, bool>? Enabled { get; init; }
+    internal bool AcceptsArchive { get; init; }
+    internal Func<IServiceProvider, DocumentBatchSource>? DocumentBatch { get; init; }
 
     internal bool RecheckProviderLinks { get; init; }
 
@@ -34,6 +37,7 @@ internal static class SourceCatalog
     private static readonly TimeSpan Daily = TimeSpan.FromDays(1);
     private static readonly TimeSpan Weekly = TimeSpan.FromDays(7);
     private static readonly TimeSpan TwiceDaily = TimeSpan.FromHours(12);
+    private static readonly TimeSpan Monthly = TimeSpan.FromDays(30);
 
     private static readonly SourceAdapter[] Adapters =
     [
@@ -71,7 +75,9 @@ internal static class SourceCatalog
             async (services, selection, token) => await services.GetRequiredService<JorfStock>().ImportAsync(selection.Archive, token))
         {
             Enabled = JorfStock.IsEnabled,
-            Collect = (services, config, now, token) => services.GetRequiredService<JorfStock>().CollectAsync(config, now, token)
+            Collect = (services, config, now, token) => services.GetRequiredService<JorfStock>().CollectAsync(config, now, token),
+            DocumentBatch = services => JorfReading.BatchSource(services.GetRequiredService<NpgsqlDataSource>(),
+                services.GetRequiredService<IConfiguration>())
         },
         new(JorfAttributions.Source, "", null, RegisterJournal, async (services, selection, token) =>
         {
@@ -112,6 +118,17 @@ internal static class SourceCatalog
         {
             Enabled = config => config.GetValue($"Sync:Sources:{BodaccMandates.Source}", HatvpEnabled(config, "hatvp-bodacc"))
         },
+
+        new(BiographyConnector.Source, BiographyNotices.CaptureVersion, Monthly, BiographyNotices.Register,
+            (services, selection, token) => BiographyNotices.ImportManifestAsync(services, selection.Archive, token))
+        {
+            AcceptsArchive = true,
+            Enabled = config => config.GetValue($"Sync:Sources:{BiographyConnector.Source}", false),
+            Collect = (services, _, now, token) => BiographyNotices.CollectAsync(services, BiographyConnector.Source, Monthly, now,
+                ct => BiographyNotices.ImportManifestAsync(services, null, ct), token)
+        },
+        Biography(BiographyNotices.Ecologie, Weekly),
+        Biography(BiographyNotices.Bercy, Daily) with { DocumentWithdrawalAlias = BiographyAdapters.PermalinkAlias },
 
         Assembly(AssembleeConnector.Source, AssembleeObservations.MappingVersion, TwiceDaily),
         Assembly(AssembleeConnector.ArchiveSource,
@@ -154,6 +171,13 @@ internal static class SourceCatalog
 
     internal static IEnumerable<SourceAdapter> Scheduled => Adapters.Where(a => a.Interval.HasValue);
 
+    internal static void RegisterDocumentBatches(IServiceCollection services)
+    {
+        foreach (var adapter in Adapters)
+            if (adapter.DocumentBatch is { } factory)
+                services.AddTransient(factory);
+    }
+
     private static bool HatvpEnabled(IConfiguration config, string source) =>
         config.GetValue($"Sync:Sources:{source}", config.GetValue($"Sync:Sources:{HatvpConnector.Source}", true));
 
@@ -163,6 +187,17 @@ internal static class SourceCatalog
 
     internal static SourceAdapter Get(string source) => Find(source)
         ?? throw new ArgumentOutOfRangeException(nameof(source), source, "Source d’import inconnue.");
+
+    private static SourceAdapter Biography(BiographyNotices.ReadingAdapter adapter, TimeSpan interval) =>
+        new(adapter.Source, BiographyNotices.CaptureVersion, interval, BiographyNotices.Register,
+            (services, _, token) => BiographyNotices.ImportAsync(services, adapter, token))
+        {
+            Collect = (services, _, now, token) => BiographyNotices.CollectAsync(services, adapter.Source, interval, now,
+                ct => BiographyNotices.ImportAsync(services, adapter, ct), token),
+            DocumentBatch = services => BiographyNotices.BatchSource(services.GetRequiredService<NpgsqlDataSource>(),
+                services.GetRequiredService<IConfiguration>(), adapter, services.GetRequiredService<IHttpClientFactory>(),
+                services.GetRequiredService<TimeProvider>())
+        };
 
     private static SourceAdapter Snapshot<T>(string source, string mapping, TimeSpan interval,
         Action<IServiceCollection>? register = null, string? client = null) where T : class, ISnapshotReader =>

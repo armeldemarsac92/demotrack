@@ -61,6 +61,7 @@
         "organizationName": "Sénat",
         "organizationType": "Institution parlementaire",
         "title": "Sénateur de Moselle, période résumée dans la notice",
+        "kind": "parliamentary_mandate_summary",
         "sector": "public",
         "startsAt": "1974",
         "endsAt": "2001",

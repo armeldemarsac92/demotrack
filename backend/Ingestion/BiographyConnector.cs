@@ -24,7 +24,9 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
         RespectNullableAnnotations = true
     };
 
-    public async Task<BiographyCollection> ReadAsync(string manifestPath, CancellationToken cancellationToken)
+    public async Task<BiographyCollection> ReadAsync(string manifestPath, CancellationToken cancellationToken,
+        Func<BodaccNotice, BodaccCompany, CancellationToken, Task<BodaccAdministrationFact[]>>? read = null,
+        Action<string>? reportCorrection = null)
     {
         await using var manifest = File.OpenRead(manifestPath);
         if (manifest.Length > 128 * 1024)
@@ -44,21 +46,25 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
         var bodaccEvidence = await BiographyBodaccEvidence.ReadManifestAsync(cancellationToken);
         using var client = clients.CreateClient(Source);
         var profiles = new List<BiographyProfile>(notices.Length);
+        var gone = new List<string>();
         foreach (var notice in notices)
         {
             Validate(notice);
-            var profile = await ReadNoticeAsync(client, notice, bodaccEvidence, cancellationToken);
+            var profile = await ReadNoticeAsync(client, notice, bodaccEvidence, cancellationToken, read, reportCorrection);
             if (profile is not null)
             {
                 profiles.Add(profile);
             }
+            else
+                gone.Add(notice.Url.AbsoluteUri);
         }
 
-        return new BiographyCollection(profiles, notices.Length);
+        return new BiographyCollection(profiles, notices.Length) { Gone = gone.ToArray() };
     }
 
     private async Task<BiographyProfile?> ReadNoticeAsync(HttpClient client, BiographyNotice notice,
-        IReadOnlyDictionary<(string, string), BodaccCorroboration> bodaccEvidence, CancellationToken cancellationToken)
+        IReadOnlyDictionary<(string, string), BodaccCorroboration> bodaccEvidence, CancellationToken cancellationToken,
+        Func<BodaccNotice, BodaccCompany, CancellationToken, Task<BodaccAdministrationFact[]>>? read, Action<string>? reportCorrection)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
@@ -115,20 +121,21 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
                 BiographyBodaccEvidence.Matches(evidence, notice, position))
                 positions[index] = position with
                 {
-                    OrganizationAttestation = await ReadBodaccEvidenceAsync(client, evidence, notice, position, cancellationToken)
+                    OrganizationAttestation = await ReadBodaccEvidenceAsync(client, evidence, notice, position, cancellationToken, read, reportCorrection)
                 };
         }
         return new BiographyProfile(notice.Id, notice.GivenName, notice.FamilyName, document, notice.UpdatedAt, positions);
     }
 
     private async Task<BiographyOrganizationAttestation?> ReadBodaccEvidenceAsync(HttpClient client, BodaccCorroboration evidence,
-        BiographyNotice notice, BiographyPosition position, CancellationToken token)
+        BiographyNotice notice, BiographyPosition position, CancellationToken token,
+        Func<BodaccNotice, BodaccCompany, CancellationToken, Task<BodaccAdministrationFact[]>>? read, Action<string>? reportCorrection)
     {
         try
         {
-            return await BiographyBodaccEvidence.ObserveAsync(client, clock, evidence, notice, position, token);
+            return await BiographyBodaccEvidence.ObserveAsync(client, clock, evidence, notice, position, token, read, reportCorrection);
         }
-        catch (Exception exception) when (IsDiscoveryFailure(exception, token) || exception is IOException or JsonException)
+        catch (Exception exception) when (IsDiscoveryFailure(exception, token) || exception is IOException or JsonException or BodaccHistoryIncompleteException)
         {
             logger.LogWarning("Attestations BODACC indisponibles pour le rattachement de l’entreprise ({ErrorType}).",
                 exception.GetType().Name);
@@ -174,7 +181,9 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
             if (position.Id is null || !Slug().IsMatch(position.Id) ||
                 position.OrganizationId is null || !Slug().IsMatch(position.OrganizationId) ||
                 Missing(position.OrganizationName, position.OrganizationType, position.Title, position.Locator) ||
-                position.Sector is not ("public" or "private") || position.Kind is not (null or "management" or "professional") ||
+                position.Sector is not ("public" or "private") || position.Kind is not (null or "management" or "professional" or "parliamentary_mandate_summary") ||
+                (position.Kind == "parliamentary_mandate_summary" && (position.Sector != "public" ||
+                    position.StartsAt is null || position.EndsAt is null)) ||
                 !ValidDate(position.StartsAt) || !ValidDate(position.EndsAt) ||
                 EndsBeforeStart(position.StartsAt, position.EndsAt) ||
                 position.Evidence is null || (shared ? position.Evidence.Length != 1 : position.Evidence.Length < 2) ||
@@ -400,7 +409,10 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
     private static partial Regex Slug();
 }
 
-internal sealed record BiographyCollection(IReadOnlyList<BiographyProfile> Profiles, int Received);
+internal sealed record BiographyCollection(IReadOnlyList<BiographyProfile> Profiles, int Received)
+{
+    public string[] Gone { get; init; } = [];
+}
 
 internal sealed record BiographyProfile(string Id, string GivenName, string FamilyName, SourceDocument Document,
     string? UpdatedAt, IReadOnlyList<BiographyPosition> Positions);

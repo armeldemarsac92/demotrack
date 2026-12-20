@@ -51,7 +51,7 @@ internal sealed class SenatObservations(SenatConnector connector, SnapshotStore 
                 _ => "parliamentary_committee"
             };
             observations.Add(new OrganizationObservation(Evidence(key, body.Locator),
-                key, body.Name, kind, "public", body.Type, [], []));
+                key, body.Name, kind, "public", body.Type, [], [], RegistryAuthority: kind == "parliamentary_chamber"));
         }
 
         foreach (var mandate in snapshot.Mandates)

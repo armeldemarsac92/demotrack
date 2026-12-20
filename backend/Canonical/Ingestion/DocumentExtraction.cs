@@ -12,7 +12,7 @@ internal sealed record DocumentApproval(long DocumentId, string Sha256, string I
 internal sealed record DocumentTransfer(string Reference, string Destination, bool MayPublish, bool Online)
 {
     internal static DocumentTransfer? Find(IConfiguration configuration, string section, string id, string sha256,
-        bool publication = false)
+        bool publication = false, string[]? extraFields = null)
     {
         var settings = configuration.GetSection("Canonical:DocumentAnalysis");
         var destination = settings["Region"] is "Europe" or "Global" && !string.IsNullOrWhiteSpace(settings["ProjectId"])
@@ -22,6 +22,8 @@ internal sealed record DocumentTransfer(string Reference, string Destination, bo
         string[] fields = ["Id", "Sha256", "Destination", "Reference"];
         if (publication)
             fields = [.. fields, "MayPublish"];
+        if (extraFields is not null)
+            fields = [.. fields, .. extraFields];
         // An explicitly approved publication can reuse its original destination offline.
         // Submission still requires Luna's live destination to match the capture.
         if (matches is not [var approval] || approval["Destination"] is not { Length: 64 } approved ||
@@ -87,7 +89,8 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
 
     // Always follow the binding of this exact question, including an offline replay.
     internal async Task<(string Outcome, string? Request)> ReadAsync(DocumentApproval approval, Func<bool> permitted,
-        CancellationToken token, bool requireCurrentEdition = true, bool batch = false, string[]? preferredRequests = null)
+        CancellationToken token, bool requireCurrentEdition = true, bool batch = false, string[]? preferredRequests = null,
+        bool documentRelations = false)
     {
         if (!permitted())
             return ("transfer-pending", null);
@@ -105,17 +108,18 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         if (raw is null || !permitted())
             return ("withdrawn", null);
         return await RunStageAsync(approval, token, raw, permitted, requireCurrentEdition: requireCurrentEdition,
-            batch: batch, preferredRequests: preferredRequests);
+            batch: batch, preferredRequests: preferredRequests, documentRelations: documentRelations);
     }
 
     // Ask a separate question against the original passages, without the proposed employer,
     // attribution, dates, conclusions of the first reading or any identity from the stock.
     internal async Task<(string Outcome, Guid? Attempt, PositionReview[] Witnesses)> VerifyAsync(
-        DocumentApproval approval, string question, bool repeated, Func<bool> permitted, CancellationToken token)
+        DocumentApproval approval, string question, bool repeated, Func<bool> permitted, CancellationToken token, bool documentPositions = false, bool documentRelations = false)
     {
         if (!permitted())
             return ("transfer-pending", null, []);
-        var (outcome, key) = await RunStageAsync(approval, token, null, permitted, question, repeated);
+        var (outcome, key) = await RunStageAsync(approval, token, null, permitted, question, repeated, requireCurrentEdition: !documentPositions && !documentRelations,
+            documentPositions: documentPositions, documentRelations: documentRelations);
         if (outcome != "verified")
             return (outcome, null, []);
 
@@ -153,7 +157,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
     private async Task<(string Outcome, string? Request)> RunStageAsync(DocumentApproval approval, CancellationToken token,
         Guid? rawAttemptId, Func<bool>? permitted = null, string? verification = null, bool repeated = false,
         bool requireCurrentEdition = true, bool batch = false, string[]? preferredRequests = null,
-        DecisionProposal? decision = null)
+        DecisionProposal? decision = null, bool documentPositions = false, bool documentRelations = false)
     {
         await using var db = dataSource.CreateConnection();
         var capture = await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition("""
@@ -188,7 +192,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             raw = JsonSerializer.Deserialize<RawFact[]>(json, Strict)!;
             rawFactsSha256 = Digest(json);
             contract = "normalized-facts-v1";
-            instructions = DocumentNormalization.Instructions;
+            instructions = documentRelations ? DocumentNormalization.RelationInstructions : DocumentNormalization.Instructions;
             version = $":{id}:{rawFactsSha256}";
         }
 
@@ -205,9 +209,9 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
         }
         else if (verification is not null)
         {
-            generation = 4;
+            generation = documentRelations ? 1 : documentPositions ? 6 : 4;
             contract = "verified-positions-v1";
-            instructions = PositionReview.Instructions + (repeated ? PositionReview.Occurrences : "");
+            instructions = documentRelations ? PositionReview.RelationInstructions : documentPositions ? PositionReview.DocumentInstructions : PositionReview.Instructions + (repeated ? PositionReview.Occurrences : "");
             version = ":" + Digest(verification);
         }
         else if (raw is null && permitted is not null && scope.Notice is null)
@@ -227,7 +231,7 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
                 ORDER BY a.prompt_version DESC, a.id LIMIT 1
                 """, new { approval.DocumentId, LunaResponses.Model, scope.ContentKey }, cancellationToken: token)) ?? Instructions;
         }
-        var compatible = raw is null ? instructions : DocumentNormalization.CompatibleQuestion;
+        var compatible = raw is null || documentRelations ? instructions : DocumentNormalization.CompatibleQuestion;
         var operation = Operation(contract, compatible, scope.Notice);
         var key = StageKey(approval, operation, version);
         var isVerification = verification is not null || decision is not null;
@@ -279,7 +283,8 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             return (previous == "normalized" && permitted is null ? await ReconcileAsync(db, approval, "reading:" + key, token) : previous, "reading:" + key);
         }
 
-        var promptVersion = isVerification ? (repeated ? "2" : "1") : raw is null ? "2" : "4";
+        var promptVersion = documentRelations ? (isVerification ? "4" : "5") :
+            documentPositions ? "3" : isVerification ? (repeated ? "2" : "1") : raw is null ? "2" : "4";
         var input = new DocumentAnalysisInput(reuseKey, LunaResponses.Model, contract, promptVersion, "1", approval, rawAttemptId, rawFactsSha256);
         var request = luna?.Destination == scope.Destination && (raw is not null || isVerification || instructions == Instructions)
             && permitted?.Invoke() is not false
@@ -343,8 +348,14 @@ internal sealed class DocumentExtraction(NpgsqlDataSource dataSource, LunaRespon
             ? JsonSerializer.Serialize(ReadDecisions(body, scope.Passages, decision.Titulaire!, decision.Passage!.Value,
                 decision.Nature == "nomination"), Fields)
             : verification is not null
-            ? JsonSerializer.Serialize(ReadLines<PositionReview>(body, Fields).Where(v => v.Anchored(scope.Passages))
-                .Select(v => v with { Debut = DocumentNormalization.CheckDate(v.Preuves, v.Debut), Fin = DocumentNormalization.CheckDate(v.Preuves, v.Fin) }), Fields)
+            ? JsonSerializer.Serialize(ReadLines<PositionReview>(body, Fields).Where(v => documentRelations ? v.AnchoredRelation(scope.Passages) : documentPositions ? v.AnchoredDocument(scope.Passages) : v.Anchored(scope.Passages))
+                .Select(v => v with
+                {
+                    Debut = DocumentNormalization.CheckDate(documentPositions ? v.Preuves.Where(c => c.Passage > 1).ToArray() : v.Preuves, v.Debut),
+                    Fin = DocumentNormalization.CheckDate(documentPositions ? v.Preuves.Where(c => c.Passage > 1).ToArray() : v.Preuves, v.Fin),
+                    Date = documentRelations ? DocumentNormalization.CheckDate(v.Preuves, v.Date) : null,
+                    Modification = documentRelations ? DocumentNormalization.CheckDate(v.Preuves, v.Modification) : null
+                }), Fields)
             : raw is null ? JsonSerializer.Serialize(Read(body, scope.Passages))
             : JsonSerializer.Serialize(DocumentNormalization.Check(Proposals(body, raw), raw), Fields);
         var outcome = facts == "[]" ? "no-anchored-fact" : isVerification ? "verified" : raw is null ? "documented" : "normalized";

@@ -88,7 +88,9 @@ internal static partial class BiographyBodaccEvidence
         position.Sector == "private";
 
     public static async Task<BiographyOrganizationAttestation?> ObserveAsync(HttpClient client, TimeProvider clock,
-        BodaccCorroboration entry, BiographyNotice biography, BiographyPosition position, CancellationToken token)
+        BodaccCorroboration entry, BiographyNotice biography, BiographyPosition position, CancellationToken token,
+        Func<BodaccNotice, BodaccCompany, CancellationToken, Task<BodaccAdministrationFact[]>>? read = null,
+        Action<string>? reportCorrection = null)
     {
         if (!Matches(entry, biography, position) ||
             (biography.UpdatedAt ?? biography.PublishedAt) is not { } biographyDate ||
@@ -108,14 +110,14 @@ internal static partial class BiographyBodaccEvidence
             : null;
         if (entry.Discovery is { } discovery && mandate is not null)
             return (await DiscoverMandatePairAsync(client, mandate, discovery.From, discovery.Through, discovery.Siren,
-                observation, token)).Attestation;
+                observation, token, read, reportCorrection)).Attestation;
 
         if (entry.Primary is not { } primaryReference)
             return null;
 
         if (entry.Supporting is not { } reference)
             return mandate is null ? null
-                : await DiscoverMandateProofAsync(client, mandate, primaryReference, lastDate, observation, token);
+                : await DiscoverMandateProofAsync(client, mandate, primaryReference, lastDate, observation, token, read, reportCorrection);
 
         var notices = await BodaccNotices.ReadAsync(client, primaryReference.Id, reference.Id, token);
         if (notices is null)
@@ -130,18 +132,41 @@ internal static partial class BiographyBodaccEvidence
 
         if (mandate is not null)
         {
+            MandateMention? first = null;
+            MandateMention? second = null;
+            if (read is not null)
+            {
+                var left = ReadAdministrationFacts(await read(primary, company, token), mandate, primaryReference.PublishedAt);
+                var right = ReadAdministrationFacts(await read(supporting, corroboratingCompany, token), mandate, reference.PublishedAt);
+                if (left.Departure || right.Departure || left.Invalid || right.Invalid || left.Mention is null || right.Mention is null)
+                    return null;
+                (first, second) = (left.Mention, right.Mention);
+            }
             var attestation = VerifyMandate(mandate, supporting, company, corroboratingCompany,
-                primaryReference, reference, observedAt);
-            if (attestation is not null && !SameDesignation(company.LegalForm, corroboratingCompany.LegalForm) &&
+                primaryReference, reference, observedAt, first, second);
+            if (attestation is not null && (read is not null || !SameDesignation(company.LegalForm, corroboratingCompany.LegalForm)) &&
                 !await BodaccNotices.NoCorrectionAsync(client, [primaryReference.Id, reference.Id], primaryReference.PublishedAt,
-                    DateOnly.FromDateTime(observation.UtcDateTime), token))
+                    DateOnly.FromDateTime(observation.UtcDateTime), token, requireComplete: read is not null, reportCorrection: reportCorrection))
                 return null;
 
             return attestation;
         }
 
+        MandateMention? selectedRepresentation = null;
+        if (read is not null)
+        {
+            var representation = new MandateClaim(entry.GivenName, entry.FamilyName, position.OrganizationName,
+                entry.RepresentationRole!, position.StartsAt, position.EndsAt);
+            var witness = ReadAdministrationFacts(await read(supporting, corroboratingCompany, token), representation, reference.PublishedAt,
+                representedOrganization: primaryReference.Name);
+            if (witness is not { Departure: false, Invalid: false, Mention: not null } ||
+                !await BodaccNotices.NoCorrectionAsync(client, [primaryReference.Id, reference.Id], primaryReference.PublishedAt,
+                    DateOnly.FromDateTime(observation.UtcDateTime), token, requireComplete: true, reportCorrection: reportCorrection))
+                return null;
+            selectedRepresentation = witness.Mention;
+        }
         return NamesEmployer(position.OrganizationName, company, entry.EmployerAlias)
-            ? VerifyRepresentation(entry, company, corroboratingCompany, primaryReference, reference, observedAt) : null;
+            ? VerifyRepresentation(entry, company, corroboratingCompany, primaryReference, reference, observedAt, selectedRepresentation) : null;
     }
 
     public static async Task<BiographyOrganizationAttestation?> ObserveMandateAsync(HttpClient client, TimeProvider clock,
@@ -186,7 +211,9 @@ internal static partial class BiographyBodaccEvidence
 
     private static async Task<BiographyOrganizationAttestation?> DiscoverMandateProofAsync(HttpClient client,
         MandateClaim mandate, BodaccReference primaryReference, DateOnly lastDate,
-        DateTimeOffset observation, CancellationToken token)
+        DateTimeOffset observation, CancellationToken token,
+        Func<BodaccNotice, BodaccCompany, CancellationToken, Task<BodaccAdministrationFact[]>>? read = null,
+        Action<string>? reportCorrection = null)
     {
         using var activity = Telemetry.Activities.StartActivity("organization.bodacc.discover");
         var notices = await BodaccNotices.DiscoverBySirenAsync(client, primaryReference.Siren, primaryReference.PublishedAt,
@@ -199,6 +226,14 @@ internal static partial class BiographyBodaccEvidence
             return null;
         }
 
+        MandateMention? selectedPrimary = null;
+        if (read is not null)
+        {
+            var witness = ReadAdministrationFacts(await read(primary, company, token), mandate, primaryReference.PublishedAt);
+            if (witness is not { Departure: false, Invalid: false, Mention: not null })
+                return null;
+            selectedPrimary = witness.Mention;
+        }
         BiographyOrganizationAttestation? resolved = null;
         foreach (var notice in notices.Where(notice => notice.Id != primaryReference.Id))
         {
@@ -207,11 +242,26 @@ internal static partial class BiographyBodaccEvidence
                 DiscoveredReference(notice, other, primaryReference.Siren, company.Name) is not { } reference)
                 continue;
 
-            if (DepartingMandate(other.Administration, mandate))
+            MandateMention? selectedOther = null;
+            if (read is not null && !string.IsNullOrWhiteSpace(other.Administration))
+            {
+                var findings = await read(notice, other, token);
+                if (findings.Length == 0)
+                    return null;
+                var witness = ReadAdministrationFacts(findings, mandate, reference.PublishedAt);
+                if (witness.Departure || witness.Invalid)
+                    return null;
+                if (witness.Mention is null)
+                    continue;
+                selectedOther = witness.Mention;
+            }
+            else if (read is not null)
+                continue;
+            else if (DepartingMandate(other.Administration, mandate))
                 return null;
 
             var candidate = VerifyMandate(mandate, notice, company, other, primaryReference, reference,
-                observation.ToString("O"));
+                observation.ToString("O"), selectedPrimary, selectedOther);
             if (candidate is null)
                 continue;
             if (resolved is not null)
@@ -226,7 +276,7 @@ internal static partial class BiographyBodaccEvidence
         {
             var ids = resolved.Sources.Select(evidence => evidence.Document.ExternalId).ToArray();
             if (!await BodaccNotices.NoCorrectionAsync(client, ids, primaryReference.PublishedAt,
-                DateOnly.FromDateTime(observation.UtcDateTime), token))
+                DateOnly.FromDateTime(observation.UtcDateTime), token, requireComplete: read is not null, reportCorrection: reportCorrection))
             {
                 activity?.SetTag("bodacc.outcome", "correction-unverified");
                 return null;
@@ -248,7 +298,7 @@ internal static partial class BiographyBodaccEvidence
             return default;
 
         var notices = await BodaccNotices.DiscoverBySirenAsync(client, siren, from, through, token,
-            requireComplete: mandate.FromDeclaration, includeRadiations: read is not null);
+            requireComplete: mandate.FromDeclaration || read is not null, includeRadiations: read is not null);
         var history = new List<(BodaccNotice Notice, BodaccCompany Company, DateOnly PublishedAt)>();
         var relevantIds = new List<string>();
         var firstRelevantDate = through;
@@ -300,13 +350,18 @@ internal static partial class BiographyBodaccEvidence
                 continue;
             }
 
+            var selectedReading = read is not null && !mandate.FromDeclaration;
             var transition = mandate.FromDeclaration ? DeclaredMandateTransition(company.Administration, mandate) : default;
-            explicitEnd |= transition.Departure || DepartingMandateEntry(company.Administration, mandate);
+            explicitEnd |= transition.Departure || !selectedReading && DepartingMandateEntry(company.Administration, mandate);
             ambiguous |= transition.AnotherHolder;
 
-            var role = ReadMandate(company.Administration, mandate, date, out var invalidClaim, rejectAnotherHolder: true);
-            if (read is not null && !string.IsNullOrWhiteSpace(company.Administration) &&
-                await read(notice, company, token) is { Length: > 0 } facts)
+            var invalidClaim = false;
+            var role = selectedReading ? null : ReadMandate(company.Administration, mandate, date, out invalidClaim, rejectAnotherHolder: true);
+            var facts = read is not null && !string.IsNullOrWhiteSpace(company.Administration)
+                ? await read(notice, company, token) : [];
+            if (selectedReading && !string.IsNullOrWhiteSpace(company.Administration) && facts.Length == 0)
+                return default;
+            if (facts.Length > 0)
             {
                 var normalized = ReadAdministrationFacts(facts, mandate, date);
                 explicitEnd |= normalized.Departure;
@@ -489,7 +544,7 @@ internal static partial class BiographyBodaccEvidence
             firstRole = ReadMandate(company.Administration, mandate, primary.PublishedAt, out _);
             secondRole = ReadMandate(other.Administration, mandate, reference.PublishedAt, out _);
         }
-        if (firstRole is null || secondRole is null ||
+        if (firstRole is null || secondRole is null || primary.Id == reference.Id || primary.Siren != reference.Siren ||
             firstRole.Start is { } firstStart && secondRole.Start is { } secondStart && firstStart != secondStart ||
             firstRole.Modification > secondRole.Modification)
             return null;
@@ -551,8 +606,9 @@ internal static partial class BiographyBodaccEvidence
         return new BiographyOrganizationAttestation(primary.Siren,
         [
             Evidence(primary, observedAt, "official-act", MandateFacts(primary, company, MandateRoleFact(mandate, firstRole)),
-                true, mandate.FromDeclaration ? firstRole : null),
-            Evidence(reference, observedAt, "administrative", facts, true, mandate.FromDeclaration ? secondRole : null)
+                true, mandate.FromDeclaration || firstRole.Reading is not null ? firstRole : null),
+            Evidence(reference, observedAt, "administrative", facts, true,
+                mandate.FromDeclaration || secondRole.Reading is not null ? secondRole : null)
         ]);
     }
 
@@ -739,22 +795,26 @@ internal static partial class BiographyBodaccEvidence
     }
 
     private static (MandateMention? Mention, bool Departure, bool Invalid) ReadAdministrationFacts(
-        BodaccAdministrationFact[] facts, MandateClaim mandate, DateOnly publishedAt)
+        BodaccAdministrationFact[] facts, MandateClaim mandate, DateOnly publishedAt, string? representedOrganization = null)
     {
         MandateMention? mention = null;
         var departure = false;
         var invalid = false;
         foreach (var fact in facts)
         {
-            if (!IncludesDeclaredRole(fact.Role, mandate.Title))
+            if (!IncludesDeclaredRole(fact.Role, mandate.Title) || representedOrganization is not null && fact.Holder != representedOrganization)
                 continue;
 
-            var holder = ReadDeclaredHolder(fact.Holder, mandate);
+            var person = representedOrganization is null
+                ? fact.Representative is null ? fact.Holder : null
+                : fact.Representative;
+            var holder = person is null ? null : ReadDeclaredHolder(person, mandate);
             var anchored = fact.Anchor.Contains(fact.Holder, StringComparison.OrdinalIgnoreCase) &&
-                fact.Anchor.Contains(fact.Role, StringComparison.OrdinalIgnoreCase);
+                fact.Anchor.Contains(fact.Role, StringComparison.OrdinalIgnoreCase) &&
+                (fact.Representative is null || fact.Anchor.Contains(fact.Representative, StringComparison.OrdinalIgnoreCase));
             if (fact.Status == "departure")
             {
-                departure |= holder is not null && anchored &&
+                departure |= (holder is not null || representedOrganization is not null) && anchored &&
                     WithinNoticePeriod(fact.EndDate, mandate, publishedAt) && WithinNoticePeriod(fact.EffectiveDate, mandate, publishedAt);
                 continue;
             }
@@ -865,32 +925,39 @@ internal static partial class BiographyBodaccEvidence
     }
 
     private static BiographyOrganizationAttestation? VerifyRepresentation(BodaccCorroboration entry, BodaccCompany company,
-        BodaccCompany other, BodaccReference primary, BodaccReference reference, string observedAt)
+        BodaccCompany other, BodaccReference primary, BodaccReference reference, string observedAt, MandateMention? witness = null)
     {
-        var representedName = $" {primary.Name} ";
-        var subject = $"représentée par {entry.FamilyName.ToUpperInvariant()}, {entry.GivenName},";
-        if (entry.RepresentationRole is not { } role || DepartureRole().IsMatch(role) ||
-            other.Administration?.Split(representedName, StringSplitOptions.None) is not [var before, var after] ||
-            (before != entry.RepresentationRole && !before.EndsWith($", {entry.RepresentationRole}", StringComparison.Ordinal)) ||
-            !after.StartsWith(subject, StringComparison.Ordinal) ||
+        if (primary.Id == reference.Id || primary.Siren == reference.Siren ||
+            entry.RepresentationRole is not { } role || DepartureRole().IsMatch(role) ||
             BodaccNotices.ReadOffice(company.RegisteredOffice) is not { } first ||
             BodaccNotices.ReadOffice(other.RegisteredOffice) is not { } second ||
             RequiredOfficeFields.Any(field => !first.TryGetValue(field, out var value) || string.IsNullOrWhiteSpace(value)) ||
             first.Count != second.Count || first.Any(field => !second.TryGetValue(field.Key, out var value) || field.Value != value))
             return null;
 
+        var excerpt = witness?.Excerpt;
+        if (excerpt is null)
+        {
+            var representedName = $" {primary.Name} ";
+            var subject = $"représentée par {entry.FamilyName.ToUpperInvariant()}, {entry.GivenName},";
+            if (other.Administration?.Split(representedName, StringSplitOptions.None) is not [var before, var after] ||
+                (before != role && !before.EndsWith($", {role}", StringComparison.Ordinal)) ||
+                !after.StartsWith(subject, StringComparison.Ordinal))
+                return null;
+            excerpt = $"{role}{representedName}{subject}";
+        }
         var companyOffice = new SortedDictionary<string, string?>(first, StringComparer.Ordinal);
         var corroboratingOffice = new SortedDictionary<string, string?>(second, StringComparer.Ordinal);
-        var excerpt = $"{entry.RepresentationRole}{representedName}{subject}";
         return new BiographyOrganizationAttestation(primary.Siren,
         [
             Evidence(primary, observedAt, "official-act",
-                new { name = primary.Name, siren = primary.Siren, personType = LegalPerson, registeredOffice = companyOffice }, false),
+                new { name = primary.Name, siren = primary.Siren, personType = LegalPerson, registeredOffice = companyOffice }, false,
+                supportKind: OrganizationSupportKind.Identifier),
             Evidence(reference, observedAt, "administrative", new
             {
                 name = reference.Name, siren = reference.Siren, personType = LegalPerson,
                 legalForm = other.LegalForm, representation = excerpt, registeredOffice = corroboratingOffice
-            }, false)
+            }, false, witness, supportKind: OrganizationSupportKind.EpisodeOrganization)
         ]);
     }
 
@@ -926,7 +993,8 @@ internal static partial class BiographyBodaccEvidence
     private sealed record BodaccRadiation([property: JsonPropertyName("radiationPM")] string? LegalPerson);
 
     private static BiographyOrganizationEvidence Evidence(BodaccReference reference, string observedAt, string nature,
-        object verifiedFacts, bool includesModification, MandateMention? mandate = null)
+        object verifiedFacts, bool includesModification, MandateMention? mandate = null,
+        OrganizationSupportKind supportKind = OrganizationSupportKind.Identifier | OrganizationSupportKind.EpisodeOrganization)
     {
         var id = reference.Id;
         var publishedAt = IsoDate(reference.PublishedAt);
@@ -936,15 +1004,25 @@ internal static partial class BiographyBodaccEvidence
             "BODACC, annonces commerciales", id, BodaccNotices.EvidenceUrl(id, includesModification), reference.Title, observedAt,
             publishedAt, "", "Licence ouverte Etalab 2.0", hash);
         // Keep the historical digest over its original payload. Store dates and any separate excerpt alongside it.
+        var representation = mandate?.Reading is { Representative: { } representative } represented ? new
+        {
+            representative,
+            representedOrganization = represented.Holder,
+            role = represented.Role,
+            start = represented.StartDate,
+            modification = represented.ModificationDate,
+            effective = represented.EffectiveDate
+        } : null;
         var verifiedFactsJson = mandate is null ? null : JsonSerializer.Serialize(new
         {
             id,
             publishedAt,
             verifiedFacts,
-            startedOn = mandate.Start,
-            transition = mandate.Reading?.Status == "appointment" ? "Nomination" :
+            representation,
+            startedOn = representation is null ? mandate.Start : null,
+            transition = representation is not null ? "Représentation" : mandate.Reading?.Status == "appointment" ? "Nomination" :
                 mandate.Start is not null ? "Prise de fonction" : "Fonction mentionnée",
-            effectiveOn = mandate.Start,
+            effectiveOn = representation is null ? mandate.Start : null,
             anchor = mandate.Reading?.Anchor,
             additionalAnchor = mandate.AdditionalAnchor,
             reading = mandate.Reading is { ReadingDocumentId: { } documentId } fact ? new
@@ -952,11 +1030,24 @@ internal static partial class BiographyBodaccEvidence
                 documentId,
                 attemptId = fact.ReadingAttemptId,
                 inputSha256 = fact.ReadingInputSha256,
-                factsSha256 = fact.ReadingFactsSha256
+                factsSha256 = fact.ReadingFactsSha256,
+                reviewAttemptId = fact.ReviewAttemptId,
+                reviewFactsSha256 = fact.ReviewFactsSha256
             } : null
         }, EvidenceFactsJson);
         return new BiographyOrganizationEvidence(document, reference.Locator, nature,
-            $"https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:{id}", VerifiedFactsJson: verifiedFactsJson);
+            $"https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:{id}", VerifiedFactsJson: verifiedFactsJson)
+        {
+            Support = new("bodacc", supportKind, supportKind.HasFlag(OrganizationSupportKind.Identifier) ? reference.Siren : null)
+            {
+                WithdrawalSources = ["hatvp-bodacc"],
+                RecordWideWithdrawal = true,
+                Reading = mandate?.Reading is { ReadingDocumentId: { } readingId } cited
+                    ? new OrganizationSupportReading(readingId, cited.ReadingAttemptId, cited.ReadingInputSha256, cited.ReadingFactsSha256,
+                        cited.ReviewAttemptId, cited.ReviewFactsSha256)
+                    : null
+            }
+        };
     }
 
     [GeneratedRegex(@";\s*|\.(?:\s+|$)", RegexOptions.None, 1000)]
@@ -1010,8 +1101,11 @@ internal sealed record BodaccReference(string Id, DateOnly PublishedAt, string S
 internal sealed record BodaccAdministrationFact(string Holder, string Role, string Status, DateOnly? ModificationDate,
     DateOnly? StartDate, DateOnly? EndDate, DateOnly? EffectiveDate, string Anchor)
 {
+    internal string? Representative { get; init; }
     internal long? ReadingDocumentId { get; init; }
     internal Guid? ReadingAttemptId { get; init; }
     internal string? ReadingInputSha256 { get; init; }
     internal string? ReadingFactsSha256 { get; init; }
+    internal Guid? ReviewAttemptId { get; init; }
+    internal string? ReviewFactsSha256 { get; init; }
 }

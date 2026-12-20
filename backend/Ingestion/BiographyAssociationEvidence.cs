@@ -1,16 +1,15 @@
 using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using UglyToad.PdfPig;
+using UglyToad.PdfPig.Core;
+using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
+using UglyToad.PdfPig.Exceptions;
 using System.Text.Json.Serialization;
 
 namespace Demotrack.Ingestion;
-
-internal sealed record BiographyOrganizationEvidence(SourceDocument Document, string Locator, string Nature,
-    string? RecordUrl = null, string? ObservedOrganizationOn = null, string? VerifiedFactsJson = null);
-
-internal sealed record BiographyOrganizationAttestation(string Siren, BiographyOrganizationEvidence[] Sources,
-    string[]? DocumentaryDesignations = null);
 
 internal sealed record AssociationAct(string Id, string Producer, string Dataset, Uri Url, string Title,
     DateOnly PublishedAt, string Filename, string Locator, Uri RecordUrl);
@@ -65,7 +64,7 @@ internal static class BiographyAssociationEvidence
         WithinPosition(position, entry.ClosingDate);
 
     public static async Task<BiographyOrganizationAttestation?> ObserveAsync(
-        HttpClient client, TimeProvider clock, AssociationCorroboration evidence, CancellationToken token)
+        HttpClient client, TimeProvider clock, AssociationCorroboration evidence, CancellationToken token, bool verifyAct = false)
     {
         var fields = "id,source,titre,dca_siren,dca_datecloture,dca_rectificatif_version,dateparution";
         var filter = Uri.EscapeDataString($"id = '{evidence.DepositId}'");
@@ -103,22 +102,68 @@ internal static class BiographyAssociationEvidence
         }
 
         var facts = JsonSerializer.SerializeToUtf8Bytes(new { recordId, closing, publishedAt, revision });
-        var hash = Convert.ToHexStringLower(SHA256.HashData(facts));
+        var hash = Convert.ToHexStringLower(SHA256.HashData(verifyAct ? Encoding.UTF8.GetBytes(record.GetRawText()) : facts));
         var observedAt = clock.GetUtcNow().ToString("O");
         var deposit = new SourceDocument($"comptes-associations:{recordId}:{hash}",
             "Direction de l’information légale et administrative", "Comptes associations", evidence.DepositId,
             $"{DilaRecords}/{recordId}", $"Dépôt des comptes de {evidence.LegalName}",
             observedAt, publishedAt, "", "Licence Ouverte", hash);
         var act = evidence.Act;
+        var actSha = verifyAct ? await VerifyActAsync(client, evidence, token) : "";
+        if (actSha is null)
+            return null;
         var bulletin = new SourceDocument($"bulletin-travail:{act.Id}", act.Producer, act.Dataset, act.Id,
-            act.Url.AbsoluteUri, act.Title, "", act.PublishedAt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            act.Filename, "Référence à un acte officiel", "");
+            act.Url.AbsoluteUri, act.Title, observedAt, act.PublishedAt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            act.Filename, "Référence à un acte officiel", actSha);
         return new BiographyOrganizationAttestation(evidence.Siren,
         [
-            new(bulletin, act.Locator, "official-act", act.RecordUrl.AbsoluteUri),
+            new(bulletin, act.Locator, "official-act", act.RecordUrl.AbsoluteUri)
+            {
+                Support = new("bulletin-travail", OrganizationSupportKind.EpisodeOrganization)
+            },
             new(deposit, "$.record.fields (titre, dca_siren, dca_datecloture)", "administrative",
-                ObservedOrganizationOn: evidence.ClosingDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
+                ObservedOrganizationOn: evidence.ClosingDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                VerifiedFactsJson: verifyAct ? JsonSerializer.Serialize(new { recordId, evidence.DepositId, evidence.Siren,
+                    evidence.LegalName, closing, publishedAt, revision }) : null)
+            {
+                Support = new("comptes-associations", OrganizationSupportKind.Identifier, evidence.Siren)
+            }
         ], evidence.Designation.Split(" ou ", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    private static async Task<string?> VerifyActAsync(HttpClient client, AssociationCorroboration evidence, CancellationToken token)
+    {
+        var act = evidence.Act;
+        if (!act.Url.Fragment.StartsWith("#page=", StringComparison.Ordinal) ||
+            !int.TryParse(act.Url.Fragment.AsSpan(6), NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number <= 0)
+            return null;
+        var url = new UriBuilder(act.Url) { Fragment = "" }.Uri;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        if (response.StatusCode != HttpStatusCode.OK || response.RequestMessage?.RequestUri != url ||
+            response.Content.Headers.ContentType?.MediaType != "application/pdf")
+            return null;
+        await response.Content.LoadIntoBufferAsync(32 * 1024 * 1024, timeout.Token);
+        var bytes = await response.Content.ReadAsByteArrayAsync(timeout.Token);
+        try
+        {
+            using var pdf = PdfDocument.Open(bytes, new ParsingOptions { UseLenientParsing = false });
+            if (number > pdf.NumberOfPages)
+                return null;
+            var text = Normalize(ContentOrderTextExtractor.GetText(pdf.GetPage(number), true));
+            var names = evidence.Designation.Split(" ou ", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            if (!text.Contains(Normalize(act.Id), StringComparison.OrdinalIgnoreCase) ||
+                !names.All(name => text.Contains(Normalize(name), StringComparison.OrdinalIgnoreCase)))
+                return null;
+            return Convert.ToHexStringLower(SHA256.HashData(bytes));
+        }
+        catch (Exception error) when (error is PdfDocumentFormatException or PdfDocumentEncryptedException)
+        {
+            return null;
+        }
+
+        static string Normalize(string value) => string.Join(' ', value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Normalize();
     }
 
     private static bool WithinPosition(BiographyPosition position, DateOnly date)

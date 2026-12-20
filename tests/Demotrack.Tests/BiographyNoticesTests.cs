@@ -1,0 +1,599 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Dapper;
+using Demotrack.Canonical;
+using Demotrack.Canonical.Ingestion;
+using Demotrack.Canonical.Knowledge;
+using Demotrack.Canonical.Messaging;
+using Demotrack.Ingestion;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using Xunit;
+using static Demotrack.Tests.PostgreSqlTest;
+
+namespace Demotrack.Tests;
+
+public sealed class BiographyNoticesTests
+{
+    private const string Holder = "Camille Exemple";
+    private const string Passage = "Camille Exemple a exercé comme directrice au Conseil fictif de juin 2021 à août 2022.";
+    private static readonly string Hash = new('a', 64);
+    private static readonly DateTimeOffset Acquired = new(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+    private const string Source = EcologieBiographyConnector.Source;
+    private const string Reference = "notice-exemple";
+    private const string Url = "https://www.ecologie.gouv.fr/notice-exemple";
+
+    [Fact]
+    public void BiographyCatalogExposesTheManualAndScheduledWork()
+    {
+        using var dataSource = NpgsqlDataSource.Create("Host=localhost;Database=qualification");
+        IConfiguration config = new ConfigurationManager();
+        var registrations = new ServiceCollection();
+        registrations.AddSingleton(dataSource);
+        registrations.AddSingleton(config);
+        registrations.AddSingleton(TimeProvider.System);
+        registrations.AddHttpClient();
+        SourceCatalog.RegisterDocumentBatches(registrations);
+        using var services = registrations.BuildServiceProvider();
+        var documents = services.GetServices<DocumentBatchSource>().Select(adapter => adapter.Source).ToArray();
+        Assert.Contains(JorfConnector.Source, documents);
+        Assert.Contains(Source, documents);
+        Assert.Contains(BercyBiographyConnector.Source, documents);
+        Assert.True(SourceCatalog.Get(BiographyConnector.Source).AcceptsArchive);
+        Assert.True(SourceCatalog.SupportsImport(BiographyConnector.Source));
+        Assert.NotNull(EnrichmentCatalog.Find(Source));
+        Assert.NotNull(EnrichmentCatalog.Find(BercyBiographyConnector.Source));
+        Assert.Equal(TimeSpan.FromDays(7), CanonicalWorker.EnabledSchedules(config).Single(s => s.Source == Source).Interval);
+        Assert.Equal(TimeSpan.FromDays(1), CanonicalWorker.EnabledSchedules(config).Single(s => s.Source == BercyBiographyConnector.Source).Interval);
+        Assert.DoesNotContain(CanonicalWorker.EnabledSchedules(config), s => s.Source == BiographyConnector.Source);
+        config["Sync:Sources:biographies"] = "true";
+        Assert.Equal(TimeSpan.FromDays(30), CanonicalWorker.EnabledSchedules(config).Single(s => s.Source == BiographyConnector.Source).Interval);
+    }
+
+    [Fact]
+    public void CareerAndAppointmentEvidenceHaveDistinctAdmissionContracts()
+    {
+        var input = new BiographyNoticeInput(Reference, Hash, Holder, "Parcours", [0, 1], "2026-10-25",
+            [Holder, Passage], "grant", "destination", new("Institution fictive", "Licence ouverte"), [], Hash);
+        var citation = new RawCitation(2, Passage);
+        var raw = new[] { new RawFact(Passage, [citation]) };
+        var exercise = new NormalizedFact(1, "exercice", "affirme", Holder, "directrice", "Conseil fictif",
+            Debut: new("juin 2021", "2021-06"), Fin: new("août 2022", "2022-08"));
+        var career = BiographyNotices.Ecologie.Contract;
+        var appointment = BiographyNotices.Bercy.Contract;
+        var proposal = Assert.Single(BiographyPositionVerification.Proposals(input, [exercise], raw, career));
+        Assert.Equal(BiographyPositionNature.Exercise, proposal.Nature);
+        Assert.Empty(BiographyPositionVerification.Proposals(input, [exercise], raw, appointment));
+        Assert.True(career.Accepts([]));
+        Assert.False(appointment.Accepts([]));
+
+        const string nomination = "Camille Exemple est nommée directrice du Conseil fictif à compter du 1 juin 2021.";
+        var evidence = new RawCitation(2, nomination);
+        var dated = exercise with { Nature = "nomination", Date = new("1 juin 2021", "2021-06-01"), Debut = null, Fin = null };
+        var admitted = Assert.Single(BiographyPositionVerification.Proposals(input with { Passages = [Holder, nomination] },
+            [dated], [new(nomination, [evidence])], appointment));
+        Assert.Equal(BiographyPositionNature.Appointment, admitted.Nature);
+        Assert.True(appointment.Accepts([new(admitted, admitted.Start!.Valeur, null, [evidence])]));
+        Assert.False(appointment.Accepts([new(admitted, null, null, [evidence])]));
+    }
+
+    [PostgreSqlFact]
+    public Task CollectionUsesSharedDocumentReadingAndReplaysWithoutSubmittingAgain() => WithDatabase(async (database, db) =>
+    {
+        var capture = new BiographyCaptureNotice(Reference, Document(Reference, Url), "2026-10-25", Holder,
+            "Parcours professionnel", [Holder, Passage], [0, 1]);
+        var chapter = BiographyCapture.Authorizations + ":0:";
+        var settings = new ConfigurationManager();
+        Assert.Equal("transfer-pending", (await BiographyCapture.StageAsync(database, settings, BiographyNotices.Ecologie,
+            [capture], [], 1, Hash, Acquired, default)).Outcome);
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.document WHERE analysis_input IS NOT NULL"));
+        settings["Canonical:DocumentAnalysis:Region"] = "Global";
+        settings["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
+        settings[chapter + "Id"] = Source + ":" + Reference;
+        settings[chapter + "Sha256"] = Hash;
+        settings[chapter + "Destination"] = DocumentExtraction.Digest("Global:qualification");
+        settings[chapter + "Reference"] = "synthetic-grant";
+        settings[chapter + "MayPublish"] = "true";
+        settings[chapter + "Passages:0"] = "1";
+        Assert.Equal("analysis-queued", (await BiographyCapture.StageAsync(database, settings, BiographyNotices.Ecologie,
+            [capture], [], 1, Hash, Acquired.AddMinutes(1), default)).Outcome);
+        using var provider = new HttpClient(new Replies([
+            JsonSerializer.Serialize(new { fait = Passage, preuves = new[] { new { passage = 2, citation = Passage } } }),
+            """{"n":1,"nature":"exercice","modalite":"affirme","titulaire":"Camille Exemple","fonction":"directrice","organisme":"Conseil fictif","debut":{"texte":"juin 2021","valeur":"2021-06"},"fin":{"texte":"août 2022","valeur":"2022-08"}}""",
+            JsonSerializer.Serialize(new { n = 1, titulaire = Holder, nature = "exercice", fonction = "directrice", organisme = "Conseil fictif",
+                debut = new { texte = "juin 2021", valeur = "2021-06" }, fin = new { texte = "août 2022", valeur = "2022-08" },
+                affirmee = true, seule = true, preuves = new[] { new { passage = 2, citation = Passage } } })
+        ]));
+        var reader = new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false));
+        var result = await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Ecologie, reader, default);
+        Assert.Equal("accepted", result?.Outcome);
+        var projection = new IdentityProjection(database);
+        await projection.ProjectAsync(ObservationBatchAccepted.Create(result!.BatchId!.Value, Source, result.Revision), default);
+        Assert.Equal(("month", "month", "2026-10-25"), await db.QuerySingleAsync<(string, string, string)>("""
+            SELECT p.effective_from_precision, p.effective_to_precision, o.observed_on::text
+            FROM ingestion.public_observation o JOIN ingestion.position_observation p ON p.observation_id = o.id
+            """));
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position WHERE title = 'directrice'"));
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.biography_approval"));
+        Assert.Equal(3, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+        await using var app = await StartApiAsync(database);
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        var listed = Assert.Single((await http.GetFromJsonAsync<JsonElement>("/api/sources")).GetProperty("items").EnumerateArray());
+        var documentPath = "/api/sources/" + listed.GetProperty("id").GetString();
+        Assert.Equal(Url, (await http.GetFromJsonAsync<JsonElement>(documentPath)).GetProperty("url").GetString());
+        var edge = await db.QuerySingleAsync<(long Id, Guid Person)>("SELECT edge_id, from_id FROM read_model.graph_edge");
+        var evidencePath = $"/api/canonical/graph/edges/{edge.Id}/evidence?rootId={edge.Person}";
+        var proof = (await http.GetFromJsonAsync<JsonElement>(evidencePath)).GetProperty("proof");
+        Assert.Equal("Parcours professionnel, élément 1", proof.GetProperty("locator").GetString());
+        Assert.Equal(Hash, proof.GetProperty("documentSha256").GetString());
+        await db.ExecuteAsync("UPDATE ingestion.biography_capture SET completed = false");
+        var replay = await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Ecologie, new DocumentExtraction(database, null), default);
+        Assert.Equal("unchanged", replay?.Outcome);
+        Assert.Equal(3, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+        await new SnapshotStore(database).WithdrawAsync(Source, "document", Url, default);
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(documentPath)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(evidencePath)).StatusCode);
+        Assert.True(await projection.RebuildAsync(Source, default));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
+    });
+
+    [PostgreSqlFact]
+    public Task IndependentNoticesProgressWhenAnotherTransferOrAnswerIsPending() => WithDatabase(async (database, db) =>
+    {
+        var settings = new ConfigurationManager();
+        settings["Canonical:DocumentAnalysis:Region"] = "Global";
+        settings["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
+        var unknown = Notice("notice-unknown", "Morgan Exemple", 'b');
+        const string unapproved = "Information fictive hors transfert";
+        var authorized = Notice("notice-authorized", Holder, 'a') with { Passages = [Holder, Passage, unapproved], Numbers = [0, 1, 2] };
+        var later = Notice("notice-later", "Alex Exemple", 'c');
+        var notices = new[] { unknown, authorized, later };
+        Authorize(unknown, 0);
+        Authorize(authorized, 1);
+
+        Assert.Equal("analysis-queued", (await BiographyCapture.StageAsync(database, settings, BiographyNotices.Ecologie,
+            notices, [], notices.Length, Hash, Acquired, default)).Outcome);
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.document WHERE analysis_input IS NOT NULL"));
+        Assert.False(await db.ExecuteScalarAsync<bool>("SELECT EXISTS (SELECT FROM ingestion.document WHERE url = @Url)", later.Document));
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT jsonb_array_length(analysis_input->'Passages') FROM ingestion.document WHERE url = @Url", authorized.Document));
+
+        // The first request becomes indeterminate; the second notice still has three independent answers.
+        using var provider = new HttpClient(new Replies([null, .. ExerciseReplies(authorized)]));
+        var reader = new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false));
+        var projection = new IdentityProjection(database);
+        await Publish(reader, "accepted", 1);
+        Assert.False(await db.ExecuteScalarAsync<bool>("SELECT completed FROM ingestion.biography_capture WHERE source = @source", new { source = Source }));
+        Assert.Equal(4, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt WHERE status IN ('submission_started', 'outcome_unknown')"));
+        Assert.False(await db.ExecuteScalarAsync<bool>("""
+            SELECT EXISTS (SELECT FROM knowledge.document_analysis_attempt WHERE request_json LIKE '%' || @holder || '%'
+                OR request_json LIKE '%' || @unapproved || '%')
+            """, new { holder = later.Subject, unapproved }));
+
+        // Recollecting the same bytes does not create another pending capture or paid envelope.
+        await BiographyCapture.StageAsync(database, settings, BiographyNotices.Ecologie, notices, [], notices.Length, Hash,
+            Acquired.AddMinutes(1), default);
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.document WHERE analysis_input IS NOT NULL"));
+        await Publish(new DocumentExtraction(database, null), "unchanged", 1);
+        Assert.Equal(4, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+
+        // An explicitly granted notice can be collected later, with compatible prior answers reused.
+        Authorize(later, 2);
+        Assert.Equal("analysis-queued", (await BiographyCapture.StageAsync(database, settings, BiographyNotices.Ecologie,
+            notices, [], notices.Length, Hash, Acquired.AddMinutes(2), default)).Outcome);
+        using var secondProvider = new HttpClient(new Replies(ExerciseReplies(later)));
+        await Publish(new DocumentExtraction(database, new LunaResponses(secondProvider, "test", "qualification", false)), "accepted", 2);
+        Assert.Equal(7, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+        Assert.False(await db.ExecuteScalarAsync<bool>("SELECT completed FROM ingestion.biography_capture WHERE source = @source", new { source = Source }));
+
+        BiographyCaptureNotice Notice(string id, string holder, char digest) => new(id,
+            Document(id, $"https://www.ecologie.gouv.fr/{id}") with { Title = holder, Sha256 = new string(digest, 64) },
+            "2026-10-25", holder, "Parcours professionnel", [holder, $"{holder} a exercé comme directrice au Conseil fictif de juin 2021 à août 2022."], [0, 1]);
+
+        void Authorize(BiographyCaptureNotice notice, int ordinal)
+        {
+            var chapter = BiographyCapture.Authorizations + $":{ordinal}:";
+            settings[chapter + "Id"] = Source + ":" + notice.Id;
+            settings[chapter + "Sha256"] = notice.Document.Sha256;
+            settings[chapter + "Destination"] = DocumentExtraction.Digest("Global:qualification");
+            settings[chapter + "Reference"] = "synthetic-grant-" + ordinal;
+            settings[chapter + "MayPublish"] = "true";
+            settings[chapter + "Passages:0"] = "1";
+        }
+
+        async Task Publish(DocumentExtraction extraction, string outcome, int count)
+        {
+            var result = await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Ecologie, extraction, default);
+            Assert.Equal(outcome, result?.Outcome);
+            if (result?.BatchId is { } batch && result.Outcome == "accepted")
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(batch, Source, result.Revision), default);
+            Assert.Equal(count, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position WHERE title = 'directrice'"));
+        }
+    });
+
+    private static string[] ExerciseReplies(BiographyCaptureNotice notice)
+    {
+        var passage = notice.Passages[1];
+        var evidence = new[] { new { passage = 2, citation = passage } };
+        var debut = new { texte = "juin 2021", valeur = "2021-06" };
+        var fin = new { texte = "août 2022", valeur = "2022-08" };
+        return [
+            JsonSerializer.Serialize(new { fait = passage, preuves = evidence }),
+            JsonSerializer.Serialize(new { n = 1, nature = "exercice", modalite = "affirme", titulaire = notice.Subject,
+                fonction = "directrice", organisme = "Conseil fictif", debut, fin }),
+            JsonSerializer.Serialize(new { n = 1, nature = "exercice", titulaire = notice.Subject, fonction = "directrice",
+                organisme = "Conseil fictif", debut, fin, affirmee = true, seule = true, preuves = evidence })
+        ];
+    }
+
+    [PostgreSqlFact]
+    public Task FormerPermalinkBlocksAdmissionEvenBeforeTheFirstAuthorization() => WithDatabase(async (database, db) =>
+    {
+        const string source = BercyBiographyConnector.Source;
+        const string id = "bercy-nomination-42";
+        const string oldUrl = "https://presse.economie.gouv.fr/annonce-exemple/";
+        var first = new BiographyCaptureNotice(id, Document(id, oldUrl), null, null, "RSS", [Holder, Passage], [0, 1]);
+        var settings = new ConfigurationManager();
+        await BiographyCapture.StageAsync(database, settings, BiographyNotices.Bercy, [first], [], 1, Hash, Acquired, default);
+        await new SnapshotStore(database).WithdrawAsync(source, "document", oldUrl.TrimEnd('/'), default);
+        settings["Canonical:DocumentAnalysis:Region"] = "Global";
+        settings["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
+        Permit(settings, id, Hash, 0);
+        var moved = first with { Document = Document(id, "https://presse.economie.gouv.fr/annonce-renommee/") };
+        await BiographyCapture.StageAsync(database, settings, BiographyNotices.Bercy, [moved], [], 1, Hash, Acquired.AddHours(1), default);
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.document"));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+    });
+
+    [PostgreSqlFact]
+    public Task BiographyWithdrawalWhilePendingDoesNotSubmitTheReading() => WithDatabase(async (database, db) =>
+    {
+        const string source = BercyBiographyConnector.Source;
+        const string id = "bercy-nomination-42";
+        var settings = new ConfigurationManager();
+        settings["Canonical:DocumentAnalysis:Region"] = "Global";
+        settings["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
+        Permit(settings, id, Hash, 0);
+        var capture = new BiographyCaptureNotice(id, Document(id, Url), null, null, "RSS", [Holder, Passage], [0, 1]);
+        Assert.Equal("analysis-queued", (await BiographyCapture.StageAsync(database, settings, BiographyNotices.Bercy, [capture], [], 1,
+            Hash, Acquired, default)).Outcome);
+        await new SnapshotStore(database).WithdrawAsync(source, "observation", $"biographies:position:{id}:nomination", default);
+        var result = await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Bercy, new DocumentExtraction(database, null), default);
+        Assert.Equal("unchanged", result?.Outcome);
+        Assert.True(await db.ExecuteScalarAsync<bool>("SELECT completed FROM ingestion.biography_capture WHERE source = @source", new { source }));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+    });
+
+    [PostgreSqlFact]
+    public Task ManifestKeepsAcceptedNoticesAndWithdrawsExplicitlyGoneDocuments() => WithDatabase(async (database, db) =>
+    {
+        const string source = BiographyConnector.Source;
+        var first = Profile("notice-a", "https://www.ecologie.gouv.fr/notice-a");
+        var second = Profile("notice-b", "https://www.elysee.fr/notice-b");
+        var accepted = await BiographyManifest.AcceptAsync(database, new([first, second], 2), Acquired, default);
+        Assert.Equal("accepted", accepted.Outcome);
+        var projection = new IdentityProjection(database);
+        await projection.ProjectAsync(ObservationBatchAccepted.Create(accepted.BatchId!.Value, source, accepted.Revision), default);
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
+        var omitted = await BiographyManifest.AcceptAsync(database, new([second], 1), Acquired.AddMinutes(1), default);
+        if (omitted.BatchId is { } batch && omitted.Outcome == "accepted")
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(batch, source, omitted.Revision), default);
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
+        var removed = await BiographyManifest.AcceptAsync(database, new([second], 2) { Gone = [first.Document.Url] },
+            Acquired.AddMinutes(2), default);
+        if (removed.BatchId is { } latest && removed.Outcome == "accepted")
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(latest, source, removed.Revision), default);
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
+        Assert.True(await projection.RebuildAsync(source, default));
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
+    });
+
+    [PostgreSqlFact]
+    public Task ReissuedNoticeKeepsItsPublishedProofLinksUntilCorrectionOrWithdrawal() => WithDatabase(async (database, db) =>
+    {
+        const string source = BiographyConnector.Source;
+        var first = Profile("notice-a", Url);
+        var second = Profile("notice-b", "https://www.elysee.fr/notice-b");
+        var projection = new IdentityProjection(database);
+        await PublishAsync(first, second, 0);
+        var references = (await db.QueryAsync<(string Kind, string Key)>("""
+            SELECT o.kind, o.external_id FROM ingestion.observation o
+            JOIN ingestion.observation_document l ON l.observation_id = o.id
+            JOIN ingestion.document d ON d.id = l.document_id WHERE d.url = @Url
+            UNION ALL
+            SELECT 'edge-' || e.edge_id, o.external_id FROM read_model.graph_edge e
+            JOIN ingestion.observation o ON o.id = e.observation_id
+            JOIN ingestion.observation_document l ON l.observation_id = o.id
+            JOIN ingestion.document d ON d.id = l.document_id WHERE d.url = @Url
+            """, new { Url })).Select(p => "/api/canonical/sources/" + CanonicalReads.Reference(p.Kind, source, 1, p.Key)).ToArray();
+        Assert.Equal(4, references.Length);
+        await using var api = await StartApiAsync(database);
+        using var http = new HttpClient { BaseAddress = new Uri(api.Urls.Single()) };
+        foreach (var path in references)
+            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(path)).StatusCode);
+
+        var revised = second with { Document = second.Document with { Sha256 = new string('b', 64) } };
+        await PublishAsync(first, revised, 1);
+        Assert.True(await projection.RebuildAsync(source, default));
+        foreach (var path in references)
+            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(path)).StatusCode);
+
+        await PublishAsync(first with { Positions = [first.Positions[0] with { StartsAt = "2021-08" }] }, revised, 2);
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(references.Single(p => p.Contains(":position:")))).StatusCode);
+        await new SnapshotStore(database).WithdrawAsync(source, "document", Url, default);
+        foreach (var path in references)
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(path)).StatusCode);
+
+        async Task PublishAsync(BiographyProfile a, BiographyProfile b, int minute)
+        {
+            var result = await BiographyManifest.AcceptAsync(database, new([a, b], 2), Acquired.AddMinutes(minute), default);
+            Assert.Equal("accepted", result.Outcome);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, source, result.Revision), default);
+        }
+    });
+
+    [PostgreSqlFact]
+    public Task LessPreciseEditionKeepsTheSupportingNotice() => WithDatabase(async (database, db) =>
+    {
+        var first = Profile("notice-a", Url);
+        var lessPrecise = first with
+        {
+            Document = first.Document with { Sha256 = new string('b', 64) },
+            Positions = [first.Positions.Single() with { StartsAt = "2021" }]
+        };
+        var accepted = await BiographyManifest.AcceptAsync(database, new([first], 1), Acquired, default);
+        Assert.Equal("accepted", accepted.Outcome);
+        var result = await BiographyManifest.AcceptAsync(database, new([lessPrecise], 1), Acquired.AddDays(1), default);
+        Assert.Equal("accepted", result.Outcome);
+        var projection = new IdentityProjection(database);
+        await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, BiographyConnector.Source, result.Revision), default);
+        Assert.Equal(("2021-06-01", "month", Hash), await db.QuerySingleAsync<(string, string, string)>("""
+            SELECT p.effective_from::text, p.effective_from_precision, d.sha256
+            FROM read_model.position published JOIN ingestion.position_observation p USING (observation_id)
+            JOIN ingestion.observation_document l USING (observation_id)
+            JOIN ingestion.document d ON d.id = l.document_id
+            """));
+    });
+
+    [PostgreSqlFact]
+    public Task ManifestCanReturnToAnEarlierEdition() => WithDatabase(async (database, db) =>
+    {
+        var first = Profile("notice-a", Url);
+        var corrected = first with
+        {
+            Document = first.Document with { Sha256 = new string('b', 64) },
+            Positions = [first.Positions.Single() with { EndsAt = "2023-08" }]
+        };
+        var projection = new IdentityProjection(database);
+        var now = Acquired;
+        foreach (var profile in new[] { first, corrected, first })
+        {
+            var result = await BiographyManifest.AcceptAsync(database, new([profile], 1), now, default);
+            Assert.Equal("accepted", result.Outcome);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, BiographyConnector.Source, result.Revision), default);
+            now = now.AddDays(1);
+        }
+        Assert.Equal("unchanged", (await BiographyManifest.AcceptAsync(database, new([first], 1), now, default)).Outcome);
+        Assert.Equal(3, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.batch"));
+        Assert.Equal("2022-08-01", await db.QuerySingleAsync<string>("SELECT effective_to::text FROM read_model.position"));
+    });
+
+    [PostgreSqlFact]
+    public Task BercyKeepsThePublicationKeyAcrossACorrectedDateAndPermalink() => WithDatabase(async (database, db) =>
+    {
+        const string source = BercyBiographyConnector.Source;
+        const string id = "bercy-nomination-42";
+        const string pendingUrl = "https://presse.economie.gouv.fr/annonce-exemple/";
+        const string oldUrl = "https://presse.economie.gouv.fr/nomination-exemple/";
+        const string newUrl = "https://presse.economie.gouv.fr/nomination-exemple-corrigee/";
+        var settings = new ConfigurationManager();
+        settings["Canonical:DocumentAnalysis:Region"] = "Global";
+        settings["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
+        var projection = new IdentityProjection(database);
+
+        var pending = new BiographyCaptureNotice(id, Document(id, pendingUrl), null, null, "RSS", [Holder, Passage], [0, 1]);
+        Assert.Equal("transfer-pending", (await BiographyCapture.StageAsync(database, settings, BiographyNotices.Bercy,
+            [pending], [], 1, Hash, Acquired.AddDays(-1), default)).Outcome);
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.document"));
+
+        async Task<SnapshotResult> Publish(string url, string hash, string dayText, string day, int ordinal, string holder = Holder)
+        {
+            Permit(settings, id, hash, ordinal);
+            var title = "Nomination de " + holder;
+            var paragraph = $"{holder} est nommée directrice du Conseil fictif à compter du {dayText}.";
+            var document = Document(id, url) with { Sha256 = hash, Title = title };
+            var capture = new BiographyCaptureNotice(id, document, null, null, "RSS", [title, paragraph], [0, 1]);
+            Assert.Equal("analysis-queued", (await BiographyCapture.StageAsync(database, settings, BiographyNotices.Bercy, [capture], [], 1,
+                hash, Acquired.AddMinutes(ordinal), default)).Outcome);
+            var evidence = new[] { new { passage = 2, citation = paragraph } };
+            var date = new { texte = dayText, valeur = day };
+            using var provider = new HttpClient(new Replies([
+                JsonSerializer.Serialize(new { fait = paragraph, preuves = evidence }),
+                JsonSerializer.Serialize(new { n = 1, nature = "nomination", modalite = "affirme", titulaire = holder,
+                    fonction = "directrice", organisme = "Conseil fictif", date }),
+                JsonSerializer.Serialize(new { n = 1, titulaire = holder, nature = "nomination", fonction = "directrice",
+                    organisme = "Conseil fictif", debut = date, fin = (object?)null, affirmee = true, seule = true, preuves = evidence })
+            ]));
+            var result = await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Bercy,
+                new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false)), default);
+            Assert.Equal("accepted", result?.Outcome);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(result!.BatchId!.Value, source, result.Revision), default);
+            return result;
+        }
+
+        await Publish(oldUrl, Hash, "1 juin 2021", "2021-06-01", 0);
+        var key = await db.ExecuteScalarAsync<string>("SELECT external_id FROM read_model.projected_position");
+        await Publish(newUrl, new string('b', 64), "1 juillet 2021", "2021-07-01", 1);
+        Assert.Equal((key, "2021-07-01"), await db.QuerySingleAsync<(string, string)>("""
+            SELECT projected.external_id, p.effective_from::text FROM read_model.projected_position projected
+            JOIN ingestion.position_observation p USING (observation_id)
+            """));
+        await Publish(newUrl, new string('c', 64), "1 juillet 2021", "2021-07-01", 2, "Lou Exemple");
+        Assert.NotEqual(key, await db.QuerySingleAsync<string>("SELECT external_id FROM read_model.projected_position"));
+        await Publish(newUrl, new string('d', 64), "1 juillet 2021", "2021-07-01", 3);
+        await projection.RebuildAsync(source, default);
+        Assert.Equal(key, await db.QuerySingleAsync<string>("SELECT external_id FROM read_model.projected_position"));
+        await new SnapshotStore(database).WithdrawAsync(source, "document", pendingUrl, default);
+        await projection.RebuildAsync(source, default);
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
+    });
+
+    [PostgreSqlFact]
+    public Task AuxiliaryProofWithdrawalKeepsTheBiographicalPosition() => WithDatabase(async (database, db) =>
+    {
+        const string source = BiographyConnector.Source;
+        var profile = Profile("notice-with-attachment", Url);
+        var act = Document("historical-act", "https://travail-emploi.gouv.fr/act.pdf#page=1") with
+        { Id = "bulletin-travail:act", Sha256 = new string('b', 64) };
+        var deposit = Document("deposit", "https://journal-officiel-datadila.opendatasoft.com/record/deposit") with
+        { Id = "comptes-associations:deposit", Sha256 = new string('c', 64) };
+        var position = profile.Positions[0] with
+        {
+            OrganizationAttestation = new BiographyOrganizationAttestation("123456782", [
+                new(act, "Page 1", "official-act")
+                { Support = new("bulletin-travail", OrganizationSupportKind.EpisodeOrganization) },
+                new(deposit, "$.fields", "administrative", ObservedOrganizationOn: "2022-01-01")
+                { Support = new("comptes-associations", OrganizationSupportKind.Identifier, "123456782") }
+            ])
+        };
+        var accepted = await BiographyManifest.AcceptAsync(database, new([profile with { Positions = [position] }], 1), Acquired, default);
+        Assert.Equal("accepted", accepted.Outcome);
+        var projection = new IdentityProjection(database);
+        await projection.ProjectAsync(ObservationBatchAccepted.Create(accepted.BatchId!.Value, source, accepted.Revision), default);
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.biography_attachment"));
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.organization_siren WHERE siren = '123456782'"));
+        await using var app = await StartApiAsync(database);
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        var catalogue = (await http.GetFromJsonAsync<JsonElement>("/api/sources")).GetProperty("items").EnumerateArray().ToArray();
+        var actKey = catalogue.Single(item => item.GetProperty("url").GetString() == act.Url).GetProperty("id").GetString();
+        Assert.Contains(catalogue, item => item.GetProperty("url").GetString() == deposit.Url);
+        var edge = await db.QuerySingleAsync<(long Id, Guid Person, Guid Office)>("SELECT edge_id, from_id, to_id FROM read_model.graph_edge");
+        async Task<string[]> RoleReferences()
+        {
+            var page = await http.GetFromJsonAsync<JsonElement>($"/api/canonical/entities/{edge.Person}/positions");
+            var role = Assert.Single(page.GetProperty("items").EnumerateArray());
+            return role.GetProperty("otherReferences").Deserialize<string[]>()!;
+        }
+
+        async Task<string[]> Identifiers()
+        {
+            var employer = await http.GetFromJsonAsync<JsonElement>($"/api/canonical/entities/{edge.Office}");
+            return employer.GetProperty("registryIdentifiers").Deserialize<string[]>()!;
+        }
+
+        Assert.Equal(["siren:123456782"], await Identifiers());
+        Assert.Contains(act.Url, await RoleReferences());
+        var evidencePath = $"/api/canonical/graph/edges/{edge.Id}/evidence?rootId={edge.Person}";
+        var proof = (await http.GetFromJsonAsync<JsonElement>(evidencePath)).GetProperty("proof");
+        Assert.Contains(proof.GetProperty("otherReferences").EnumerateArray(), item => item.GetString() == act.Url);
+        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/api/sources/" + actKey)).StatusCode);
+        await new SnapshotStore(database).WithdrawAsync("bulletin-travail", "document", actKey!, default);
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.biography_attachment"));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.organization_siren WHERE siren = '123456782'"));
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/api/sources/" + actKey)).StatusCode);
+        Assert.Empty(await Identifiers());
+        var remaining = await RoleReferences();
+        Assert.DoesNotContain(act.Url, remaining);
+        Assert.Contains(deposit.Url, remaining);
+        proof = (await http.GetFromJsonAsync<JsonElement>(evidencePath)).GetProperty("proof");
+        Assert.DoesNotContain(proof.GetProperty("otherReferences").EnumerateArray(), item => item.GetString() == act.Url);
+        await projection.RebuildAsync(source, default);
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.organization_siren WHERE siren = '123456782'"));
+    });
+
+    [PostgreSqlFact]
+    public Task AllRequiredIndependentSupportsMustRemainAvailable() => WithDatabase(async (database, db) =>
+    {
+        const string siren = "123456782";
+        const string source = BiographyConnector.Source;
+        var profile = Profile("notice-with-three-supports", Url);
+        var identifier = new BiographyOrganizationEvidence(Document("record", "https://example.test/record") with
+        { Sha256 = new string('b', 64) }, "Ligne 1", "administrative")
+        { Support = new("registry-fixture", OrganizationSupportKind.Identifier, siren) };
+        var affiliation = new BiographyOrganizationEvidence(Document("record", "https://example.test/affiliation") with
+        { Id = "independent-record", Sha256 = new string('c', 64) }, "Page 1", "official-act")
+        { Support = new("act-fixture", OrganizationSupportKind.EpisodeOrganization) };
+        var confirmation = new BiographyOrganizationEvidence(Document("confirmation", "https://example.test/confirmation") with
+        { Sha256 = new string('d', 64) }, "Page 2", "official-act")
+        {
+            Support = new("confirmation-fixture", OrganizationSupportKind.EpisodeOrganization)
+            { RecordWideWithdrawal = true, WithdrawalSources = ["correction-fixture"] }
+        };
+        var attestation = new BiographyOrganizationAttestation(siren, [identifier, affiliation, confirmation]);
+        Assert.False((attestation with
+        {
+            Sources = [identifier, affiliation with
+            { Support = new("registry-fixture", OrganizationSupportKind.EpisodeOrganization) }]
+        }).IsEligible());
+        Assert.False((attestation with
+        {
+            Sources = [identifier, affiliation with
+            { Support = new("act-fixture", OrganizationSupportKind.Identifier | OrganizationSupportKind.EpisodeOrganization, "732829320") }]
+        }).IsEligible());
+        var position = profile.Positions[0] with { OrganizationAttestation = attestation };
+        var accepted = await BiographyManifest.AcceptAsync(database, new([profile with { Positions = [position] }], 1), Acquired, default);
+        Assert.Equal("accepted", accepted.Outcome);
+        var projection = new IdentityProjection(database);
+        await projection.ProjectAsync(ObservationBatchAccepted.Create(accepted.BatchId!.Value, source, accepted.Revision), default);
+        Assert.Equal(3, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.biography_attachment"));
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.organization_siren WHERE siren = @siren", new { siren }));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.organization_observation WHERE cardinality(registry_identifiers) > 0"));
+        await db.ExecuteAsync("""
+            INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at, sha256)
+            SELECT source, external_id, 'old-edition', producer, title, url, license, collected_at, repeat('e', 64)
+            FROM ingestion.document WHERE source = 'confirmation-fixture'
+            """);
+        await new SnapshotStore(database).WithdrawAsync("correction-fixture", "observation", new string('e', 64), default);
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.biography_attachment"));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.organization_siren WHERE siren = @siren", new { siren }));
+        Assert.Equal("withdrawn", await db.ExecuteScalarAsync<string>("""
+            SELECT outcome FROM knowledge.enrichment_request WHERE kind = 'entreprises' AND request_key = @siren
+            """, new { siren }));
+        await projection.RebuildAsync(source, default);
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.organization_siren WHERE siren = @siren", new { siren }));
+    });
+
+    private static void Permit(IConfiguration settings, string id, string hash, int ordinal)
+    {
+        var chapter = BiographyCapture.Authorizations + ":" + ordinal + ":";
+        settings[chapter + "Id"] = BercyBiographyConnector.Source + ":" + id;
+        settings[chapter + "Sha256"] = hash;
+        settings[chapter + "Destination"] = DocumentExtraction.Digest("Global:qualification");
+        settings[chapter + "Reference"] = "synthetic-grant";
+        settings[chapter + "MayPublish"] = "true";
+        settings[chapter + "Passages:0"] = "1";
+    }
+
+    private static BiographyProfile Profile(string id, string url) => new(id, "Camille", "Exemple", Document(id, url), null,
+        [new("directrice", "board", "Conseil fictif", "Organisation", "Directrice", "private", "2021-06", "2022-08", "Paragraphe 1")]);
+
+    private static SourceDocument Document(string id, string url) => new(id + ":" + Hash, "Institution fictive", "Notices", id, url,
+        Holder, Acquired.ToString("O"), "2026-09-11", "", "Licence ouverte Etalab 2.0", Hash);
+
+    private sealed class Replies(IEnumerable<string?> answers) : HttpMessageHandler
+    {
+        private readonly Queue<string?> replies = new(answers);
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var text = replies.Dequeue();
+            if (text is null)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new
+                {
+                    model = LunaResponses.Model,
+                    status = "completed",
+                    output = new[] { new { type = "message", role = "assistant", status = "completed", content = new[] { new { type = "output_text", text } } } },
+                    usage = new { input_tokens = 20, input_tokens_details = new { cached_tokens = 0, cache_write_tokens = 0 }, output_tokens = 32 }
+                }))
+            });
+        }
+    }
+}

@@ -96,6 +96,7 @@ export default async function MethodPage() {
             <h2>Identités et preuves</h2>
             <p>Une fiche conserve l’identité telle qu’elle est documentée. Deux noms identiques signalent un homonyme possible. Un rapprochement exige une corroboration professionnelle, par exemple un identifiant fiable ou des éléments documentés concordants.</p>
             <p>Pour les conseillers régionaux, nous comparons les noms, la fonction, la région et la date exacte de début du mandat dans deux publications indépendantes. Si les dates divergent ou si plusieurs personnes restent possibles, les fiches restent distinctes. Les pièces du rapprochement permettent de vérifier chaque publication.</p>
+            <p>Une notice biographique peut résumer plusieurs mandats parlementaires. Nous comparons le nom, la chambre et les bornes de la période aux mandats du registre, en respectant la précision des dates. Le lecteur peut consulter chaque mandat pour repérer les interruptions. Une fonction absente d’une nouvelle notice reste documentée par sa source antérieure, sauf correction ou retrait.</p>
             <dl className="definitions">
               <div><dt>Fait documenté</dt><dd>Information qu’un document atteste directement, comme un rattachement administratif.</dd></div>
               <div><dt>Déclaration</dt><dd>Information qu’une personne ou une organisation a déclarée et qui figure dans un document publié.</dd></div>

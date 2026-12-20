@@ -47,7 +47,8 @@ internal static class CanonicalHost
             Console.Error.WriteLine("Indiquer la date d’édition de l’annuaire au format AAAA-MM-JJ.");
             return 2;
         }
-        var archive = (jorf || directoryArchive) && args.Length == 3 ? args[2] : null;
+        var sourceArchive = args is ["import", var archiveSource, _] && SourceCatalog.Find(archiveSource)?.AcceptsArchive == true;
+        var archive = (jorf || directoryArchive || sourceArchive) && args.Length == 3 ? args[2] : null;
         if (jorf && archive is not null and not "auto" && !JorfConnector.IsArchiveSelector(archive))
         {
             Console.Error.WriteLine("Indiquer auto, stock, stock:AAAA, stock:AAAA-AAAA, stock:articles:JORFARTI… ou JORF_aaaaMMdd-HHmmss.tar.gz.");
@@ -59,7 +60,7 @@ internal static class CanonicalHost
             Console.Error.WriteLine("Indiquer une période DECP au format AAAA ou AAAA-MM.");
             return 2;
         }
-        var importSource = verifyAgas || importProofs || importContracts || jorf || directoryArchive ||
+        var importSource = verifyAgas || importProofs || importContracts || jorf || directoryArchive || sourceArchive ||
             args is ["import", var simple] && SourceCatalog.SupportsImport(simple) ||
             args is ["import", HatvpMunicipalChecks.Source] or ["import", JorfAttributions.Source, "stock"]
                 or ["import", AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource, _]
@@ -80,7 +81,7 @@ internal static class CanonicalHost
             or ["retry-registry-followup", "directory" or "careers"] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import dila [AAAA-MM-JJ]|import <hatvp|ethics|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import jorf [auto|stock|stock:AAAA[-AAAA]|stock:articles:JORFARTI…|JORF_aaaaMMdd-HHmmss.tar.gz]|import jorf-attributions [stock]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|import recusals|import recusals-stock|verify recusals-archives|verify senat-agas|enrich <hatvp|bodacc|entreprises|hatvp-mobility-opinions>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import dila [AAAA-MM-JJ]|import <hatvp|ethics|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import jorf [auto|stock|stock:AAAA[-AAAA]|stock:articles:JORFARTI…|JORF_aaaaMMdd-HHmmss.tar.gz]|import jorf-attributions [stock]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|import recusals|import recusals-stock|import biographies [manifeste]|import <ecologie-biographies|bercy-biographies>|verify recusals-archives|verify senat-agas|enrich <hatvp|bodacc|entreprises|hatvp-mobility-opinions|ecologie-biographies|bercy-biographies>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
             return 2;
         }
 
@@ -289,7 +290,7 @@ internal static class CanonicalHost
                 return 1;
 
             Console.WriteLine($"Demotrack canonical {source} {result.Outcome}, revision {result.Revision}");
-            return result.Outcome is "accepted" or "unchanged" or "preserved-current-edition" or "catch-up" ? 0 : 1;
+            return result.Outcome is "accepted" or "unchanged" or "preserved-current-edition" or "catch-up" or "analysis-queued" or "transfer-pending" ? 0 : 1;
         }
         catch (Exception error) when (!token.IsCancellationRequested)
         {

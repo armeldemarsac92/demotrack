@@ -35,32 +35,7 @@ internal sealed partial class BercyBiographyConnector(IHttpClientFactory clients
     {
         using var activity = Telemetry.Activities.StartActivity("biography.discover");
         activity?.SetTag("source", Source);
-        using var client = clients.CreateClient(Source);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(30));
-        using var response = await client.GetAsync(Index, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-        response.EnsureSuccessStatusCode();
-        if (response.StatusCode != HttpStatusCode.OK || response.RequestMessage?.RequestUri != Index ||
-            response.Content.Headers.ContentType?.MediaType != "application/rss+xml")
-        {
-            throw new InvalidDataException("Le flux officiel de Bercy n’a pas été retrouvé.");
-        }
-
-        await response.Content.LoadIntoBufferAsync(MaxBytes, timeout.Token);
-        await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
-        using var reader = XmlReader.Create(stream, new XmlReaderSettings
-        {
-            Async = true, DtdProcessing = DtdProcessing.Prohibit, MaxCharactersInDocument = MaxBytes
-        });
-        var root = (await XDocument.LoadAsync(reader, LoadOptions.None, timeout.Token)).Root;
-        var channel = root?.Name == "rss" ? root.Element("channel") : null;
-        var self = channel?.Elements(Atom + "link").SingleOrDefault(link => (string?)link.Attribute("rel") == "self");
-        var items = channel?.Elements("item").ToArray() ?? [];
-        if ((string?)self?.Attribute("href") != Index.AbsoluteUri || items.Length is 0 or > MaxItems)
-        {
-            throw new InvalidDataException("Le flux de nominations de Bercy a un format inattendu.");
-        }
-
+        var items = await ReadItemsAsync(token);
         var now = clock.GetUtcNow();
         var profiles = items.Select(item => ReadAppointment(item, now)).OfType<BiographyProfile>().ToArray();
         if (profiles.Length == 0 || profiles.Select(profile => profile.Id).Distinct().Count() != profiles.Length ||

@@ -73,8 +73,7 @@ internal static class CanonicalWorker
             worker.Services.AddHostedService(provider => provider.GetRequiredService<LegalUnitEnrichment>());
         }
         var enabled = syncEnabled ? EnabledSchedules(worker.Configuration) : [];
-        worker.Services.AddTransient(provider => JorfReading.BatchSource(provider.GetRequiredService<NpgsqlDataSource>(),
-            provider.GetRequiredService<IConfiguration>()));
+        SourceCatalog.RegisterDocumentBatches(worker.Services);
         var jobs = EnrichmentCatalog.Scheduled(worker.Configuration);
         if (enabled.Length > 0 || jobs.Length > 0 || FollowBatches(worker.Configuration))
         {

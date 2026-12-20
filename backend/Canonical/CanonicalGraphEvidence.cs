@@ -158,7 +158,7 @@ internal sealed partial class CanonicalGraph
                proof.assertion_kind AS AssertionKind, proof.locator, proof.external_id AS ObservationKey,
                document.title AS Document, document.external_id AS DocumentKey, document.version AS DocumentVersion,
                document.url AS DocumentUrl, document.sha256 AS DocumentSha256, document.producer, document.license,
-               proof.document_references AS OtherReferences,
+               read_model.position_references(proof.id, proof.document_references) AS OtherReferences,
                period.mandate_period::text AS MandatePeriodData, period.function_period::text AS FunctionPeriodData
         FROM candidates AS candidate
         CROSS JOIN LATERAL (

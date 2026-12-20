@@ -36,29 +36,9 @@ internal sealed class BiographyImport(
             {
                 await graph.ValidateBercySnapshotAsync(lease.AcceptedDocumentId, collection.Profiles, token);
             }
-            var versions = collection.Profiles.Select(profile =>
+            var versions = collection.Profiles.Select(profile => profile with
             {
-                var fingerprint = JsonSerializer.SerializeToUtf8Bytes(
-                    new
-                    {
-                        projection = source == EcologieBiographyConnector.Source ? 6 : 4,
-                        profile.Id, profile.GivenName, profile.FamilyName, profile.UpdatedAt,
-                        Positions = profile.Positions.Select(position => position.OrganizationAttestation is { } attestation
-                            ? position with
-                            {
-                                OrganizationAttestation = attestation with
-                                {
-                                    Sources = attestation.Sources.Select(evidence => evidence with
-                                    {
-                                        Document = evidence.Document with { CollectedAt = "" }
-                                    }).ToArray()
-                                }
-                            }
-                            : position),
-                        Document = profile.Document with { Id = "", CollectedAt = "" }
-                    });
-                var version = Convert.ToHexStringLower(SHA256.HashData(fingerprint));
-                return profile with { Document = profile.Document with { Id = $"{source}:{version}" } };
+                Document = profile.Document with { Id = ProfileDocumentKey(source, profile) }
             }).ToArray();
             var versionBytes = JsonSerializer.SerializeToUtf8Bytes(versions.Select(profile => profile.Document.Id)
                 .Order(StringComparer.Ordinal));
@@ -85,6 +65,34 @@ internal sealed class BiographyImport(
                 source, runId, versions.Length, versions.Sum(profile => profile.Positions.Count));
             return unchanged;
         }, cancellationToken, changedOutcome: "accepted");
+
+    internal static string ProfileDocumentKey(string source, BiographyProfile profile)
+    {
+        var fingerprint = JsonSerializer.SerializeToUtf8Bytes(
+            new
+            {
+                projection = source == EcologieBiographyConnector.Source ? 6 : 4,
+                profile.Id,
+                profile.GivenName,
+                profile.FamilyName,
+                profile.UpdatedAt,
+                Positions = profile.Positions.Select(position => position.OrganizationAttestation is { } attestation
+                    ? position with
+                    {
+                        OrganizationAttestation = attestation with
+                        {
+                            Sources = attestation.Sources.Select(evidence => evidence with
+                            {
+                                Document = evidence.Document with { CollectedAt = "" }
+                            }).ToArray()
+                        }
+                    }
+                    : position),
+                Document = profile.Document with { Id = "", CollectedAt = "" }
+            });
+        var version = Convert.ToHexStringLower(SHA256.HashData(fingerprint));
+        return $"{source}:{version}";
+    }
 
     private async Task RefreshSenateTargetsAsync(string runId, CancellationToken token)
     {

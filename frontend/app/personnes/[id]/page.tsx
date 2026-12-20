@@ -63,6 +63,7 @@ function identityProofLabel(method: string) {
     case "exact_hatvp_parliament_declaration": return "Voir le rapprochement avec la déclaration HATVP";
     case "exact_provider_id": return "Voir la preuve du même identifiant parlementaire";
     case "dated_mandate": return "Comparer les deux sources du mandat daté";
+    case "mandate_summary": return "Comparer la période de la notice aux mandats du registre";
     case "nominal_document": return "Voir la nomination et l’affectation";
     case "named_document_citation": return "Voir le document qui nomme la personne et l’acte cité";
     case "official_holder_attestation": return "Voir les nominations et le décret d’attributions";
@@ -112,6 +113,9 @@ function CanonicalPersonIdentity({ identity, source }: { identity: CanonicalIden
               <div><dt>Version de la règle</dt><dd>{link.ruleVersion}</dd></div>
               {link.referenceId && <div><dt>Identifiant de référence</dt><dd>{link.referenceId}</dd></div>}
             </dl>
+            {link.method === "mandate_summary" && (
+              <p className="note">La notice résume la période du premier au dernier mandat. Les dates de chaque mandat permettent de vérifier les interruptions.</p>
+            )}
             <EvidenceList sources={link.sources} label={identityProofLabel(link.method)} />
           </li>)}
         </ul>
