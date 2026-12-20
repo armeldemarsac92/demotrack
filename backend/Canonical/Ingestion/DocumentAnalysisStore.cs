@@ -10,7 +10,17 @@ internal enum DocumentAnalysisStartKind
 
 internal sealed record DocumentAnalysisInput(
     string ReuseKey, string Model, string ContractVersion, string PromptVersion, string SchemaVersion,
-    DocumentApproval? Approval = null, Guid? RawAttemptId = null, string? RawFactsSha256 = null);
+    DocumentApproval? Approval = null, Guid? RawAttemptId = null, string? RawFactsSha256 = null,
+    IAnalysisBinding? Binding = null);
+
+internal interface IAnalysisBinding
+{
+    Task<bool> IsAvailableAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, EnrichmentClaim claim,
+        CancellationToken token);
+
+    Task<bool> BindAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, EnrichmentClaim claim, Guid attemptId,
+        CancellationToken token);
+}
 
 internal sealed record DocumentAnalysisAttempt(Guid Id, string Status, string? RequestJson, string? ResponseJson,
     string? FailureOutcome, string ContractVersion)
@@ -32,6 +42,9 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         // Independent queue entries can have the same compatible analysis.
         await connection.ExecuteAsync(Command(
             "SELECT pg_advisory_xact_lock(hashtextextended('document-analysis:' || @ReuseKey, 0))", new { input.ReuseKey }));
+        if (input.Binding is { } binding && !await binding.IsAvailableAsync(connection, transaction, claim, token))
+            return new(DocumentAnalysisStartKind.Withdrawn);
+
         if (input.Approval is { } approval)
         {
             // Serialize the final permission check with withdrawal, including the first binding.
@@ -163,6 +176,9 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         if (input.Approval is { } document && !await connection.ExecuteScalarAsync<bool>(Command("""
             SELECT knowledge.bind_document_reading(@Id, @DocumentId, @RequestKey)
             """, new { attempt.Id, document.DocumentId, claim.RequestKey })))
+            return new(DocumentAnalysisStartKind.Withdrawn);
+
+        if (input.Binding is not null && !await input.Binding.BindAsync(connection, transaction, claim, attempt.Id, token))
             return new(DocumentAnalysisStartKind.Withdrawn);
 
         await connection.ExecuteAsync(Command("""

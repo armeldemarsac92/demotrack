@@ -3,6 +3,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using Demotrack.Ingestion;
 
 namespace Demotrack.Canonical.Ingestion;
 
@@ -14,13 +16,54 @@ internal sealed record MobilityApproval(string DocumentSha256, string InputSha25
 }
 
 internal sealed record MobilityExercise(string Title, string HolderMention, string Organization, string? Period,
-    int[] RoleLines, int[] OrganizationLines, int[] ModalityLines, string? Replaces = null)
+    int[] RoleLines, int[] OrganizationLines, int[] ModalityLines, string? Replaces = null, string? AppointmentId = null)
 {
     public override string ToString() => nameof(MobilityExercise);
 }
 
-internal static class MobilityAdmission
+internal static partial class MobilityAdmission
 {
+    internal static bool MatchesInput(JsonElement input, string producer, string number, DateOnly day, string category)
+    {
+        try
+        {
+            return input.Deserialize<Input>(Wire) is { } source &&
+                (source.Producer, source.OpinionNumber, source.OpinionOn, source.Category) == (producer, number, day, category) &&
+                source.Excerpts.Length > 0 && source.Excerpts.All(excerpt => excerpt is { Page: > 0, Lines.Length: > 0 }) &&
+                ReadLines(source.Excerpts) is not null &&
+                source.PositionTypes.All(type => type is not null && !string.IsNullOrWhiteSpace(type.Code) &&
+                    !string.IsNullOrWhiteSpace(type.Label));
+        }
+        catch (Exception error) when (error is JsonException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    internal static bool MatchesHeader(ArchivedDocumentAnalysis analysis)
+    {
+        try
+        {
+            var input = analysis.Input.Deserialize<Input>(Wire);
+            var result = analysis.Result.Deserialize<Result>(Wire);
+            if (input is null || result?.Header is not { } header || !result.Coverage.Pages.Contains(1) ||
+                header.Number != input.OpinionNumber || string.IsNullOrWhiteSpace(header.On) ||
+                !DateOnly.TryParseExact(Spaces(header.On).Replace("1er ", "1 ", StringComparison.Ordinal),
+                    ["d MMMM yyyy", "dd/MM/yyyy", "yyyy-MM-dd"], CultureInfo.GetCultureInfo("fr-FR"),
+                    DateTimeStyles.None, out var day) || day != input.OpinionOn)
+                return false;
+
+            var lines = ReadLines(input.Excerpts);
+            return lines is not null && lines.TryGetValue(header.LineId, out var line) && line.Page == 1 &&
+                ContainsLiteral(line.Text, header.Quote) && ContainsLiteral(header.Quote, header.Number) &&
+                ContainsLiteral(header.Quote, header.On);
+        }
+        catch (Exception error) when (error is JsonException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
     internal static IReadOnlyList<Observation>? Read(ArchivedDocumentAnalysis analysis, string documentKey,
         MobilityApproval approval, ISet<string>? replacements = null)
     {
@@ -194,9 +237,10 @@ internal static class MobilityAdmission
                 post.StartsOn?.Precision == "day" && post.EndsOn?.Precision == "day" &&
                 post.StartsOn.Value < post.EndsOn.Value
                 ? CabinetMandates.Exercise(post.Title, org.Name) : null;
-            positions.Add((new PositionObservation(Evidence(post, key, publish) with { SourceRecordId = anchor },
+            positions.Add((new PositionObservation(Evidence(post, key, publish, exercise) with { SourceRecordId = anchor },
                 personKey, orgKey, post.Title, kind,
-                status, post.StartsOn?.Value, post.EndsOn?.Value, mandate), org, exercise));
+                status, post.StartsOn?.Value, post.EndsOn?.Value, mandate,
+                post.StartsOn?.Precision, post.EndsOn?.Precision), org, exercise));
         }
 
         // An independent approval establishes one exercise. Ambiguous assignments leave it unused.
@@ -229,13 +273,45 @@ internal static class MobilityAdmission
 
         bool Public(Item item) => item.Citations.All(c => approval.PublicLines.Contains(c.LineId));
 
-        ObservationEvidence Evidence(Item item, string key, bool publish)
+        ObservationEvidence Evidence(Item item, string key, bool publish, MobilityExercise? exercise = null)
         {
             var citations = Supports(item).Select(id => CitationText(lines[id]));
             return new(key, string.Join('\n', citations), publish ? "official_record" : "assertion",
-                input.OpinionOn, [], publish);
+                input.OpinionOn, publish ? PublishedReferences(item, input, lines, name, exercise) : [], publish);
         }
     }
+
+    private static string[] PublishedReferences(Item item, Input input, Dictionary<int, Line> lines, string holder,
+        MobilityExercise? exercise)
+    {
+        if (item is Post { AppointmentId: { } id } && exercise?.AppointmentId == id)
+        {
+            var url = "https://www.legifrance.gouv.fr/jorf/id/" + id;
+            return OfficialActReference.Read(url) == id && Cites(lines, item, id, "role") ? [url] : [];
+        }
+        if (item is not Person { PriorOpinions: { } citations })
+            return [];
+
+        var references = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var citation in citations)
+        {
+            if (citation is null || !Cites(lines, item, citation.Quote) ||
+                !ContainsLiteral(citation.Quote, holder) || !ContainsLiteral(citation.Quote, citation.Number) ||
+                !ContainsLiteral(citation.Quote, citation.On) || !OpinionIdentifier().IsMatch(citation.Number) ||
+                !DateOnly.TryParseExact(Spaces(citation.On).Replace("1er ", "1 ", StringComparison.Ordinal),
+                    "d MMMM yyyy", CultureInfo.GetCultureInfo("fr-FR"), DateTimeStyles.None, out var day) || day >= input.OpinionOn)
+                continue;
+            var number = OpinionNumber(citation.Number);
+            if (number != OpinionNumber(input.OpinionNumber))
+                references.Add(FormattableString.Invariant($"hatvp-mobility-opinion:{number}:{day:yyyy-MM-dd}"));
+        }
+        return references.Order(StringComparer.Ordinal).ToArray();
+
+        static string OpinionNumber(string value) => value.ToUpperInvariant().Replace("-A-", "-", StringComparison.Ordinal);
+    }
+
+    [GeneratedRegex(@"\A[0-9]{4}-(?:[A-Z0-9]+-)?[0-9]{1,6}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex OpinionIdentifier();
 
     private static string CitationText(Line line) =>
         FormattableString.Invariant($"Citation localisée, page {line.Page}, octets UTF-8 [{line.Start}, {line.End}) — {line.Text}");
@@ -325,7 +401,8 @@ internal static class MobilityAdmission
     private sealed record Excerpt(int Page, InputLine[] Lines);
     private sealed record InputLine(int Id, int StartUtf8Offset, string Text);
     private sealed record Line(int Page, int Start, long End, string Text);
-    private sealed record Result(string Issue, Coverage Coverage, JsonElement[] Observations);
+    private sealed record OpinionHeader(string Number, string On, int LineId, string Quote);
+    private sealed record Result(string Issue, Coverage Coverage, JsonElement[] Observations, OpinionHeader? Header = null);
     private sealed record Coverage(int[] Pages, string? Reason);
     private sealed record Citation(int LineId, string[]? Supports = null);
     private sealed record Bound(string Raw, DateOnly? Value, string? Precision);
@@ -336,11 +413,14 @@ internal static class MobilityAdmission
     [JsonDerivedType(typeof(Organization), "organization")]
     [JsonDerivedType(typeof(Post), "position")]
     private abstract record Item(string Id, Citation[] Citations, string? Uncertainty);
-    private sealed record Person(string Id, Citation[] Citations, string? Uncertainty, string GivenName, string FamilyName)
+    private sealed record PriorOpinion(string Number, string On, string Quote);
+    private sealed record Person(string Id, Citation[] Citations, string? Uncertainty, string GivenName,
+        string FamilyName, PriorOpinion[]? PriorOpinions = null)
         : Item(Id, Citations, Uncertainty);
     private sealed record Organization(string Id, Citation[] Citations, string? Uncertainty, string Name, string? OriginalType)
         : Item(Id, Citations, Uncertainty);
     private sealed record Post(string Id, Citation[] Citations, string? Uncertainty, string PersonRef, string? OrganizationRef,
         string HolderMention, string Attribution, string Title, string? NormalizedTitle, string State, string? ExercisePeriod,
-        Bound? StartsOn, Bound? EndsOn, Classification Classification) : Item(Id, Citations, Uncertainty);
+        Bound? StartsOn, Bound? EndsOn, Classification Classification, string? AppointmentId = null)
+        : Item(Id, Citations, Uncertainty);
 }

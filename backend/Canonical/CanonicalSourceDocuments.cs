@@ -66,8 +66,8 @@ internal static class CanonicalSourceDocuments
                     ELSE substring(document.url FROM '/([^/?#]+\.(?:json|rdf|zip|xml|csv|pdf|tar\.gz))$') END AS Filename
         FROM ingestion.document AS document
         CROSS JOIN LATERAL (
-            SELECT ingestion.legacy_public_document_key(document.source, document.external_id, document.version,
-                document.sha256) COLLATE "C" AS id
+            SELECT coalesce(document.public_key, ingestion.legacy_public_document_key(document.source, document.external_id,
+                document.version, document.sha256)) COLLATE "C" AS id
         ) AS key
         """;
 
@@ -84,7 +84,7 @@ internal static class CanonicalSourceDocuments
                 SELECT linked.observation_id FROM ingestion.observation_document AS linked
                 WHERE linked.document_id = document.id
                 UNION ALL
-                SELECT record.observation_id FROM read_model.recusal_record record
+                SELECT record.observation_id FROM read_model.prevention_record record
                 WHERE record.document_id = document.id
                 UNION ALL
                 SELECT proof.id FROM ingestion.batch AS batch
@@ -103,7 +103,7 @@ internal static class CanonicalSourceDocuments
                 JOIN LATERAL (
                     SELECT observed.id FROM ingestion.observation AS observed
                     WHERE observed.batch_id = batch.id AND observed.visibility = 'public'
-                      AND observed.kind NOT IN ('person', 'organization', 'position', 'relationship', 'nominal_decision', 'recusal') OFFSET 0
+                      AND observed.kind NOT IN ('person', 'organization', 'position', 'relationship', 'nominal_decision', 'recusal', 'ethics_opinion') OFFSET 0
                 ) AS proof ON true
                 WHERE batch.document_id = document.id
             ) AS candidate
@@ -114,7 +114,7 @@ internal static class CanonicalSourceDocuments
                        CASE WHEN batch.publication_scope = '' THEN EXISTS (
                            SELECT FROM knowledge.source_projection AS current
                            WHERE current.source = batch.source AND (current.revision = batch.revision OR
-                               (observed.kind IN ('person','organization','position','relationship','nominal_decision','recusal')
+                               (observed.kind IN ('person','organization','position','relationship','nominal_decision','recusal','ethics_opinion')
                                 AND current.revision > batch.revision))
                        ) ELSE EXISTS (
                            SELECT FROM knowledge.published_revision AS current

@@ -77,6 +77,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 new PublishedEdition(edition.ImportId, edition.Source, edition.Revision, edition.Scope, previousImport), token);
             if (scope.Length == 0)
                 await RecusalProjection.RefreshAsync(connection, transaction, message.Source, token);
+            await DocumentCitations.RefreshAsync(connection, transaction, message.Source, "observation_batch", token);
         }
 
         await connection.ExecuteAsync(Command("""
@@ -123,9 +124,9 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             await RecusalProjection.RefreshAsync(connection, transaction, source, token);
 
         // Cross-scope proofs must see all editions, including the last one.
-        var (careers, citations) = scope is not null ? (false, false) : await connection.QuerySingleAsync<(bool, bool)>(new CommandDefinition("""
-            SELECT knowledge.rebuild_lobbying_proofs(@source), knowledge.rebuild_document_citations(@source)
-            """, new { source }, transaction, cancellationToken: token));
+        var careers = scope is null && await connection.QuerySingleAsync<bool>(new CommandDefinition(
+            "SELECT knowledge.rebuild_lobbying_proofs(@source)", new { source }, transaction, cancellationToken: token));
+        var citations = scope is null && await DocumentCitations.RefreshAsync(connection, transaction, source, "rebuild_repair", token);
         await transaction.CommitAsync(token);
         return editions.Count != 0 || careers || citations;
     }

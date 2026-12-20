@@ -75,9 +75,16 @@ internal static class CanonicalWorker
         var enabled = syncEnabled ? EnabledSchedules(worker.Configuration) : [];
         worker.Services.AddTransient(provider => JorfReading.BatchSource(provider.GetRequiredService<NpgsqlDataSource>(),
             provider.GetRequiredService<IConfiguration>()));
-        if (enabled.Length > 0 || FollowBatches(worker.Configuration))
+        var jobs = EnrichmentCatalog.Scheduled(worker.Configuration);
+        if (enabled.Length > 0 || jobs.Length > 0 || FollowBatches(worker.Configuration))
         {
-            CanonicalHost.RegisterImports(worker.Services, enabled.Select(schedule => schedule.Source));
+            var sources = enabled.Select(s => s.Source).Concat(jobs.Select(j => j.Source).OfType<string>());
+            CanonicalHost.RegisterImports(worker.Services, sources.Distinct(StringComparer.Ordinal));
+            foreach (var job in jobs)
+            {
+                job.Register?.Invoke(worker.Services);
+                worker.Services.AddSingleton(job);
+            }
             worker.Services.AddSingleton(enabled);
             worker.Services.AddHostedService<SnapshotCollection>();
         }
@@ -92,7 +99,7 @@ internal static class CanonicalWorker
     }
 
     private static bool FollowBatches(IConfiguration config) =>
-        config.GetValue("Canonical:Enrichment:Enabled", true) &&
+        config.GetValue("Sync:Enabled", true) && config.GetValue("Canonical:Enrichment:Enabled", true) &&
         !string.IsNullOrWhiteSpace(config["Canonical:DocumentAnalysis:ProjectId"]);
 
     internal sealed record CollectionSchedule(string Source, string MappingVersion, TimeSpan Interval,
@@ -117,6 +124,16 @@ internal static class CanonicalWorker
         {
             var tasks = schedules.Select(s => RunAsync(s.Source, s.Interval, t => RunOnceAsync(s, t), stoppingToken)).ToList();
             var config = services.GetRequiredService<IConfiguration>();
+            foreach (var job in services.GetServices<EnrichmentJob>())
+            {
+                tasks.Add(RunAsync(job.Kind, RetryInterval, async token =>
+                {
+                    var outcome = await job.Run(services, token);
+                    logger.LogInformation("Enrichissement {Kind} {Outcome}", job.Kind, outcome);
+                    return outcome is "idle" or "waiting" || !job.Succeeded(outcome)
+                        ? RetryInterval : TimeSpan.FromSeconds(15);
+                }, stoppingToken));
+            }
             if (FollowBatches(config))
                 tasks.Add(RunAsync("document-batches", TimeSpan.FromSeconds(15), async token =>
                 {

@@ -80,6 +80,11 @@ internal static class SourceCatalog
 
         new(HatvpConnector.Source, HatvpObservations.MappingVersion, Daily, services => services.TryAddSingleton<HatvpConnector>(),
             async (services, _, token) => await HatvpDeclarationFields.ImportAsync(services, token)),
+        new(EthicsConnector.Source, EthicsObservations.MappingVersion, Daily, services =>
+        {
+            services.TryAddSingleton<EthicsConnector>();
+            services.TryAddSingleton<EthicsObservations>();
+        }, async (services, _, token) => await services.GetRequiredService<EthicsObservations>().ImportAsync(token)),
         new(HatvpParliamentChecks.Source, "", TimeSpan.FromHours(1), services =>
         {
             services.TryAddSingleton<HatvpParliamentReferences>();

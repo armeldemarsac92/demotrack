@@ -20,6 +20,7 @@ internal static class CanonicalHost
             return await CanonicalWorker.RunAsync();
 
         var runApi = args is [] or ["api"];
+        var enrichment = args is ["enrich", var kind] ? EnrichmentCatalog.Find(kind) : null;
         var verifyAgas = args is ["verify", SenatAgasConnector.Source];
         var verifyRecusals = args is ["verify", "recusals-archives"];
         var importProofs = args is ["import", HatvpParliamentChecks.Source] or ["import", HatvpParliamentChecks.Source, _];
@@ -74,12 +75,12 @@ internal static class CanonicalHost
             }
             amendmentYear = year;
         }
-        if (!runApi && importSource is null && !verifyRecusals && !collectLegalUnit && (args is not (["migrate"] or ["enrich", HatvpConnector.Source or BodaccMandates.Source]
+        if (!runApi && importSource is null && !verifyRecusals && !collectLegalUnit && enrichment is null && (args is not (["migrate"]
             or ["qualify-mobility"] or ["qualify-document"] or ["rebuild", _] or ["rebuild", EntrepriseConnector.Source, _]
             or ["retry-registry-followup", "directory" or "careers"] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import dila [AAAA-MM-JJ]|import <hatvp|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import jorf [auto|stock|stock:AAAA[-AAAA]|stock:articles:JORFARTI…|JORF_aaaaMMdd-HHmmss.tar.gz]|import jorf-attributions [stock]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|import recusals|import recusals-stock|verify recusals-archives|verify senat-agas|enrich <hatvp|bodacc|entreprises>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import dila [AAAA-MM-JJ]|import <hatvp|ethics|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import jorf [auto|stock|stock:AAAA[-AAAA]|stock:articles:JORFARTI…|JORF_aaaaMMdd-HHmmss.tar.gz]|import jorf-attributions [stock]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|import recusals|import recusals-stock|verify recusals-archives|verify senat-agas|enrich <hatvp|bodacc|entreprises|hatvp-mobility-opinions>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
             return 2;
         }
 
@@ -94,8 +95,12 @@ internal static class CanonicalHost
             RegisterImports(builder.Services, [importSource]);
         if (verifyRecusals)
             RegisterImports(builder.Services, [RecusalArchiveObservations.Source]);
-        if (args is ["enrich", BodaccMandates.Source])
-            RegisterImports(builder.Services, [BodaccMandates.Source]);
+        if (enrichment is not null)
+        {
+            if (enrichment.Source is { } source)
+                RegisterImports(builder.Services, [source]);
+            enrichment.Register?.Invoke(builder.Services);
+        }
         if (collectLegalUnit)
             RegisterLegalUnits(builder.Services);
         if (args is ["import", InpiConnector.Source, _])
@@ -127,26 +132,8 @@ internal static class CanonicalHost
         await InitializeDatabaseAsync(app.Services, token);
         if (collectLegalUnit)
             return await RunLegalUnitCollectionAsync(args, app.Services, token);
-        if (args is ["enrich", BodaccMandates.Source])
-        {
-            var outcome = await app.Services.GetRequiredService<BodaccMandates>().RunAsync(1, token);
-            Console.WriteLine($"Demotrack canonical bodacc {outcome}");
-            return outcome is "retry" or "rate-limited" or "history-incomplete" or "rejected" or "refused" ? 1 : 0;
-        }
-        if (args is ["enrich", HatvpConnector.Source])
-        {
-            try
-            {
-                var outcome = await HatvpDeclarationFields.EnrichAsync(app.Services, token);
-                Console.WriteLine($"Demotrack canonical hatvp {outcome}");
-                return outcome is "accepted" or "unchanged" or "read-only" ? 0 : 1;
-            }
-            catch (Exception error) when (!token.IsCancellationRequested)
-            {
-                Console.Error.WriteLine($"Lecture HATVP interrompue ({error.GetType().Name}).");
-                return 1;
-            }
-        }
+        if (enrichment is not null)
+            return await EnrichmentCatalog.ExecuteAsync(enrichment, app.Services, token);
         if (importSource is HatvpParliamentChecks.Source or HatvpMunicipalChecks.Source)
             return await RunHatvpProofImportAsync(app.Services, importSource, proofLimit, token);
         if (importSource is not null)

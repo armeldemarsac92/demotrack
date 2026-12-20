@@ -69,7 +69,8 @@ internal static class CanonicalPreventionRepository
                document.version AS DocumentVersion, document.producer, document.license,
                document.published_on AS PublishedOn, document.collected_at AS CollectedAt,
                document.provider_updated_at AS ProviderUpdatedAt, document.external_id AS DocumentExternalId, document.sha256,
-               ingestion.legacy_public_document_key(document.source, document.external_id, document.version, document.sha256) AS DocumentId,
+               coalesce(document.public_key,
+                   ingestion.legacy_public_document_key(document.source, document.external_id, document.version, document.sha256)) AS DocumentId,
                coalesce(recusal.reference_url, opinion.reference_url) AS RecordUrl, recusal.excerpt AS ProofExcerpt,
                recusal.role AS ProofRole, recusal.scope AS ProofScope, recusal.transfer_to AS ProofTransferTo, recusal.effective_on AS ProofEffectiveAt
         FROM page

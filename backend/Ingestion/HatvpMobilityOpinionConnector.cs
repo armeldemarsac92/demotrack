@@ -31,6 +31,8 @@ internal static class HatvpMobilityOpinionConnector
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
         using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        if (response.RequestMessage?.RequestUri == url && response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+            throw new HttpRequestException("Le PDF officiel de l’avis est indisponible.", null, response.StatusCode);
         if (response.RequestMessage?.RequestUri != url ||
             response.StatusCode != HttpStatusCode.OK ||
             !string.Equals(response.Content.Headers.ContentType?.MediaType, "application/pdf", StringComparison.OrdinalIgnoreCase))
