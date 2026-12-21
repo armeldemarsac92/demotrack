@@ -198,6 +198,24 @@ public sealed class ConfirmedPersonNameTests
             Assert.Equal(2, (await Links(db)).Count());
         });
 
+    [Fact]
+    public void RebuildingAnIndexKeepsMultipleProofsDistinctFromCompetingRepresentatives()
+    {
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        var c = Guid.NewGuid();
+        var anchors = IdentityPublicationRepair.Anchors([
+            new(a, b, "one"), new(a, b, "two"), new(b, a, "other"), new(b, c, "third")
+        ]);
+        Assert.Equal(2, anchors.Length);
+        Assert.Contains(new PublicationAnchor(a, b, true), anchors);
+        Assert.Contains(new PublicationAnchor(b, null, true), anchors);
+
+        var repaired = IdentityPublicationRepair.Anchors([new(a, b, "two"), new(b, c, "third")]);
+        Assert.Contains(new PublicationAnchor(a, b, false), repaired);
+        Assert.Contains(new PublicationAnchor(b, c, false), repaired);
+    }
+
     [PostgreSqlFact]
     public Task IndependentRegistersUniteRolesAndRespectCorrections() =>
         WithDatabase(async (dataSource, db) =>
@@ -237,7 +255,10 @@ public sealed class ConfirmedPersonNameTests
             var projection = new IdentityProjection(dataSource);
             var indexed = await db.ExecuteScalarAsync<bool>("SELECT to_regclass('knowledge.identity_publication_link') IS NOT NULL");
             if (indexed)
+            {
+                await CheckRestoredIndexAsync(db, alias, registered.Item2);
                 Assert.Equal(1, await db.ExecuteAsync("DELETE FROM knowledge.identity_publication_link WHERE alias_id = @alias", new { alias }));
+            }
             var transitions = await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.identity_resolution_transition");
             Assert.True(await projection.RebuildAsync(PrimarySource, default));
             Assert.Contains((root, alias), await Links(db));
@@ -250,6 +271,29 @@ public sealed class ConfirmedPersonNameTests
             Assert.True(await projection.RebuildAsync(PeerSource, default));
             Assert.Equal(registered, Assert.Single(await Links(db)));
         });
+
+    private static async Task CheckRestoredIndexAsync(NpgsqlConnection db, Guid alias, Guid neighbor)
+    {
+        await using var tx = await db.BeginTransactionAsync();
+        var affected = await db.QuerySingleAsync<long>("""
+            SELECT claim_observation_id FROM knowledge.identity_candidate
+            WHERE method = @method AND subject_id = @alias AND state = 'confirmed'
+            """, new { method = PersonRecordResolution.Method, alias }, tx);
+        var repair = new IdentityPublicationRepair(db, tx);
+        Assert.Equal(1, await db.ExecuteAsync("DELETE FROM knowledge.identity_publication_anchor WHERE alias_id = @neighbor",
+            new { neighbor }, tx));
+        await repair.RefreshAsync(PersonRecordResolution.Method, [affected], default);
+        Assert.False(await db.ExecuteScalarAsync<bool>(
+            "SELECT EXISTS (SELECT FROM knowledge.identity_publication_anchor WHERE alias_id = @neighbor)", new { neighbor }, tx));
+
+        // A missing relation must abort the repair before any evidence is discarded.
+        Assert.Equal(1, await db.ExecuteAsync("""
+            UPDATE knowledge.identity_publication_proof_adapter SET members_view = 0::oid
+            WHERE method = 'dated_mandate'
+            """, transaction: tx));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => repair.RefreshAsync(PersonRecordResolution.Method, [affected], default));
+        await tx.RollbackAsync();
+    }
 
     [PostgreSqlFact]
     public Task IndependentRegistersRecheckCompetingRecordsAndExclusions() =>
