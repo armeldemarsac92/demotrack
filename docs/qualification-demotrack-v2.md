@@ -4030,3 +4030,29 @@ Sur le schéma historique, `IdentityPublicationRepair` répare les liens des mem
 Double migration de 585 à 586 sur deux copies historiques, sans changement des 907 reçus, des 840 tentatives, du budget ou des 24 retraits. Le réexamen de V prend 8,87 s et conserve les empreintes des 1 974 décisions, 1 140 couples, 1 143 premières preuves, 2 689 transitions et 24 retraits. Les deux API avant et après renvoient les mêmes 24 premières personnes et les mêmes cinq organisations racines. Un mandat, une inscription et une citation mènent aux trois représentants attendus et à huit pièces vérifiées par leur empreinte.
 
 **Limites.** Au catalogue, 238 fonctions applicatives sur base neuve et 504 sur V. L’entretien historique de l’index lors des écritures dépend encore de déclencheurs et de leurs lecteurs. Son retrait dépend de la reprise des autres écrivains. Le réexamen des 296 dossiers a été mesuré avant correction de la réparation spécifique au schéma restauré. Les contrôles des 653 liens et de la CLI historique ont été repris sur la version corrigée.
+
+## K01 et K16 · reprendre un catalogue de déclarations déjà alimenté
+
+Le passage direct de V alimenté au code de `e45b0ea0` s’est arrêté sur SQLSTATE 55006 à la migration 524q. La transaction annulée a laissé 381 migrations enregistrées. La reprise de 524k avait rempli `ingestion.filing_check`. Le changement de clé primaire en 524q intervenait avant le contrôle différé des références aux pièces. Une installation vide ou une mise à niveau par étapes séparait ces opérations ou ne produisait aucun événement à vérifier.
+
+La migration 524pa demande à PostgreSQL de terminer la vérification des références déjà copiées puis rétablit immédiatement le report. Elle porte uniquement sur la clé étrangère qui relie le contrôle à son document. Une référence invalide interrompt toujours la transaction. Aucun fichier déjà appliqué, traitement métier, déclencheur ou droit de publication n’est modifié.
+
+**Vérification du 21 décembre 2026 sur PostgreSQL 18.** Restaurer une copie alimentée de V avec ses migrations jusqu’à 382, conserver les colonnes d’origine et les empreintes des fichiers, puis lancer `canonical migrate` sans palier intermédiaire. Contrôler les deux sens de la reprise avant d’exécuter deux nouveaux passages.
+
+```sql
+SELECT count(*) AS missing_or_changed
+FROM ingestion.hatvp_parliament_reference old
+FULL JOIN ingestion.filing_check current
+  ON (old.last_index_id, old.id) = (current.index_document_id, current.reference_id)
+WHERE old.id IS NULL OR current.reference_id IS NULL
+   OR (old.active_since, old.xml_document_id, old.proved_at, old.valid_until)
+      IS DISTINCT FROM (current.active_since, current.document_id, current.proved_at, current.valid_until);
+
+SELECT count(*) AS checks, count(c.document_id) AS cited, count(d.document_id) AS available
+FROM ingestion.filing_check c
+LEFT JOIN ingestion.filing_document d USING (reference_id, document_id);
+```
+
+- **Archive V.** Passage de 381 à 587 migrations en 104,23 s. Les 1 574 contrôles et les 57 pièces citées sont présents sans écart. La comparaison de toutes les colonnes d’origine conserve les 907 reçus, les 840 tentatives d’analyse, le budget et les 24 retraits. Quatre colonnes supplémentaires sur les tentatives et une sur les retraits expliquent l’écart d’empreinte des lignes complètes avec l’archive. Les deux rejeux conservent les 587 migrations et les empreintes complètes de ces tables et du registre des envois par lot.
+- **Base déjà à jour avant correction.** Sur la copie des quatre registres, 210 puis 211 migrations, puis 211 au rejeu. Les quatre tests `FilingIdentityTests` passent sur schéma neuf, dont les deux ordres d’arrivée de catalogues indépendants. Aucun achat ni nouvel envoi à un fournisseur.
+- **Retour arrière.** En cas de rejet d’une référence, examiner la pièce et le contrôle concernés sur une copie de l’archive. Reprendre depuis la sauvegarde de la révision précédente et conserver le journal. Ne pas désactiver la contrainte.
