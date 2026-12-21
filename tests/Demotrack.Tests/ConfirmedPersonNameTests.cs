@@ -325,7 +325,10 @@ public sealed class ConfirmedPersonNameTests
             Assert.Contains((root, alias), await Links(db));
 
             const string other = "autre-registre";
-            await Publish(dataSource, other, Person(other, "Jeanne", "Dumontel", new(PeerSource, "83", true), Birth));
+            var competitor = Person(other, "Jeanne", "Dumontel", new(PeerSource, "83", true), Birth);
+            await Publish(dataSource, other, competitor with { BirthOrigin = null });
+            Assert.Equal((root, copyId), Assert.Single(await Links(db)));
+            await PublishEdition(dataSource, other, 2, competitor);
             Assert.Equal((root, copyId), Assert.Single(await Links(db)));
         });
 
@@ -361,17 +364,117 @@ public sealed class ConfirmedPersonNameTests
             Assert.Empty(await db.QueryAsync<Guid>("SELECT subject_id FROM knowledge.identity_candidate WHERE state = 'confirmed'"));
         });
 
+    [PostgreSqlFact]
+    public Task ReissuedRecordCannotReplaceTheOriginal() => CheckReissue(reverse: false);
+
+    [PostgreSqlFact]
+    public Task ReissuedRecordCannotReplaceTheOriginalInReverseOrder() => CheckReissue(reverse: true);
+
+    private static Task CheckReissue(bool reverse) => WithDatabase(async (dataSource, db) =>
+    {
+        var original = Person(PrimarySource, "Jeanne", "Dumontel", new("registre", "17", true), Birth);
+        var reissue = original with
+        {
+            Evidence = new("xml-1", "/personnes/fiche[1]", "official_record", ObservedOn, []),
+            SourceEntityId = $"{CopySource}:person:1",
+            OfficialId = null,
+            BirthDate = PersonBirthDate.ParseIso(Birth, "/personnes/fiche[1]/date"),
+            BirthOrigin = new("registre", "17", false)
+        };
+        var independent = Peer("Jeanne", "Dumontel", Birth) with
+        {
+            OfficialId = null,
+            BirthOrigin = new("conseil", "ligne-3", true)
+        };
+        if (reverse)
+            await Publish(dataSource, PeerSource, independent);
+        else
+            await Publish(dataSource, PrimarySource, original);
+        await Publish(dataSource, CopySource, reissue);
+        Assert.Empty(await Links(db));
+        if (reverse)
+            await Publish(dataSource, PrimarySource, original);
+        else
+            await Publish(dataSource, PeerSource, independent);
+
+        var pair = (await Id(db, original), await Id(db, independent));
+        Assert.Equal(pair, Assert.Single(await Links(db)));
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("""
+            SELECT count(*) FROM ingestion.person_birth_date
+            WHERE original_authority = 'registre' AND original_reference = '17' AND NOT is_original
+            """));
+
+        // The name and day do not change. Only the reported lineage is corrected.
+        await PublishEdition(dataSource, PeerSource, 2, independent with { BirthOrigin = reissue.BirthOrigin });
+        Assert.Empty(await Links(db));
+        await PublishEdition(dataSource, PeerSource, 3, independent);
+        Assert.Equal(pair, Assert.Single(await Links(db)));
+        var projection = new IdentityProjection(dataSource);
+        Assert.True(await projection.RebuildAsync(CopySource, default));
+        Assert.Equal(pair, Assert.Single(await Links(db)));
+
+        await new SnapshotStore(dataSource).WithdrawAsync(PrimarySource, "observation", original.Evidence.ExternalId, default);
+        Assert.Empty(await Links(db));
+        Assert.True(await projection.RebuildAsync(PeerSource, default));
+        Assert.Empty(await Links(db));
+    });
+
+    [PostgreSqlFact]
+    public Task UpgradeRetiresAnUnattributedConfirmationBeforeItCanBeServed() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            await Publish(dataSource, PrimarySource, Person(PrimarySource, "Jeanne", "Dumontel", new("registre", "17", true), Birth));
+            await Publish(dataSource, PeerSource, Peer("Jeanne", "Dumontel", Birth));
+            Assert.Single(await Links(db));
+
+            await using var tx = await db.BeginTransactionAsync();
+            // The old rows had only a locator, a value and its precision.
+            Assert.Equal(2, await db.ExecuteAsync("""
+                UPDATE ingestion.person_birth_date SET original_authority = NULL, original_reference = NULL, is_original = NULL
+                """, transaction: tx));
+            await BirthAttestationMigration.RestoreAsync(db, tx, default);
+            await tx.CommitAsync();
+
+            Assert.Empty(await Links(db));
+            Assert.Equal("superseded", await db.QuerySingleAsync<string>(
+                "SELECT state FROM knowledge.identity_candidate WHERE method = @method", new { method = PersonRecordResolution.Method }));
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.person_birth_date"));
+            Assert.True(await new IdentityProjection(dataSource).RebuildAsync(PrimarySource, default));
+            Assert.Empty(await Links(db));
+        });
+
     [Fact]
-    public void SeparateAuthoritiesCanPublishThroughOnePublisherButCopiesCannotCorroborate()
+    public void ChangingPublisherAloneCannotTurnTwoUnattributedExportsIntoWitnesses()
     {
         var a = new PersonRecord(Guid.NewGuid(), 1, "jeanne", "dumontel", new DateTime(1974, 4, 3), "day",
-            "commune", "27", true, "official_record", "Éditeur", "https://example.test/1",
+            null, null, false, "official_record", "Éditeur", "https://example.test/1",
             new string('a', 64), "registre-1", "entree-1");
         var b = a with
         {
             Id = Guid.NewGuid(),
             ObservationId = 2,
+            Source = "registre-2",
+            Url = "https://example.test/2",
+            Sha256 = new string('b', 64)
+        };
+
+        Assert.Empty(PersonRecordResolution.Resolve([a, b], new IdentityDirections([]), []));
+        Assert.Empty(PersonRecordResolution.Resolve([a, b with { Producer = "Autre éditeur" }], new IdentityDirections([]), []));
+    }
+
+    [Fact]
+    public void SeparateAuthoritiesCanPublishThroughOnePublisherButCopiesCannotCorroborate()
+    {
+        var a = new PersonRecord(Guid.NewGuid(), 1, "jeanne", "dumontel", new DateTime(1974, 4, 3), "day",
+            "commune", "27", true, "official_record", "Éditeur", "https://example.test/1",
+            new string('a', 64), "registre-1", "entree-1")
+        { BirthOrigin = new("commune", "27", true) };
+        var b = a with
+        {
+            Id = Guid.NewGuid(),
+            ObservationId = 2,
             Authority = "conseil",
+            BirthOrigin = new("conseil", "27", true),
             Source = "registre-2",
             Url = "https://example.test/2",
             Sha256 = new string('b', 64)
@@ -382,7 +485,11 @@ public sealed class ConfirmedPersonNameTests
         Assert.Equal(Assert.Single(Compare(b)), Assert.Single(Compare(b with { Source = "annuaire", Producer = "Autre éditeur" })));
         Assert.Empty(Compare(b with { Sha256 = a.Sha256 }));
         Assert.Empty(Compare(b with { Url = a.Url }));
-        Assert.Empty(Compare(b with { IsPrimary = false }));
+        Assert.Empty(Compare(b with { IsPrimary = false, BirthOrigin = null }));
+        Assert.Empty(Compare(b with { BirthOrigin = null, Producer = "Autre éditeur" }));
+        Assert.Empty(Compare(b with { BirthOrigin = new("commune", "28", true) }));
+        Assert.Empty(Compare(b with { BirthOrigin = new("commune", "27", false), Producer = "Autre éditeur" }));
+        Assert.Empty(Compare(b with { BirthOrigin = new("conseil", "27", false) }));
         Assert.Empty(Compare(b with { BirthPrecision = "month" }));
         Assert.Empty(Compare(b with { BirthValue = null }));
     }
@@ -398,7 +505,10 @@ public sealed class ConfirmedPersonNameTests
 
     private static PersonObservation Person(string source, string given, string family, PersonRegistration registration, string? birth) =>
         new(new ObservationEvidence("entree-1", $"fiche/{source}/1", "official_record", ObservedOn, [], SourceRecordId: "row-1"),
-            $"{source}:person:1", given, family, OfficialId: registration, BirthDate: PersonBirthDate.ParseIso(birth, "fiche/naissance"));
+            $"{source}:person:1", given, family, OfficialId: registration, BirthDate: PersonBirthDate.ParseIso(birth, "fiche/naissance"))
+        {
+            BirthOrigin = birth is null ? null : new(registration.Authority, registration.Identifier, registration.IsPrimary)
+        };
 
     private static Observation[] WithPosition(PersonObservation person, string title)
     {

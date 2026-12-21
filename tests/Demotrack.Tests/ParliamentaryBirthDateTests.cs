@@ -31,7 +31,9 @@ public sealed class ParliamentaryBirthDateTests
             "json/acteur/PA999901.json#$.acteur.etatCivil.infoNaissance.dateNais"), people["assemblee:person:PA999901"].BirthDate);
         Assert.Equal(new PersonBirthDate(new DateOnly(1981, 5, 1), "month",
             "json/acteur/PA999902.json#$.acteur.etatCivil.infoNaissance.dateNais"), people["assemblee:person:PA999902"].BirthDate);
+        Assert.Equal(new AttestationOrigin(AssembleeConnector.Source, "PA999901", true), people["assemblee:person:PA999901"].BirthOrigin);
         Assert.Null(people["assemblee:person:PA999903"].BirthDate);
+        Assert.Null(people["assemblee:person:PA999903"].BirthOrigin);
         Assert.Null(people["assemblee:person:PA999904"].BirthDate);
         Assert.DoesNotContain("BirthDate", JsonSerializer.Serialize(snapshot.Actors));
 
@@ -87,6 +89,8 @@ public sealed class ParliamentaryBirthDateTests
         Assert.Equal(3, people.Count);
         Assert.Equal(hasBirthDateColumn ? new PersonBirthDate(new DateOnly(1979, 4, 3), "day",
             "export_sens.sql#L2 (sen:99991F:sendatnai)") : null, people["senat:person:99991F"].BirthDate);
+        Assert.Equal(hasBirthDateColumn ? new AttestationOrigin(SenatConnector.Source, "99991F", true) : null,
+            people["senat:person:99991F"].BirthOrigin);
         Assert.Null(people["senat:person:99992F"].BirthDate);
         Assert.Null(people["senat:person:99993F"].BirthDate);
         Assert.DoesNotContain("BirthDate", JsonSerializer.Serialize(snapshot.Actors));

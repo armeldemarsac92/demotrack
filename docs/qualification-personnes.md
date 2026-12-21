@@ -1,5 +1,29 @@
 # Personnes, carrières et homonymes
 
+## Origine des attestations d’état civil
+
+La [revue de #297](https://github.com/armeldemarsac92/demotrack/pull/297#issuecomment-7926478843) a signalé un défaut reproduit sur deux fiches sans filiation. Il suffisait de changer le nom de l’éditeur de la seconde fiche pour passer de l’abstention à la confirmation. Le contrôle des quatre registres ci-dessous n’a révélé aucune décision erronée imputable à ce défaut.
+
+### Ce que doit fournir un adaptateur
+
+- Renseigner [l’origine de l’attestation](../backend/Canonical/AttestationOrigin.cs) sur le fait concerné. L’autorité et la référence désignent l’inscription originelle. Une transcription conserve la référence de l’original et indique qu’elle le reproduit. Laisser l’origine inconnue si la pièce ne permet pas de la vérifier. L’identifiant principal d’une personne ne garantit pas l’origine de chacun de ses attributs.
+- Pour les deux exports de l’Assemblée, conserver la même autorité et le numéro d’acteur du registre. Pour le Sénat, rattacher le champ à la ligne du sénateur. Dans le RNE, rattacher la valeur à la ligne de l’édition, y compris le numéro d’occurrence en cas de répétition. La clé de cette ligne ne sert jamais d’identifiant permanent de personne.
+- Le stockage de la date, de sa précision, de son repère et de son origine suit la même observation privée et le même retrait. Les documents, les références des observations et les repères publics des fiches restent consultables. Aucun détail de naissance n’est ajouté au graphe, au journal des décisions, aux clés ni aux réponses publiques.
+
+### Règle et contrôle de la reprise
+
+[La stratégie Personne](../backend/Canonical/Knowledge/PersonRecordResolution.cs) exige des attestations directes d’autorités différentes. Elle écarte aussi deux supports de même URL ou de même empreinte. Changer de format, de support ou d’éditeur ne crée aucun appui. Une inscription officielle concurrente garde son pouvoir de blocage même si l’origine de sa date est inconnue. Les copies, les inscriptions et les épisodes restent des objets distincts.
+
+La migration 524za demande à chaque adaptateur concerné de reconnaître les pièces anciennes à partir de leurs métadonnées et repères. Elle réévalue les décisions dans la transaction. Un ancien rapprochement sans appui suffisant reste au journal avec un état de remplacement. Le retrait d’un original empêche sa republication de prendre le relais lors de la reconstruction.
+
+1. Partir d’une sauvegarde avant migration et comparer chaque décision, observation citée, lien public et transition après deux passages. Compter les dates et leurs origines en interne. Contrôler aussi les décisions présentes d’un seul côté.
+2. Sur un autre schéma, livrer les mêmes éditions dans l’ordre inverse, vérifier leur empreinte et l’ordre des reçus, puis comparer les couples orientés et les références des preuves après réexamen. Les numéros techniques des observations peuvent différer.
+3. Vérifier la concurrence avec une session qui détient le verrou de résolution avant de lire les dates, puis avec une session qui verrouille la table en écriture avant de demander la résolution. Laisser la migration entrer en attente entre ces deux opérations. Contrôler l’achèvement des deux transactions.
+
+**Résultats du 21 décembre 2026.** Les quatre éditions enrichies totalisent 8 579 fiches et 6 442 dates. La comparaison avant et après reprise conserve les 802 décisions dont sept remplacées, les 809 transitions, les 795 liens visibles et les 339 justificatifs de rapprochement. L’autre ordre aboutit aux mêmes 456 liens par inscription et 339 par corroboration avec les mêmes pièces. Aucun échec de projection enregistré. La sauvegarde antérieure à l’extension des fonctions ministérielles conserve ses 6 343 dates et ses 744 liens.
+
+Le parcours réel vérifié dans Chrome à 390 et 1 280 pixels regroupe trois fiches, donne accès aux trois pièces des deux rapprochements et présente deux fonctions simultanées pendant 838 jours. Deux homonymes témoins gardent chacun leur entrée. Les 16 lectures API contrôlées répondent en HTTP 200 sans valeur de naissance détectée. Ces contrôles de stabilité ne mesurent pas la précision ni le rappel de l’ensemble du stock. Les contrôles indépendants et leurs limites sont détaillés plus bas.
+
 ## Résolution des carrières après la revue de #295
 
 La [nouvelle consigne](https://github.com/armeldemarsac92/demotrack/pull/295#issuecomment-7923222055) remplace le repli visuel expérimenté en #293. L’annuaire affiche une entrée par personne résolue. Deux homonymes distincts gardent chacun leur ligne. Les observations, les exercices et les pièces restent consultables après un rapprochement.
@@ -8,7 +32,7 @@ La [nouvelle consigne](https://github.com/armeldemarsac92/demotrack/pull/295#iss
 
 À la fusion de #295, le moteur pouvait confirmer deux mentions d’un même numéro de registre. Avec des numéros relevant de deux autorités, le même nom conduisait à une piste, même si deux fiches officielles indépendantes attestaient des données d’état civil concordantes. En outre, les adaptateurs de l’[Assemblée](https://data.assemblee-nationale.fr/) et du [Sénat](https://data.senat.fr/les-senateurs/) ne restituaient pas leurs nominations ministérielles structurées.
 
-[PersonRecordResolution](../backend/Canonical/Knowledge/PersonRecordResolution.cs) réexamine les preuves à la publication, au renouvellement, au retrait, à la correction et pendant la reprise du stock. Les deux fiches doivent attester les mêmes prénom et nom dans deux champs distincts et la même date de naissance au jour près. Chacune doit donner accès à sa pièce officielle. Deux copies d’une même pièce, une source sans preuve accessible, des références concurrentes ou une date incompatible portée par une fiche déjà liée interdisent de conclure. Deux registres d’un même éditeur doivent attester eux-mêmes deux autorités distinctes. Les comparaisons portent sur les preuves directes. Le nom seul, même rare, laisse une piste. La date n’apparaît ni dans la décision publique ni dans les identifiants.
+[PersonRecordResolution](../backend/Canonical/Knowledge/PersonRecordResolution.cs) réexamine les preuves à la publication, au renouvellement, au retrait, à la correction et pendant la reprise du stock. Les deux fiches doivent attester les mêmes prénom et nom dans deux champs distincts et la même date de naissance au jour près. Chacune doit donner accès à sa pièce officielle. Deux copies d’une même pièce, une source sans preuve accessible, des références concurrentes ou une date incompatible portée par une fiche déjà liée interdisent de conclure. Chaque registre doit documenter une origine indépendante, y compris chez des éditeurs différents. Les comparaisons portent sur les preuves directes. Le nom seul, même rare, laisse une piste. La date n’apparaît ni dans la décision publique ni dans les identifiants.
 
 Une fonction peut précéder, suivre ou chevaucher une autre fonction. Une relation d’emploi et ses dates ne prouvent pas à elles seules l’identité. Le lecteur AMO30 conserve le ministère de la nomination quand il est identifié. Le lecteur `minind` conserve le titre et la précision des dates. Il laisse l’organisme inconnu si le registre ne fournit pas sa clé.
 

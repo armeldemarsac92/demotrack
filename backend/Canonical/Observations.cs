@@ -165,7 +165,11 @@ internal sealed record PersonObservation(
     ObservationEvidence Evidence, string SourceEntityId, string GivenName, string FamilyName,
     string? CoverageKind = null, PersonRegistration? OfficialId = null,
     NamedAct? NamedAct = null, string? MentionPositionKey = null,
-    [property: System.Text.Json.Serialization.JsonIgnore] PersonBirthDate? BirthDate = null) : Observation(Evidence);
+    [property: System.Text.Json.Serialization.JsonIgnore] PersonBirthDate? BirthDate = null) : Observation(Evidence)
+{
+    // An actor identifier may be original even when the civil status is copied.
+    internal AttestationOrigin? BirthOrigin { get; init; }
+}
 
 internal sealed record EthicsOpinionObservation(
     ObservationEvidence Evidence, string Number, DateOnly OpinionOn, string Category,

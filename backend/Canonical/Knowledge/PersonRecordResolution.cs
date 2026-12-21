@@ -8,7 +8,8 @@ internal sealed record PersonRecord(Guid Id, long ObservationId, string? Given, 
     string? Authority, string? Identifier, bool IsPrimary, string AssertionKind, string Producer, string Url,
     string Sha256, string Source, string ObservationKey)
 {
-    internal bool IsWitness => AssertionKind == "official_record" && BirthPrecision == "day" && BirthValue.HasValue
+    internal AttestationOrigin? BirthOrigin { get; init; }
+    internal bool IsComparable => AssertionKind == "official_record" && BirthPrecision == "day" && BirthValue.HasValue
         && Given is { Length: > 1 } && Family is { Length: > 1 } && ObservationReference.CanEncode(Source, ObservationKey);
 
     public override string ToString() => $"Person record {ObservationId}";
@@ -53,13 +54,16 @@ internal static class PersonRecordResolution
     {
         var families = records.ToLookup(record => anchors.Root(record.Id));
         var established = anchors.Links.Select(pair => pair.Root).ToHashSet();
-        foreach (var group in records.Where(r => r.IsWitness).GroupBy(r => (r.Given, r.Family, r.BirthValue)))
+        foreach (var group in records.Where(r => r.IsComparable).GroupBy(r => (r.Given, r.Family, r.BirthValue)))
         {
-            var roots = group.Select(r => anchors.Root(r.Id)).ToHashSet();
+            // An unverified lineage cannot support a match. An official
+            // competing registration can still prevent one.
+            var witnesses = group.Where(r => r.BirthOrigin is { IsDirect: true }).ToArray();
+            var roots = witnesses.Select(r => anchors.Root(r.Id)).ToHashSet();
             if (roots.Count < 2 || roots.Contains(null))
                 continue;
 
-            var endpoints = group.Where(r => roots.Contains(r.Id)).OrderByDescending(r => established.Contains(r.Id))
+            var endpoints = witnesses.Where(r => roots.Contains(r.Id)).OrderByDescending(r => established.Contains(r.Id))
                 .ThenByDescending(r => r.IsPrimary).ThenBy(r => r.Id).ToArray();
             if (endpoints.Length != roots.Count || endpoints.Count(r => established.Contains(r.Id)) > 1)
                 continue;
@@ -70,7 +74,7 @@ internal static class PersonRecordResolution
                 continue;
             // The same registration on separate roots is still a disputed
             // copy. It cannot bypass the registration rule via a second method.
-            if (evidence.Where(r => r.Authority is not null).GroupBy(r => r.Authority)
+            if (evidence.Concat(group).Where(r => r.Authority is not null).GroupBy(r => r.Authority)
                 .Any(authority => authority.Select(r => (r.Identifier, anchors.Root(r.Id))).Distinct().Skip(1).Any()))
                 continue;
             var ids = evidence.Select(r => r.Id).ToHashSet();
@@ -85,23 +89,9 @@ internal static class PersonRecordResolution
         }
     }
 
-    private static bool Independent(PersonRecord[] records)
-    {
-        if (records.Any(r => string.IsNullOrWhiteSpace(r.Url) || string.IsNullOrWhiteSpace(r.Sha256))
-            || records.Select(r => r.Url).Distinct().Count() != records.Length
-            || records.Select(r => r.Sha256).Distinct().Count() != records.Length)
-            return false;
-
-        // A publisher may host several original registers. Copies do not
-        // establish independence between two records from that publisher.
-        foreach (var publisher in records.GroupBy(r => r.Producer, StringComparer.OrdinalIgnoreCase))
-        {
-            if (string.IsNullOrWhiteSpace(publisher.Key))
-                return false;
-            if (publisher.Count() > 1 && (publisher.Any(r => !r.IsPrimary || r.Authority is null)
-                || publisher.Select(r => r.Authority).Distinct().Count() != publisher.Count()))
-                return false;
-        }
-        return true;
-    }
+    private static bool Independent(PersonRecord[] records) =>
+        AttestationOrigin.Independent(records.Select(r => r.BirthOrigin))
+        && records.All(r => !string.IsNullOrWhiteSpace(r.Url) && !string.IsNullOrWhiteSpace(r.Sha256))
+        && records.Select(r => r.Url).Distinct().Count() == records.Length
+        && records.Select(r => r.Sha256).Distinct(StringComparer.OrdinalIgnoreCase).Count() == records.Length;
 }

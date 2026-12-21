@@ -60,14 +60,15 @@ internal sealed class PersonRecordRepository(NpgsqlConnection db, NpgsqlTransact
     }
 
     internal async Task<PersonRecord[]> RecordsAsync(Guid[] ids) =>
-        (await db.QueryAsync<PersonRecord>(Command($$"""
+        (await db.QueryAsync<PersonRecord, AttestationOrigin, PersonRecord>(Command($$"""
             {{CurrentDirectoryRevisions}}
             SELECT entry.entity_id AS Id, entry.observation_id AS ObservationId,
                    person.normalized_name_parts[1] AS Given, person.normalized_name_parts[2] AS Family,
                    birth.value::timestamp AS BirthValue, birth.precision AS BirthPrecision,
                    registration.authority, registration.identifier, coalesce(registration.is_primary, false) AS IsPrimary,
                    evidence.assertion_kind AS AssertionKind, document.producer, document.url, document.sha256,
-                   entry.source, evidence.external_id AS ObservationKey
+                   entry.source, evidence.external_id AS ObservationKey,
+                   birth.original_authority AS Authority, birth.original_reference AS Reference, birth.is_original AS IsOriginal
             FROM read_model.projected_identity entry
             JOIN ingestion.person_observation person USING (observation_id)
             JOIN ingestion.observation evidence ON evidence.id = entry.observation_id
@@ -78,7 +79,8 @@ internal sealed class PersonRecordRepository(NpgsqlConnection db, NpgsqlTransact
             JOIN ingestion.document document ON document.id = coalesce(linked.document_id, entry.document_id)
             WHERE entry.kind = 'person' AND entry.entity_id = ANY(@ids) AND {{PublicDirectoryEntry}}
               AND NOT EXISTS (SELECT FROM ingestion.withdrawn_person_profile WHERE id = entry.entity_id)
-            """, new { ids }))).ToArray();
+            """, new { ids }), (person, origin) => person with { BirthOrigin = origin },
+            splitOn: nameof(AttestationOrigin.Authority))).ToArray();
 
     internal async Task<(Guid Left, Guid Right)[]> ExclusionsAsync() =>
         (await db.QueryAsync<(Guid, Guid)>(Command("""

@@ -113,7 +113,10 @@ internal sealed class RneRegionalCouncillorObservations(IHttpClientFactory clien
             var rowId = occurrence == 1 ? fingerprint : FormattableString.Invariant($"{fingerprint}:{occurrence}");
             var personKey = $"{Source}:person:{rowId}";
             observations.Add(new PersonObservation(RowEvidence(personKey, "person"), personKey, givenName, familyName,
-                BirthDate: birthDate));
+                BirthDate: birthDate)
+            {
+                BirthOrigin = birthDate is null ? null : BirthOrigin(rowId)
+            });
             observations.Add(new PositionObservation(RowEvidence(personKey + ":mandate", "mandate"),
                 personKey, councilKey, "Conseiller régional", "elected_mandate", mandateStart > observedOn ? "planned" : "observed_current", mandateStart,
                 EffectiveFromPrecision: mandateStart.HasValue ? "day" : null, EffectiveFromRaw: mandateStart.HasValue ? mandateRaw : null,
@@ -149,6 +152,25 @@ internal sealed class RneRegionalCouncillorObservations(IHttpClientFactory clien
             observations, rowCount, 0,
             new Dictionary<string, int> { ["person"] = 1, ["organization"] = 1, ["elected_mandate"] = 1 })
         { TrackDocumentCorrections = true, RetainPositionHistory = true };
+    }
+
+    // A row attests the value in this register. Its key is not a permanent
+    // person identifier and contains no part of the private date.
+    private static AttestationOrigin BirthOrigin(string rowId) => new("rne", rowId, IsOriginal: true);
+
+    internal static AttestationOrigin? RestoreBirthOrigin(RecordedBirth record)
+    {
+        const string prefix = Source + ":person:";
+        if (record.Url != DatasetUrl || record.DocumentKey != ResourceId || record.Authority is not null
+            || !record.ExternalId.StartsWith(prefix, StringComparison.Ordinal)
+            || !record.Locator.StartsWith("csv:row:", StringComparison.Ordinal)
+            || record.BirthLocator != $"{record.Locator}:{BirthDateColumn}")
+            return null;
+        var id = record.ExternalId[prefix.Length..];
+        var key = id.Split(':');
+        return key[0].Length == 64 && key[0].All(char.IsAsciiHexDigitLower)
+            && (key.Length == 1 || (key.Length == 2 && int.TryParse(key[1], out var occurrence) && occurrence > 1))
+            ? BirthOrigin(id) : null;
     }
 
     private static bool ValidLabel(string text) => text.Length > 0 && !text.Any(char.IsControl);

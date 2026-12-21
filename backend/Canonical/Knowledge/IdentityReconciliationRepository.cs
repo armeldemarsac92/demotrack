@@ -70,7 +70,7 @@ internal sealed class IdentityReconciliationRepository(NpgsqlConnection db, Npgs
     internal async Task<bool> LockAsync(bool scheduled)
     {
         if (scheduled)
-            return await db.ExecuteScalarAsync<bool>(Command("SELECT pg_try_advisory_xact_lock(501794120947239668)"));
+            return await db.ExecuteScalarAsync<bool>(Command(IdentityOperations.TryResolutionLock));
         await db.ExecuteAsync(Command(IdentityOperations.ResolutionLock));
         return true;
     }

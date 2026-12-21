@@ -31,11 +31,13 @@ internal sealed class SenatObservations(SenatConnector connector, SnapshotStore 
         foreach (var actor in snapshot.Actors)
         {
             var key = PersonKey(actor.ExternalId);
+            var registration = document.Url == SenatConnector.ExportUrl && IsRosterRecord(actor.ExternalId, actor.Locator)
+                ? new PersonRegistration(SenatConnector.Source, actor.ExternalId, IsPrimary: true) : null;
             observations.Add(new PersonObservation(Evidence(key, actor.Locator) with { WithdrawalAliases = [actor.ExternalId] },
-                key, actor.GivenName, actor.FamilyName, OfficialId:
-                document.Url == SenatConnector.ExportUrl && IsRosterRecord(actor)
-                    ? new PersonRegistration(SenatConnector.Source, actor.ExternalId, IsPrimary: true) : null,
-                BirthDate: actor.BirthDate));
+                key, actor.GivenName, actor.FamilyName, OfficialId: registration, BirthDate: actor.BirthDate)
+            {
+                BirthOrigin = registration is null ? null : BirthOrigin(actor.ExternalId, actor.Locator, actor.BirthDate?.Locator)
+            });
 
             if (!string.IsNullOrWhiteSpace(actor.DeclaredProfession) && !string.IsNullOrWhiteSpace(actor.ProfessionLocator))
             {
@@ -110,14 +112,22 @@ internal sealed class SenatObservations(SenatConnector connector, SnapshotStore 
         }
     }
 
-    private static bool IsRosterRecord(SenatActor actor)
+    private static AttestationOrigin? BirthOrigin(string id, string locator, string? birthLocator) =>
+        birthLocator == locator[..^1] + ":sendatnai)" ? new(SenatConnector.Source, id, IsOriginal: true) : null;
+
+    internal static AttestationOrigin? RestoreBirthOrigin(RecordedBirth record) =>
+        record.Url == SenatConnector.ExportUrl && record.Authority == SenatConnector.Source
+        && record.IsPrimary == true && record.Identifier is { } id && record.ExternalId == PersonKey(id)
+        && IsRosterRecord(id, record.Locator) ? BirthOrigin(id, record.Locator, record.BirthLocator) : null;
+
+    private static bool IsRosterRecord(string id, string locator)
     {
         const string prefix = SenatConnector.SenatorsFile + "#L";
-        var suffix = $" (sen:{actor.ExternalId})";
-        return actor.ExternalId.Length == 6 && actor.ExternalId.All(char.IsAsciiLetterOrDigit)
-            && actor.Locator.StartsWith(prefix, StringComparison.Ordinal) && actor.Locator.EndsWith(suffix, StringComparison.Ordinal)
-            && actor.Locator.Length > prefix.Length + suffix.Length
-            && int.TryParse(actor.Locator.AsSpan(prefix.Length, actor.Locator.Length - prefix.Length - suffix.Length),
+        var suffix = $" (sen:{id})";
+        return id.Length == 6 && id.All(char.IsAsciiLetterOrDigit)
+            && locator.StartsWith(prefix, StringComparison.Ordinal) && locator.EndsWith(suffix, StringComparison.Ordinal)
+            && locator.Length > prefix.Length + suffix.Length
+            && int.TryParse(locator.AsSpan(prefix.Length, locator.Length - prefix.Length - suffix.Length),
                 NumberStyles.None, CultureInfo.InvariantCulture, out var line) && line > 0;
     }
 

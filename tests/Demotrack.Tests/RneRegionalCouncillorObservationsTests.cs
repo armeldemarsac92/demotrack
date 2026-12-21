@@ -37,6 +37,12 @@ public sealed class RneRegionalCouncillorObservationsTests
         var homonyms = snapshot.Observations.OfType<PersonObservation>().Where(person => person.GivenName == "Camille").ToArray();
         Assert.Equal(2, homonyms.Length);
         Assert.NotEqual(homonyms[0].SourceEntityId, homonyms[1].SourceEntityId);
+        Assert.All(homonyms, row =>
+        {
+            Assert.Null(row.OfficialId);
+            Assert.True(row.BirthOrigin is { Authority: "rne", IsOriginal: true });
+            Assert.Equal($"{snapshot.Source}:person:{row.BirthOrigin.Reference}", row.SourceEntityId);
+        });
         Assert.Equal("csv:row:2", homonyms[0].Evidence.Locator);
         Assert.Equal(new PersonBirthDate(new DateOnly(1981, 12, 1), "day", "csv:row:2:Date de naissance"),
             homonyms[0].BirthDate);
