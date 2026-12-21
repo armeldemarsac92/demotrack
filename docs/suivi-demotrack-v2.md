@@ -81,6 +81,7 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 | 18.08-41 à 43, corrections indépendantes | Deux corrections disjointes et une fonction conservée sur scénarios. Après réouverture de la capture antérieure, une ou deux réponses ciblées complètent la deuxième correction. Un numéro hors lot ne clôt aucune autre question. |
 | 18.08-51 à 52, pièces privées | Deux PDF et deux sélections Wikidata réels, 21 observations restreintes, zéro publication, aucun envoi à Luna. Après retraits et reconstruction, dix pistes et aucune transcription administrative. |
 | 18.08-53, vocabulaire privé | 25 jugements historiques, 50 reprises de clé, aucun renvoi. Six types connus et dix observés sur V. Contrat Batch distinct vérifié en simulation, qualité réelle à mesurer. |
+| Reprise de 18.08-52 | Après un refus ou un JSON tronqué simulé, conserver les captures admises et ne planifier que la sélection échue. Deux collectes réelles inchangées, 17 déclarations privées et cinq reçus conservés. |
 | 18.08-54 à 66, 18.09 et 19 | Identités, carrières, recherche, exports, graphe, exploitation, bascule et charge. Les mandats, votes, amendements, collaborations, intérêts, marchés et activités de lobbying restent dans le bilan global. |
 
 Distinguer contrôles simulés, archives réelles restaurées, accès au fournisseur, code intégré, déploiement et exploitation. Mesurer les parcours utilisables et les croisements de producteurs distincts. Deux flux du même producteur ne démontrent pas ce dernier point.

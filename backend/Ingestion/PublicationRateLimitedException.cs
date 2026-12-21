@@ -2,18 +2,23 @@ using System.Net;
 
 namespace Demotrack.Ingestion;
 
-internal sealed class PublicationRateLimitedException(DateTimeOffset blockedUntil)
-    : HttpRequestException("Collecte de publication différée.", null, HttpStatusCode.TooManyRequests)
+internal sealed class PublicationRateLimitedException(DateTimeOffset blockedUntil,
+    HttpStatusCode status = HttpStatusCode.TooManyRequests)
+    : HttpRequestException("Collecte de publication différée.", null, status)
 {
     internal DateTimeOffset BlockedUntil { get; } = blockedUntil;
 
-    internal static void ThrowIfLimited(HttpResponseMessage response)
+    internal static void ThrowIfLimited(HttpResponseMessage response, TimeProvider? clock = null)
     {
-        if (response.StatusCode != HttpStatusCode.TooManyRequests)
+        if (response.IsSuccessStatusCode)
             return;
-        var now = DateTimeOffset.UtcNow;
+
         var retry = response.Headers.RetryAfter;
-        var blockedUntil = retry?.Date ?? now + (retry?.Delta ?? TimeSpan.FromMinutes(15));
-        throw new PublicationRateLimitedException(blockedUntil > now ? blockedUntil.ToUniversalTime() : now.AddMinutes(15));
+        var now = (clock ?? TimeProvider.System).GetUtcNow();
+        var until = retry?.Date ?? now + (retry?.Delta ?? TimeSpan.Zero);
+        if (until > now)
+            throw new PublicationRateLimitedException(until.ToUniversalTime(), response.StatusCode);
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            throw new PublicationRateLimitedException(now.AddMinutes(15));
     }
 }

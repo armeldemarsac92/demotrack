@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -49,63 +50,83 @@ internal sealed partial class WikidataConnector(IHttpClientFactory clients, Time
     public async Task<(IReadOnlyList<WikidataSnapshot> Snapshots, IReadOnlyList<InvalidDataException> Errors)> ReadAsync(
         IReadOnlyList<WikidataSelection> selections, CancellationToken cancellationToken)
     {
+        var snapshots = new List<WikidataSnapshot>(selections.Count);
+        var errors = new List<InvalidDataException>();
+        await foreach (var part in ReadBatchesAsync(selections, cancellationToken))
+        {
+            snapshots.AddRange(part.Items);
+            errors.AddRange(part.Errors);
+        }
+        return (snapshots, errors);
+    }
+
+    public async IAsyncEnumerable<CollectionPart<WikidataSnapshot>> ReadBatchesAsync(
+        IReadOnlyList<WikidataSelection> selections, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
         if (selections.Count == 0)
-            return ([], []);
+            yield break;
         var authorized = Selections();
         if (selections.Any(selection => !authorized.Contains(selection)))
             throw new InvalidOperationException("Une sélection Wikidata autorisée doit être configurée.");
 
         using var client = clients.CreateClient(Source);
-        var snapshots = new List<WikidataSnapshot>(selections.Count);
-        var errors = new List<InvalidDataException>();
-        await ReadBatchAsync(selections);
-        return (snapshots, errors);
-
-        async Task ReadBatchAsync(IReadOnlyList<WikidataSelection> batch)
+        var pending = new Stack<IReadOnlyList<WikidataSelection>>();
+        pending.Push(selections);
+        while (pending.TryPop(out var batch))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var ids = string.Join("%7C", batch.Select(selection => selection.Qid));
             var (payload, collectedAt) = await DownloadAsync(client, EntityUrl(ids), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            if (payload is null)
+            if (payload is not null)
             {
-                if (batch.Count == 1)
-                {
-                    errors.Add(new InvalidDataException($"La réponse Wikidata dépasse la limite de taille pour {batch[0].Qid}."));
-                    return;
-                }
-
-                var midpoint = batch.Count / 2;
-                await ReadBatchAsync(batch.Take(midpoint).ToArray());
-                await ReadBatchAsync(batch.Skip(midpoint).ToArray());
-                return;
+                yield return ParseBatch(batch, payload, collectedAt);
+                continue;
             }
 
-            using var activity = Telemetry.Activities.StartActivity("ingestion.parse");
-            activity?.SetTag("source", Source);
-            using var json = ParsePayload(payload);
-            var entities = Field(json.RootElement, "entities");
-            var success = Field(json.RootElement, "success");
-            if (entities.ValueKind != JsonValueKind.Object || success.ValueKind != JsonValueKind.Number ||
-                !success.TryGetInt32(out var status) || status != 1 ||
-                Field(json.RootElement, "error").ValueKind != JsonValueKind.Undefined ||
-                Field(json.RootElement, "errors").ValueKind != JsonValueKind.Undefined)
+            // Only a size overflow can divide the request. The left half is
+            // consumed before asking for the right, including any nested split.
+            if (batch.Count == 1)
             {
-                throw new InvalidDataException("Wikidata n’a pas confirmé le résultat de la collecte.");
+                yield return new([], [new InvalidDataException($"La réponse Wikidata dépasse la limite de taille pour {batch[0].Qid}.")]);
+                continue;
             }
+            var midpoint = batch.Count / 2;
+            pending.Push(batch.Skip(midpoint).ToArray());
+            pending.Push(batch.Take(midpoint).ToArray());
+        }
+    }
 
-            foreach (var selection in batch)
+    private static CollectionPart<WikidataSnapshot> ParseBatch(IReadOnlyList<WikidataSelection> batch,
+        byte[] payload, DateTimeOffset collectedAt)
+    {
+        var snapshots = new List<WikidataSnapshot>(batch.Count);
+        var errors = new List<InvalidDataException>();
+        using var activity = Telemetry.Activities.StartActivity("ingestion.parse");
+        activity?.SetTag("source", Source);
+        using var json = ParsePayload(payload);
+        var entities = Field(json.RootElement, "entities");
+        var success = Field(json.RootElement, "success");
+        if (entities.ValueKind != JsonValueKind.Object || success.ValueKind != JsonValueKind.Number ||
+            !success.TryGetInt32(out var status) || status != 1 ||
+            Field(json.RootElement, "error").ValueKind != JsonValueKind.Undefined ||
+            Field(json.RootElement, "errors").ValueKind != JsonValueKind.Undefined)
+        {
+            throw new InvalidDataException("Wikidata n’a pas confirmé le résultat de la collecte.");
+        }
+
+        foreach (var selection in batch)
+        {
+            try
             {
-                try
-                {
-                    snapshots.Add(ReadSnapshot(selection, Field(entities, selection.Qid), collectedAt));
-                }
-                catch (InvalidDataException error)
-                {
-                    errors.Add(error);
-                }
+                snapshots.Add(ReadSnapshot(selection, Field(entities, selection.Qid), collectedAt));
+            }
+            catch (InvalidDataException error)
+            {
+                errors.Add(error);
             }
         }
+        return new(snapshots, errors);
     }
 
     // A redirect no longer supplies statements for the original selected QID.
@@ -138,18 +159,10 @@ internal sealed partial class WikidataConnector(IHttpClientFactory clients, Time
             {
                 var collectedAt = clock.GetUtcNow();
                 using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-                var transient = response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests
+                PublicationRateLimitedException.ThrowIfLimited(response, clock);
+                var transient = response.StatusCode is HttpStatusCode.RequestTimeout
                     or HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
-                if (transient && attempt < 3)
-                {
-                    var retryAfter = response.Headers.RetryAfter;
-                    delay = retryAfter?.Delta ?? (retryAfter?.Date - clock.GetUtcNow()) ?? delay;
-                    if (delay > TimeSpan.FromSeconds(15))
-                    {
-                        response.EnsureSuccessStatusCode();
-                    }
-                }
-                else
+                if (!transient || attempt >= 3)
                 {
                     response.EnsureSuccessStatusCode();
                     if (response.StatusCode != HttpStatusCode.OK || response.RequestMessage?.RequestUri != new Uri(url) ||

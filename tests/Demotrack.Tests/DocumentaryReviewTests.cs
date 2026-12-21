@@ -229,6 +229,150 @@ public sealed class DocumentaryReviewTests
     }
 
     [PostgreSqlFact]
+    public Task WikidataSplitCollectionKeepsSuccessfulConfirmationAfterInvalidJson() =>
+        CheckSplitCollection(rateLimited: false);
+
+    [PostgreSqlFact]
+    public Task WikidataSplitCollectionKeepsAcceptedReceiptAndHonorsCooldownOnRestart() =>
+        CheckSplitCollection(rateLimited: true);
+
+    [PostgreSqlFact]
+    public Task ProviderCooldownKeepsEarlierRestrictionsWithoutARecordedStatus() => WithDatabase(async (dataSource, db) =>
+    {
+        using var provider = new EntityProvider();
+        var clock = new CollectionClock();
+        var until = clock.GetUtcNow().AddMinutes(30);
+        await db.ExecuteAsync("""
+            INSERT INTO knowledge.enrichment_provider_cooldown(provider, blocked_until) VALUES (@source, @until)
+            """, new { source = HatvpParliamentChecks.Source, until = until.UtcDateTime });
+        await using (var collection = new ProviderCollection(db, HatvpParliamentChecks.Source))
+            await collection.DeferAsync(until.AddMinutes(-10), HttpStatusCode.TooManyRequests);
+
+        var checks = new HatvpParliamentChecks(dataSource, new HatvpParliamentReferences(provider, clock), clock,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<HatvpParliamentChecks>.Instance);
+        clock.Advance(TimeSpan.FromMinutes(9));
+        var error = await Assert.ThrowsAsync<HatvpRateLimitedException>(() => checks.CollectAsync(1, default));
+        Assert.Equal(TimeSpan.FromMinutes(21), error.RetryAfter);
+        Assert.Equal(0, provider.Calls);
+    });
+
+    private static Task CheckSplitCollection(bool rateLimited) => WithDatabase(async (dataSource, db) =>
+    {
+        using var provider = new EntityBatchProvider();
+        var clock = new CollectionClock();
+        var interval = TimeSpan.FromDays(7);
+        var initialTime = clock.GetUtcNow();
+        ServiceProvider StartServices()
+        {
+            var services = DocumentaryServices(dataSource, provider, clock);
+            var configuration = services.GetRequiredService<IConfiguration>();
+            configuration["Wikidata:Selections:1:BiographyUrl"] = NoticeUrl;
+            configuration["Wikidata:Selections:1:NoticeSource"] = "biographies";
+            configuration["Wikidata:Selections:1:NoticePersonKey"] = "biographies:person:test";
+            return services;
+        }
+        var projector = new IdentityProjection(dataSource);
+        await Project(projector, "biographies", await new SnapshotStore(dataSource).AcceptAsync(Notice(), default));
+        async Task<DocumentaryReviewRepository.CurrentCapture> Current(string qid) =>
+            (await DocumentaryReviewRepository.ReadCurrentAsync(db, null, "wikidata", qid, default))!;
+
+        provider.Expect("Q123|Q456", EntityBatchProvider.Payload(("Q123", 10), ("Q456", 20)));
+        await using (var services = StartServices())
+        {
+            var importer = services.GetRequiredService<DocumentaryReviewImport>();
+            var initial = await importer.ImportWikidataAsync(default);
+            Assert.Equal(2, initial.Count);
+            foreach (var result in initial)
+                await Project(projector, "wikidata", result);
+        }
+        var first = await Current("Q123");
+        var second = await Current("Q456");
+        Assert.Equal(2, await ReviewCount(db, "wikidata"));
+        Assert.Equal(initialTime.UtcDateTime, first.CollectedAt);
+        Assert.Equal(initialTime.UtcDateTime, second.CollectedAt);
+
+        clock.Advance(interval);
+        var confirmedAt = clock.GetUtcNow();
+        var blockedUntil = confirmedAt.AddMinutes(30);
+        provider.Expect("Q123|Q456", EntityBatchProvider.Payload(("Q123", rateLimited ? 11 : 10), ("Q456", 21))
+            + new string(' ', 256 * 1024 + 1));
+        provider.Expect("Q123", EntityBatchProvider.Payload(("Q123", rateLimited ? 11 : 10)));
+        provider.Expect("Q456", "{\"success\":1,\"entities\":{", rateLimited ? HttpStatusCode.TooManyRequests : HttpStatusCode.OK);
+        await using (var services = StartServices())
+        {
+            var importer = services.GetRequiredService<DocumentaryReviewImport>();
+            if (rateLimited)
+            {
+                var error = await Assert.ThrowsAsync<PublicationRateLimitedException>(() => importer.CollectWikidataAsync(confirmedAt, interval, default));
+                Assert.Equal(HttpStatusCode.TooManyRequests, error.StatusCode);
+                Assert.Equal(blockedUntil, error.BlockedUntil);
+            }
+            else
+                await Assert.ThrowsAsync<InvalidDataException>(() => importer.CollectWikidataAsync(confirmedAt, interval, default));
+        }
+        Assert.Empty(provider.Responses);
+        Assert.Equal(4, provider.Calls);
+        var confirmed = await Current("Q123");
+        Assert.Equal(confirmedAt.UtcDateTime, confirmed.CollectedAt);
+        Assert.Equal(rateLimited ? 11L : 10L, confirmed.ProviderRevision);
+        if (rateLimited)
+        {
+            Assert.NotEqual(first.BatchId, confirmed.BatchId);
+            await Project(projector, "wikidata", new(confirmed.BatchId, confirmed.Revision, "accepted", 1));
+        }
+        else
+        {
+            Assert.Equal(first.BatchId, confirmed.BatchId);
+            Assert.Equal(confirmedAt.UtcDateTime, await db.QuerySingleAsync<DateTime>(
+                "SELECT last_confirmed_at FROM ingestion.batch WHERE id = @BatchId", new { confirmed.BatchId }));
+        }
+        Assert.Equal(second, await Current("Q456"));
+        Assert.Equal(2, await ReviewCount(db, "wikidata"));
+        Assert.True(await db.QuerySingleAsync<bool>("""
+            SELECT EXISTS (SELECT FROM ingestion.review_notice AS notice
+                JOIN events.event_journal AS journal ON journal.import_id = notice.batch_id
+                JOIN events.outbox AS outgoing USING (event_id)
+                WHERE notice.batch_id = @BatchId)
+            """, new { confirmed.BatchId }));
+
+        await using var restarted = StartServices();
+        var retry = restarted.GetRequiredService<DocumentaryReviewImport>();
+        if (rateLimited)
+        {
+            clock.Advance(TimeSpan.FromMinutes(29));
+            var automatic = await Assert.ThrowsAsync<PublicationRateLimitedException>(() => retry.CollectWikidataAsync(clock.GetUtcNow(), interval, default));
+            Assert.Equal(blockedUntil, automatic.BlockedUntil);
+            var schedule = CanonicalWorker.EnabledSchedules(restarted.GetRequiredService<IConfiguration>())
+                .Single(x => x.Source == "wikidata");
+            var worker = new CanonicalWorker.SnapshotCollection([schedule], restarted, dataSource, clock,
+                restarted.GetRequiredService<ILogger<CanonicalWorker.SnapshotCollection>>());
+            Assert.Equal(TimeSpan.FromMinutes(1), await worker.RunOnceAsync(schedule, default));
+            var manual = await Assert.ThrowsAsync<PublicationRateLimitedException>(() => retry.ImportWikidataAsync(default));
+            Assert.Equal(blockedUntil, manual.BlockedUntil);
+            Assert.Equal(4, provider.Calls);
+            clock.Advance(TimeSpan.FromMinutes(1));
+        }
+        provider.Expect("Q456", EntityBatchProvider.Payload(("Q456", 21)));
+        Assert.Equal("accepted", (await retry.CollectWikidataAsync(clock.GetUtcNow(), interval, default)).Outcome);
+        Assert.Empty(provider.Responses);
+        Assert.Equal(5, provider.Calls);
+        Assert.Equal(confirmed, await Current("Q123"));
+        var recovered = await Current("Q456");
+        Assert.Equal(21L, recovered.ProviderRevision);
+        Assert.Equal(clock.GetUtcNow().UtcDateTime, recovered.CollectedAt);
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.batch WHERE source = 'wikidata' AND publication_scope = 'Q456'"));
+        Assert.Equal(rateLimited ? 4 : 3, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.batch WHERE source = 'wikidata'"));
+        await Project(projector, "wikidata", new(recovered.BatchId, recovered.Revision, "accepted", 1));
+        Assert.Equal(2, await ReviewCount(db, "wikidata"));
+        await AssertPrivate(db, "wikidata");
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("""
+            SELECT count(*) FROM knowledge.enrichment_request AS request
+            JOIN events.event_journal AS journal ON journal.event_id = request.admission_event_id
+            JOIN ingestion.batch AS batch ON batch.id = journal.import_id WHERE batch.source = 'wikidata'
+            """));
+    });
+
+    [PostgreSqlFact]
     public Task ADelayedVersionCannotReopenANewerMissingResponse() => WithDatabase(async (dataSource, db) =>
     {
         using var provider = new EntityProvider();
@@ -432,6 +576,39 @@ public sealed class DocumentaryReviewTests
         using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
         var forged = CanonicalReads.Reference("position", source, entry.Revision, entry.Key);
         Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync($"/api/canonical/sources/{forged}")).StatusCode);
+    }
+
+    private sealed class EntityBatchProvider : HttpMessageHandler, IHttpClientFactory
+    {
+        public Queue<(string Ids, string Body, HttpStatusCode Status)> Responses { get; } = new();
+        public int Calls { get; private set; }
+
+        public void Expect(string ids, string body, HttpStatusCode status = HttpStatusCode.OK) => Responses.Enqueue((ids, body, status));
+
+        public static string Payload(params (string Qid, int Revision)[] entities) =>
+            "{\"success\":1,\"entities\":{" + string.Join(",", entities.Select(entity => $$$$$$"""
+                "{{{{{{entity.Qid}}}}}}":{"id":"{{{{{{entity.Qid}}}}}}","lastrevid":{{{{{{entity.Revision}}}}}},"claims":{"P39":[
+                  {"id":"{{{{{{entity.Qid}}}}}}$aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","rank":"normal","mainsnak":{"property":"P39","snaktype":"value","datavalue":{"value":{"id":"Q42"}}}}
+                ]}}
+                """)) + "}}";
+
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Calls++;
+            Assert.NotEmpty(Responses);
+            var (ids, body, status) = Responses.Dequeue();
+            Assert.Contains($"ids={ids}&", Uri.UnescapeDataString(request.RequestUri!.Query));
+            var response = new HttpResponseMessage(status)
+            {
+                RequestMessage = request,
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            };
+            if (status == HttpStatusCode.TooManyRequests)
+                response.Headers.RetryAfter = new(TimeSpan.FromMinutes(30));
+            return Task.FromResult(response);
+        }
     }
 
     private sealed class EntityProvider : HttpMessageHandler, IHttpClientFactory

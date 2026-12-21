@@ -346,6 +346,11 @@ internal static class CanonicalHost
             return result.Outcome is "accepted" or "unchanged" or "preserved-current-edition" or "catch-up" or "analysis-queued" or "transfer-pending" ||
                 SourceCatalog.Find(source)?.ImportSucceeded?.Invoke(result.Outcome) == true ? 0 : 1;
         }
+        catch (PublicationRateLimitedException error) when (!token.IsCancellationRequested)
+        {
+            Console.Error.WriteLine($"Demotrack canonical {source} différé jusqu’au {error.BlockedUntil:O} (HTTP {(int?)error.StatusCode}).");
+            return 1;
+        }
         catch (Exception error) when (!token.IsCancellationRequested)
         {
             Console.Error.WriteLine($"Demotrack canonical {source} interrompu ({error.GetType().Name})");
