@@ -24,6 +24,7 @@ public sealed class AssembleeObservationsTests
         var snapshot = AssembleeObservations.Map(new AssembleeSnapshot(document, [actor], [], [], [], 1, 0, 0, time), source);
         var mapped = Assert.Single(snapshot.Observations.OfType<PersonObservation>());
         Assert.Equal(primary is null ? null : new PersonRegistration(AssembleeConnector.Source, id, primary.Value,
-            locator + ".uri_hatvp"), mapped.OfficialId);
+            new FilingReference(HatvpConnector.Source, "https://www.hatvp.fr/pages_nominatives/exemple-camille",
+                locator + ".uri_hatvp")), mapped.OfficialId);
     }
 }

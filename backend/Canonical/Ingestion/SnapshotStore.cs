@@ -692,8 +692,9 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                 registration_id = officialId?.Identifier,
                 is_primary = officialId?.IsPrimary,
                 mention_position_key = person?.MentionPositionKey,
-                profile_locator = person?.OfficialId?.ProfileLocator,
-                profile_url = person?.ProfileUrl,
+                profile_authority = person?.OfficialId?.Dossier?.Authority,
+                profile_locator = person?.OfficialId?.Dossier?.Locator,
+                profile_url = person?.OfficialId?.Dossier?.Url,
                 given_name = person?.GivenName,
                 family_name = person?.FamilyName,
                 normalized_name_parts = person is null || string.IsNullOrWhiteSpace(person.GivenName) ? null
@@ -871,7 +872,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                 mandate_period jsonb, function_start_locator text, function_end_locator text,
                 proof_id bigint, recusal jsonb, withdrawal_aliases text[], group_key text, member_key text, member_aliases text[],
                 employer_person_key text, employer_position_key text,
-                registration_id text, is_primary boolean, profile_locator text, mention_position_key text,
+                registration_id text, is_primary boolean, profile_authority text, profile_locator text, mention_position_key text,
                 identifier_authority text, profile_url text, given_name text, family_name text, normalized_name_parts text[], display_name text, title text, normalized_label text,
                 institution_key text, organization_kind text, sector text, original_type text, former_names text[],
                 registry_identifiers text[], registry_authority boolean, siren_evidence text, invalid_siret boolean, person_key text, organization_key text,
@@ -947,8 +948,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'person' AND mention_position_key IS NOT NULL
         ), registrations AS (
-            INSERT INTO ingestion.person_registration (observation_id, authority, identifier, is_primary, record_locator, profile_locator)
-            SELECT observed.id, identifier_authority, registration_id, is_primary, locator, profile_locator
+            INSERT INTO ingestion.person_registration (observation_id, authority, identifier, is_primary, record_locator, profile_authority, profile_locator)
+            SELECT observed.id, identifier_authority, registration_id, is_primary, locator, profile_authority, profile_locator
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'person' AND registration_id IS NOT NULL
         ), organizations AS (

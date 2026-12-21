@@ -12,7 +12,13 @@ internal sealed class FilingIdentity(NpgsqlConnection db, NpgsqlTransaction tx, 
         Guid CanonicalId, Guid AliasId, long RegistrationId, long AuthorId, long DeclarationId,
         string ReferenceId, long IndexDocumentId, long StatementDocumentId, bool IsPrimary,
         bool HasMandate, string? ProfileUrl, string DossierUrl, string RegisteredName, string DeclaredName,
-        string RegisterAuthority, string FilingAuthority, bool DistinctDocuments);
+        string RegisterAuthority, string FilingAuthority, bool DistinctDocuments, string? ProfileAuthority = null)
+    {
+        // An unqualified historical referral cannot corroborate any dossier.
+        // Another issuer's referral neither confirms nor contradicts this one.
+        public bool AcceptsDossier => ProfileUrl is null || ProfileAuthority is not null
+            && (ProfileAuthority != FilingAuthority || ProfileUrl == DossierUrl);
+    }
 
     internal sealed record Decision(Witness Proof, string State);
 
@@ -52,7 +58,7 @@ internal sealed class FilingIdentity(NpgsqlConnection db, NpgsqlTransaction tx, 
         {
             // Prefer a register over its reproductions before checking the
             // profile. A conflicting primary cannot be bypassed with a copy.
-            var registrations = author.GroupBy(w => (w.ReferenceId, w.DeclarationId))
+            var registrations = author.GroupBy(w => (w.IndexDocumentId, w.ReferenceId, w.DeclarationId))
                 .SelectMany(group => group.Any(w => w.IsPrimary) ? group.Where(w => w.IsPrimary) : group)
                 .ToArray();
 
@@ -60,7 +66,7 @@ internal sealed class FilingIdentity(NpgsqlConnection db, NpgsqlTransaction tx, 
             var unique = registrations.Select(w => (w.RegistrationId, w.AuthorId)).Distinct().Take(2).Count() == 1;
             foreach (var proof in registrations.Where(w => w.HasMandate && w.DistinctDocuments && w.CanonicalId != w.AliasId
                          && w.RegisterAuthority != w.FilingAuthority
-                         && (w.ProfileUrl is null || w.ProfileUrl == w.DossierUrl)
+                         && w.AcceptsDossier
                          && NamesAgree(w.RegisteredName, w.DeclaredName)))
                 decisions.Add(new Decision(proof, unique ? "confirmed" : "ambiguous"));
         }

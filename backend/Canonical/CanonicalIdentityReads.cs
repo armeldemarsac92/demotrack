@@ -62,7 +62,7 @@ internal static class CanonicalIdentityReads
         var members = rows.Where(row => row.AliasId.HasValue).Select(row => row.AliasId!.Value)
             .Prepend(canonicalId).Distinct().ToArray();
         var sources = rows.Where(row => row.IsEvidenceSource).Select(row => (Row: row, Evidence: row.Evidence()))
-            .DistinctBy(piece => (piece.Evidence.Id, piece.Row.IsDocumentary ? piece.Row.Role : null,
+            .DistinctBy(piece => (piece.Row.DocumentId, piece.Evidence.Id, piece.Row.IsDocumentary ? piece.Row.Role : null,
                 piece.Row.IsDocumentary ? piece.Evidence.Locator : null, piece.Row.ContextLocator))
             .Select(piece => piece.Evidence);
         return new VerifiedProfile(canonicalId, members, "canonical:person:" + head.ActorKey, head.ActorName!,
@@ -100,7 +100,7 @@ internal static class CanonicalIdentityReads
     }
 
     private static IEnumerable<object> Links(IReadOnlyList<Piece> rows) => rows.Where(p => p.AliasId.HasValue)
-        .GroupBy(p => (p.AliasId, p.Method, p.RuleVersion, p.ReferenceId, p.ActorEvidenceId, p.AliasEvidenceId,
+        .GroupBy(p => (p.AliasId, p.Method, p.RuleVersion, p.FilingIndexId, p.ReferenceId, p.ActorEvidenceId, p.AliasEvidenceId,
             p.AssignmentId, p.AppointmentId, p.MandateId, p.FilingId, p.AffiliationClaimId, p.AffiliationDecisionId))
         .Select(group => Link(group.ToArray()));
 
@@ -184,7 +184,9 @@ internal static class CanonicalIdentityReads
                        p.reference_id AS checked_id, p.index_document_id, p.index_locator, p.xml_document_id, p.dossier_url,
                        p.xml_uuid_locator, p.xml_version_locator,
                        p.declaration_observation_id, p.declaration_locator, p.declaration_id, p.declaration_version, p.valid_until,
-                       CASE WHEN roster.profile_url = p.dossier_url THEN registration.profile_locator END AS dossier_locator
+                       p.filing_authority,
+                       CASE WHEN (registration.profile_authority, roster.profile_url) = (p.filing_authority, p.dossier_url)
+                            THEN registration.profile_locator END AS dossier_locator
                 FROM links AS link
                 CROSS JOIN LATERAL (
                     SELECT source_entity_id, source, display_name, document_id, revision, observation_id
@@ -213,7 +215,9 @@ internal static class CanonicalIdentityReads
                     AND (hearing_support.source, hearing_support.person_key) = (author.source, f.external_id)
                     AND hearing_support.hearing_review_id IS NOT NULL AND hearing_support.withdrawn_at IS NULL
                 LEFT JOIN LATERAL (
-                    SELECT * FROM read_model.filing_proofs_for_pair(link.canonical_id, link.alias_id)
+                    SELECT proof.*, entry.filing_authority
+                    FROM read_model.filing_proofs_for_pair(link.canonical_id, link.alias_id) proof
+                    JOIN ingestion.filing_entry entry USING (index_document_id, reference_id)
                     WHERE link.method = (SELECT method FROM read_model.filing_identity_method) OFFSET 0
                 ) AS p ON true
                 WHERE CASE WHEN link.is_documentary THEN EXISTS (
@@ -236,6 +240,7 @@ internal static class CanonicalIdentityReads
                    p.canonical_id AS CanonicalId, p.actor_key AS ActorKey, p.actor_name AS ActorName,
                    p.actor_source AS ActorSource, p.alias_id AS AliasId, p.alias_key AS AliasKey, p.alias_name AS AliasName,
                    p.alias_source AS AliasSource, p.method, p.rule_version AS RuleVersion,
+                   p.index_document_id AS FilingIndexId, p.filing_authority AS FilingAuthority,
                    coalesce(p.checked_id, p.reference_id) AS ReferenceId,
                    p.canonical_observation_id AS ActorEvidenceId, p.alias_observation_id AS AliasEvidenceId,
                    p.actor_locator AS ActorLocator, p.alias_locator AS AliasLocator, p.valid_until AS ValidUntil,
@@ -344,7 +349,7 @@ internal static class CanonicalIdentityReads
             LEFT JOIN ingestion.document AS doc ON doc.id = coalesce(piece.document_id, linked.document_id, batch.document_id)
                 AND (NOT p.is_documentary OR NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = doc.id OFFSET 0))
             WHERE p.is_documentary IS NOT TRUE OR doc.id IS NOT NULL
-            ORDER BY p.is_documentary, p.starts_on NULLS FIRST, p.alias_id, p.checked_id, p.reference_id,
+            ORDER BY p.is_documentary, p.starts_on NULLS FIRST, p.alias_id, p.filing_authority, p.checked_id, p.reference_id,
                      p.assignment_id, p.appointment_id, p.mandate_id, p.filing_id, piece.ordinal, doc.id
             """;
 
@@ -393,7 +398,7 @@ internal static class CanonicalIdentityReads
             {
                 index = new { indexed.Url, indexed.Sha256, key = indexed.DocumentKey, indexed.Locator },
                 xml = new { xml.Url, xml.Sha256, key = xml.DocumentKey, uuidLocator = xml.Locator, versionLocator = xml.DeclarationVersionLocator },
-                filing = new { filing.Url, filing.Sha256, filing.Locator, filing.DeclarationId, filing.DeclarationVersion },
+                filing = new { authority = filing.FilingAuthority, filing.Url, filing.Sha256, filing.Locator, filing.DeclarationId, filing.DeclarationVersion },
                 actor = new { actor.Url, actor.Sha256, actor.Locator, dossierLocator = actor.DossierLocator },
                 actor.ValidUntil
             },
@@ -407,7 +412,7 @@ internal static class CanonicalIdentityReads
     private sealed record Piece(string RequestedKey, string RequestedName, string RequestedSource,
         string State, bool Ambiguous, Guid? CanonicalId, string? ActorKey, string? ActorName, string? ActorSource,
         Guid? AliasId, string? AliasKey, string? AliasName, string? AliasSource, string? Method, int? RuleVersion,
-        string? ReferenceId, long? ActorEvidenceId, long? AliasEvidenceId, string? ActorLocator, string? AliasLocator,
+        long? FilingIndexId, string? FilingAuthority, string? ReferenceId, long? ActorEvidenceId, long? AliasEvidenceId, string? ActorLocator, string? AliasLocator,
         DateTime? ValidUntil, string? DeclarationId, string? DeclarationVersion, string? DossierUrl,
         string? DossierLocator, string? DeclarationVersionLocator, string? Role,
         long? DocumentId, string? DocumentKey, string? Dataset, string? Producer, string? Title, string? ActTitle,
