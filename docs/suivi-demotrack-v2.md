@@ -41,7 +41,7 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 
 ## Travaux ponctuels
 
-**Reprise du 21 décembre 2026.** Poursuivre les dépôts administratifs et les propositions Wikidata en revue interne, puis les décisions sur les concepts. La [demande de #255](https://github.com/armeldemarsac92/demotrack/pull/255#issuecomment-7885551142) est qualifiée sur trois notices fictives avec réponses Luna réelles. La mesure sur corpus indépendant reste ouverte.
+**Reprise du 21 décembre 2026.** Vérifier la [seconde rectification omise sur la #273](https://github.com/armeldemarsac92/demotrack/pull/273#issuecomment-7898230147). Reprendre ensuite les pièces administratives et les pistes Wikidata en revue interne, puis les décisions sur les concepts. La [demande de #255](https://github.com/armeldemarsac92/demotrack/pull/255#issuecomment-7885551142) est qualifiée sur trois notices fictives avec réponses Luna réelles. La mesure sur corpus indépendant reste ouverte.
 
 | Parcours | Preuve disponible et limite |
 |---|---|
@@ -71,6 +71,7 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 | 18.08-48 à 50, reprises | La première attribution reste consultable pendant l’attente de la seconde. La quatrième et la septième référence sont atteintes aux deuxième et troisième passages. Vérifié sur scénarios PostgreSQL avec réponses simulées. |
 | Notices de carrière, reprise | Quatre profils et 21 exercices relus hors ligne avec les reçus Luna. La migration de deux états antérieurs simulés rétablit une fin d’exercice en 2012 pendant le réexamen et rouvre une comparaison interrompue sans nouvel envoi. |
 | Rectifications et couverture des lectures | Une omission garde la décision réexaminable. Sur scénarios, quatre arêtes pendant le réexamen, une après retrait et reconstruction. Rejeu des réponses Luna de #259 sans nouvelle dépense. |
+| 18.08-38 à 40, reprise des mandats | Passage direct de V au schéma courant sans modifier les migrations antérieures. Les 182 rapprochements datés, 907 reçus, 24 retraits et 840 tentatives sont conservés. |
 | 18.08-51 à 66, 18.09 et 19 | Pièces privées, identités, carrières, recherche, exports, graphe, exploitation, bascule et charge. Les mandats, votes, amendements, collaborations, intérêts, marchés et activités de lobbying restent dans le bilan global. |
 
 Distinguer contrôles simulés, archives réelles restaurées, accès au fournisseur, code intégré, déploiement et exploitation. Mesurer les parcours utilisables et les croisements de producteurs distincts. Deux flux du même producteur ne démontrent pas ce dernier point.
