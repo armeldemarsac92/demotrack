@@ -105,11 +105,6 @@ internal sealed class ReviewedHearingRepository(NpgsqlConnection db, NpgsqlTrans
             SELECT p.person_id FROM touched c JOIN knowledge.position p ON p.observation_id = c.id
             UNION
             SELECT endpoint.id FROM anchors d CROSS JOIN LATERAL (VALUES (d.claimant_id), (d.subject_id)) endpoint(id)
-            UNION
-            SELECT i.id FROM knowledge.identity_exclusion exclusion
-            CROSS JOIN LATERAL (VALUES (exclusion.left_source, exclusion.left_id), (exclusion.right_source, exclusion.right_id)) endpoint(source, key)
-            JOIN knowledge.identity i ON (i.source, i.kind, i.source_entity_id) = (endpoint.source, 'person', endpoint.key)
-            WHERE exclusion.changed_in = pg_current_xact_id_if_assigned()
         ), members(id) AS (
             SELECT owners.id FROM owners JOIN knowledge.identity i ON i.id = owners.id AND i.kind = 'person'
             UNION

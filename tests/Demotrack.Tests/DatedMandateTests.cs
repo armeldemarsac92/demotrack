@@ -18,6 +18,15 @@ public sealed class DatedMandateTests
 {
     private static readonly DateOnly Start = new(2025, 1, 8);
     private static readonly DateOnly End = new(2025, 3, 5);
+    private const string CareerEmployer = "Atelier des Rivages";
+    private const string CareerTitle = "Chargée des relations institutionnelles";
+    private const string CareerLinks = """
+        SELECT anchor.source, linked.source, link.method, link.rule_version
+        FROM read_model.career_identity AS link
+        LEFT JOIN read_model.identity AS anchor ON anchor.entity_id = link.canonical_id
+        LEFT JOIN read_model.identity AS linked ON linked.entity_id = link.alias_id
+        ORDER BY linked.source
+        """;
 
     [PostgreSqlFact]
     public Task LaNominationSigneeSansLectureIaDisparaitAuRetraitDeSonArticle() =>
@@ -126,8 +135,8 @@ public sealed class DatedMandateTests
     internal static async Task PublishCareerPlanAsync(NpgsqlDataSource dataSource, NpgsqlConnection db)
     {
         const string cabinet = "Cabinet de Madame Alix Blanc, alors ministre déléguée chargée de la formation";
-        const string employer = "Atelier des Rivages";
-        const string title = "Chargée des relations institutionnelles";
+        const string employer = CareerEmployer;
+        const string title = CareerTitle;
         const string siren = "123456782";
         var opinionDate = End.AddDays(1);
 
@@ -177,57 +186,127 @@ public sealed class DatedMandateTests
     public Task LaRepriseAttesteeRelieLaCarriereEtSonRetraitConserveLaMentionDuRegistre() =>
         WithDatabase(async (dataSource, db) =>
         {
-            const string employer = "Atelier des Rivages";
-            const string title = "Chargée des relations institutionnelles";
-            var opinionDate = End.AddDays(1);
-            var employmentStart = opinionDate.AddMonths(1);
-            var employmentPublication = employmentStart.AddDays(1);
-
             await PublishCareerPlanAsync(dataSource, db);
-            const string career = """
-                SELECT anchor.source, linked.source, link.method, link.rule_version
-                FROM read_model.career_identity AS link
-                LEFT JOIN read_model.identity AS anchor ON anchor.entity_id = link.canonical_id
-                LEFT JOIN read_model.identity AS linked ON linked.entity_id = link.alias_id
-                ORDER BY linked.source
-                """;
-            Assert.Empty(await db.QueryAsync(career));
-
-            ObservationEvidence Declaration(string id) =>
-                new(id, "page 1", "declaration", employmentPublication, [], SourceRecordId: "employment");
-            await Publish(dataSource, "employment",
-            [
-                new PersonObservation(Declaration("holder"), "p", "Camille", "Robin"),
-                new OrganizationObservation(Declaration("employer"), "employer", employer,
-                    "declared_organization", "private", null, [], []),
-                new PositionObservation(Declaration("role"), "p", "employer", title, "professional_affiliation",
-                    "observed_current", employmentStart, EffectiveFromPrecision: "day", SourcePublishedOn: employmentPublication)
-            ], publishedOn: employmentPublication);
+            Assert.Empty(await db.QueryAsync(CareerLinks));
+            await PublishEmploymentAsync(dataSource);
             // The second registration has no directory answer yet. It still prevents a unique choice.
-            Assert.Empty(await db.QueryAsync(career));
+            Assert.Empty(await db.QueryAsync(CareerLinks));
             var store = new SnapshotStore(dataSource);
             await store.WithdrawAsync("lobbying", "observation", "lobbying:org:SIREN:987654324", default);
-            Assert.Equal(
-                [("opinion", "employment", "lobbying_documented_cabinet", 2),
-                 ("opinion", "lobbying", "lobbying_documented_cabinet", 2)],
-                (await db.QueryAsync<(string, string, string, int)>(career)).ToArray());
+            await AssertCareerConfirmedAsync(db);
+            var firstProofs = await FirstCareerProofsAsync(db);
+            Assert.Equal(2, firstProofs.Length);
 
+            await ApplyCareerExclusionAsync(dataSource, db, "opinion", "employment", restore: false);
+            Assert.DoesNotContain(await db.QueryAsync<(string, string, string, int)>(CareerLinks),
+                link => link.Item1 == "opinion" && link.Item2 == "employment");
+            Assert.DoesNotContain("employment", await IndependentCareerAliasesAsync(db));
+            Assert.Equal(firstProofs, await FirstCareerProofsAsync(db));
+            await ApplyCareerExclusionAsync(dataSource, db, "opinion", "employment", restore: true);
+            await AssertCareerConfirmedAsync(db);
+
+            Assert.Equal(firstProofs, await FirstCareerProofsAsync(db));
             Assert.Single(await db.QueryAsync("SELECT request_key FROM knowledge.professional_publication_stock"));
             const string publishedEmployment = """
                 SELECT title FROM read_model.position
                 WHERE source = 'employment' AND read_model.observation_is_published(observation_id)
                 """;
             await store.WithdrawAsync("act", "document", "act", default);
-            Assert.Empty(await db.QueryAsync(career));
-            Assert.Equal(title, await db.QuerySingleAsync<string>(publishedEmployment));
+            Assert.Empty(await db.QueryAsync(CareerLinks));
+            Assert.Empty(await IndependentCareerAliasesAsync(db));
+            Assert.Equal(CareerTitle, await db.QuerySingleAsync<string>(publishedEmployment));
+            Assert.Equal(firstProofs, await FirstCareerProofsAsync(db));
 
             await store.WithdrawAsync("employment", "document", "employment", default);
             Assert.Empty(await db.QueryAsync<string>(publishedEmployment));
-            Assert.Equal(title, await db.QuerySingleAsync<string>("""
+            Assert.Equal(firstProofs, await FirstCareerProofsAsync(db));
+            Assert.Equal(CareerTitle, await db.QuerySingleAsync<string>("""
                 SELECT title FROM read_model.position
                 WHERE source = 'lobbying' AND position_kind = 'lobbying_representative'
                 """));
         });
+
+    private static async Task<(Guid Holder, Guid Alias, long Transition, DateTime Recorded)[]> FirstCareerProofsAsync(
+        NpgsqlConnection db) =>
+        (await db.QueryAsync<(Guid, Guid, long, DateTime)>("""
+            SELECT proof.claimant_id, proof.subject_id, t.id, proof.recorded_at
+            FROM knowledge.identity_first_proof proof
+            JOIN knowledge.identity_resolution_transition t
+              ON (t.id, t.method, t.rule_version, t.claim_observation_id, t.decision_observation_id, t.origin) =
+                 (proof.transition_id, proof.method, proof.rule_version, proof.claim_observation_id,
+                  proof.decision_observation_id, proof.origin)
+            WHERE proof.method = 'signed_mandate_employment' AND proof.rule_version = 1
+              AND t.current_state = 'confirmed' AND t.origin = 'withdrawal'
+            ORDER BY t.id
+            """)).ToArray();
+
+    [PostgreSqlFact]
+    public Task LeRetablissementDuMandatReconstitueLaCarriereSurLesPreuvesExistantes() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            await PublishCareerPlanAsync(dataSource, db);
+            await ApplyCareerExclusionAsync(dataSource, db, "act", "opinion", restore: false);
+            await PublishEmploymentAsync(dataSource);
+            await new SnapshotStore(dataSource).WithdrawAsync("lobbying", "observation", "lobbying:org:SIREN:987654324", default);
+            Assert.Empty(await db.QueryAsync(CareerLinks));
+            Assert.Empty(await IndependentCareerAliasesAsync(db));
+
+            await ApplyCareerExclusionAsync(dataSource, db, "act", "opinion", restore: true);
+            await AssertCareerConfirmedAsync(db);
+            Assert.False((await new IdentityOperations(dataSource).ReconcileAsync(default)).Changed);
+            await AssertCareerConfirmedAsync(db);
+        });
+
+    private static Task PublishEmploymentAsync(NpgsqlDataSource dataSource)
+    {
+        var employmentStart = End.AddDays(1).AddMonths(1);
+        var employmentPublication = employmentStart.AddDays(1);
+        ObservationEvidence Declaration(string id) =>
+            new(id, "page 1", "declaration", employmentPublication, [], SourceRecordId: "employment");
+        return Publish(dataSource, "employment",
+        [
+            new PersonObservation(Declaration("holder"), "p", "Camille", "Robin"),
+            new OrganizationObservation(Declaration("employer"), "employer", CareerEmployer,
+                "declared_organization", "private", null, [], []),
+            new PositionObservation(Declaration("role"), "p", "employer", CareerTitle, "professional_affiliation",
+                "observed_current", employmentStart, EffectiveFromPrecision: "day", SourcePublishedOn: employmentPublication)
+        ], publishedOn: employmentPublication);
+    }
+
+    private static async Task AssertCareerConfirmedAsync(NpgsqlConnection db)
+    {
+        Assert.Equal(
+            [("opinion", "employment", "lobbying_documented_cabinet", 2),
+             ("opinion", "lobbying", "lobbying_documented_cabinet", 2)],
+            (await db.QueryAsync<(string, string, string, int)>(CareerLinks)).ToArray());
+        Assert.Equal(["employment", "lobbying"], (await IndependentCareerAliasesAsync(db)).ToArray());
+    }
+
+    private static Task<IEnumerable<string>> IndependentCareerAliasesAsync(NpgsqlConnection db) =>
+        db.QueryAsync<string>("""
+            SELECT linked.source FROM read_model.independent_person_anchor link
+            JOIN knowledge.identity anchor ON anchor.id = link.canonical_id
+            JOIN knowledge.identity linked ON linked.id = link.alias_id
+            WHERE anchor.source = 'opinion' AND linked.source IN ('employment', 'lobbying')
+            ORDER BY linked.source
+            """);
+
+    private static async Task ApplyCareerExclusionAsync(NpgsqlDataSource dataSource, NpgsqlConnection db,
+        string leftSource, string rightSource, bool restore)
+    {
+        Task<string> PersonKey(string source) => db.QuerySingleAsync<string>("""
+            SELECT source_entity_id FROM knowledge.identity WHERE source = @source AND kind = 'person'
+            """, new { source });
+        var manifest = JsonSerializer.Serialize(new[]
+        {
+            new
+            {
+                left = new { source = leftSource, sourceEntityId = await PersonKey(leftSource) },
+                right = new { source = rightSource, sourceEntityId = await PersonKey(rightSource) }
+            }
+        });
+        Assert.Equal(1, await new IdentityExclusions(dataSource).ApplyAsync(restore, new StringReader(manifest), default));
+    }
 
     [PostgreSqlFact]
     public Task UneFinContrediteLaisseLIdentiteMaisUnHomonymeSuspendLaDecision() =>

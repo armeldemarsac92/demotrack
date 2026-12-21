@@ -90,11 +90,12 @@ internal static class CanonicalHost
         }
         if (!runApi && importSource is null && !verifyRecusals && !collectLegalUnit && enrichment is null && (args is not (["migrate"]
             or ["qualify-mobility"] or ["qualify-document"] or ["queue-concept-decision"] or ["rebuild", _] or ["rebuild", EntrepriseConnector.Source, _]
+            or ["identity", "audit" or "reconcile" or "revoke" or "restore"] or ["identity", "revoke" or "restore", _]
             or ["retry-registry-followup", "directory" or "careers"] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
 
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import dila [AAAA-MM-JJ]|import <hatvp|ethics|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import jorf [auto|stock|stock:AAAA[-AAAA]|stock:articles:JORFARTI…|JORF_aaaaMMdd-HHmmss.tar.gz]|import jorf-attributions [stock]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|import recusals|import recusals-stock|import cada <manifeste> <pièce>|import wikidata|import biographies [manifeste]|import <ecologie-biographies|bercy-biographies>|import <assemblee-hearings|senat-hearings|groupe-sos-news|france-invest-studies> [sélecteur]|verify recusals-archives|verify senat-agas|enrich <hatvp|bodacc|entreprises|hatvp-mobility-opinions|ecologie-biographies|bercy-biographies|assemblee-hearings|senat-hearings|assemblee-affiliation-search|senate-affiliation-search|employer-affiliation|groupe-sos-news|france-invest-studies|concept-decisions>|queue-concept-decision|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import dila [AAAA-MM-JJ]|import <hatvp|ethics|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import jorf [auto|stock|stock:AAAA[-AAAA]|stock:articles:JORFARTI…|JORF_aaaaMMdd-HHmmss.tar.gz]|import jorf-attributions [stock]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|import recusals|import recusals-stock|import cada <manifeste> <pièce>|import wikidata|import biographies [manifeste]|import <ecologie-biographies|bercy-biographies>|import <assemblee-hearings|senat-hearings|groupe-sos-news|france-invest-studies> [sélecteur]|verify recusals-archives|verify senat-agas|enrich <hatvp|bodacc|entreprises|hatvp-mobility-opinions|ecologie-biographies|bercy-biographies|assemblee-hearings|senat-hearings|assemblee-affiliation-search|senate-affiliation-search|employer-affiliation|groupe-sos-news|france-invest-studies|concept-decisions>|queue-concept-decision|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|identity <audit|reconcile|revoke [identifiant]|restore [identifiant]>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
 
             return 2;
         }
@@ -458,6 +459,9 @@ internal static class CanonicalHost
     internal static async Task<int> RunCommandAsync(string[] args, IServiceProvider services, CancellationToken token)
     {
         var dataSource = services.GetRequiredService<NpgsqlDataSource>();
+        if (args is ["identity", ..])
+            return await IdentityCommands.ExecuteAsync(args, dataSource, token);
+
         if (args is ["retry-registry-followup", var kind])
         {
             if (await RegistryFollowup.RetryAsync(dataSource, kind, token))

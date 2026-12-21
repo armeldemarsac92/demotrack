@@ -129,6 +129,8 @@ internal static class CanonicalWorker
                 {
                     var outcome = await job.Run(services, token);
                     logger.LogInformation("Enrichissement {Kind} {Outcome}", job.Kind, outcome);
+                    if (outcome == "idle" && job.IdleInterval is { } quiet)
+                        return quiet;
                     return outcome is "idle" or "waiting" || !job.Succeeded(outcome)
                         ? RetryInterval : TimeSpan.FromSeconds(15);
                 }, stoppingToken));

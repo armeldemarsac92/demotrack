@@ -500,6 +500,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             : adapter?.ObservationWithdrawalAlias?.Invoke(key);
         string[] keys = alias is null || alias == key ? [key] : [key, alias];
         await connection.ExecuteAsync(new CommandDefinition("""
+            SELECT set_config('demotrack.fact_origin','withdrawal',true);
             INSERT INTO ingestion.withdrawal (source, scope, external_id)
             SELECT @source, @scope, value FROM unnest(@keys) value ON CONFLICT DO NOTHING;
             INSERT INTO ingestion.withdrawal (source, scope, external_id)
