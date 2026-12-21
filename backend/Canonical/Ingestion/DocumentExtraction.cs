@@ -208,7 +208,8 @@ internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, Lu
             if (fingerprint is null || permitted?.Invoke() is not true)
                 return ("transfer-pending", null);
             contract = RelationContract;
-            (instructions, generation) = PositionRelation.Question(comparison.Independent, comparison.Context.SamePublication);
+            (instructions, generation) = PositionRelation.Question(comparison.Independent, comparison.Context.SamePublication,
+                comparison.Context.ACompleter is not null);
             promptVersion = generation.ToString(System.Globalization.CultureInfo.InvariantCulture);
             version = ":" + fingerprint;
         }

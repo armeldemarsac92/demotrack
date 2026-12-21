@@ -54,7 +54,7 @@ internal sealed record BiographyPositionBatch(PriorPosition[] History, int Offse
         if (Reason is not null)
             return this;
         return Evidence?.Permitted(configuration, source) is true && await Binding!.IsAvailableAsync(db, tx, token) &&
-            await PositionRelationRepository.AnswersAvailableAsync(db, tx, documentId, First, Second, token)
+            await PositionRelationRepository.AnswersAvailableAsync(db, tx, documentId, First, Second, token, Assessments)
             ? this : this with { Reason = "evidence-unavailable" };
     }
 }

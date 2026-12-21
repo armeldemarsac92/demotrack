@@ -66,7 +66,8 @@ internal sealed record BiographyPositionChanges(NoticeReading Notice, BiographyF
         var change = item.Rectification!;
         var citations = item.Premiere.Concat(item.Seconde).SelectMany(r => r.Jugement.Preuves).ToArray();
         return BiographyReading.ReadFact(Notice.Document, Notice.Input, Notice.Input.Subject!, change.Fonction, change.Organisme,
-            change.Debut, change.Fin, citations, Notice.Approval, batch.First!.Value, batch.Second!.Value, adapter);
+            change.Debut, change.Fin, citations, Notice.Approval, item.FirstSupplement ?? batch.First!.Value,
+            item.SecondSupplement ?? batch.Second!.Value, adapter);
     }
 
     internal async Task<bool> ApplyAsync(NpgsqlConnection db, NpgsqlTransaction tx, IConfiguration configuration, ReadingAdapter adapter,
@@ -80,16 +81,23 @@ internal sealed record BiographyPositionChanges(NoticeReading Notice, BiographyF
             checkedBatches.Add(await batch.RecheckAsync(db, tx, configuration, adapter.Source, Notice.DocumentId, token));
 
         var resolved = Resolve(checkedBatches.ToArray());
+        var readings = checkedBatches.Where(b => b.Reason is null).SelectMany(b => b.Assessments).ToArray();
+        var omitted = false;
         var held = new HashSet<string>(StringComparer.Ordinal);
         foreach (var batch in resolved)
+        {
+            if (batch.Reason is null)
+                omitted |= await PositionRelationRepository.RecordMissingAsync(db, tx, Notice.DocumentId, batch.History, batch.Offset,
+                    readings, Offered, batch.First, batch.Second, token);
             await HoldProposalsAsync(db, tx, batch, held, token);
+        }
 
         // Only globally arbitrated amendments can replace a held proposal.
         // No subsequent batch may remove it or reintroduce a contested one.
         facts.RemoveAll(f => f.DocumentId == Notice.DocumentId && held.Contains(f.RoleKey));
         foreach (var batch in resolved)
             await RecordAsync(db, tx, adapter, batch, facts, corrections, corroborated, token);
-        return resolved.Any(b => b.Reason is not (null or "overflow" or "partial-review") ||
+        return omitted || resolved.Any(b => b.Reason is not (null or "overflow" or "partial-review") ||
             b.Assessments.Any(item => item.Motif == "coverage-pending"));
     }
 
@@ -131,7 +139,7 @@ internal sealed record BiographyPositionChanges(NoticeReading Notice, BiographyF
             var fields = item.Rectification is null ? [] : item.Premiere.Single().Jugement.Portee.Order(StringComparer.Ordinal).ToArray();
             var pending = batch.Reason ?? item.Motif ?? (item.Verdict is "incertitude" or "contradiction" ? item.Verdict : null);
             var id = await PositionRelationRepository.RecordAsync(db, tx, new(Notice.DocumentId, prior?.ObservationId, item.Candidat,
-                item.Proposition, batch.First, batch.Second, item.Verdict, pending, fields), token);
+                item.Proposition, item.FirstSupplement ?? batch.First, item.SecondSupplement ?? batch.Second, item.Verdict, pending, fields), token);
             if (pending is not null || prior is null || item.Rectification is null)
                 continue;
 

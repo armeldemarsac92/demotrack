@@ -70,12 +70,41 @@ internal static class PositionAdmission
     // Two well-formed responses can both omit a historical exercise. Count the
     // candidates each reader addressed, not just the lines they returned.
     internal static IEnumerable<PriorPosition> Unreviewed(PriorPosition[] history, int offset,
-        PositionRelationAssessment[] assessments)
+        PositionRelationAssessment[] assessments) => Missing(history, offset, assessments, requireValid: true);
+
+    // A rejected citation blocks a dependent correction but is not an
+    // unanswered question. It must not schedule an identical paid request.
+    internal static IEnumerable<PriorPosition> Omitted(PriorPosition[] history, int offset,
+        PositionRelationAssessment[] assessments, PositionRelationProposal[] proposals)
     {
-        var first = assessments.Where(a => a.Premiere.Any(r => r.Motif is null)).Select(a => a.Candidat).ToHashSet();
-        var second = assessments.Where(a => a.Seconde.Any(r => r.Motif is null)).Select(a => a.Candidat).ToHashSet();
+        var changes = assessments.Where(a => a.Rectification is not null).Select(a => a.Premiere.Single().Jugement).ToArray();
+        foreach (var prior in Missing(history, offset, assessments, requireValid: false))
+        {
+            // A proposed end in 2013 cannot amend an exercise beginning in
+            // 2020. Do not retry a question the attested dates already settle.
+            if (changes.Length == 0 || changes.Any(c => CouldTarget(prior, c)) || proposals.Any(p => DependsOn(prior, p)))
+                yield return prior;
+        }
+    }
+
+    private static IEnumerable<PriorPosition> Missing(PriorPosition[] history, int offset,
+        PositionRelationAssessment[] assessments, bool requireValid)
+    {
+        bool Counts(PositionRelationReading reading) => !requireValid || reading.Motif is null;
+        // A stored supplement ends automatic retries for its own reading.
+        // Only a valid judgment can remove the objection to publication.
+        var first = assessments.Where(a => a.Premiere.Any(Counts) || !requireValid && a.FirstSupplement.HasValue)
+            .Select(a => a.Candidat).ToHashSet();
+        var second = assessments.Where(a => a.Seconde.Any(Counts) || !requireValid && a.SecondSupplement.HasValue)
+            .Select(a => a.Candidat).ToHashSet();
         return history.Where((_, i) => !first.Contains(offset + i + 1) || !second.Contains(offset + i + 1));
     }
+
+    // An explicit abstention completes a question but does not disprove
+    // an earlier decision. Competing, supported claims can supersede it.
+    internal static bool Conclusive(PositionRelationAssessment item) =>
+        item.Verdict is "rectification" or "contradiction" or "repetition" or "nouvel_exercice" ||
+        item.ConfirmedCompetition;
 
     // Both readings of one batch can agree while another batch contains the
     // same target. Never infer the missing candidate's identity or period

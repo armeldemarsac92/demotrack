@@ -7,7 +7,7 @@ internal static class ProfessionalRevisionRepository
 {
     internal sealed record Statement(long ObservationId, Guid BatchId, string RoleKey, string PersonKey,
         string Holder, string Title, string Organization, long DocumentId, string Sha256, string InputSha256,
-        string Json, long? RelationId, long? PreviousId)
+        string Json, long? RelationId, long? PreviousId, bool Suspended)
     {
         internal DocumentApproval Approval => new(DocumentId, Sha256, InputSha256);
         internal PriorPosition Role => new(ObservationId, RoleKey, Title, Organization, null, null, DocumentId, Sha256, InputSha256);
@@ -52,7 +52,8 @@ internal static class ProfessionalRevisionRepository
                 role.person_key AS "PersonKey", person.given_name || ' ' || person.family_name AS "Holder",
                 role.title AS "Title", org.display_name AS "Organization", d.id AS "DocumentId",
                 d.sha256 AS "Sha256", d.input_sha256 AS "InputSha256", d.analysis_input::text AS "Json",
-                revision.relation_id AS "RelationId", decision.previous_id AS "PreviousId"
+                revision.relation_id AS "RelationId", decision.previous_id AS "PreviousId",
+                revision.suspended_at IS NOT NULL AS "Suspended"
             FROM editions e
             JOIN ingestion.available_document_reading d ON d.id = e.input_id AND d.source = @source
             JOIN ingestion.position_observation role ON role.batch_id = e.batch_id

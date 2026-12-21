@@ -18,6 +18,7 @@ public sealed class ProfessionalPublicationRevisionTests
     private const string Holder = "Camille Robin";
     private const string Original = "Camille Robin, directrice de Atelier des Rivages.";
     private const string Disputed = "Mention à vérifier. " + Original;
+    private const string Independent = "Luc Martin, comptable de Société Exemple.";
     private const string Revised = "Rectificatif. La mention de Atelier des Rivages est erronée. Camille Robin, directrice de Société Exemple.";
 
     [PostgreSqlFact]
@@ -49,6 +50,132 @@ public sealed class ProfessionalPublicationRevisionTests
     [PostgreSqlFact]
     public Task AThirdEditionReopensTheDecisionAndItsWithdrawalReusesTheFirstComparison() =>
         CheckCorrectionAsync(true, PendingTarget.LateCompetition);
+
+    [PostgreSqlFact]
+    public Task TwoReadingsOmittingTheOriginalKeepTheCorrectionPending() => CheckOmittedCandidateAsync(FollowUp.Withdraw);
+
+    [PostgreSqlFact]
+    public Task TwoAbstentionsOnTheOriginalKeepItsProofWithoutAnotherRetry() => CheckOmittedCandidateAsync(FollowUp.Abstain);
+
+    [PostgreSqlFact]
+    public Task TwoReadingsOmittingAnotherTargetRequireTwoExplicitCompetitors() => CheckOmittedCandidateAsync(FollowUp.Compete);
+
+    [PostgreSqlFact]
+    public Task OneReadingOmittingAnotherTargetOnlyNeedsOneAnswerToRestoreTheCorrection() => CheckOmittedCandidateAsync(FollowUp.Exclude);
+
+    [PostgreSqlFact]
+    public Task AOneSidedObjectionDoesNotRetireTheOriginalDecision() => CheckOmittedCandidateAsync(FollowUp.Object);
+
+    [PostgreSqlFact]
+    public Task AnInvalidCitationIsNotAnotherMissingAnswer() => CheckOmittedCandidateAsync(FollowUp.InvalidProof);
+
+    [PostgreSqlFact]
+    public Task ASupplementOnAnotherCandidateStopsAutomaticRetries() => CheckOmittedCandidateAsync(FollowUp.Unanswered);
+
+    private enum FollowUp { Withdraw, Abstain, Compete, Exclude, Object, InvalidProof, Unanswered }
+
+    private static Task CheckOmittedCandidateAsync(FollowUp next) => WithDatabase(async (dataSource, db) =>
+    {
+        var omitted = next is FollowUp.Withdraw or FollowUp.Abstain ? Original : Disputed;
+        var both = next is FollowUp.Withdraw or FollowUp.Abstain or FollowUp.Compete;
+        var config = new ConfigurationManager();
+        config["Canonical:DocumentAnalysis:Region"] = "Global";
+        config["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
+        string[] editions = [Original, Revised, Disputed];
+        var target = editions.Where(e => e != Revised).OrderBy(DocumentExtraction.Digest, StringComparer.Ordinal)
+            .Select((prior, index) => (prior, number: index + 1)).Single(e => e.prior == omitted);
+        var supplement = Judgment(Revised, next == FollowUp.InvalidProof ? "Citation absente du texte" : omitted,
+            target.number, next is FollowUp.Compete or FollowUp.Object or FollowUp.InvalidProof);
+        if (next == FollowUp.Unanswered)
+            supplement = Judgment(Revised, Original, target.number == 1 ? 2 : 1, true);
+        var reply = new ProfessionalPublicationTests.Reply([
+            .. Reading(both ? Original : Revised), .. Reading(both ? Revised : Original), .. ComparisonAnswers([Original, Revised]),
+            .. WithIndependentHolder(), .. ComparisonAnswers(editions, omitted, both),
+            .. Enumerable.Repeat(supplement, next == FollowUp.Withdraw ? 0 : both ? 2 : 1)
+        ]);
+        using var http = new HttpClient(reply);
+        var luna = new LunaResponses(http, "test", "qualification", false);
+        await using var services = new ServiceCollection().AddSingleton(dataSource)
+            .AddSingleton(ProfessionalPublisher.BuiltIn.Single(p => p.Source == Source))
+            .AddSingleton<IConfiguration>(config).AddSingleton(new DocumentExtraction(dataSource, luna)).BuildServiceProvider();
+        var projection = new IdentityProjection(dataSource);
+        async Task Admit(string edition)
+        {
+            await CaptureEditionAsync(services, config, luna, edition, Array.IndexOf(editions, edition), edition == Disputed);
+            var admitted = await ProfessionalPublication.ResumeAsync(services, Source, default);
+            Assert.Equal("accepted", admitted?.Outcome);
+            foreach (var batch in await db.QueryAsync<(Guid Id, long Revision)>("""
+                SELECT id, revision FROM ingestion.batch WHERE source = @Source ORDER BY revision
+                """, new { Source }))
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(batch.Id, Source, batch.Revision), default);
+        }
+
+        await Admit(both ? Original : Revised);
+        await Admit(both ? Revised : Original);
+        var former = await db.QuerySingleAsync<(long RelationId, Guid First, Guid Second)>("""
+            SELECT relation_id, first_attempt, second_attempt
+            FROM ingestion.position_revision JOIN knowledge.position_relation ON id = relation_id
+            """);
+        Assert.NotEqual(Guid.Empty, former.First);
+        Assert.NotEqual(Guid.Empty, former.Second);
+        Assert.Equal(10, reply.Calls);
+
+        await Admit(Disputed);
+        var calls = reply.Calls;
+        Assert.Equal(20, calls);
+        Assert.Equal((true, false, true, 2), await db.QuerySingleAsync<(bool Active, bool Archived, bool Resumable, int Proofs)>("""
+            SELECT EXISTS (SELECT FROM ingestion.position_revision WHERE relation_id = @RelationId AND suspended_at IS NOT NULL),
+                   EXISTS (SELECT FROM knowledge.position_revision_history WHERE relation_id = @RelationId),
+                   EXISTS (SELECT FROM knowledge.enrichment_request request JOIN ingestion.document d ON d.id = request.input_revision
+                           WHERE request.kind = 'document-admission' AND d.sha256 = @digest AND request.next_attempt_at IS NOT NULL),
+                   (SELECT count(*) FROM knowledge.document_analysis_attempt
+                    WHERE id IN (@First, @Second) AND status = 'response_received' AND payload_redacted_at IS NULL)
+            """, new { former.RelationId, former.First, former.Second, digest = DocumentExtraction.Digest(Disputed) }));
+
+        await projection.RebuildAsync(Source, default);
+        Assert.Equal(4, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.graph_edge WHERE fact_kind = 'position'"));
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position WHERE title = 'comptable'"));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.active_position_revision"));
+        if (next != FollowUp.Withdraw)
+        {
+            await db.ExecuteAsync("""
+                UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp()
+                WHERE kind = 'document-admission' AND next_attempt_at IS NOT NULL
+                """);
+            await ProfessionalPublication.ResumeAsync(services, Source, default);
+            await projection.RebuildAsync(Source, default);
+            calls += both ? 2 : 1;
+            Assert.Equal(calls, reply.Calls);
+            var suspended = next is FollowUp.Abstain or FollowUp.Object or FollowUp.InvalidProof or FollowUp.Unanswered;
+            var confirmed = next == FollowUp.Exclude;
+            Assert.Equal(confirmed ? 1 : 0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.active_position_revision"));
+            // Only the completed, three-edition review can replace the earlier pair of proofs.
+            Assert.Equal(former.RelationId, await db.QuerySingleAsync<long>(suspended
+                ? "SELECT relation_id FROM ingestion.position_revision WHERE suspended_at IS NOT NULL"
+                : "SELECT relation_id FROM knowledge.position_revision_history"));
+            if (confirmed)
+                Assert.Equal(DocumentExtraction.Digest(Original), await db.QuerySingleAsync<string>("""
+                    SELECT read_model.position_revision_evidence(observation_id) #>> '{0,sha256}'
+                    FROM ingestion.active_position_revision
+                    """));
+            Assert.Equal(confirmed ? 3 : 4, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.graph_edge WHERE fact_kind = 'position'"));
+            Assert.False(await db.ExecuteScalarAsync<bool>("""
+                SELECT EXISTS (SELECT FROM knowledge.enrichment_request
+                    WHERE kind = 'document-admission' AND next_attempt_at IS NOT NULL)
+                """));
+        }
+
+        await new SnapshotStore(dataSource).WithdrawAsync(Source, "document", DocumentExtraction.Digest(Disputed), default);
+        await ProfessionalPublication.ResumeAsync(services, Source, default);
+        await projection.RebuildAsync(Source, default);
+        Assert.Equal(former.RelationId, await db.QuerySingleAsync<long>("SELECT relation_id FROM ingestion.active_position_revision"));
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.graph_edge WHERE fact_kind = 'position'"));
+        Assert.Equal(DocumentExtraction.Digest(Original), await db.QuerySingleAsync<string>("""
+            SELECT read_model.position_revision_evidence(observation_id) #>> '{0,sha256}'
+            FROM read_model.position WHERE source = @Source
+            """, new { Source }));
+        Assert.Equal(calls, reply.Calls);
+    });
 
     private enum PendingTarget { None, Abstention, Withdrawal, UnreadAbstention, UnreadWithdrawal, Competition, LateCompetition }
 
@@ -98,15 +225,7 @@ public sealed class ProfessionalPublicationRevisionTests
         foreach (var text in editions)
         {
             var digest = DocumentExtraction.Digest(text);
-            var grant = ProfessionalPublication.Authorizations + $":{Array.IndexOf(editions, text)}:";
-            config[grant + "Id"] = Source + ":etude";
-            config[grant + "Sha256"] = digest;
-            config[grant + "Reference"] = "fixture-rights";
-            config[grant + "MayPublish"] = "true";
-            config[grant + "Destination"] = luna.Destination;
-            var document = new SourceDocument("edition", "France Invest", "Études", "etude",
-                "https://www.franceinvest.eu/etude.pdf#page=1", "Étude", "2026-03-20T00:00:00Z", "2026-03-18", "étude.pdf", "Test", digest);
-            Assert.Equal("captured", await ProfessionalPublication.CaptureAsync(services, Source, new(document, [text], ["Page 1"], []), default));
+            await CaptureEditionAsync(services, config, luna, text, Array.IndexOf(editions, text));
             if (text == Disputed && unread)
             {
                 Assert.Equal(1, await db.ExecuteAsync("""
@@ -178,21 +297,57 @@ public sealed class ProfessionalPublicationRevisionTests
         }, reply.Calls);
     });
 
-    private static IEnumerable<string> ComparisonAnswers(string[] editions)
+    private static async Task CaptureEditionAsync(IServiceProvider services, IConfiguration config, LunaResponses luna, string text,
+        int index, bool independent = false)
+    {
+        var digest = DocumentExtraction.Digest(text);
+        var grant = ProfessionalPublication.Authorizations + $":{index}:";
+        config[grant + "Id"] = Source + ":etude";
+        config[grant + "Sha256"] = digest;
+        config[grant + "Reference"] = "fixture-rights";
+        config[grant + "MayPublish"] = "true";
+        config[grant + "Destination"] = luna.Destination;
+        var document = new SourceDocument("edition", "France Invest", "Études", "etude",
+            "https://www.franceinvest.eu/etude.pdf#page=1", "Étude", "2026-03-20T00:00:00Z", "2026-03-18", "étude.pdf", "Test", digest);
+        var capture = independent
+            ? new ProfessionalPublication.Piece(document, [text, Independent], ["Page 1", "Page 2"], [])
+            : new ProfessionalPublication.Piece(document, [text], ["Page 1"], []);
+        Assert.Equal("captured", await ProfessionalPublication.CaptureAsync(services, Source, capture, default));
+    }
+
+    private static IEnumerable<string> ComparisonAnswers(string[] editions, string? omitted = null, bool both = true)
     {
         var ordered = editions.OrderBy(DocumentExtraction.Digest, StringComparer.Ordinal).ToArray();
         foreach (var edition in ordered)
         {
-            var answer = string.Join('\n', ordered.Where(other => other != edition).Select((prior, index) =>
-                JsonSerializer.Serialize(edition == Revised
-                    ? new PositionRelationJudgment(index + 1, 1, Holder, true, "rectification", ["organisme"],
-                        "Rectificatif", "Atelier des Rivages", null, "Société Exemple", null, null, null, null,
-                        [new(1, Revised)], [new(1, prior)])
-                    : new PositionRelationJudgment(index + 1, null, Holder, false, "incertitude", [],
-                        null, null, null, null, null, null, null, null, [], []), JsonSerializerOptions.Web)));
-            yield return answer;
-            yield return answer;
+            var candidates = ordered.Where(other => other != edition).Select((prior, index) => (Prior: prior, Number: index + 1)).ToArray();
+            string Answer(string? skip) => string.Join('\n', candidates.Where(candidate => candidate.Prior != skip).Select(candidate =>
+                Judgment(edition, candidate.Prior, candidate.Number, omitted is null || candidate.Prior == Original)));
+            yield return Answer(edition == Revised ? omitted : null);
+            yield return Answer(edition == Revised && both ? omitted : null);
         }
+    }
+
+    private static string Judgment(string edition, string prior, int number, bool corrects) =>
+        JsonSerializer.Serialize(edition == Revised && corrects
+            ? new PositionRelationJudgment(number, 1, Holder, true, "rectification", ["organisme"],
+                "Rectificatif", "Atelier des Rivages", null, "Société Exemple", null, null, null, null,
+                [new(1, Revised)], [new(1, prior)])
+            : new PositionRelationJudgment(number, null, Holder, false, "incertitude", [],
+                null, null, null, null, null, null, null, null, [], []), JsonSerializerOptions.Web);
+
+    private static string[] WithIndependentHolder()
+    {
+        var answers = Reading(Disputed);
+        var raw = new RawFact("attribution", [new(2, Independent)]);
+        var normalized = new NormalizedFact(2, "exercice", "affirme", "Luc Martin", "comptable", "Société Exemple");
+        var verified = new DecisionReview("Luc Martin", "confirmed", [new(2, Independent)], 2,
+            Objet: "comptable", Portee: "Société Exemple", Prenom: "Luc", Nom: "Martin");
+        return [
+            answers[0] + "\n" + JsonSerializer.Serialize(raw),
+            answers[1] + "\n" + JsonSerializer.Serialize(normalized, JsonSerializerOptions.Web),
+            answers[2], JsonSerializer.Serialize(verified, JsonSerializerOptions.Web)
+        ];
     }
 
     private static string[] Reading(string text)

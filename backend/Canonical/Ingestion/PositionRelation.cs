@@ -6,6 +6,9 @@ internal sealed record PositionRelationContext(string Titulaire, string[] Passag
     // An editorial comparison has no biographical title or employment dates.
     [System.Text.Json.Serialization.JsonIgnore]
     internal bool SamePublication { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int[]? ACompleter { get; init; }
 }
 
 internal sealed record PositionRelationCandidate(int N, string Fonction, string Organisme, string? Debut, string? Fin,
@@ -41,7 +44,12 @@ internal sealed record PositionRelationReplacement(string Fonction, string Organ
 }
 
 internal sealed record PositionRelationAssessment(int Candidat, int? Proposition, PositionRelationReading[] Premiere,
-    PositionRelationReading[] Seconde, string? Verdict, string? Motif, PositionRelationReplacement? Rectification);
+    PositionRelationReading[] Seconde, string? Verdict, string? Motif, PositionRelationReplacement? Rectification)
+{
+    internal Guid? FirstSupplement { get; init; }
+    internal Guid? SecondSupplement { get; init; }
+    internal bool ConfirmedCompetition { get; init; }
+}
 
 internal static class PositionRelation
 {
@@ -65,8 +73,15 @@ internal static class PositionRelation
         Repars exclusivement des textes fournis. Pour chaque exercice historique, cherche s’il subsiste dans le texte courant, s’il est distingué d’un autre exercice, s’il est expressément corrigé ou contredit. Vérifie en particulier les références à un exercice antérieur et à ses bornes : identifie lequel elles désignent parmi les candidats et exactement ce qui change. Si plusieurs interprétations restent possibles, conserve l’incertitude. Formule tes propres jugements et retrouve toutes tes citations dans les pièces.
         """ + Contract;
 
-    internal static (string Text, int Generation) Question(bool seconde, bool samePublication = false)
+    internal static (string Text, int Generation) Question(bool seconde, bool samePublication = false, bool supplement = false)
     {
+        if (supplement)
+        {
+            var (text, generation) = Question(seconde, samePublication);
+            return (text + "\nPour ce complément, rends un jugement uniquement pour chacun des numéros de candidat de aCompleter, " +
+                "en conservant les numéros fournis. Les autres candidats restent le contexte de comparaison. " +
+                "Si le jugement est impossible, rends une incertitude explicite pour ce candidat.", generation + 4);
+        }
         var question = seconde ? IndependentInstructions : Instructions;
         if (!samePublication)
             return (question, seconde ? 2 : 1);
@@ -91,8 +106,21 @@ internal static class PositionRelation
     {
         // A second reading can identify the same proposal with another exercise, or attach a
         // different proposal to a rectification. Keep the competing readings with their own keys.
-        return item.Rectification is not null && assessments.Any(other => other != item && Competes(item, other, proposals))
-            ? item with { Verdict = null, Rectification = null, Motif = "cible concurrente" } : item;
+        if (item.Rectification is null)
+            return item;
+        var competitors = assessments.Where(other => other != item && Competes(item, other, proposals)).ToArray();
+        if (competitors.Length == 0)
+            return item;
+        // A single grounded objection holds the proposed change. Retiring
+        // an existing link requires an independently corroborated competitor.
+        return item with
+        {
+            Verdict = null,
+            Rectification = null,
+            Motif = "cible concurrente",
+            ConfirmedCompetition = competitors.Any(other =>
+                other.Verdict is "rectification" or "contradiction" or "repetition" || other.Motif == "cible concurrente")
+        };
     }
 
     private static PositionRelationAssessment Assess(PositionRelationContext context, (int Candidat, int? Proposition) key,

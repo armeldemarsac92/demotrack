@@ -28,17 +28,83 @@ internal sealed partial class DocumentExtraction
             var second = await ComparePositionsAsync(approval, context, historical, true, permitted, binding, token, passageCounts);
             if (second.Attempt is null)
                 return result with { Reason = second.Outcome };
+            // Both initial answers remain intact. Only request a complement on
+            // a later pass, after the missing candidates have been recorded.
+            var targets = context.Candidats.Select(c => c.N).ToArray();
+            var missingFirst = targets.Except(first.Judgments.Select(j => j.Candidat)).ToArray();
+            var missingSecond = targets.Except(second.Judgments.Select(j => j.Candidat)).ToArray();
+            var supplementFirst = new Supplement();
+            var supplementSecond = new Supplement();
+            if (first.Complete && second.Complete && (missingFirst.Length != 0 || missingSecond.Length != 0))
+            {
+                var pending = await PositionRelationRepository.PendingCandidatesAsync(dataSource, approval.DocumentId,
+                    first.Attempt.Value, second.Attempt.Value, token);
+                await CompleteAsync(supplementFirst, missingFirst.Intersect(pending).ToArray(), false);
+                await CompleteAsync(supplementSecond, missingSecond.Intersect(pending).ToArray(), true);
+            }
+            var assessments = PositionRelation.Check(context, [.. first.Judgments, .. supplementFirst.Judgments],
+                [.. second.Judgments, .. supplementSecond.Judgments]);
+            var unresolved = supplementFirst.Unanswered.Union(supplementSecond.Unanswered)
+                .Select(n => new PositionRelationAssessment(n, null, [], [], null, "supplement-inconclusive", null));
             return result with
             {
                 Second = second.Attempt,
                 Reason = first.Complete && second.Complete ? null : "partial-review",
-                Assessments = PositionRelation.Check(context, first.Judgments, second.Judgments)
+                Assessments = assessments.Concat(unresolved).Select(a => a with
+                {
+                    FirstSupplement = supplementFirst.AttemptFor(a.Candidat),
+                    SecondSupplement = supplementSecond.AttemptFor(a.Candidat)
+                }).ToArray()
             };
+
+            async Task CompleteAsync(Supplement supplement, int[] missing, bool independent)
+            {
+                while (missing.Length > 0)
+                {
+                    var answer = await ComparePositionsAsync(approval, context with { ACompleter = missing }, historical,
+                        independent, permitted, binding, token, passageCounts);
+                    if (answer.Attempt is not { } attempt)
+                        return;
+                    var addressed = answer.Judgments.Where(j => missing.Contains(j.Candidat)).ToArray();
+                    if (!answer.Complete || addressed.Length == 0)
+                    {
+                        // The reply is durable. Replaying this exact question
+                        // cannot supply another judgment for these candidates.
+                        supplement.Stop(attempt, missing);
+                        return;
+                    }
+                    supplement.Include(attempt, addressed);
+                    missing = missing.Except(addressed.Select(j => j.Candidat)).ToArray();
+                }
+            }
         }
         catch (HttpRequestException) when (!token.IsCancellationRequested)
         {
             return result with { Reason = "submission-unresolved" };
         }
+    }
+
+    private sealed class Supplement
+    {
+        private readonly Dictionary<int, Guid> attempts = [];
+        internal List<PositionRelationJudgment> Judgments { get; } = [];
+        internal int[] Unanswered { get; private set; } = [];
+
+        internal void Stop(Guid attempt, int[] missing)
+        {
+            Unanswered = missing;
+            foreach (var n in missing)
+                attempts[n] = attempt;
+        }
+
+        internal void Include(Guid attempt, PositionRelationJudgment[] judgments)
+        {
+            Judgments.AddRange(judgments);
+            foreach (var judgment in judgments)
+                attempts[judgment.Candidat] = attempt;
+        }
+
+        internal Guid? AttemptFor(int n) => attempts.TryGetValue(n, out var attempt) ? attempt : null;
     }
 
     internal async Task<(string Outcome, Guid? Attempt, PositionRelationJudgment[] Judgments, bool Complete)> ComparePositionsAsync(
@@ -56,7 +122,7 @@ internal sealed partial class DocumentExtraction
         await using var tx = await db.BeginTransactionAsync(token);
         // A completed request has no lease. Its exact identity still determines which
         // current and historical permissions must be checked before an offline replay.
-        var generation = PositionRelation.Question(independent, context.SamePublication).Generation;
+        var generation = PositionRelation.Question(independent, context.SamePublication, context.ACompleter is not null).Generation;
         var replay = new EnrichmentClaim(Kind, key["reading:".Length..], approval.DocumentId, 0, Guid.Empty, generation);
         if (!await binding.IsAvailableAsync(db, tx, replay, token) || !permitted())
             return ("withdrawn", null, [], false);
