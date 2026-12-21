@@ -70,6 +70,7 @@ function identityProofLabel(link: IdentityLink) {
     case "mandate_summary": return "Comparer la période de la notice aux mandats du registre";
     case "government_appointment": return "Voir l’affectation, la nomination et la déclaration";
     case "nominal_document": return "Voir la nomination et l’affectation";
+    case "corroborated_person_records": return "Comparer les deux fiches des registres officiels";
     case "named_document_citation": return "Voir le document qui nomme la personne et l’acte cité";
     case "official_holder_attestation": return "Voir les nominations et le décret d’attributions";
     case "official_position_affiliation": return "Comparer les quatre pièces de l’annuaire et de l’audition";
@@ -80,20 +81,21 @@ function identityProofLabel(link: IdentityLink) {
   }
 }
 
-const affiliationIdentityNotes: Readonly<Partial<Record<string, string>>> = {
+const documentaryIdentityNotes: Readonly<Partial<Record<string, string>>> = {
+  corroborated_person_records: "Le rapprochement s’appuie sur deux fiches de registres officiels indépendants.",
   official_position_affiliation: "La fonction indiquée dans un annuaire officiel et l’affiliation citée lors d’une audition concordent sur le nom, le rôle et l’organisme. Les quatre pièces documentent séparément les deux rôles et les deux mentions de l’organisme.",
   reviewed_assembly_hearing_split: "Une même ligne vérifiée d’une annexe d’audition de l’Assemblée nationale attribue deux rôles et organismes à la même personne. Les deux pièces permettent de vérifier chaque mention.",
 };
 
 function CanonicalPersonIdentity({ identity, source }: { identity: CanonicalIdentity | null; source: string }) {
   const confirmed = identity?.state === "corroborated" ? identity : null;
-  // Both source identities can lead to the same four pieces. A second filing
+  // Both source identities can lead to the same documentary pieces. A second filing
   // or another appointment is a separate dossier, even for the same person.
   const proofs = new Map((confirmed?.links ?? []).map((link, index) => {
     const dossier = link.governmentDossier;
     const key = dossier
       ? `government:${dossier.assignmentId}:${dossier.appointmentId}:${dossier.mandateId}:${dossier.filingId}`
-      : affiliationIdentityNotes[link.method] && link.sources.length > 0
+      : documentaryIdentityNotes[link.method] && link.sources.length > 0
         ? JSON.stringify([link.method, link.sources.map(proof => JSON.stringify([proof.id, proof.locator, proof.locators])).sort()])
         : `${link.aliasId}:${link.canonicalId}:${link.method}:${index}`;
     return [key, link] as const;
@@ -143,7 +145,7 @@ function CanonicalPersonIdentity({ identity, source }: { identity: CanonicalIden
             {link.method === "mandate_summary" && (
               <p className="note">La notice résume la période du premier au dernier mandat. Les dates de chaque mandat permettent de vérifier les interruptions.</p>
             )}
-            {affiliationIdentityNotes[link.method] && <p className="note">{affiliationIdentityNotes[link.method]}</p>}
+            {documentaryIdentityNotes[link.method] && <p className="note">{documentaryIdentityNotes[link.method]}</p>}
             <EvidenceList sources={link.sources} label={identityProofLabel(link)} />
           </li>)}
         </ul>
@@ -292,7 +294,7 @@ export default async function PersonPage({ params, searchParams }: Props) {
                   </li>
                 ))}
               </ul>
-              {Object.entries(affiliationIdentityNotes).map(([method, note]) =>
+              {Object.entries(documentaryIdentityNotes).map(([method, note]) =>
                 person.links?.some(link => link.method === method) && <p key={method}>{note}</p>)}
               <EvidenceList sources={identity.sources} />
             </>

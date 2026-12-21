@@ -23,15 +23,16 @@ internal sealed class AssembleeObservations(AssembleeConnector connector, Snapsh
     {
         ["person"] = 1_500,
         ["organization"] = 5,
-        ["position"] = 2_500
+        ["position"] = 2_500,
+        ["parliamentary_mandate"] = 2_500
     };
 
-    internal static string ArchiveVersion(string filename) => $"{filename}:mandates-v3";
+    internal static string ArchiveVersion(string filename) => $"{filename}:mandates-v4";
 
     internal async Task<SnapshotResult> ImportAsync(string source, CancellationToken token)
     {
         var snapshot = source == AssembleeConnector.ArchiveSource
-            ? await connector.ReadArchiveAsync(token)
+            ? await connector.ReadArchiveAsync(token, includeMinisterialOffices: true)
             : await connector.ReadAsync(token);
         return await store.AcceptAsync(Map(snapshot, source), token);
     }
@@ -68,7 +69,7 @@ internal sealed class AssembleeObservations(AssembleeConnector connector, Snapsh
                     : null;
             observations.Add(new PersonObservation(
                 new ObservationEvidence(key, actor.Locator, "official_record", edition, [], SourceRecordId: actor.ExternalId),
-                key, actor.GivenName, actor.FamilyName, CoverageKind: "parliamentary_actor",
+                key, actor.GivenName, actor.FamilyName, CoverageKind: current ? "parliamentary_actor" : null,
                 OfficialId: registration, BirthDate: actor.BirthDate));
 
             if (current && !string.IsNullOrWhiteSpace(actor.DeclaredProfession) && !string.IsNullOrWhiteSpace(actor.ProfessionLocator))
@@ -89,6 +90,7 @@ internal sealed class AssembleeObservations(AssembleeConnector connector, Snapsh
                 "BUREAU" => "parliamentary_bureau",
                 "COMPER" or "COMNL" or "CMP" or "CNPE" or "CNPS" => "parliamentary_committee",
                 "GP" => "parliamentary_group",
+                "MINISTERE" => "ministry",
                 _ => "parliamentary_body"
             };
             var registration = official && body.ExternalId.StartsWith("PO", StringComparison.Ordinal)
@@ -108,7 +110,8 @@ internal sealed class AssembleeObservations(AssembleeConnector connector, Snapsh
             observations.Add(new PositionObservation(
                 new ObservationEvidence($"{legacyKey}:{mandate.ActorId}", mandate.Locator, "official_record", edition, [],
                     SourceRecordId: mandate.ExternalId, WithdrawalAliases: [legacyKey]),
-                PersonKey(mandate.ActorId), OrganizationKey(mandate.BodyId), mandate.Title, "parliamentary_mandate",
+                PersonKey(mandate.ActorId), OrganizationKey(mandate.BodyId), mandate.Title,
+                mandate.Type == "MINISTERE" ? "ministerial_office" : "parliamentary_mandate",
                 status, mandate.StartsAt, mandate.EndsAt,
                 EffectiveFromPrecision: mandate.StartsAt is null ? null : "day",
                 EffectiveToPrecision: mandate.EndsAt is null ? null : "day",

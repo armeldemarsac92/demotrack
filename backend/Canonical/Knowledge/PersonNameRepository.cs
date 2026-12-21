@@ -70,6 +70,7 @@ internal sealed class PersonNameRepository(NpgsqlConnection connection, NpgsqlTr
                        {{PublicDirectoryEntry}} AS in_directory
                 FROM read_model.projected_identity entry
                 WHERE entry.entity_id = target.id AND entry.kind = 'person'
+                  AND NOT EXISTS (SELECT FROM ingestion.withdrawn_person_profile WHERE id = entry.entity_id)
                 LIMIT 1
             ) person
         )

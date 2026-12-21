@@ -131,6 +131,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         await DocumentCitations.RefreshAsync(connection, transaction, change, operation, token);
         await OfficialAffiliationProjection.RefreshAsync(connection, transaction, change, operation, token);
         await ReviewedHearingProjection.RefreshAsync(connection, transaction, change, operation, token);
+        await PersonRecordResolution.RefreshAsync(connection, transaction, change, operation, token);
     }
 
     // A withdrawn roster may have provided the shared participant of a
@@ -230,6 +231,30 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         // Keep the receipt and all writes atomic. Each set operation has its own ordinary command timeout.
         foreach (var sql in Projection)
             await connection.ExecuteAsync(new CommandDefinition(sql, edition, transaction, cancellationToken: token));
+
+        // The replacement revision and its candidate blocks need statistics before reconciliation.
+        // Autovacuum cannot see the new rows until this transaction commits.
+        if (await connection.QuerySingleAsync<bool>(new CommandDefinition("""
+            SELECT EXISTS (
+                SELECT FROM pg_stat_xact_user_tables AS changes
+                JOIN pg_class AS relation ON relation.oid = changes.relid
+                WHERE changes.relid IN ('read_model.projected_identity'::regclass, 'read_model.projected_position'::regclass,
+                    'knowledge.reconciliation_candidate_evidence'::regclass)
+                  AND changes.n_tup_ins > current_setting('autovacuum_analyze_threshold')::integer
+                      + greatest(relation.reltuples, 0) * current_setting('autovacuum_analyze_scale_factor')::real
+            )
+            """, transaction: transaction, cancellationToken: token)))
+        {
+            await connection.ExecuteAsync(new CommandDefinition("""
+                ANALYZE ingestion.observation (id),
+                        ingestion.position_observation (observation_id, batch_id, person_key, organization_key,
+                            position_kind, temporal_status, effective_from, effective_to, mandate_basis, mandate_role, mandate_authorities),
+                        ingestion.person_observation (batch_id, source_entity_id),
+                        ingestion.organization_observation (batch_id, source_entity_id), ingestion.withdrawal,
+                        read_model.projected_identity, read_model.projected_position, read_model.projected_relationship,
+                        knowledge.reconciliation_candidate_evidence;
+                """, transaction: transaction, cancellationToken: token));
+        }
 
         var change = ProjectionChange.Publication(edition.ImportId, edition.PreviousImport);
         await new RegisterIdentities(connection, transaction, token).RefreshAsync(change, origin);
@@ -437,30 +462,13 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         SELECT @ImportId WHERE @Scope = ''
         ON CONFLICT DO NOTHING;
 
-        -- A replacement revision is absent from the previous statistics until commit.
-        DO $projection$
-        BEGIN
-            IF EXISTS (
-                SELECT FROM pg_stat_xact_user_tables AS changes
-                JOIN pg_class AS relation ON relation.oid = changes.relid
-                WHERE changes.relid IN ('read_model.projected_identity'::regclass, 'read_model.projected_position'::regclass)
-                  AND changes.n_tup_ins > current_setting('autovacuum_analyze_threshold')::integer
-                      + greatest(relation.reltuples, 0) * current_setting('autovacuum_analyze_scale_factor')::real
-            ) THEN
-                -- Candidate blocks join both the incoming roles and their proofs before autovacuum may see them.
-                ANALYZE ingestion.observation (id), ingestion.position_observation (batch_id, temporal_status),
-                        ingestion.person_observation (batch_id, source_entity_id),
-                        ingestion.organization_observation (batch_id, source_entity_id), ingestion.withdrawal,
-                        read_model.projected_identity, read_model.projected_position, read_model.projected_relationship;
-            END IF;
-        END $projection$;
+        SELECT knowledge.index_candidates(@ImportId);
         """
     ];
 
     private static readonly string[] DependentProjections =
     [
         """
-        SELECT knowledge.index_candidates(@ImportId);
         SELECT knowledge.index_named_acts(@ImportId);
         SELECT knowledge.index_assignments(@ImportId, @PreviousImport);
         SELECT knowledge.index_holder_appointments(@ImportId, @PreviousImport);

@@ -22,7 +22,7 @@ internal sealed class SenatConnector(IHttpClientFactory clients, TimeProvider cl
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private static readonly KeyValuePair<string, object?> SourceTag = new("source", Source);
 
-    public async Task<SenatSnapshot> ReadAsync(CancellationToken cancellationToken, bool includeProfessions = false)
+    public async Task<SenatSnapshot> ReadAsync(CancellationToken cancellationToken, bool includeCanonicalDetails = false)
     {
         var (payload, document) = await DownloadAsync(ExportUrl, "Sénateurs, mandats et commissions", SenatorsFile,
             cancellationToken);
@@ -32,6 +32,7 @@ internal sealed class SenatConnector(IHttpClientFactory clients, TimeProvider cl
         var actors = new Dictionary<string, SenatActor>(StringComparer.Ordinal);
         var bodies = new Dictionary<string, SenatBody>(StringComparer.Ordinal);
         var mandates = new Dictionary<string, SenatMandate>(StringComparer.Ordinal);
+        var ministerialOffices = new Dictionary<string, SenatMinisterialOffice>(StringComparer.Ordinal);
         var rejectedTerms = new List<SenatMandate>();
         var committeeRoles = new List<(string MembershipId, SenatMandate Role)>();
         var bureauTitles = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -39,15 +40,17 @@ internal sealed class SenatConnector(IHttpClientFactory clients, TimeProvider cl
         var received = 0;
         var excluded = 0;
         var rejected = 0;
-        await foreach (var row in ReadRowsAsync(payload, SenatorsFile,
-            ["sen", "elusen", "bur", "senbur", "com", "memcom", "foncom", "fonmemcom"], cancellationToken))
+        string[] tables = ["sen", "elusen", "bur", "senbur", "com", "memcom", "foncom", "fonmemcom"];
+        if (includeCanonicalDetails)
+            tables = [.. tables, "minind"];
+        await foreach (var row in ReadRowsAsync(payload, SenatorsFile, tables, cancellationToken))
         {
             switch (row.Table)
             {
                 case "sen":
                     var actorId = ActorId(row, "senmat");
                     const string professionField = "sendespro";
-                    var profession = includeProfessions ? row.Value(professionField) : null;
+                    var profession = includeCanonicalDetails ? row.Value(professionField) : null;
                     actors.Add(actorId, new SenatActor(actorId, row.Required("senprenomuse"), row.Required("sennomuse"),
                         row.Locator(SenatorsFile, actorId), profession,
                         profession is null ? null : row.Locator(SenatorsFile, $"{actorId}:{professionField}"),
@@ -59,6 +62,13 @@ internal sealed class SenatConnector(IHttpClientFactory clients, TimeProvider cl
                         "eludatdeb", "eludatfin", row.Date("eludatelu"));
                     if (!AddMandate(mandates, term, ref rejected))
                         rejectedTerms.Add(term);
+                    break;
+                case "minind":
+                    var officeId = row.Number("minid").ToString(CultureInfo.InvariantCulture);
+                    var office = new SenatMinisterialOffice($"minind:{officeId}", ActorId(row, "senmat"), row.Required("evelil"),
+                        row.OfficeDate("mindatdeb", "minanndeb"), row.OfficeDate("mindatfin", "minannfin"),
+                        row.Required("temvalcod"), row.Locator(SenatorsFile, officeId));
+                    ministerialOffices.Add(office.ExternalId, office);
                     break;
                 case "bur":
                     if (row.Required("burcod") != "AUCUNSEN")
@@ -136,8 +146,13 @@ internal sealed class SenatConnector(IHttpClientFactory clients, TimeProvider cl
             throw new InvalidDataException("L’export du Sénat ne contient aucun mandat sénatorial exploitable.");
         }
 
+        var resolvedOffices = ministerialOffices.Values.Where(office => actors.ContainsKey(office.ActorId)).ToArray();
         return new SenatSnapshot(document, actors.Values.ToArray(), bodies.Values.ToArray(), resolved,
-            rejectedTerms.Where(term => actors.ContainsKey(term.ActorId)).ToArray(), received, excluded, rejected);
+            rejectedTerms.Where(term => actors.ContainsKey(term.ActorId)).ToArray(), received, excluded, rejected)
+        {
+            MinisterialOffices = resolvedOffices,
+            UnresolvedMinisterialOffices = ministerialOffices.Count - resolvedOffices.Length
+        };
     }
 
     public async IAsyncEnumerable<SenatScrutin> ReadVotesAsync([EnumeratorCancellation] CancellationToken cancellationToken)
@@ -426,6 +441,21 @@ internal sealed class SenatConnector(IHttpClientFactory clients, TimeProvider cl
             throw new InvalidDataException($"Champ {field} de date invalide à {Location}.");
         }
 
+        public SenatOfficeDate? OfficeDate(string dayField, string yearField)
+        {
+            if (Date(dayField) is { } day)
+                return new SenatOfficeDate(day, "day", Required(dayField));
+
+            var rawYear = Value(yearField);
+            if (rawYear is null)
+                return null;
+            if (rawYear.Length == 4 && int.TryParse(rawYear, NumberStyles.None, CultureInfo.InvariantCulture, out var year)
+                && year is >= 1 and <= 9999)
+                return new SenatOfficeDate(new DateOnly(year, 1, 1), "year", rawYear);
+
+            throw new InvalidDataException($"Champ {yearField} d’année invalide à {Location}.");
+        }
+
         public PersonBirthDate? BirthDate(string actorId)
         {
             const string field = "sendatnai";
@@ -487,12 +517,26 @@ internal sealed class SenatConnector(IHttpClientFactory clients, TimeProvider cl
 
 internal sealed record SenatSnapshot(SourceDocument Document, IReadOnlyList<SenatActor> Actors,
     IReadOnlyList<SenatBody> Bodies, IReadOnlyList<SenatMandate> Mandates, IReadOnlyList<SenatMandate> RejectedTerms,
-    int Received, int Excluded, int Rejected);
+    int Received, int Excluded, int Rejected)
+{
+    // Ministerial functions have their own source relation and no parliamentary body.
+    public IReadOnlyList<SenatMinisterialOffice> MinisterialOffices { get; init; } = [];
+    public int UnresolvedMinisterialOffices { get; init; }
+}
 internal sealed record SenatActor(string ExternalId, string GivenName, string FamilyName, string Locator,
     string? DeclaredProfession, string? ProfessionLocator, [property: JsonIgnore] PersonBirthDate? BirthDate = null);
 internal sealed record SenatBody(string ExternalId, string Name, string Type, string Locator);
 internal sealed record SenatMandate(string ExternalId, string ActorId, string BodyId, string Type, string Title,
     DateOnly? StartsAt, DateOnly? EndsAt, DateOnly? ElectedAt, string Status, string Locator);
+internal sealed record SenatOfficeDate(DateOnly Value, string Precision, string Raw)
+{
+    public DateOnly Latest => Precision == "year" ? new DateOnly(Value.Year, 12, 31) : Value;
+}
+internal sealed record SenatMinisterialOffice(string ExternalId, string ActorId, string Title,
+    SenatOfficeDate? StartsAt, SenatOfficeDate? EndsAt, string Status, string Locator)
+{
+    public bool TemporalConflict => EndsAt?.Latest < StartsAt?.Value;
+}
 internal sealed record SenatScrutin(SourceDocument Document, string ExternalId, string Number, string Title,
     DateOnly Date, string Result, string Locator, IReadOnlyList<SenatVote> Votes, int PositionsWithoutBallot = 0);
 internal sealed record SenatVote(string ActorId, string Position, string? DelegatorId, string Status, string Locator);

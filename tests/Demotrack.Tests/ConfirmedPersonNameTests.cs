@@ -198,6 +198,151 @@ public sealed class ConfirmedPersonNameTests
             Assert.Equal(2, (await Links(db)).Count());
         });
 
+    [PostgreSqlFact]
+    public Task IndependentRegistersUniteRolesAndRespectCorrections() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var primary = Person(PrimarySource, "Jeanne", "Dumontel", new(PrimarySource, "17", true), Birth);
+            var copy = Copy("Jeanne", "Dumontel");
+            var peer = Peer("Jeanne", "Dumontel", Birth);
+            await Publish(dataSource, PrimarySource, WithPosition(primary, "Direction scientifique"));
+            await Publish(dataSource, CopySource, copy);
+            await Publish(dataSource, PeerSource, WithPosition(peer, "Conservation du patrimoine"));
+            var root = await Id(db, primary);
+            var alias = await Id(db, peer);
+            var registered = (root, await Id(db, copy));
+            Assert.Contains((root, alias), await Links(db));
+            Assert.Contains(registered, await Links(db));
+
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var identity = await ReadPublic(http, $"/api/canonical/entities/{alias}/identity");
+            Assert.Equal(root, identity.GetProperty("canonicalId").GetGuid());
+            Assert.Equal(3, identity.GetProperty("identities").GetArrayLength());
+            var proof = Assert.Single(identity.GetProperty("links").EnumerateArray(),
+                link => link.GetProperty("method").GetString() == "corroborated_person_records");
+            Assert.Equal(PrimarySource, proof.GetProperty("canonicalSource").GetString());
+            Assert.Equal(PeerSource, proof.GetProperty("aliasSource").GetString());
+            var positions = await ReadPublic(http, $"/api/canonical/entities/{root}/positions");
+            Assert.Equal(2, positions.GetProperty("items").GetArrayLength());
+            await AssertDirectory(http, (root, await Matches(http, root)));
+
+            var correction = Peer("Jeanne", "Dumontel", DifferentBirth);
+            await PublishEdition(dataSource, PeerSource, 2, WithPosition(correction, "Conservation du patrimoine"));
+            Assert.Equal(registered, Assert.Single(await Links(db)));
+            await AssertPosition(http, root, "Direction scientifique");
+            await AssertPosition(http, alias, "Conservation du patrimoine");
+            await PublishEdition(dataSource, PeerSource, 3, WithPosition(peer, "Conservation du patrimoine"));
+            Assert.Contains((root, alias), await Links(db));
+            var projection = new IdentityProjection(dataSource);
+            var indexed = await db.ExecuteScalarAsync<bool>("SELECT to_regclass('knowledge.identity_publication_link') IS NOT NULL");
+            if (indexed)
+                Assert.Equal(1, await db.ExecuteAsync("DELETE FROM knowledge.identity_publication_link WHERE alias_id = @alias", new { alias }));
+            var transitions = await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.identity_resolution_transition");
+            Assert.True(await projection.RebuildAsync(PrimarySource, default));
+            Assert.Contains((root, alias), await Links(db));
+            Assert.Equal(transitions, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.identity_resolution_transition"));
+            if (indexed)
+                Assert.Equal(root, await db.QuerySingleAsync<Guid>(
+                    "SELECT canonical_id FROM knowledge.identity_publication_link WHERE alias_id = @alias", new { alias }));
+            await new SnapshotStore(dataSource).WithdrawAsync(PeerSource, "observation", peer.Evidence.ExternalId, default);
+            Assert.Equal(registered, Assert.Single(await Links(db)));
+            Assert.True(await projection.RebuildAsync(PeerSource, default));
+            Assert.Equal(registered, Assert.Single(await Links(db)));
+        });
+
+    [PostgreSqlFact]
+    public Task IndependentRegistersRecheckCompetingRecordsAndExclusions() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var primary = Person(PrimarySource, "Jeanne", "Dumontel", new(PrimarySource, "17", true), Birth);
+            var peer = Peer("Jeanne", "Dumontel", Birth);
+            var copy = Copy("Jeanne", "Dumontel");
+            await Publish(dataSource, PeerSource, peer);
+            await Publish(dataSource, CopySource, copy);
+            await Publish(dataSource, PrimarySource, primary);
+            var root = await Id(db, primary);
+            var copyId = await Id(db, copy);
+            var alias = await Id(db, peer);
+            Assert.Contains((root, alias), await Links(db));
+            var exclusions = new IdentityExclusions(dataSource);
+            var manifest = JsonSerializer.Serialize(new[]
+            {
+                new
+                {
+                    left = new { source = CopySource, sourceEntityId = copy.SourceEntityId },
+                    right = new { source = PeerSource, sourceEntityId = peer.SourceEntityId },
+                    reason = "Attestations distinctes à vérifier"
+                }
+            });
+            Assert.Equal(1, await exclusions.ApplyAsync(false, new StringReader(manifest), default));
+            Assert.Equal((root, copyId), Assert.Single(await Links(db)));
+            Assert.Equal(1, await exclusions.ApplyAsync(true, new StringReader(manifest), default));
+            Assert.Contains((root, alias), await Links(db));
+
+            const string other = "autre-registre";
+            await Publish(dataSource, other, Person(other, "Jeanne", "Dumontel", new(PeerSource, "83", true), Birth));
+            Assert.Equal((root, copyId), Assert.Single(await Links(db)));
+        });
+
+    [PostgreSqlFact]
+    public Task RepeatedCopiesCannotResolveAnAmbiguousRegistration() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var primary = Person(PrimarySource, "Jeanne", "Dumontel", new(PrimarySource, "17", true), Birth);
+            await Publish(dataSource, PrimarySource, primary);
+            await Publish(dataSource, CopySource, Copy("Jeanne", "Dumontel"));
+            await Publish(dataSource, PeerSource, Person(PeerSource, "Jeanne", "Dumontel", new(PrimarySource, "17", false), Birth));
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM knowledge.identity_candidate WHERE method = 'exact_provider_id' AND state = 'ambiguous'
+                """));
+            Assert.Empty(await Links(db));
+        });
+
+    [PostgreSqlFact]
+    public Task WithdrawingTheProfileRemovesTheDecisionWhileSourceRecordsRemain() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var primary = Person(PrimarySource, "Jeanne", "Dumontel", new(PrimarySource, "17", true), Birth);
+            var peer = Peer("Jeanne", "Dumontel", Birth);
+            await Publish(dataSource, PrimarySource, primary);
+            await Publish(dataSource, PeerSource, peer);
+            Assert.Single(await Links(db));
+
+            await new SnapshotStore(dataSource).WithdrawAsync(PeerSource, "observation", "canonical:person:" + peer.SourceEntityId, default);
+            Assert.Empty(await Links(db));
+            await new IdentityProjection(dataSource).RebuildAsync(PeerSource, default);
+            Assert.Empty(await Links(db));
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.public_observation WHERE kind = 'person'"));
+            Assert.Empty(await db.QueryAsync<Guid>("SELECT subject_id FROM knowledge.identity_candidate WHERE state = 'confirmed'"));
+        });
+
+    [Fact]
+    public void SeparateAuthoritiesCanPublishThroughOnePublisherButCopiesCannotCorroborate()
+    {
+        var a = new PersonRecord(Guid.NewGuid(), 1, "jeanne", "dumontel", new DateTime(1974, 4, 3), "day",
+            "commune", "27", true, "official_record", "Éditeur", "https://example.test/1",
+            new string('a', 64), "registre-1", "entree-1");
+        var b = a with
+        {
+            Id = Guid.NewGuid(),
+            ObservationId = 2,
+            Authority = "conseil",
+            Source = "registre-2",
+            Url = "https://example.test/2",
+            Sha256 = new string('b', 64)
+        };
+        IdentityDecision[] Compare(PersonRecord other) =>
+            PersonRecordResolution.Resolve([a, other], new IdentityDirections([]), []).ToArray();
+
+        Assert.Equal(Assert.Single(Compare(b)), Assert.Single(Compare(b with { Source = "annuaire", Producer = "Autre éditeur" })));
+        Assert.Empty(Compare(b with { Sha256 = a.Sha256 }));
+        Assert.Empty(Compare(b with { Url = a.Url }));
+        Assert.Empty(Compare(b with { IsPrimary = false }));
+        Assert.Empty(Compare(b with { BirthPrecision = "month" }));
+        Assert.Empty(Compare(b with { BirthValue = null }));
+    }
+
     private static PersonObservation Primary(string given, string family) =>
         Person(PrimarySource, given, family, new(PrimarySource, "17", true), null);
 

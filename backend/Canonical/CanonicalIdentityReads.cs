@@ -150,6 +150,10 @@ internal static partial class CanonicalIdentityReads
                            canonical_observation_id, alias_observation_id, NULL::bigint[]
                     FROM read_model.territorial_mandate_identity WHERE canonical_id = root.canonical_id
                     UNION ALL
+                    SELECT canonical_id, alias_id, method, rule_version, reference_id,
+                           canonical_observation_id, alias_observation_id, NULL::bigint[]
+                    FROM read_model.person_record_evidence WHERE canonical_id = root.canonical_id
+                    UNION ALL
                     SELECT * FROM read_model.mandate_summary_documents WHERE canonical_id = root.canonical_id
                     UNION ALL
                     SELECT DISTINCT canonical_id, alias_id, method, rule_version, reference_id,
@@ -368,7 +372,7 @@ internal static partial class CanonicalIdentityReads
             actor.Method,
             actor.RuleVersion,
             actor.ReferenceId,
-            providerEntityId = actor.HolderLink || actor.Method == "government_appointment" ? null : actor.ActorKey,
+            providerEntityId = actor.HolderLink || actor.Method is "government_appointment" or "corroborated_person_records" ? null : actor.ActorKey,
             actor.ComparisonDate,
             actor.UsesSignature,
             actor.SilentActArticles,

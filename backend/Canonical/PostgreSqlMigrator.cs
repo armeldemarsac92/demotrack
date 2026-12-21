@@ -33,8 +33,16 @@ internal sealed class PostgreSqlMigrator(NpgsqlDataSource dataSource)
             throw new InvalidOperationException("Aucune migration PostgreSQL incorporée.");
         }
 
+        // Restored databases register projection readers in a catalogue.
+        // New installations expose those same reads directly as queries.
+        var hasCatalogue = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+            "SELECT to_regclass('knowledge.identity_publication_proof_adapter') IS NOT NULL",
+            transaction: transaction, cancellationToken: cancellationToken));
+        var otherSchema = hasCatalogue ? ".fresh.sql" : ".legacy.sql";
         foreach (var resource in resources)
         {
+            if (resource.EndsWith(otherSchema, StringComparison.Ordinal))
+                continue;
             var filename = resource[ResourcePrefix.Length..];
             using var reader = new StreamReader(assembly.GetManifestResourceStream(resource)!);
             var sql = await reader.ReadToEndAsync(cancellationToken);

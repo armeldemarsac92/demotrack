@@ -22,7 +22,6 @@ export type NameMatches = { items: NameMatch[]; overflow: boolean };
 
 export type DirectoryEntity = Entity & {
   source?: string;
-  nameKey?: string;
   nameMatches?: NameMatches | null;
 };
 
