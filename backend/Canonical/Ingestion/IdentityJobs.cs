@@ -11,6 +11,7 @@ internal static class IdentityJobs
         services.TryAddSingleton<IdentityEvidenceRechecks>();
         services.TryAddSingleton<IdentityCandidateAudit>();
         services.TryAddSingleton<IdentityExclusions>();
+        RegisterLocal(services, new FilingIdentityReview());
         RegisterQueue(services, "appointment-proofs", (work, token) => work.AppointmentsAsync(token));
         RegisterQueue(services, "citation-proofs", (work, token) => work.CitationsAsync(token));
     }

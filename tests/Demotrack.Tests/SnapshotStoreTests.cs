@@ -1563,7 +1563,6 @@ public sealed class SnapshotStoreTests
                     SET check_revision = 1, outcome = 'checked', checked_at = now(), xml_document_id = @xmlId, proved_at = now(),
                         valid_until = now() + interval '45 days', checked_export_batch_id = @exportBatch, checked_export_matched = true
                     WHERE id = @Id;
-                    SELECT knowledge.recheck_provider_links();
                     """, new
                 {
                     reference.Id,
@@ -1572,6 +1571,7 @@ public sealed class SnapshotStoreTests
                     version,
                     exportBatch
                 });
+                Assert.True(await projection.RebuildAsync(source, default));
             }
 
             Task<Guid> PersonIdAsync(string key) => db.QuerySingleAsync<Guid>(
@@ -1596,7 +1596,7 @@ public sealed class SnapshotStoreTests
                 """);
             Assert.Empty(await PublicLinksAsync());
             var recovery = new IdentityOperations(dataSource);
-            Assert.False(await recovery.ReviewNextAsync(new ParliamentaryDeclarationReview(), default));
+            Assert.False(await recovery.ReviewNextAsync(new FilingIdentityReview(), default));
             Assert.Equal(canonical, Assert.Single(await PublicLinksAsync()));
             Assert.False(await db.ExecuteScalarAsync<bool>("SELECT EXISTS (SELECT FROM knowledge.identity_reconciliation_run)"));
             Assert.Equal((first.Id, uuid, version), Assert.Single(await PublicProofsAsync()));
@@ -1613,7 +1613,7 @@ public sealed class SnapshotStoreTests
                 {
                     // A third actor claims the second dossier in the index, without fetching another XML.
                     await IndexAsync(new("assemblee:person:PA999992", competing.DossierUrl, "tiers.xml", "csv:row:5"));
-                    await db.ExecuteAsync("SELECT knowledge.recheck_provider_links()");
+                    Assert.True(await projection.RebuildAsync(source, default));
                     Assert.Empty(await PublicLinksAsync());
                     Assert.Empty(await PublicProofsAsync());
                     Assert.Equal(alias, await db.QuerySingleAsync<Guid>("SELECT entity_id FROM read_model.disputed_filing"));
@@ -1628,8 +1628,10 @@ public sealed class SnapshotStoreTests
 
             // The archive and declaration have different independent proofs for
             // the same anchor. A denial between them must reach both paths.
-            await PublishAsync(AssembleeObservations.Map(new AssembleeSnapshot(assemblyDocument, [actor], [chamber], [mandate], [],
-                Received: 1, Excluded: 0, Rejected: 0, VersionUpdatedAt: collected.ToString("O")), AssembleeConnector.ArchiveSource) with
+            await PublishAsync(AssembleeObservations.Map(new AssembleeSnapshot(
+                assemblyDocument with { Url = AssembleeConnector.ArchiveUrl, Sha256 = new string('9', 64) },
+                [actor], [chamber], [mandate], [], Received: 1, Excluded: 0, Rejected: 0,
+                VersionUpdatedAt: collected.ToString("O")), AssembleeConnector.ArchiveSource) with
             {
                 MinimumCoverage = new Dictionary<string, int> { ["person"] = 1, ["position"] = 1 }
             });
@@ -1820,8 +1822,8 @@ public sealed class SnapshotStoreTests
             const string archive = AssembleeConnector.ArchiveSource;
             var store = new SnapshotStore(dataSource);
             var projection = new IdentityProjection(dataSource);
-            var actor = new AssembleeActor(actorId, "Camille", "Exemple", "acteur/PA999991.json", null, null);
-            var homonym = actor with { ExternalId = homonymId, Locator = "acteur/PA999992.json" };
+            var actor = new AssembleeActor(actorId, "Camille", "Exemple", "json/acteur/PA999991.json#$.acteur.etatCivil.ident", null, null);
+            var homonym = actor with { ExternalId = homonymId, Locator = "json/acteur/PA999992.json#$.acteur.etatCivil.ident" };
             var chamber = new AssembleeBody("PO999991", "Assemblée nationale", "ASSEMBLEE", "organe/PO999991.json");
             var seat = new AssembleeMandate("PM999991", actorId, chamber.ExternalId, chamber.Type, currentTitle,
                 new DateOnly(2024, 7, 8), null, null, actor.Locator + "#mandat");
@@ -1837,7 +1839,8 @@ public sealed class SnapshotStoreTests
             {
                 var filename = $"{source}.json.zip";
                 var document = new SourceDocument(source, "Assemblée nationale", "Mandats et organes", filename,
-                    $"https://example.test/{filename}", "Mandats et organes", "2026-03-03T08:00:00Z", null, filename,
+                    source == current ? AssembleeConnector.ExportUrl : AssembleeConnector.ArchiveUrl,
+                    "Mandats et organes", "2026-03-03T08:00:00Z", null, filename,
                     "Licence ouverte Etalab", new string(digest, 64));
                 var snapshot = new AssembleeSnapshot(document, actors, [chamber], [mandate], [],
                     Received: 1, Excluded: 0, Rejected: 0, VersionUpdatedAt: "2026-03-02T08:00:00Z");

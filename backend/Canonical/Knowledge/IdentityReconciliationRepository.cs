@@ -88,7 +88,7 @@ internal sealed class IdentityReconciliationRepository(NpgsqlConnection db, Npgs
         var query = sweep.Phase switch
         {
             IdentitySweep.Identifiers => """
-                SELECT reference_id COLLATE "C" FROM knowledge.provider_reference_key
+                SELECT reference_id COLLATE "C" FROM knowledge.person_registration_review_key
                 WHERE @LastKey::text IS NULL OR reference_id COLLATE "C" > @LastKey
                 ORDER BY 1 LIMIT @size
                 """,
@@ -115,12 +115,12 @@ internal sealed class IdentityReconciliationRepository(NpgsqlConnection db, Npgs
 
     internal Task<int> ProviderSourcesAsync() => db.ExecuteScalarAsync<int>(Command("""
         SELECT count(DISTINCT b.source) FROM knowledge.maintained_batch b WHERE b.scope = ''
-          AND EXISTS (SELECT FROM ingestion.person_observation p
-                      WHERE p.batch_id = b.id AND p.identifier_authority IS NOT NULL)
+          AND EXISTS (SELECT FROM ingestion.person_observation p JOIN ingestion.person_registration r USING (observation_id)
+                      WHERE p.batch_id = b.id)
         """));
 
     internal Task ReconcileReferencesAsync(string[] keys) =>
-        db.ExecuteAsync(Command("SELECT knowledge.reconcile_provider_references(@keys)", new { keys }));
+        new PersonRegistrations(db, tx, token).RecheckAsync(keys);
 
     internal Task RecheckAssignmentsAsync(string[] keys) =>
         db.ExecuteAsync(Command("SELECT knowledge.reconcile_assignments(@keys)", new { keys }));

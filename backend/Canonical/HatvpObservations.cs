@@ -18,7 +18,7 @@ internal static class HatvpObservations
         foreach (var declaration in snapshot.Declarations)
         {
             token.ThrowIfCancellationRequested();
-            Append(declaration, observations);
+            Append(declaration, observations, snapshot.Document.Url == HatvpConnector.ExportUrl);
         }
 
         var document = snapshot.Document;
@@ -30,7 +30,7 @@ internal static class HatvpObservations
             new Dictionary<string, int> { ["declaration"] = 1_000, ["position"] = 0, ["organization"] = 0, ["interest"] = 0 });
     }
 
-    private static void Append(HatvpDeclaration declaration, List<Observation> observations)
+    private static void Append(HatvpDeclaration declaration, List<Observation> observations, bool official)
     {
         var filing = MappedDeclaration.Map(declaration);
         var edition = $"hatvp:parliament-tuple:{filing.ExternalId}:{filing.Version}";
@@ -42,7 +42,8 @@ internal static class HatvpObservations
         observations.Add(new PersonObservation(Evidence(filing.PersonId, $"{filing.Locator}/general/declarant", true),
             filing.PersonId, filing.GivenName, filing.FamilyName));
         observations.Add(new DeclarationObservation(Evidence(filing.Id, filing.Locator, true), filing.PersonId,
-            filing.ExternalId, filing.Version, declaration.Type.Value, filing.FiledAt, declaration.FiledAt?.Precision));
+            filing.ExternalId, filing.Version, declaration.Type.Value, filing.FiledAt, declaration.FiledAt?.Precision,
+            FilingAuthority: official && declaration.Type.Value is "DI" or "DIA" ? HatvpConnector.Source : null));
 
         var occurrences = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var holding in declaration.FinancialParticipations)

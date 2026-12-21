@@ -261,7 +261,7 @@ internal static class CanonicalDeclaredCollaborations
                elected.entity_id AS EmployerId, elected.display_name AS EmployerName, elected_mention.source_entity_id AS EmployerKey,
                employment.employer_observation_id AS EmployerObservationId,
                employment.employer_position_observation_id AS EmployerPositionObservationId,
-               read_model.declaration_url(filing.provider_id, filing.provider_version) AS DeclarationUrl,
+               read_model.filing_url(filing.observation_id) AS DeclarationUrl,
                filing.filed_value AS FiledAt, filing.provider_id AS DeclarationKey,
                filing.provider_version AS DeclarationVersion, detail.declared_retained AS DeclaredRetained
         FROM selected AS employment

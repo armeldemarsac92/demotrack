@@ -1,5 +1,4 @@
 using System.Globalization;
-using Demotrack.Canonical.Knowledge;
 using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -31,9 +30,6 @@ internal sealed record SourceAdapter(string Source, string MappingVersion, TimeS
 
     internal Func<IServiceProvider, DocumentBatchSource>? DocumentBatch { get; init; }
 
-    internal IdentityReviewFamily[] LocalReviews { get; init; } = [];
-
-    internal bool RecheckProviderLinks { get; init; }
     internal Func<string, bool>? ValidArchive { get; init; }
     internal Func<string, bool>? ImportSucceeded { get; init; }
     internal Func<string, string?>? ObservationWithdrawalAlias { get; init; }
@@ -108,7 +104,6 @@ internal static class SourceCatalog
         new(HatvpConnector.Source, HatvpObservations.MappingVersion, Daily, services => services.TryAddSingleton<HatvpConnector>(),
             async (services, _, token) => await HatvpDeclarationFields.ImportAsync(services, token))
         {
-            RecheckProviderLinks = true,
             DocumentBatch = services => HatvpDeclarationFields.BatchSource(services.GetRequiredService<IConfiguration>())
         },
         new(EthicsConnector.Source, EthicsObservations.MappingVersion, Daily, services =>
@@ -123,9 +118,7 @@ internal static class SourceCatalog
             services.TryAddSingleton<HatvpParliamentChecks>();
         }, Client: HatvpParliamentReferences.ClientName)
         {
-            Enabled = config => HatvpEnabled(config, HatvpParliamentChecks.Source),
-            LocalReviews = [new ParliamentaryDeclarationReview()],
-            RecheckProviderLinks = true
+            Enabled = config => HatvpEnabled(config, HatvpParliamentChecks.Source)
         },
         new(HatvpMunicipalChecks.Source, "", TimeSpan.FromMinutes(15), services =>
         {
@@ -159,21 +152,18 @@ internal static class SourceCatalog
             services.TryAddSingleton<AssembleeConnector>();
             services.TryAddSingleton<AssembleeVotes>();
         }, async (services, _, token) => await ParliamentBallots.ImportAsync(services.GetRequiredService<SnapshotStore>(),
-            AssembleeVotes.Source, services.GetRequiredService<AssembleeVotes>().ReadAsync(token), token), AssembleeConnector.Source)
-        { RecheckProviderLinks = true },
+            AssembleeVotes.Source, services.GetRequiredService<AssembleeVotes>().ReadAsync(token), token), AssembleeConnector.Source),
         new(SenatConnector.Source, SenatObservations.MappingVersion, TwiceDaily, services =>
         {
             services.TryAddSingleton<SenatConnector>();
             services.TryAddSingleton<SenatObservations>();
-        }, async (services, _, token) => await services.GetRequiredService<SenatObservations>().ImportAsync(token))
-        { RecheckProviderLinks = true },
+        }, async (services, _, token) => await services.GetRequiredService<SenatObservations>().ImportAsync(token)),
         new(SenatVotes.Source, "dosleg.sql:", TwiceDaily, services =>
         {
             services.TryAddSingleton<SenatConnector>();
             services.TryAddSingleton<SenatVotes>();
         }, async (services, _, token) => await ParliamentBallots.ImportAsync(services.GetRequiredService<SnapshotStore>(),
-            SenatVotes.Source, services.GetRequiredService<SenatVotes>().ReadAsync(token), token), SenatConnector.Source)
-        { RecheckProviderLinks = true },
+            SenatVotes.Source, services.GetRequiredService<SenatVotes>().ReadAsync(token), token), SenatConnector.Source),
         new(SenatAgasConnector.Source, "", Daily, services =>
         {
             services.TryAddSingleton<SenatConnector>();
@@ -212,12 +202,6 @@ internal static class SourceCatalog
     private static readonly Dictionary<string, SourceAdapter> BySource = Adapters.ToDictionary(a => a.Source, StringComparer.Ordinal);
 
     internal static IEnumerable<SourceAdapter> Scheduled => Adapters.Where(a => a.Interval.HasValue);
-
-    internal static void RegisterProofReviews(IServiceCollection services)
-    {
-        foreach (var review in Adapters.SelectMany(adapter => adapter.LocalReviews))
-            IdentityJobs.RegisterLocal(services, review);
-    }
 
     internal static void RegisterDocumentBatches(IServiceCollection services, IConfiguration configuration)
     {
@@ -293,7 +277,7 @@ internal static class SourceCatalog
             services.TryAddSingleton<AssembleeConnector>();
             services.TryAddSingleton<AssembleeObservations>();
         }, async (services, _, token) => await services.GetRequiredService<AssembleeObservations>().ImportAsync(source, token))
-        { RecheckProviderLinks = true, OrganizationKeyAuthority = AssembleeConnector.Source };
+        { OrganizationKeyAuthority = AssembleeConnector.Source };
 
     internal static SourceAdapter Hearings(HearingSource reader) =>
         new(reader.Source, "", Daily, services =>

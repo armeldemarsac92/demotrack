@@ -30,7 +30,9 @@ internal sealed class SenatObservations(SenatConnector connector, SnapshotStore 
         {
             var key = PersonKey(actor.ExternalId);
             observations.Add(new PersonObservation(Evidence(key, actor.Locator) with { WithdrawalAliases = [actor.ExternalId] },
-                key, actor.GivenName, actor.FamilyName));
+                key, actor.GivenName, actor.FamilyName, OfficialId:
+                document.Url == SenatConnector.ExportUrl && IsRosterRecord(actor)
+                    ? new PersonRegistration(SenatConnector.Source, actor.ExternalId, IsPrimary: true) : null));
 
             if (!string.IsNullOrWhiteSpace(actor.DeclaredProfession) && !string.IsNullOrWhiteSpace(actor.ProfessionLocator))
             {
@@ -84,6 +86,17 @@ internal sealed class SenatObservations(SenatConnector connector, SnapshotStore 
                 EffectiveToPrecision: mandate.EndsAt is null ? null : "day",
                 TemporalConflict: rejected, ElectedAt: mandate.ElectedAt, SourceStatus: mandate.Status));
         }
+    }
+
+    private static bool IsRosterRecord(SenatActor actor)
+    {
+        const string prefix = SenatConnector.SenatorsFile + "#L";
+        var suffix = $" (sen:{actor.ExternalId})";
+        return actor.ExternalId.Length == 6 && actor.ExternalId.All(char.IsAsciiLetterOrDigit)
+            && actor.Locator.StartsWith(prefix, StringComparison.Ordinal) && actor.Locator.EndsWith(suffix, StringComparison.Ordinal)
+            && actor.Locator.Length > prefix.Length + suffix.Length
+            && int.TryParse(actor.Locator.AsSpan(prefix.Length, actor.Locator.Length - prefix.Length - suffix.Length),
+                NumberStyles.None, CultureInfo.InvariantCulture, out var line) && line > 0;
     }
 
     private static string PersonKey(string externalId) => $"senat:person:{externalId}";

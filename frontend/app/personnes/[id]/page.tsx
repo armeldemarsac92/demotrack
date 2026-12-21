@@ -8,7 +8,7 @@ import { canonicalDecision, readCanonicalDecisions } from "@/lib/canonical-graph
 import { readCanonicalInterests } from "@/lib/canonical-interests";
 import { EvidenceList } from "@/components/evidence";
 import { CanonicalProfileSource, Decisions, ProfileHeader, Timeline } from "@/components/profile";
-import { type Entity, type Evidence, type Query, type VerifiedIdentity, entityPath, getApi, readEntitySegment, readPositionCursor } from "@/lib/api";
+import { type Entity, type Evidence, type IdentityLink, type Query, type VerifiedIdentity, entityPath, getApi, readEntitySegment, readPositionCursor } from "@/lib/api";
 import { displayStatus } from "@/lib/format";
 import { legacyProfileEndpoint, readProfileEntity } from "@/lib/profile-reads";
 import { documentarySourceLabels } from "@/lib/source-evidence";
@@ -40,18 +40,16 @@ type CanonicalIdentity = {
   canonicalId: string;
   state: keyof typeof canonicalIdentityStates;
   identities: (Entity & { source: string })[];
-  links: {
+  links: (IdentityLink & {
     aliasId: string;
     canonicalId: string;
-    method: string;
     ruleVersion: number;
-    referenceId: string | null;
     comparisonDate?: string | null;
     usesSignature?: boolean | null;
     silentActArticles?: string[] | null;
     governmentDossier?: { assignmentId: number; appointmentId: number; mandateId: number; filingId: number } | null;
     sources: Evidence[];
-  }[];
+  })[];
 };
 
 const canonicalIdentitySourceLabels: Record<string, string> = {
@@ -62,9 +60,9 @@ const canonicalIdentitySourceLabels: Record<string, string> = {
   senat: "Fiche du Sénat",
 };
 
-function identityProofLabel(method: string) {
-  switch (method) {
-    case "exact_hatvp_parliament_declaration": return "Voir le rapprochement avec la déclaration HATVP";
+function identityProofLabel(link: IdentityLink) {
+  if (link.hatvpProof) return "Vérifier l’identité dans le registre et la déclaration";
+  switch (link.method) {
     case "exact_provider_id": return "Voir la preuve du même identifiant parlementaire";
     case "dated_mandate": return "Comparer les deux sources du mandat daté";
     case "mandate_summary": return "Comparer la période de la notice aux mandats du registre";
@@ -103,6 +101,7 @@ function CanonicalPersonIdentity({ identity, source }: { identity: CanonicalIden
   const sourceProfiles = confirmed && confirmed.id === confirmed.canonicalId
     ? confirmed.identities.filter((item) => item.id !== confirmed.id)
     : [];
+  const filingAliases = new Set(confirmed?.links.filter(link => link.hatvpProof).map(link => link.aliasId));
 
   return (
     <aside className="profile-sidebar" aria-labelledby="identite-professionnelle">
@@ -122,7 +121,8 @@ function CanonicalPersonIdentity({ identity, source }: { identity: CanonicalIden
           <ul className="hierarchy">
             {sourceProfiles.map((item) => <li key={item.id}>
               <Link className="text-link" href={entityPath(item)} prefetch={false}>
-                {canonicalIdentitySourceLabels[item.source] ?? "Fiche source"} · {item.name}
+                {canonicalIdentitySourceLabels[item.source]
+                  ?? (filingAliases.has(item.id) ? "Fiche de la déclaration publiée" : "Fiche source")} · {item.name}
               </Link>
             </li>)}
           </ul>
@@ -142,7 +142,7 @@ function CanonicalPersonIdentity({ identity, source }: { identity: CanonicalIden
               <p className="note">La notice résume la période du premier au dernier mandat. Les dates de chaque mandat permettent de vérifier les interruptions.</p>
             )}
             {affiliationIdentityNotes[link.method] && <p className="note">{affiliationIdentityNotes[link.method]}</p>}
-            <EvidenceList sources={link.sources} label={identityProofLabel(link.method)} />
+            <EvidenceList sources={link.sources} label={identityProofLabel(link)} />
           </li>)}
         </ul>
       </>}
@@ -151,12 +151,13 @@ function CanonicalPersonIdentity({ identity, source }: { identity: CanonicalIden
   );
 }
 
-function identitySourceLabel(id: string) {
+function identitySourceLabel(id: string, publishedFiling: boolean) {
   if (id.startsWith("dila:")) return "Affectation dans l’annuaire de l’État";
   if (id.startsWith("jorf:")) return "Acte du Journal officiel";
   if (id.startsWith("hatvp:")) return "Déclaration HATVP";
   if (id.startsWith("assemblee:")) return "Fiche de l’Assemblée nationale";
   if (id.startsWith("senat:")) return "Fiche du Sénat";
+  if (publishedFiling) return "Fiche de la déclaration publiée";
   return "Fiche de la notice institutionnelle";
 }
 
@@ -223,6 +224,7 @@ export default async function PersonPage({ params, searchParams }: Props) {
   const identity = person.identities && person.sources
     ? { id: person.id, kind: person.kind, identities: person.identities, sources: person.sources }
     : linkedIdentity;
+  const filingLinks = person.links?.filter(link => link.hatvpProof) ?? [];
   const parliamentaryId = identity?.identities.find(observed => /^(assemblee|senat):person:/.test(observed.id))?.id ||
     (/^(assemblee|senat):person:/.test(person.id) ? person.id : undefined);
   const assemblyId = person.id.startsWith("assemblee:person:") ? person.id :
@@ -271,8 +273,8 @@ export default async function PersonPage({ params, searchParams }: Props) {
               {person.links?.some(link => link.method === "nominal_document" && link.referenceId) && (
                 <p>L’affectation dans l’annuaire renvoie à l’acte de nomination. Les pièces concordent sur la personne, la fonction et l’organisme.</p>
               )}
-              {identity.identities.some(observed => observed.id.startsWith("hatvp:")) && (
-                <p>Le registre HATVP associe les déclarations aux identifiants parlementaires fournis par les institutions.</p>
+              {filingLinks.length > 0 && (
+                <p>Le registre parlementaire, l’index et la déclaration permettent de vérifier l’identité du déclarant.</p>
               )}
               {identity.identities.some(observed => observed.id.startsWith("biographies:")) && (
                 <p>La notice et l’export parlementaire concordent sur le nom, l’institution et les années du premier et du dernier mandat.</p>
@@ -281,7 +283,7 @@ export default async function PersonPage({ params, searchParams }: Props) {
                 {identity.identities.map(observed => (
                   <li key={observed.id}>
                     <Link className="text-link" href={entityPath(observed)}>
-                      {identitySourceLabel(observed.id)}
+                      {identitySourceLabel(observed.id, filingLinks.some(link => observed.source != null && link.aliasSource === observed.source))}
                     </Link>
                   </li>
                 ))}

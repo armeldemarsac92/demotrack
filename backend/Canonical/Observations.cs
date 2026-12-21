@@ -113,9 +113,13 @@ internal abstract record Observation(ObservationEvidence Evidence)
     internal ActRegistration? Registration { get; init; }
 }
 
+// A registration is scoped to the issuing authority. Any publication can
+// reproduce the identifier. Only a register can attest the primary record.
+internal sealed record PersonRegistration(string Authority, string Identifier, bool IsPrimary, string? ProfileLocator = null);
+
 internal sealed record PersonObservation(
     ObservationEvidence Evidence, string SourceEntityId, string GivenName, string FamilyName,
-    string? CoverageKind = null, string? IdentifierAuthority = null, string? ProfileUrl = null,
+    string? CoverageKind = null, PersonRegistration? OfficialId = null, string? ProfileUrl = null,
     NamedAct? NamedAct = null) : Observation(Evidence);
 
 internal sealed record EthicsOpinionObservation(
@@ -124,7 +128,7 @@ internal sealed record EthicsOpinionObservation(
 
 internal sealed record DeclarationObservation(
     ObservationEvidence Evidence, string PersonKey, string ProviderId, string ProviderVersion, string DeclarationKind,
-    string? FiledValue, string? FiledPrecision) : Observation(Evidence);
+    string? FiledValue, string? FiledPrecision, string? FilingAuthority = null) : Observation(Evidence);
 
 internal sealed record InterestObservation(
     ObservationEvidence Evidence, string PersonKey, string IssuerName, decimal? CapitalPercentage,

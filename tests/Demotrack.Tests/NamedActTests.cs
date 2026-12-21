@@ -347,8 +347,8 @@ public sealed class NamedActTests
             var projection = new IdentityProjection(dataSource);
             foreach (var input in new[]
             {
-                Publication("annuaire", 'c', null, identified: true),
-                Publication("rapport", 'b', new NamedAct(Later, "subject", [Earlier]), identified: true),
+                Publication("annuaire", 'c', null, registration: new PersonRegistration("annuaire", "88", IsPrimary: true)),
+                Publication("rapport", 'b', new NamedAct(Later, "subject", [Earlier]), registration: new PersonRegistration("annuaire", "88", IsPrimary: false)),
                 Publication("registre", 'a', new NamedAct(Earlier, "subject", []))
             })
             {
@@ -412,8 +412,8 @@ public sealed class NamedActTests
             var store = new SnapshotStore(dataSource);
             var projection = new IdentityProjection(dataSource);
             var target = new NamedAct(Earlier, "subject", []);
-            var primary = Publication("annuaire", 'a', target, identified: true);
-            var corroboration = Publication("registre", 'c', target, identified: true);
+            var primary = Publication("annuaire", 'a', target, registration: new PersonRegistration("annuaire", "88", IsPrimary: true));
+            var corroboration = Publication("registre", 'c', target, registration: new PersonRegistration("annuaire", "88", IsPrimary: false));
             var citing = Publication("rapport", 'b', new NamedAct(Later, "subject", [Earlier]));
             var publications = new[] { primary, citing, corroboration };
             var delivered = 0;
@@ -534,7 +534,7 @@ public sealed class NamedActTests
             var store = new SnapshotStore(dataSource);
             var projection = new IdentityProjection(dataSource);
             var earlier = Publication("registre", 'a', new NamedAct(Earlier, "subject", []));
-            var later = Publication("rapport", 'b', new NamedAct(Later, "subject", [Earlier]), identified: true);
+            var later = Publication("rapport", 'b', new NamedAct(Later, "subject", [Earlier]), registration: new PersonRegistration("annuaire", "88", IsPrimary: false));
 
             await Publish(citingFirst ? later : earlier);
             Assert.Empty(await History());
@@ -556,7 +556,7 @@ public sealed class NamedActTests
 
             if (citingFirst)
             {
-                await Publish(Publication("annuaire", 'c', null, identified: true));
+                await Publish(Publication("annuaire", 'c', null, registration: new PersonRegistration("annuaire", "88", IsPrimary: true)));
                 Assert.Equal(["confirmed", "ambiguous"], await History());
                 Assert.Equal(0, await Visible());
                 var other = Publication("tiers", 'd', new NamedAct(Later with { Number = "8" }, "subject", [Earlier]));
@@ -619,15 +619,15 @@ public sealed class NamedActTests
             }
         });
 
-    internal static ObservationSnapshot Publication(string source, char digest, NamedAct? act, bool identified = false)
+    internal static ObservationSnapshot Publication(string source, char digest, NamedAct? act, PersonRegistration? registration = null)
     {
         var day = act?.Act.IssuedOn ?? Later.IssuedOn;
         var document = new ObservationDocument(source, "1", source, "Acte de qualification",
             $"https://example.test/{source}", "Test", DateTimeOffset.UtcNow, day, new string(digest, 64));
         var evidence = new ObservationEvidence("person", "page 1", "official_record", day,
             act?.Citations.Select(r => r.Key).ToArray() ?? [], SourceRecordId: "88");
-        var person = new PersonObservation(evidence, identified ? "annuaire:person:88" : source + "-titulaire",
-            "Camille", "Exemple", IdentifierAuthority: identified ? "annuaire" : null, NamedAct: act);
+        var person = new PersonObservation(evidence, registration is not null ? "annuaire:person:88" : source + "-titulaire",
+            "Camille", "Exemple", OfficialId: registration, NamedAct: act);
         return new(source, document, [person], 1, 0, new Dictionary<string, int>());
     }
 }

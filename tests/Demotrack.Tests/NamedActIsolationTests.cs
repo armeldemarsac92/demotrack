@@ -257,8 +257,8 @@ public sealed class NamedActIsolationTests
             foreach (var input in new[]
             {
                 Publication("registre", 'a', new NamedAct(earlier, "subject", [])),
-                Publication("rapport", 'b', new NamedAct(later, "subject", [earlier]), identified: true),
-                Publication("annuaire", 'c', null, identified: true)
+                Publication("rapport", 'b', new NamedAct(later, "subject", [earlier]), registration: new PersonRegistration("annuaire", "88", IsPrimary: false)),
+                Publication("annuaire", 'c', null, registration: new PersonRegistration("annuaire", "88", IsPrimary: true))
             })
                 await projection.ProjectAsync(await Accept(input), default);
             Assert.Equal(["ambiguous"], await States());

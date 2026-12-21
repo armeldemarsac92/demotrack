@@ -202,7 +202,13 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         var careers = scope is null && await connection.QuerySingleAsync<bool>(new CommandDefinition(
             "SELECT knowledge.rebuild_lobbying_proofs(@source)", new { source }, transaction, cancellationToken: token));
         var retained = scope is null && await new PositionProofRecovery(connection, transaction, token).RepairAsync(source);
-        var rebuilt = editions.Count != 0 || careers || retained;
+        var directory = scope is null && await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT EXISTS (SELECT FROM ingestion.filing_catalogue c
+                           JOIN ingestion.document d ON d.id = c.document_id WHERE d.source = @source)
+            """, new { source }, transaction, cancellationToken: token));
+        if (directory)
+            await new FilingIdentity(connection, transaction, token).RecheckAsync("rebuild_repair");
+        var rebuilt = editions.Count != 0 || careers || retained || directory;
         if (rebuilt)
         {
             var batches = editions.Select(edition => edition.ImportId).ToArray();
@@ -217,16 +223,23 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         return rebuilt;
     }
 
-    private sealed record PublishedEdition(Guid ImportId, string Source, long Revision, string Scope, Guid? PreviousImport)
-    {
-        public bool RecheckReferences => Scope.Length == 0 && SourceCatalog.Find(Source)?.RecheckProviderLinks == true;
-    }
+    private sealed record PublishedEdition(Guid ImportId, string Source, long Revision, string Scope, Guid? PreviousImport);
 
     private static async Task PublishAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         PublishedEdition edition, CancellationToken token)
     {
         // Keep the receipt and all writes atomic. Each set operation has its own ordinary command timeout.
         foreach (var sql in Projection)
+            await connection.ExecuteAsync(new CommandDefinition(sql, edition, transaction, cancellationToken: token));
+
+        if (edition.Scope.Length == 0)
+        {
+            var change = ProjectionChange.Publication(edition.ImportId, edition.PreviousImport);
+            await new PersonRegistrations(connection, transaction, token).RefreshAsync(change);
+            await new FilingIdentity(connection, transaction, token).RefreshAsync(change, "observation_batch");
+        }
+
+        foreach (var sql in DependentProjections)
             await connection.ExecuteAsync(new CommandDefinition(sql, edition, transaction, cancellationToken: token));
     }
 
@@ -291,9 +304,15 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         FROM ingestion.position_history h
         JOIN knowledge.position p ON p.observation_id = h.observation_id
         CROSS JOIN LATERAL (VALUES (p.person_id), (p.organization_id)) participant(entity_id)
-        JOIN knowledge.identity i ON i.id = participant.entity_id AND i.source = @Source
-        JOIN knowledge.identity_observation party ON (party.batch_id, party.kind, party.source_entity_id) =
-            (h.origin_batch, i.kind, i.source_entity_id)
+        CROSS JOIN LATERAL (
+            SELECT kind, source_entity_id FROM knowledge.identity
+            WHERE id = participant.entity_id AND source = @Source LIMIT 1
+        ) i
+        CROSS JOIN LATERAL (
+            SELECT observation_id FROM knowledge.identity_observation
+            WHERE (batch_id, kind, source_entity_id) = (h.origin_batch, i.kind, i.source_entity_id)
+            LIMIT 1
+        ) party
         WHERE h.batch_id = @ImportId
         ON CONFLICT (observation_id) DO NOTHING;
 
@@ -438,10 +457,12 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                         read_model.projected_identity, read_model.projected_position, read_model.projected_relationship;
             END IF;
         END $projection$;
-        """,
         """
-        SELECT knowledge.reconcile_provider_people(@Source) WHERE @Scope = '';
-        SELECT knowledge.recheck_provider_links('observation_batch') WHERE @RecheckReferences;
+    ];
+
+    private static readonly string[] DependentProjections =
+    [
+        """
         SELECT knowledge.index_candidates(@ImportId);
         SELECT knowledge.index_named_acts(@ImportId);
         SELECT knowledge.index_assignments(@ImportId, @PreviousImport);

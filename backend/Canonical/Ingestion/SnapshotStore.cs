@@ -515,15 +515,15 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             WHERE @scope = 'observation' AND b.source = @source
             ON CONFLICT DO NOTHING;
             SELECT ingestion.restrict_members(@source, @key, NULL) WHERE @scope = 'observation';
-            SELECT knowledge.reconcile_provider_people(@source, CASE WHEN @scope = 'observation' THEN @key END);
-            SELECT knowledge.recheck_provider_links('withdrawal') WHERE @recheckReferences;
-            """, new { source, scope, key, keys, recheckReferences = adapter?.RecheckProviderLinks == true },
+            """, new { source, scope, key, keys },
             transaction, cancellationToken: token));
+        var change = ProjectionChange.Withdrawal(source, scope, key);
+        await new PersonRegistrations(connection, transaction, token).RefreshAsync(change);
+        await new FilingIdentity(connection, transaction, token).RefreshAsync(change, "withdrawal");
         await RecusalProjection.RefreshAsync(connection, transaction, source, token);
         await IdentityProjection.RecheckPositionHistoryAsync(connection, transaction, source, token);
         await BiographyReadingQueue.DiscardWithdrawnAsync(connection, transaction, source, token);
         await ProfessionalRevisionRepository.ReopenAsync(connection, transaction, source, token);
-        var change = ProjectionChange.Withdrawal(source, scope, key);
         await RegionalCouncilProjection.RefreshAsync(connection, transaction, change, "withdrawal", token);
         await IdentityProjection.RecheckDocumentaryLinksAsync(connection, transaction, change, "withdrawal", token);
         await transaction.CommitAsync(token);
@@ -687,7 +687,10 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                 member_key = evidence.WithdrawalMember,
                 member_aliases = evidence.MemberAliases,
                 source_entity_id = person?.SourceEntityId ?? organization?.SourceEntityId,
-                identifier_authority = person?.IdentifierAuthority ?? decision?.IdentifierAuthority ?? attestation?.IdentifierAuthority,
+                identifier_authority = person?.OfficialId?.Authority ?? decision?.IdentifierAuthority ?? attestation?.IdentifierAuthority,
+                registration_id = person?.OfficialId?.Identifier,
+                is_primary = person?.OfficialId?.IsPrimary,
+                profile_locator = person?.OfficialId?.ProfileLocator,
                 profile_url = person?.ProfileUrl,
                 given_name = person?.GivenName,
                 family_name = person?.FamilyName,
@@ -750,6 +753,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                 capital_percentage = interest?.CapitalPercentage,
                 share_count = interest?.ShareCount,
                 valuation_euro = interest?.ValuationEuro,
+                filing_authority = declaration?.FilingAuthority,
                 provider_id = declaration?.ProviderId,
                 provider_version = declaration?.ProviderVersion,
                 declaration_kind = declaration?.DeclarationKind,
@@ -859,12 +863,13 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                 opinion_number text, opinion_on date, opinion_category text, opinion_outcome text,
                 opinion_reference_url text, opinion_subject text, opinion_format text,
                 issuer_name text, capital_percentage numeric, share_count numeric, valuation_euro numeric,
-                provider_id text, provider_version text, declaration_kind text, filed_value text, filed_precision text,
+                filing_authority text, provider_id text, provider_version text, declaration_kind text, filed_value text, filed_precision text,
                 effective_from_raw text, effective_to_raw text, declared_retained boolean,
                 municipality_code text, municipality_code_locator text,
                 mandate_period jsonb, function_start_locator text, function_end_locator text,
                 proof_id bigint, recusal jsonb, withdrawal_aliases text[], group_key text, member_key text, member_aliases text[],
                 employer_person_key text, employer_position_key text,
+                registration_id text, is_primary boolean, profile_locator text,
                 identifier_authority text, profile_url text, given_name text, family_name text, normalized_name_parts text[], display_name text, title text, normalized_label text,
                 institution_key text, organization_kind text, sector text, original_type text, former_names text[],
                 registry_identifiers text[], registry_authority boolean, siren_evidence text, invalid_siret boolean, person_key text, organization_key text,
@@ -934,6 +939,11 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             SELECT observed.id, @BatchId, source_entity_id, given_name, family_name, normalized_label, normalized_name_parts, identifier_authority, profile_url
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'person'
+        ), registrations AS (
+            INSERT INTO ingestion.person_registration (observation_id, authority, identifier, is_primary, record_locator, profile_locator)
+            SELECT observed.id, identifier_authority, registration_id, is_primary, locator, profile_locator
+            FROM observed JOIN retained USING (external_id)
+            WHERE kind = 'person' AND registration_id IS NOT NULL
         ), organizations AS (
             INSERT INTO ingestion.organization_observation (
                 observation_id, batch_id, source_entity_id, display_name, normalized_name, institution_key, organization_kind,
@@ -960,8 +970,10 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             WHERE kind = 'ethics_opinion'
         ), declarations AS (
             INSERT INTO ingestion.declaration_observation (
-                observation_id, batch_id, person_key, provider_id, provider_version, declaration_kind, filed_value, filed_precision)
-            SELECT observed.id, @BatchId, person_key, provider_id, provider_version, declaration_kind, filed_value, filed_precision
+                observation_id, batch_id, person_key, provider_id, provider_version, declaration_kind, filed_value, filed_precision,
+                filing_authority)
+            SELECT observed.id, @BatchId, person_key, provider_id, provider_version, declaration_kind, filed_value, filed_precision,
+                   filing_authority
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'declaration'
         ), decisions AS (

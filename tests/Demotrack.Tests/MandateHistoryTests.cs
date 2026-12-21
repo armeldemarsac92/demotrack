@@ -91,28 +91,24 @@ public sealed partial class TerritorialMandateProjectionTests
             var link = Assert.Single(identity.GetProperty("links").EnumerateArray());
             Assert.Equal(2, link.GetProperty("documentaryProofs").GetArrayLength());
 
-            foreach (var path in new[] { $"{entity}/positions", $"{entity}/chronology" })
+            var observations = await ItemsAsync(http, $"{entity}/positions");
+            Assert.Equal(proofs.Values.Order(), observations.Select(ProofPath).Order());
+            var episode = Assert.Single(await ItemsAsync(http, $"{entity}/chronology"));
+            var corroboration = Assert.Single(episode.GetProperty("factEvidence").EnumerateArray());
+            Assert.Equal(proofs.Values.Order(), new[] { ProofPath(episode), ProofPath(corroboration) }.Order());
+            Assert.All(observations.Append(episode), position =>
             {
-                var positions = await ItemsAsync(http, path);
-                Assert.Equal(proofs.Values.Order(), positions.Select(ProofPath).Order());
-                Assert.All(positions, position =>
-                {
-                    Assert.NotEqual("observed_current", position.GetProperty("temporalStatus").GetString());
-                    Assert.Equal("2021-07-02", position.GetProperty("effectiveFrom").GetString());
-                    Assert.Equal(JsonValueKind.Null, position.GetProperty("effectiveTo").ValueKind);
-                });
-            }
+                Assert.NotEqual("observed_current", position.GetProperty("temporalStatus").GetString());
+                Assert.Equal("2021-07-02", position.GetProperty("effectiveFrom").GetString());
+                Assert.Equal(JsonValueKind.Null, position.GetProperty("effectiveTo").ValueKind);
+            });
             var legacy = await http.GetFromJsonAsync<JsonElement>($"/api/persons/canonical:person:{former.Canonical}");
             Assert.Equal(former.Canonical, legacy.GetProperty("canonicalId").GetGuid());
-            var legacyPositions = legacy.GetProperty("positions").EnumerateArray().ToArray();
-            Assert.Equal(proofs.Values.Order(), legacyPositions.Select(position =>
-                ProofPath(position.GetProperty("sources")[0])).Order());
-            Assert.All(legacyPositions, position =>
-            {
-                Assert.NotEqual("observed", position.GetProperty("status").GetString());
-                Assert.Equal("2021-07-02", position.GetProperty("startDate").GetString());
-                Assert.Equal(JsonValueKind.Null, position.GetProperty("endDate").ValueKind);
-            });
+            var mandateEpisode = Assert.Single(legacy.GetProperty("positions").EnumerateArray());
+            Assert.Equal(proofs.Values.Order(), mandateEpisode.GetProperty("sources").EnumerateArray().Select(ProofPath).Order());
+            Assert.NotEqual("observed", mandateEpisode.GetProperty("status").GetString());
+            Assert.Equal("2021-07-02", mandateEpisode.GetProperty("startDate").GetString());
+            Assert.Equal(JsonValueKind.Null, mandateEpisode.GetProperty("endDate").ValueKind);
 
             foreach (var edition in new[] { rne, idf })
             {

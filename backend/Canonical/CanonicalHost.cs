@@ -482,12 +482,6 @@ internal static class CanonicalHost
             return rebuilt ? 0 : 1;
         }
 
-        if (args is ["rebuild", HatvpParliamentChecks.Source])
-        {
-            await HatvpParliamentChecks.RecheckAsync(dataSource, "rebuild_repair", token);
-            return 0;
-        }
-
         if (args is ["rebuild", var source])
         {
             try
@@ -523,7 +517,6 @@ internal static class CanonicalHost
     {
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(ConnectionString(builder.Configuration, maxPoolSize, prepareReads)));
         IdentityJobs.Register(builder.Services);
-        SourceCatalog.RegisterProofReviews(builder.Services);
         builder.Services.AddSingleton<PostgreSqlMigrator>();
         builder.Services.AddSingleton<JournalRecovery>();
         builder.Services.AddSingleton(JorfStock.Journal);

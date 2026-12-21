@@ -489,9 +489,17 @@ export type Person = Entity & {
   declaredProfessions?: { label: string; evidence: Evidence }[];
 };
 
+export type IdentityLink = {
+  method: string;
+  referenceId: string | null;
+  aliasSource?: string | null;
+  // Historical property name for a declaration identity proof.
+  hatvpProof?: object | null;
+};
+
 export type VerifiedIdentity = Entity & {
-  identities: Entity[];
-  links?: { method: string; referenceId: string | null }[];
+  identities: (Entity & { source?: string })[];
+  links?: IdentityLink[];
   sources: Evidence[];
 };
 

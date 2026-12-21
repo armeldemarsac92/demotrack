@@ -804,7 +804,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                        declaration.declaration_kind AS DeclarationKind, declaration.filed_value AS FiledOn,
                        declaration.filed_precision AS FiledPrecision, declaration.external_id AS ObservationKey,
                        declaration.locator, document.url AS DocumentUrl, document.version AS DocumentVersion,
-                       document.sha256 AS DocumentSha256, document.license, declaration.revision
+                       document.sha256 AS DocumentSha256, document.license, declaration.revision, document.producer
                 FROM (
                     SELECT observation_id AS id, person_id
                     FROM knowledge.declaration
@@ -836,7 +836,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                 CROSS JOIN LATERAL read_model.graph_incidence(root.entity_id, 'person', 0) AS incidence
                 CROSS JOIN LATERAL (SELECT DISTINCT unnest(incidence.members) AS entity_id) AS member
                 CROSS JOIN LATERAL (
-                    SELECT visible.*
+                    SELECT visible.*, link.declaration_observation_id
                     FROM knowledge.declaration AS filing
                     JOIN knowledge.interest AS link ON link.declaration_observation_id = filing.observation_id
                     CROSS JOIN LATERAL (
@@ -856,7 +856,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                    proof.document_references AS OtherReferences, i.filed_value AS FiledValue, i.filed_precision AS FiledPrecision,
                    i.provider_id AS DeclarationId, i.provider_version AS DeclarationVersion,
                    i.capital_percentage::text AS CapitalPercentage, i.share_count::text AS ShareCount,
-                   i.valuation_euro::text AS ValuationEuro, read_model.declaration_url(i.provider_id, i.provider_version) AS DeclarationUrl
+                   i.valuation_euro::text AS ValuationEuro, read_model.filing_url(i.declaration_observation_id) AS DeclarationUrl
             FROM root
             LEFT JOIN holdings AS i ON true
             LEFT JOIN ingestion.observation AS proof ON proof.id = i.observation_id
@@ -874,7 +874,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                document.provider_updated_at AS UpdatedAt, evidence.observed_on::text AS ObservedAt,
                coalesce(allowed.detail_locator, evidence.locator) AS Locator,
                evidence.document_references AS References, evidence.assertion_kind AS AssertionKind,
-               CASE WHEN @Kind = 'interest' THEN read_model.declaration_url(filing.provider_id, filing.provider_version)
+               CASE WHEN @Kind = 'interest' THEN read_model.filing_url(filing.observation_id)
                     WHEN holder.observation_id IS NOT NULL THEN evidence.document_references[1]
                     WHEN decision.article_id ~ '^JORFARTI[0-9]{12}$'
                         THEN 'https://www.legifrance.gouv.fr/jorf/article_jo/' || decision.article_id
@@ -1441,7 +1441,8 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
 
     private sealed record DeclarationDetail(long EvidenceId, Guid PersonId, string Source, string ProviderId,
         string ProviderVersion, string DeclarationKind, string? FiledOn, string? FiledPrecision, string ObservationKey,
-        string Locator, string DocumentUrl, string DocumentVersion, string DocumentSha256, string License, long Revision)
+        string Locator, string DocumentUrl, string DocumentVersion, string DocumentSha256, string License, long Revision,
+        string Producer)
     {
         public string? SourceReference => Reference("declaration", Source, Revision, ObservationKey);
     }

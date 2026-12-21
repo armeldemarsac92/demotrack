@@ -131,7 +131,7 @@ internal static class CanonicalIdentityReads
                        NULL::boolean AS uses_signature, NULL::text[] AS silent_act_articles
                 FROM root
                 JOIN knowledge.identity_candidate AS d ON d.claimant_id = root.canonical_id
-                    AND d.method IN ('exact_provider_id', 'exact_hatvp_parliament_declaration')
+                    AND d.method IN ('exact_provider_id', (SELECT method FROM read_model.filing_identity_method))
                     AND (d.state, d.rule_version) = ('confirmed', 1)
                 WHERE NOT root.conflict
                 UNION ALL
@@ -182,8 +182,9 @@ internal static class CanonicalIdentityReads
                        CASE WHEN hearing_support.external_id IS NOT NULL THEN hearing_role.locator ELSE f.locator END AS alias_locator,
                        hearing_support.external_id IS NOT NULL AS supported_hearing,
                        p.reference_id AS checked_id, p.index_document_id, p.index_locator, p.xml_document_id, p.dossier_url,
+                       p.xml_uuid_locator, p.xml_version_locator,
                        p.declaration_observation_id, p.declaration_locator, p.declaration_id, p.declaration_version, p.valid_until,
-                       roster.profile_url AS profile_url
+                       CASE WHEN roster.profile_url = p.dossier_url THEN registration.profile_locator END AS dossier_locator
                 FROM links AS link
                 CROSS JOIN LATERAL (
                     SELECT source_entity_id, source, display_name, document_id, revision, observation_id
@@ -203,6 +204,7 @@ internal static class CanonicalIdentityReads
                       AND (link.method IN ('official_holder_attestation', 'named_document_citation', 'mandate_summary') OR observation_id = link.alias_observation_id) LIMIT 1
                 ) AS author
                 LEFT JOIN ingestion.person_observation AS roster ON roster.observation_id = actor.observation_id
+                LEFT JOIN ingestion.person_registration AS registration ON registration.observation_id = actor.observation_id
                 JOIN ingestion.observation AS a ON a.id = link.canonical_observation_id
                 JOIN ingestion.observation AS f ON f.id = link.alias_observation_id
                 LEFT JOIN ingestion.observation AS hearing_role ON link.method = 'official_position_affiliation'
@@ -211,8 +213,8 @@ internal static class CanonicalIdentityReads
                     AND (hearing_support.source, hearing_support.person_key) = (author.source, f.external_id)
                     AND hearing_support.hearing_review_id IS NOT NULL AND hearing_support.withdrawn_at IS NULL
                 LEFT JOIN LATERAL (
-                    SELECT * FROM read_model.parliament_proofs_for_pair(link.canonical_id, link.alias_id)
-                    WHERE link.method = 'exact_hatvp_parliament_declaration' OFFSET 0
+                    SELECT * FROM read_model.filing_proofs_for_pair(link.canonical_id, link.alias_id)
+                    WHERE link.method = (SELECT method FROM read_model.filing_identity_method) OFFSET 0
                 ) AS p ON true
                 WHERE CASE WHEN link.is_documentary THEN EXISTS (
                           SELECT FROM ingestion.public_observation WHERE id = actor.observation_id OFFSET 0)
@@ -238,7 +240,7 @@ internal static class CanonicalIdentityReads
                    p.canonical_observation_id AS ActorEvidenceId, p.alias_observation_id AS AliasEvidenceId,
                    p.actor_locator AS ActorLocator, p.alias_locator AS AliasLocator, p.valid_until AS ValidUntil,
                    p.declaration_id AS DeclarationId, p.declaration_version AS DeclarationVersion, p.dossier_url AS DossierUrl,
-                   coalesce(p.profile_url = p.dossier_url, false) AS ProfileConfirms,
+                   p.dossier_locator AS DossierLocator, p.xml_version_locator AS DeclarationVersionLocator,
                    piece.role, doc.id AS DocumentId, doc.external_id AS DocumentKey, doc.source AS Dataset, doc.producer,
                    doc.title, piece.title AS ActTitle,
                    doc.url, doc.version, doc.sha256, doc.license, doc.collected_at AS CollectedAt,
@@ -261,18 +263,18 @@ internal static class CanonicalIdentityReads
             FROM root LEFT JOIN pairs AS p ON true
             LEFT JOIN ingestion.observation AS filing ON filing.id = p.declaration_observation_id
             LEFT JOIN LATERAL (
-                SELECT parliamentary.*, NULL::bigint AS observation_id, NULL::integer AS ordinal,
+                SELECT identified.*, NULL::bigint AS observation_id, NULL::integer AS ordinal,
                        NULL::text AS context_locator, NULL::text AS record_url,
                        NULL::text AS title, NULL::text AS excerpt, NULL::text AS context_excerpt,
                        NULL::text AS signature_excerpt, NULL::text AS citation_locator
                 FROM (VALUES
                     ('actor', p.actor_document_id, p.actor_locator, p.actor_revision, p.actor_record),
                     ('index', p.index_document_id, p.index_locator, NULL, NULL),
-                    ('xml', p.xml_document_id, '/declaration/uuid', NULL, NULL),
+                    ('xml', p.xml_document_id, p.xml_uuid_locator, NULL, NULL),
                     ('filing', p.alias_document_id, coalesce(p.declaration_locator, p.alias_locator),
                      p.alias_revision, coalesce(filing.external_id, p.alias_record))
-                ) AS parliamentary(role, document_id, locator, revision, external_id)
-                WHERE NOT p.is_documentary AND parliamentary.document_id IS NOT NULL
+                ) AS identified(role, document_id, locator, revision, external_id)
+                WHERE NOT p.is_documentary AND identified.document_id IS NOT NULL
                 UNION ALL
                 SELECT endpoint.role,
                        CASE WHEN p.supported_hearing AND endpoint.role = 'filing' THEN p.alias_document_id END,
@@ -386,10 +388,11 @@ internal static class CanonicalIdentityReads
             aliasDocumentId = filing.DocumentId,
             aliasDocumentKey = filing.DocumentKey,
             actor.AliasSource,
+            // Both public identity contracts retain these historical property names.
             hatvpProof = indexed is null || xml is null ? null : new
             {
                 index = new { indexed.Url, indexed.Sha256, key = indexed.DocumentKey, indexed.Locator },
-                xml = new { xml.Url, xml.Sha256, key = xml.DocumentKey, uuidLocator = xml.Locator, versionLocator = VersionLocator },
+                xml = new { xml.Url, xml.Sha256, key = xml.DocumentKey, uuidLocator = xml.Locator, versionLocator = xml.DeclarationVersionLocator },
                 filing = new { filing.Url, filing.Sha256, filing.Locator, filing.DeclarationId, filing.DeclarationVersion },
                 actor = new { actor.Url, actor.Sha256, actor.Locator, dossierLocator = actor.DossierLocator },
                 actor.ValidUntil
@@ -401,13 +404,12 @@ internal static class CanonicalIdentityReads
         };
     }
 
-    private const string VersionLocator = "/declaration/declarationVersion";
-
     private sealed record Piece(string RequestedKey, string RequestedName, string RequestedSource,
         string State, bool Ambiguous, Guid? CanonicalId, string? ActorKey, string? ActorName, string? ActorSource,
         Guid? AliasId, string? AliasKey, string? AliasName, string? AliasSource, string? Method, int? RuleVersion,
         string? ReferenceId, long? ActorEvidenceId, long? AliasEvidenceId, string? ActorLocator, string? AliasLocator,
-        DateTime? ValidUntil, string? DeclarationId, string? DeclarationVersion, string? DossierUrl, bool ProfileConfirms, string? Role,
+        DateTime? ValidUntil, string? DeclarationId, string? DeclarationVersion, string? DossierUrl,
+        string? DossierLocator, string? DeclarationVersionLocator, string? Role,
         long? DocumentId, string? DocumentKey, string? Dataset, string? Producer, string? Title, string? ActTitle,
         string? Url, string? Version,
         string? Sha256, string? License, DateTime? CollectedAt, string? Locator, long? Revision, string? ObservationKey,
@@ -421,9 +423,6 @@ internal static class CanonicalIdentityReads
         public bool HolderLink => Method == "official_holder_attestation";
         public bool IsEvidenceSource => !IsEndpoint || (!HolderLink && Method is not
             ("nominal_document" or "government_appointment" or "official_position_affiliation" or "reviewed_assembly_hearing_split"));
-
-        public string? DossierLocator => ProfileConfirms && ActorLocator is not null
-            ? ActorLocator.Replace(".etatCivil.ident", ".uri_hatvp", StringComparison.Ordinal) : null;
 
         public object DocumentaryProof() => new
         {
@@ -485,7 +484,7 @@ internal static class CanonicalIdentityReads
 
             return new Evidence(target ?? $"{DocumentKey}:{ReferenceId}", target is not null, Dataset, Producer,
                 DocumentKey, Title, Url, License, CollectedAt, Locator,
-                Role == "xml" ? [Locator!, VersionLocator]
+                Role == "xml" ? [Locator!, DeclarationVersionLocator!]
                     : Role == "actor" && DossierLocator is { } path ? [Locator!, path] : null,
                 Role switch
                 {

@@ -15,7 +15,7 @@ public sealed class IdentityCandidateAuditTests
     public Task AuditResumesAndRevisitsWithdrawnPeopleWithoutConfirmingHomonyms() =>
         WithDatabase(async (dataSource, db) =>
         {
-            await Publish(dataSource, "assemblee", [Person(1), Person(2), Person(3)]);
+            await Publish(dataSource, "assemblee", [Person(1, isPrimary: true), Person(2, isPrimary: true), Person(3, isPrimary: true)]);
             var first = await new IdentityCandidateAudit(dataSource).AuditAsync(default, limit: 2);
             Assert.Equal(new IdentityCandidateAudit.AuditResult(2, 2, 0, true), first);
             Assert.Equal(2, await db.QuerySingleAsync<int>("SELECT count(*) FROM knowledge.identity_candidate_review"));
@@ -57,8 +57,8 @@ public sealed class IdentityCandidateAuditTests
     public Task OverflowCountsProvenGroupsAndRetainsOneCurrentWitnessPerTarget() =>
         WithDatabase(async (dataSource, db) =>
         {
-            await Publish(dataSource, "assemblee", Enumerable.Range(1, 22).Select(Person).ToArray());
-            await Publish(dataSource, "assemblee-archives", [Person(1)]);
+            await Publish(dataSource, "assemblee", Enumerable.Range(1, 22).Select(number => Person(number, isPrimary: true)).ToArray());
+            await Publish(dataSource, "assemblee-archives", [Person(1, isPrimary: false)]);
             Assert.Equal(1, await db.QuerySingleAsync<int>("SELECT count(*) FROM read_model.current_person_link"));
             var audit = new IdentityCandidateAudit(dataSource);
             Assert.Equal(new IdentityCandidateAudit.AuditResult(23, 0, 23, false), await audit.AuditAsync(default));
@@ -98,19 +98,19 @@ public sealed class IdentityCandidateAuditTests
             Assert.Equal(1, await db.QuerySingleAsync<int>("SELECT count(*) FROM read_model.current_person_link"));
         });
 
-    private static PersonObservation Person(int number)
+    private static PersonObservation Person(int number, bool isPrimary)
     {
         var pa = $"PA{999990 + number}";
         return new PersonObservation(
             new ObservationEvidence(pa, "fiche", "official_record", new DateOnly(2026, 1, 1), [], SourceRecordId: pa),
-            "assemblee:person:" + pa, "Camille", "Exemple", IdentifierAuthority: "assemblee");
+            "assemblee:person:" + pa, "Camille", "Exemple", OfficialId: new PersonRegistration("assemblee", pa, isPrimary));
     }
 
     private static async Task Publish(NpgsqlDataSource dataSource, string source, Observation[] observations)
     {
         var day = new DateOnly(2026, 1, 1);
         var document = new ObservationDocument(source, "1", "Test", "Registre", $"https://example.test/{source}",
-            "Test", DateTimeOffset.UtcNow, day, new string('a', 64));
+            "Test", DateTimeOffset.UtcNow, day, DocumentExtraction.Digest(source));
         var accepted = await new SnapshotStore(dataSource).AcceptAsync(
             new(source, document, observations, observations.Length, 0, new Dictionary<string, int>()), default);
         await new IdentityProjection(dataSource).ProjectAsync(

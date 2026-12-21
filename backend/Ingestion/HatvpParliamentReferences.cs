@@ -8,7 +8,8 @@ using Microsoft.VisualBasic.FileIO;
 
 namespace Demotrack.Ingestion;
 
-internal sealed record HatvpParliamentReferenceList(SourceDocument Document, IReadOnlyList<HatvpParliamentReference> References);
+internal sealed record HatvpParliamentReferenceList(SourceDocument Document,
+    IReadOnlyList<HatvpParliamentReference> References, IReadOnlyList<HatvpParliamentReference> IndexOnly);
 internal sealed record HatvpParliamentReference(string ActorId, string DossierUrl, string XmlFilename, string Locator)
 {
     public string Id { get; } = "hatvp:parliament-reference:" + Convert.ToHexStringLower(SHA256.HashData(
@@ -54,14 +55,14 @@ internal sealed class HatvpParliamentReferences(IHttpClientFactory clients, Time
             await stream.CopyToAsync(buffer, token);
             stream.VerifyLength(response.Content.Headers.ContentLength);
             buffer.Position = 0;
-            var references = ParseList(buffer, token);
+            var (references, indexOnly) = ParseList(buffer, token);
             var hash = stream.FinishHash();
             var document = new SourceDocument($"hatvp:parliament-references:liste.csv:{hash}",
                 "Haute Autorité pour la transparence de la vie publique",
                 "Références des déclarations publiées des responsables publics", "liste.csv", ListUrl,
                 "Index des déclarations publiées", clock.GetUtcNow().ToString("O"), null,
                 "liste.csv", "Licence ouverte Etalab", hash);
-            return new HatvpParliamentReferenceList(document, references);
+            return new HatvpParliamentReferenceList(document, references, indexOnly);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -150,7 +151,8 @@ internal sealed class HatvpParliamentReferences(IHttpClientFactory clients, Time
         };
     }
 
-    private static HatvpParliamentReference[] ParseList(Stream stream, CancellationToken token)
+    internal static (HatvpParliamentReference[] Available, HatvpParliamentReference[] IndexOnly) ParseList(
+        Stream stream, CancellationToken token)
     {
         using var parser = new TextFieldParser(stream, new UTF8Encoding(false, true), detectEncoding: false)
         {
@@ -198,30 +200,36 @@ internal sealed class HatvpParliamentReferences(IHttpClientFactory clients, Time
             throw new InvalidDataException("L’index CSV HATVP n’est pas encodé en UTF-8.");
         }
 
+        // File eligibility controls acquisition only. Keep the other documented
+        // attributions so they can contradict an owner even without a usable XML.
         var filedBy = rows.ToLookup(row => row.Filename, StringComparer.Ordinal);
         var institutionalRows = rows.Where(row => row.ActorId is not null && row.Dossier.Length > 0).ToArray();
-        var dossiersByActor = institutionalRows.ToLookup(row => row.ActorId, row => row.Dossier, StringComparer.Ordinal);
-        var actorsByDossier = institutionalRows.ToLookup(row => (row.Mandate, row.Dossier), row => row.ActorId);
-        var references = institutionalRows
+        var available = institutionalRows
             .Where(row => row.Type is "di" or "dim" or "dia" or "diam"
                 && row.PublicationStatus is null or "Livrée"
                 && IsXmlFilename(row.Filename) && IsDossierPath(row.Dossier)
-                && dossiersByActor[row.ActorId].Distinct(StringComparer.Ordinal).Count() == 1
-                && actorsByDossier[(row.Mandate, row.Dossier)].Distinct(StringComparer.Ordinal).Count() == 1
                 && filedBy[row.Filename]
                     .Select(file => (file.Mandate, file.OriginId, file.Dossier, file.Type, file.PublicationStatus))
                     .Distinct().Count() == 1)
             .DistinctBy(row => row.Filename, StringComparer.Ordinal)
-            .Select(row => new HatvpParliamentReference(row.ActorId!,
-                Origin + DossierPrefix + Uri.EscapeDataString(row.Dossier[DossierPrefix.Length..]),
-                row.Filename, FormattableString.Invariant($"csv:row:{row.Row}")))
             .ToArray();
-        if (references.Length == 0)
-        {
+        if (available.Length == 0)
             throw new InvalidDataException("L’index HATVP ne contient aucune référence parlementaire exploitable.");
-        }
 
-        return references;
+        var documented = available.Select(row => (row.ActorId, row.Dossier)).ToHashSet();
+        var indexOnly = institutionalRows
+            .Where(row => !documented.Contains((row.ActorId, row.Dossier)))
+            .DistinctBy(row => (row.ActorId, row.Dossier))
+            .Select(row => Entry(row, string.Empty)).ToArray();
+        return (available.Select(row => Entry(row, row.Filename)).ToArray(), indexOnly);
+
+        static HatvpParliamentReference Entry(ListRow row, string filename)
+        {
+            var dossier = IsDossierPath(row.Dossier)
+                ? Origin + DossierPrefix + Uri.EscapeDataString(row.Dossier[DossierPrefix.Length..])
+                : "urn:sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(row.Dossier)));
+            return new HatvpParliamentReference(row.ActorId!, dossier, filename, FormattableString.Invariant($"csv:row:{row.Row}"));
+        }
     }
 
     private static bool IsDossierPath(string path) => path.StartsWith(DossierPrefix, StringComparison.Ordinal)

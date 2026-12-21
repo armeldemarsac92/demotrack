@@ -33,11 +33,11 @@ public sealed class IdentityOperationsTests
 
             Assert.Equal(1, await Exclude(false));
             Assert.Equal(0, await Exclude(false));
-            PersonObservation Person(string pa) => new(
+            PersonObservation Person(string pa, bool isPrimary) => new(
                 new ObservationEvidence(pa, "fiche", "official_record", new DateOnly(2026, 1, 1), [], SourceRecordId: pa),
-                "assemblee:person:" + pa, "Camille", "Exemple", IdentifierAuthority: authority);
-            await Publish(dataSource, authority, [Person("PA999991")]);
-            await Publish(dataSource, archive, [Person("PA999991"), Person("PA999992")]);
+                "assemblee:person:" + pa, "Camille", "Exemple", OfficialId: new PersonRegistration(authority, pa, isPrimary));
+            await Publish(dataSource, authority, [Person("PA999991", isPrimary: true)]);
+            await Publish(dataSource, archive, [Person("PA999991", isPrimary: false), Person("PA999992", isPrimary: false)]);
 
             Task<Guid> Identity(string source) => db.QuerySingleAsync<Guid>("""
                 SELECT id FROM knowledge.identity WHERE source = @source AND source_entity_id = @key
@@ -106,16 +106,16 @@ public sealed class IdentityOperationsTests
             const string authority = "assemblee";
             const string archive = "assemblee-archives";
             const string pa = "PA999991";
-            PersonObservation Person() => new(
+            PersonObservation Person(bool isPrimary) => new(
                 new ObservationEvidence(pa, "fiche", "official_record", new DateOnly(2026, 1, 1), [], SourceRecordId: pa),
-                "assemblee:person:" + pa, "Camille", "Exemple", IdentifierAuthority: authority);
+                "assemblee:person:" + pa, "Camille", "Exemple", OfficialId: new PersonRegistration(authority, pa, isPrimary));
             Task<int> ScheduledRuns() => db.ExecuteScalarAsync<int>(
                 "SELECT count(*) FROM knowledge.identity_reconciliation_run WHERE scheduled");
             Task<int> Links() => db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.current_person_link");
             Task SupersedeProviderLinks() => db.ExecuteAsync(
                 "UPDATE knowledge.identity_candidate SET state = 'superseded' WHERE method = 'exact_provider_id'");
 
-            await Publish(dataSource, authority, [Person()]);
+            await Publish(dataSource, authority, [Person(isPrimary: true)]);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             await using (var first = IdentityServices(dataSource))
             await using (var replica = IdentityServices(dataSource))
@@ -130,7 +130,7 @@ public sealed class IdentityOperationsTests
             await DrainScheduledReconciliation(restarted, deadline.Token);
             Assert.Equal(1, await ScheduledRuns());
 
-            await Publish(dataSource, archive, [Person()]);
+            await Publish(dataSource, archive, [Person(isPrimary: false)]);
             await SupersedeProviderLinks();
             Assert.Equal(0, await Links());
             await DrainScheduledReconciliation(restarted, deadline.Token);
@@ -162,10 +162,11 @@ public sealed class IdentityOperationsTests
                 var id = "PA" + index;
                 return new PersonObservation(
                     new ObservationEvidence(id, "fiche", "official_record", day, [], SourceRecordId: id),
-                    "assemblee:person:" + id, "Camille", "Exemple", IdentifierAuthority: "assemblee");
+                    "assemblee:person:" + id, "Camille", "Exemple", OfficialId: new PersonRegistration("assemblee", id, IsPrimary: true));
             }).ToArray();
             await Publish(dataSource, "assemblee", people);
-            await Publish(dataSource, "assemblee-archives", people);
+            await Publish(dataSource, "assemblee-archives", people.Select(person =>
+                person with { OfficialId = person.OfficialId! with { IsPrimary = false } }).ToArray());
             Task<int> Links() => db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.current_person_link");
             Assert.Equal(101, await Links());
             await db.ExecuteAsync("""
@@ -210,7 +211,7 @@ public sealed class IdentityOperationsTests
     {
         var day = new DateOnly(2026, 1, 1);
         var document = new ObservationDocument(source, "1", "Test", "Registre", $"https://example.test/{source}",
-            "Test", DateTimeOffset.UtcNow, day, new string('a', 64));
+            "Test", DateTimeOffset.UtcNow, day, DocumentExtraction.Digest(source));
         var accepted = await new SnapshotStore(dataSource).AcceptAsync(
             new(source, document, observations, observations.Length, 0, new Dictionary<string, int>()), default);
         await new IdentityProjection(dataSource).ProjectAsync(

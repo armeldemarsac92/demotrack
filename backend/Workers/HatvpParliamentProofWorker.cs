@@ -15,6 +15,20 @@ internal sealed class HatvpParliamentProofWorker(
 
     private sealed record ProofResult(string Status, TimeSpan Delay, HatvpParliamentDeclarationProof? Proof = null);
 
+    // The historical graph only stores downloadable rows. Preserve its
+    // earlier veto before it discards rows without a document.
+    internal static HatvpParliamentReference[] Uncontested(
+        IReadOnlyList<HatvpParliamentReference> available, IReadOnlyList<HatvpParliamentReference> indexOnly)
+    {
+        static string Authority(HatvpParliamentReference entry) => entry.ActorId.Split(':', 2)[0];
+
+        var entries = available.Concat(indexOnly).ToArray();
+        var dossiers = entries.ToLookup(item => item.ActorId, item => item.DossierUrl);
+        var actors = entries.ToLookup(item => (Authority(item), item.DossierUrl), item => item.ActorId);
+        return available.Where(item => dossiers[item.ActorId].All(dossier => dossier == item.DossierUrl)
+            && actors[(Authority(item), item.DossierUrl)].All(actor => actor == item.ActorId)).ToArray();
+    }
+
     public async Task<HatvpParliamentProofRun> RunAsync(int batchSize, int maxBatches, CancellationToken token)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(batchSize, 1);
@@ -23,7 +37,10 @@ internal sealed class HatvpParliamentProofWorker(
         ArgumentOutOfRangeException.ThrowIfGreaterThan(maxBatches, MaxBatches);
         using var activity = Telemetry.Activities.StartActivity("identity.hatvp_parliament.check");
         var observedAt = clock.GetUtcNow().ToString("O");
-        var index = await provider.ReadListAsync(token);
+        var directory = await provider.ReadListAsync(token);
+        var index = directory with { References = Uncontested(directory.References, directory.IndexOnly) };
+        if (index.References.Count == 0)
+            throw new InvalidDataException("L’index HATVP ne contient aucune référence parlementaire exploitable.");
         if (!await graph.StoreHatvpParliamentIndexAsync(index, observedAt, token))
         {
             return new HatvpParliamentProofRun(0, false);
