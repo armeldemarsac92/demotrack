@@ -9,7 +9,7 @@ namespace Demotrack.Canonical.Ingestion;
 
 internal sealed record SnapshotResult(Guid? BatchId, long Revision, string Outcome, int Observations);
 
-internal enum PrivateAdmission { IndependentFacts, Restriction }
+internal enum PrivateAdmission { IndependentFacts, Restriction, Review }
 
 internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfiguration? configuration = null)
 {
@@ -53,6 +53,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
         ArgumentException.ThrowIfNullOrWhiteSpace(snapshot.Source);
         var streamed = ballots is not null || amendments is not null || contracts is not null;
         PositionHistory.Validate(snapshot, scope, streamed);
+        if (privateAdmission != PrivateAdmission.Review && snapshot.Observations.Any(o => o is DocumentaryReviewObservation))
+            throw new InvalidDataException("Une proposition documentaire exige une admission en revue interne.");
         var overlapping = snapshot.Overlapping;
         if (overlapping && (string.IsNullOrWhiteSpace(scope) || streamed || snapshot.ReviewOnly ||
             privateAdmission is not null || correctedRevision is not null ||
@@ -81,6 +83,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                 snapshot is { ReviewOnly: true, Received: 1, Rejected: 0, Observations.Count: 0 } => "restriction",
             PrivateAdmission.IndependentFacts when isCapture && ballots is null && !snapshot.ReviewOnly &&
                 snapshot.Observations.Count > 0 && snapshot.Observations.All(o => !o.Evidence.IsPublic) => "private_facts",
+            PrivateAdmission.Review when isCapture && !streamed && snapshot.Observations.All(o =>
+                o is DocumentaryReviewObservation && !o.Evidence.IsPublic) => "private_facts",
             _ => throw new InvalidDataException("La décision de droits ne correspond pas à la capture privée.")
         };
         IEnumerable<string> documentKeys = document.WithdrawalAliases;
@@ -95,11 +99,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             if (privateAdmission == PrivateAdmission.Restriction)
                 return false;
             var (withdrawn, changed) = await connection.QuerySingleAsync<(bool, bool)>(Command("""
-                SELECT EXISTS (
-                    SELECT FROM ingestion.withdrawal
-                    WHERE source = @Source AND scope = 'document'
-                      AND external_id = ANY(ingestion.edition_keys(@Source, @ExternalId, @Version, @Sha256, @Url) || @aliases)
-                ), EXISTS (
+                SELECT ingestion.edition_is_withdrawn(@Source, @ExternalId, @Version, @Sha256, @Url, @aliases), EXISTS (
                     SELECT FROM ingestion.document
                     WHERE (source, external_id, version, sha256) = (@Source, @ExternalId, @Version, @Sha256)
                       AND (withdrawal_aliases <> @aliases OR public_key IS DISTINCT FROM @PublicKey)
@@ -250,7 +250,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             if (category is not null && category != kind && snapshot.MinimumCoverage.ContainsKey(category))
                 counts[category] = counts.GetValueOrDefault(category) + 1;
         }
-        if (!streamed && EditionError(snapshot, previous, counts, correctedRevision) is { } error)
+        if (!streamed && EditionError(snapshot, previous, counts, correctedRevision, privateAdmission) is { } error)
         {
             if (correctedRevision is null)
                 throw new InvalidDataException(error);
@@ -452,7 +452,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             }
         }
 
-        if (isCapture && count != snapshot.Observations.Count && (privateAdmission != PrivateAdmission.IndependentFacts || count == 0)
+        if (isCapture && count != snapshot.Observations.Count && privateAdmission != PrivateAdmission.Review &&
+            (privateAdmission != PrivateAdmission.IndependentFacts || count == 0)
             || await DocumentWithdrawnAsync())
         {
             await transaction.RollbackAsync(savepoint, cancellationToken);
@@ -462,6 +463,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
 
         if (history is not null)
             await history.SaveAsync(batchId, documentId, snapshot.Corrections, admitted.Keys.ToArray());
+        if (privateAdmission == PrivateAdmission.Review)
+            await DocumentaryReviewStaging.PersistAsync(snapshot, connection, transaction, batchId, cancellationToken);
         await SaveAssignmentsAsync(connection, transaction, batchId, snapshot.AssignmentProofs, cancellationToken);
         await connection.ExecuteAsync(Command("UPDATE ingestion.source SET revision = @Revision WHERE key = @Source",
             new { snapshot.Source, Revision = nextRevision }));
@@ -490,8 +493,10 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             await LockSourceAsync(connection, transaction, catalogue, token);
         await LockSourceAsync(connection, transaction, source, token);
         var adapter = SourceCatalog.Find(source);
-        var alias = scope == "document" ? adapter?.DocumentWithdrawalAlias?.Invoke(key) : null;
-        string[] keys = alias is null ? [key] : [key, alias];
+        var alias = scope == "document"
+            ? adapter?.DocumentWithdrawalAlias?.Invoke(key)
+            : adapter?.ObservationWithdrawalAlias?.Invoke(key);
+        string[] keys = alias is null || alias == key ? [key] : [key, alias];
         await connection.ExecuteAsync(new CommandDefinition("""
             INSERT INTO ingestion.withdrawal (source, scope, external_id)
             SELECT @source, @scope, value FROM unnest(@keys) value ON CONFLICT DO NOTHING;
@@ -529,7 +534,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             """, new { source }, transaction, cancellationToken: token));
 
     private static string? EditionError(ObservationSnapshot snapshot, IReadOnlyList<PreviousCoverage> previous,
-        IReadOnlyDictionary<string, int> counts, long? correctedRevision)
+        IReadOnlyDictionary<string, int> counts, long? correctedRevision, PrivateAdmission? privateAdmission = null)
     {
         if (snapshot.ReviewOnly && (snapshot.Received <= 0 || counts.Count != 0))
             return "Une revue interne exige des lignes reçues et aucune observation à publier.";
@@ -537,7 +542,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             (snapshot.SupplementOf is null || snapshot.Received != 0 || snapshot.Rejected != 0))
             return "Une édition vide ne peut pas remplacer les observations courantes.";
 
-        if (previous.FirstOrDefault() is { } current)
+        if (privateAdmission != PrivateAdmission.Review && previous.FirstOrDefault() is { } current)
         {
             var incoming = snapshot.Document;
             var publication = incoming.PublishedOn?.ToDateTime(TimeOnly.MinValue);
@@ -595,6 +600,9 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
         LobbyingActivityObservation => "lobbying_activity",
         LobbyingClientObservation => "lobbying_client",
         RegistryObservation registry => registry.Kind,
+        AdministrativeDocumentObservation => "administrative_document",
+        AdministrativeAssertionObservation => "administrative_assertion",
+        WikidataClaimObservation => "wikidata_claim",
         NominalDecisionObservation => "nominal_decision",
         OfficialHolderAttestationObservation => "official_holder_attestation",
         RecusalObservation => "recusal",
@@ -642,7 +650,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                 LobbyingActivityObservation activity => $"{activity.Subject} {string.Join(' ', activity.Domains)}",
                 LobbyingClientObservation mention => $"{mention.Name} {mention.Identifier}",
                 RelationshipObservation or DeclarationObservation or InterestObservation or LobbyingExerciseObservation
-                    or RegistryObservation or NominalDecisionObservation or RecusalObservation or EthicsOpinionObservation => "",
+                    or RegistryObservation or DocumentaryReviewObservation or NominalDecisionObservation or RecusalObservation or EthicsOpinionObservation => "",
                 _ => throw new InvalidDataException("Type d’observation non pris en charge.")
             };
             return new
