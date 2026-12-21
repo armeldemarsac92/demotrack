@@ -61,8 +61,12 @@ internal sealed class PostgreSqlMigrator(NpgsqlDataSource dataSource)
                 throw new InvalidOperationException($"La migration {filename} déjà appliquée a été modifiée.");
             }
 
-            await connection.ExecuteAsync(new CommandDefinition(sql, transaction: transaction,
-                commandTimeout: 120, cancellationToken: cancellationToken));
+            var command = new CommandDefinition(sql, transaction: transaction, commandTimeout: 120,
+                cancellationToken: cancellationToken);
+            if (filename == "524za_birth_attestations.sql")
+                await Ingestion.BirthAttestationMigration.ApplyAsync(connection, transaction, command, cancellationToken);
+            else
+                await connection.ExecuteAsync(command);
             await connection.ExecuteAsync(new CommandDefinition(
                 "INSERT INTO operations.schema_migration (filename, sha256) VALUES (@filename, @sha256)",
                 new { filename, sha256 }, transaction, cancellationToken: cancellationToken));

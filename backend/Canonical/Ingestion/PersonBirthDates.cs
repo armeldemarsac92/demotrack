@@ -12,14 +12,17 @@ internal static class PersonBirthDates
     {
         var dates = observations.OfType<PersonObservation>()
             .Where(person => person.BirthDate is not null && person.Evidence.IsPublic)
-            .Select(person => (person.Evidence.ExternalId, Date: person.BirthDate!)).ToArray();
+            .Select(person => (person.Evidence.ExternalId, Date: person.BirthDate!, person.BirthOrigin)).ToArray();
         if (dates.Length == 0)
             return;
 
         await connection.ExecuteAsync(new CommandDefinition("""
-            INSERT INTO ingestion.person_birth_date (observation_id, value, precision, locator)
-            SELECT proof.id, supplied.value, supplied.precision, supplied.locator
-            FROM unnest(@keys, @dates::date[], @precisions, @locators) AS supplied(key, value, precision, locator)
+            INSERT INTO ingestion.person_birth_date (observation_id, value, precision, locator,
+                                                     original_authority, original_reference, is_original)
+            SELECT proof.id, supplied.value, supplied.precision, supplied.locator,
+                   supplied.authority, supplied.reference, supplied.is_original
+            FROM unnest(@keys, @dates::date[], @precisions, @locators, @authorities, @references, @originals)
+                AS supplied(key, value, precision, locator, authority, reference, is_original)
             JOIN ingestion.public_observation AS proof
               ON proof.batch_id = @batchId AND proof.external_id = supplied.key AND proof.kind = 'person'
             WHERE NOT EXISTS (
@@ -33,7 +36,10 @@ internal static class PersonBirthDates
             keys = dates.Select(item => item.ExternalId).ToArray(),
             dates = dates.Select(item => item.Date.Value).ToArray(),
             precisions = dates.Select(item => item.Date.Precision).ToArray(),
-            locators = dates.Select(item => item.Date.Locator).ToArray()
+            locators = dates.Select(item => item.Date.Locator).ToArray(),
+            authorities = dates.Select(item => item.BirthOrigin?.Authority).ToArray(),
+            references = dates.Select(item => item.BirthOrigin?.Reference).ToArray(),
+            originals = dates.Select(item => item.BirthOrigin?.IsOriginal).ToArray()
         }, transaction, cancellationToken: token));
     }
 

@@ -7,7 +7,9 @@ namespace Demotrack.Canonical.Knowledge;
 internal sealed class IdentityOperations(NpgsqlDataSource dataSource, ILogger<IdentityOperations>? logger = null,
     IEnumerable<IdentityReviewFamily>? localFamilies = null)
 {
-    internal const string ResolutionLock = "SELECT pg_advisory_xact_lock(501794120947239668)";
+    private const string ResolutionKey = "501794120947239668";
+    internal const string ResolutionLock = "SELECT pg_advisory_xact_lock(" + ResolutionKey + ")";
+    internal const string TryResolutionLock = "SELECT pg_try_advisory_xact_lock(" + ResolutionKey + ")";
 
     internal sealed record ReconciliationResult(bool Changed, int ProviderSources, int Offices, int HolderNames);
 

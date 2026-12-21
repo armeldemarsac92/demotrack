@@ -60,9 +60,7 @@ internal sealed class AssembleeObservations(AssembleeConnector connector, Snapsh
         {
             var key = PersonKey(actor.ExternalId);
             var profileUrl = HatvpDossier(actor.HatvpDossier);
-            var registration = official && actor.Locator == $"json/acteur/{actor.ExternalId}.json#$.acteur.etatCivil.ident"
-                && actor.ExternalId.Length > 2 && actor.ExternalId.StartsWith("PA", StringComparison.Ordinal)
-                && actor.ExternalId[2..].All(char.IsAsciiDigit)
+            var registration = official && IsActorRecord(actor.ExternalId, actor.Locator)
                     ? new PersonRegistration(AssembleeConnector.Source, actor.ExternalId, current,
                         profileUrl is null ? null : new FilingReference(HatvpConnector.Source, profileUrl,
                             actor.Locator.Replace(".etatCivil.ident", ".uri_hatvp", StringComparison.Ordinal)))
@@ -70,7 +68,10 @@ internal sealed class AssembleeObservations(AssembleeConnector connector, Snapsh
             observations.Add(new PersonObservation(
                 new ObservationEvidence(key, actor.Locator, "official_record", edition, [], SourceRecordId: actor.ExternalId),
                 key, actor.GivenName, actor.FamilyName, CoverageKind: current ? "parliamentary_actor" : null,
-                OfficialId: registration, BirthDate: actor.BirthDate));
+                OfficialId: registration, BirthDate: actor.BirthDate)
+            {
+                BirthOrigin = registration is null ? null : BirthOrigin(registration.Identifier, actor.BirthDate?.Locator)
+            });
 
             if (current && !string.IsNullOrWhiteSpace(actor.DeclaredProfession) && !string.IsNullOrWhiteSpace(actor.ProfessionLocator))
             {
@@ -206,6 +207,26 @@ internal sealed class AssembleeObservations(AssembleeConnector connector, Snapsh
 
         var slug = Uri.UnescapeDataString(url[prefix.Length..].TrimEnd('/'));
         return slug.Length == 0 ? null : prefix + Uri.EscapeDataString(slug);
+    }
+
+    private static bool IsActorRecord(string id, string locator) =>
+        locator == $"json/acteur/{id}.json#$.acteur.etatCivil.ident"
+        && id.Length > 2 && id.StartsWith("PA", StringComparison.Ordinal) && id[2..].All(char.IsAsciiDigit);
+
+    // Both editions cite the same actor register. Historical actors without a
+    // current mandate still have their own original civil status record.
+    private static AttestationOrigin? BirthOrigin(string id, string? locator) =>
+        locator == $"json/acteur/{id}.json#$.acteur.etatCivil.infoNaissance.dateNais"
+            ? new(AssembleeConnector.Source, id, IsOriginal: true) : null;
+
+    internal static AttestationOrigin? RestoreBirthOrigin(RecordedBirth record)
+    {
+        var current = record.Source == AssembleeConnector.Source;
+        if (record.Authority != AssembleeConnector.Source || record.Identifier is not { } id
+            || record.IsPrimary != current || record.ExternalId != PersonKey(id) || !IsActorRecord(id, record.Locator)
+            || record.Url != (current ? AssembleeConnector.ExportUrl : AssembleeConnector.ArchiveUrl))
+            return null;
+        return BirthOrigin(id, record.BirthLocator);
     }
 
     private static string PersonKey(string externalId) => $"assemblee:person:{externalId}";

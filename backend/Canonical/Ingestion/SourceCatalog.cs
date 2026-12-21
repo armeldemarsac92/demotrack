@@ -27,6 +27,7 @@ internal sealed record SourceAdapter(string Source, string MappingVersion, TimeS
     internal bool InstitutionalBiography { get; init; }
     internal string? OrganizationKeyAuthority { get; init; }
     internal HearingProofAdapter? HearingProof { get; init; }
+    internal Func<RecordedBirth, AttestationOrigin?>? RestoreBirthOrigin { get; init; }
 
     internal Func<IServiceProvider, DocumentBatchSource>? DocumentBatch { get; init; }
 
@@ -53,7 +54,8 @@ internal static class SourceCatalog
         Snapshot<IleDeFranceCouncillorObservations>(IleDeFranceCouncillorObservations.Source,
             IleDeFranceCouncillorObservations.MappingVersion, Daily),
         Snapshot<RneRegionalCouncillorObservations>(RneRegionalCouncillorObservations.Source,
-            RneRegionalCouncillorObservations.MappingVersion, Weekly),
+            RneRegionalCouncillorObservations.MappingVersion, Weekly)
+            with { RestoreBirthOrigin = RneRegionalCouncillorObservations.RestoreBirthOrigin },
         Snapshot<MorbihanEnergiesCommitteeObservations>(MorbihanEnergiesCommitteeObservations.Source,
             MorbihanEnergiesCommitteeObservations.MappingVersion, Weekly),
         Snapshot<LobbyingPeopleObservations>(LobbyingConnector.Source, LobbyingPeopleObservations.MappingVersion,
@@ -157,7 +159,8 @@ internal static class SourceCatalog
         {
             services.TryAddSingleton<SenatConnector>();
             services.TryAddSingleton<SenatObservations>();
-        }, async (services, _, token) => await services.GetRequiredService<SenatObservations>().ImportAsync(token)),
+        }, async (services, _, token) => await services.GetRequiredService<SenatObservations>().ImportAsync(token))
+        { RestoreBirthOrigin = SenatObservations.RestoreBirthOrigin },
         new(SenatVotes.Source, "dosleg.sql:", TwiceDaily, services =>
         {
             services.TryAddSingleton<SenatConnector>();
@@ -277,7 +280,10 @@ internal static class SourceCatalog
             services.TryAddSingleton<AssembleeConnector>();
             services.TryAddSingleton<AssembleeObservations>();
         }, async (services, _, token) => await services.GetRequiredService<AssembleeObservations>().ImportAsync(source, token))
-        { OrganizationKeyAuthority = AssembleeConnector.Source };
+        {
+            OrganizationKeyAuthority = AssembleeConnector.Source,
+            RestoreBirthOrigin = AssembleeObservations.RestoreBirthOrigin
+        };
 
     internal static SourceAdapter Hearings(HearingSource reader) =>
         new(reader.Source, "", Daily, services =>

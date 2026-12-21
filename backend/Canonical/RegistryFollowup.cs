@@ -48,8 +48,7 @@ internal sealed class RegistryFollowup(NpgsqlDataSource dataSource, ILogger<Regi
             WHERE job.failed_at IS NULL AND job.next_attempt_at <= statement_timestamp()
             ORDER BY job.kind DESC LIMIT 1 FOR UPDATE OF job SKIP LOCKED
             """));
-        if (job is null || !await connection.ExecuteScalarAsync<bool>(Command(
-                "SELECT pg_try_advisory_xact_lock(501794120947239668)")))
+        if (job is null || !await connection.ExecuteScalarAsync<bool>(Command(IdentityOperations.TryResolutionLock)))
             return false;
 
         const string work = "registry_followup";
