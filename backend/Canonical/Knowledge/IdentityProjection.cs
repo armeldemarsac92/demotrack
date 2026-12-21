@@ -74,6 +74,10 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             """, edition));
         if (apply)
         {
+            await connection.ExecuteAsync(Command("""
+                SELECT set_config('demotrack.fact_origin', 'observation_batch', true),
+                       set_config('demotrack.projection_event_id', CAST(@EventId AS text), true)
+                """, new { message.EventId }));
             await PublishAsync(connection, transaction,
                 new PublishedEdition(edition.ImportId, edition.Source, edition.Revision, edition.Scope, previousImport), token);
             if (scope.Length == 0)
@@ -171,6 +175,9 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         await connection.ExecuteAsync(new CommandDefinition(
             "SELECT revision FROM ingestion.source WHERE key = @source FOR NO KEY UPDATE",
             new { source }, transaction, cancellationToken: token));
+        await connection.ExecuteAsync(new CommandDefinition(
+            "SELECT set_config('demotrack.fact_origin', 'batch_rebuild', true)",
+            transaction: transaction, cancellationToken: token));
         var editions = (await connection.QueryAsync<PublishedEdition>(new CommandDefinition("""
             SELECT live.id AS "ImportId", live.source AS "Source", live.revision AS "Revision", live.scope AS "Scope",
                    live.id AS "PreviousImport"

@@ -100,11 +100,6 @@ internal sealed class OfficialAffiliationRepository(NpgsqlConnection db, NpgsqlT
             SELECT endpoint.id FROM knowledge.identity_candidate d
             CROSS JOIN LATERAL (VALUES (d.claimant_id), (d.subject_id)) endpoint(id)
             WHERE d.changed_in = pg_current_xact_id_if_assigned() AND d.method = 'named_document_citation'
-            UNION
-            SELECT i.id FROM knowledge.identity_exclusion exclusion
-            CROSS JOIN LATERAL (VALUES (exclusion.left_source, exclusion.left_id), (exclusion.right_source, exclusion.right_id)) endpoint(source, key)
-            JOIN knowledge.identity i ON (i.source, i.kind, i.source_entity_id) = (endpoint.source, 'person', endpoint.key)
-            WHERE exclusion.changed_in = pg_current_xact_id_if_assigned()
         ), names AS MATERIALIZED (
             SELECT i.name FROM changed c JOIN ingestion.official_hearing_affiliation_dependency i ON i.observation_id = c.id
             UNION

@@ -5,7 +5,8 @@ using Npgsql;
 namespace Demotrack.Canonical.Ingestion;
 
 internal sealed record EnrichmentJob(string Kind, string? Source, Func<IServiceProvider, CancellationToken, Task<string>> Run,
-    Func<string, bool> Succeeded, Action<IServiceCollection>? Register = null, Func<IConfiguration, bool>? Scheduled = null);
+    Func<string, bool> Succeeded, Action<IServiceCollection>? Register = null, Func<IConfiguration, bool>? Scheduled = null,
+    TimeSpan? IdleInterval = null);
 
 internal static class EnrichmentCatalog
 {
@@ -35,6 +36,10 @@ internal static class EnrichmentCatalog
             outcome => outcome is "accepted" or "unchanged" or "read-only" or "idle" or "unverified" or "openai-batch",
             services => services.TryAddSingleton<MobilityOpinionReading>(),
             config => config.GetSection(MobilityOpinionReading.Readings).Exists()),
+        new("identity-candidates", null, IdentityCommands.AuditAsync, outcome => outcome is "idle" or "more",
+            Scheduled: _ => true, IdleInterval: TimeSpan.FromMinutes(1)),
+        new("identity", null, IdentityCommands.ReconcileAsync, outcome => outcome == "idle",
+            Scheduled: _ => true, IdleInterval: TimeSpan.FromDays(1)),
         new(ConceptDecisionStore.Kind, null,
             (services, token) => services.GetRequiredService<ConceptDecisionEnrichment>().RunAsync(token),
             outcome => outcome is "concept-judgment-recorded" or "concept-equivalent" or "concept-different" or "concept-indeterminate" or "concept-refused" or "openai-batch" or "idle",

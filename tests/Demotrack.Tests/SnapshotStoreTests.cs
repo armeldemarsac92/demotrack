@@ -1606,6 +1606,39 @@ public sealed class SnapshotStoreTests
                 Assert.False(await db.QuerySingleAsync<bool>("SELECT EXISTS (SELECT FROM read_model.disputed_filing)"));
             }
 
+            // The archive and declaration have different independent proofs for
+            // the same anchor. A denial between them must reach both paths.
+            await PublishAsync(AssembleeObservations.Map(new AssembleeSnapshot(assemblyDocument, [actor], [chamber], [mandate], [],
+                Received: 1, Excluded: 0, Rejected: 0, VersionUpdatedAt: collected.ToString("O")), AssembleeConnector.ArchiveSource) with
+            {
+                MinimumCoverage = new Dictionary<string, int> { ["person"] = 1, ["position"] = 1 }
+            });
+            var archiveId = await db.QuerySingleAsync<Guid>("""
+                SELECT id FROM knowledge.identity WHERE source = 'assemblee-archives'
+                    AND source_entity_id = @actorKey
+                """, new { actorKey });
+            Task<Guid> ArchiveAnchor() => db.QuerySingleAsync<Guid>(
+                "SELECT read_model.directory_visible_anchor(@archiveId)", new { archiveId });
+            Assert.Equal(canonical, await ArchiveAnchor());
+            var operations = new IdentityExclusions(dataSource);
+            var declarantKey = Assert.Single(hatvp.Observations.OfType<PersonObservation>()).SourceEntityId;
+            var exclusion = JsonSerializer.Serialize(new[]
+            {
+                new
+                {
+                    left = new { source = "assemblee-archives", sourceEntityId = actorKey },
+                    right = new { source = "hatvp", sourceEntityId = declarantKey },
+                    reason = "Les deux fiches ne désignent pas la même personne"
+                }
+            });
+            Assert.Equal(1, await operations.ApplyAsync(false, new StringReader(exclusion), default));
+            Assert.Equal(archiveId, await ArchiveAnchor());
+            Assert.Empty(await PublicLinksAsync());
+            Assert.Equal((first.Id, uuid, version), Assert.Single(await PublicProofsAsync()));
+            Assert.Equal(1, await operations.ApplyAsync(true, new StringReader(exclusion), default));
+            Assert.Equal(canonical, await ArchiveAnchor());
+            Assert.Equal(canonical, Assert.Single(await PublicLinksAsync()));
+
             await store.WithdrawAsync(source, "document", $"hatvp:parliament-references:{first.XmlFilename}:{firstDigest}", default);
             Assert.Empty(await PublicLinksAsync());
             Assert.Empty(await PublicProofsAsync());
