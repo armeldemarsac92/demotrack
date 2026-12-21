@@ -173,13 +173,14 @@ internal static partial class MobilityAdmission
                 var test = new MobilityApproval(sha256, Hash(reading.Input.GetRawText()),
                     $"{person.GivenName} {person.FamilyName}", permission.PublicLines, [proof]);
                 // Both readings must pass the same deterministic verification independently.
-                if (Build(input, documentKey, test, lines, new() { [person.Id] = first[person.Id], [org.Id] = org, [post.Id] = post }, null) is null ||
+                if (Build(input, documentKey, test, lines, new() { [person.Id] = first[person.Id], [org.Id] = org, [post.Id] = post }, null,
+                        classificationAttested: true) is null ||
                     Build(input, documentKey, test, lines, new()
                     {
                         [other.Id] = second[other.Id],
                         [employer.Id] = employer,
                         [confirmation.Id] = confirmation
-                    }, null) is null)
+                    }, null, classificationAttested: true) is null)
                     continue;
                 exercises.Add(proof);
                 admitted[org.Id] = org;
@@ -187,7 +188,7 @@ internal static partial class MobilityAdmission
             }
             var approval = new MobilityApproval(sha256, Hash(reading.Input.GetRawText()),
                 $"{person.GivenName} {person.FamilyName}", permission.PublicLines, exercises.ToArray());
-            return Build(input, documentKey, approval, lines, admitted, null) is { } observations
+            return Build(input, documentKey, approval, lines, admitted, null, classificationAttested: true) is { } observations
                 ? new AttestedMobility(approval, observations) : null;
 
             Dictionary<string, Item>? ReadResult(ArchivedDocumentAnalysis analysis) =>
@@ -260,7 +261,8 @@ internal static partial class MobilityAdmission
     }
 
     private static IReadOnlyList<Observation>? Build(Input input, string documentKey, MobilityApproval approval,
-        Dictionary<int, Line> lines, Dictionary<string, Item> items, ISet<string>? replacements)
+        Dictionary<int, Line> lines, Dictionary<string, Item> items, ISet<string>? replacements,
+        bool classificationAttested = false)
     {
         var people = items.Values.OfType<Person>()
             .Where(p => Same($"{p.GivenName} {p.FamilyName}", approval.HolderName)).ToArray();
@@ -300,11 +302,12 @@ internal static partial class MobilityAdmission
                 ("planned", null) => "planned",
                 _ => null
             };
-            var kind = post.Classification switch
+            var (kind, proposedType) = post.Classification switch
             {
-                { Code: { } code, Label: null } when input.PositionTypes.Any(t => t?.Code == code) => code,
-                { Code: null, Label: { } label } when !string.IsNullOrWhiteSpace(label) => "documented_position",
-                _ => null
+                { Code: { } code, Label: null } when input.PositionTypes.Any(t => t?.Code == code) =>
+                    (code, code.StartsWith("openai_", StringComparison.Ordinal) ? input.PositionTypes.First(t => t?.Code == code).Label : null),
+                { Code: null, Label: { } label } when !string.IsNullOrWhiteSpace(label) => ("documented_position", label),
+                _ => (null, null)
             };
             if (status is null || string.IsNullOrWhiteSpace(kind) || kind.Contains('\0'))
                 continue;
@@ -324,6 +327,15 @@ internal static partial class MobilityAdmission
                 if (proofs is not [var matched])
                     continue;
                 exercise = matched;
+            }
+
+            // A manual approval establishes the literal role. The proposed wording
+            // requires that same literal proof, or a separately authorized attestation.
+            if (proposedType is not null && (!publish || !PositionTypeCatalog.IsAdmissible(proposedType) ||
+                    !classificationAttested && !ContainsLiteral(post.Title, proposedType)))
+            {
+                kind = "documented_position";
+                proposedType = null;
             }
 
             var orgKey = documentKey + ":organization:" + Hash(ObservationNames.Normalize(org.Name));
@@ -354,7 +366,7 @@ internal static partial class MobilityAdmission
             positions.Add((new PositionObservation(Evidence(post, key, publish, exercise) with { SourceRecordId = anchor },
                 personKey, orgKey, post.Title, kind,
                 status, post.StartsOn?.Value, post.EndsOn?.Value, mandate,
-                post.StartsOn?.Precision, post.EndsOn?.Precision), org, exercise));
+                post.StartsOn?.Precision, post.EndsOn?.Precision, PositionTypeLabel: proposedType), org, exercise));
         }
 
         // An independent approval establishes one exercise. Ambiguous assignments leave it unused.

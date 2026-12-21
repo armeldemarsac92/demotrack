@@ -228,7 +228,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                 SET status = @status, settled_cost_usd = 0, validation_outcome = @outcome,
                     validated_at = clock_timestamp(), updated_at = clock_timestamp()
                 WHERE id = ANY(@ids) AND batch_project_id IS NOT NULL AND status IN ('submission_started', 'outcome_unknown')
-                RETURNING id, budget_day, reserved_cost_usd, payload_redacted_at
+                RETURNING id, budget_day, reserved_cost_usd, payload_redacted_at, origin_kind, origin_request_key
             ), released_requests AS (
                 UPDATE knowledge.enrichment_request AS request
                 SET continuation = NULL, outcome = @outcome,
@@ -241,7 +241,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                 FROM failed
                 WHERE failed.payload_redacted_at IS NULL
                   AND request.lease_token IS NULL AND request.continuation = failed.id::text
-                  AND EXISTS (
+                  AND (EXISTS (
                       SELECT FROM knowledge.document_analysis_binding AS binding
                       WHERE binding.attempt_id = failed.id AND binding.withdrawn_at IS NULL
                         AND (request.kind = @Kind AND binding.input_document_id = request.input_revision
@@ -249,7 +249,11 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                              AND EXISTS (SELECT FROM ingestion.available_document_reading r WHERE r.id = binding.input_document_id)
                           OR (binding.kind, binding.request_key, binding.input_revision, binding.documentary_generation)
                              = (request.kind, request.request_key, request.input_revision, request.documentary_generation))
-                  )
+                  ) OR EXISTS (
+                      SELECT FROM knowledge.analysis_question_authorization p
+                      WHERE p.attempt_id = failed.id AND (request.kind, request.request_key) =
+                            (failed.origin_kind, failed.origin_request_key)
+                  ))
             ), totals AS (
                 SELECT budget_day, sum(reserved_cost_usd) AS cost FROM failed GROUP BY budget_day
             )

@@ -221,7 +221,8 @@ internal sealed record PositionObservation(
     bool TemporalConflict = false, DateOnly? ElectedAt = null, string? SourceStatus = null,
     string? EffectiveFromRaw = null, string? EffectiveToRaw = null, bool? DeclaredRetained = null,
     string? MunicipalityCode = null, string? MunicipalityCodeLocator = null,
-    AttestedPeriod? MandatePeriod = null, string? FunctionStartLocator = null, string? FunctionEndLocator = null)
+    AttestedPeriod? MandatePeriod = null, string? FunctionStartLocator = null, string? FunctionEndLocator = null,
+    string? PositionTypeLabel = null)
     : Observation(Evidence);
 
 internal static class ObservationNames

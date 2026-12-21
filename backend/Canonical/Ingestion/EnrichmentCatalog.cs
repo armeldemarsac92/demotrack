@@ -34,7 +34,12 @@ internal static class EnrichmentCatalog
             (services, token) => services.GetRequiredService<MobilityOpinionReading>().RunAsync(token),
             outcome => outcome is "accepted" or "unchanged" or "read-only" or "idle" or "unverified" or "openai-batch",
             services => services.TryAddSingleton<MobilityOpinionReading>(),
-            config => config.GetSection(MobilityOpinionReading.Readings).Exists())
+            config => config.GetSection(MobilityOpinionReading.Readings).Exists()),
+        new(ConceptDecisionStore.Kind, null,
+            (services, token) => services.GetRequiredService<ConceptDecisionEnrichment>().RunAsync(token),
+            outcome => outcome is "concept-judgment-recorded" or "concept-equivalent" or "concept-different" or "concept-indeterminate" or "concept-refused" or "openai-batch" or "idle",
+            ConceptDecisionEnrichment.Register,
+            config => config.GetValue("Canonical:ConceptDecisions:Enabled", false))
     ];
 
     internal static EnrichmentJob Publication(ProfessionalPublisher publisher) => new(publisher.Source, publisher.Source,

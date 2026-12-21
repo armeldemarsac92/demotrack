@@ -221,7 +221,7 @@ public sealed class ArchivedMobilityTests
             string number = "2024-9999", string opinionOn = "2024-01-15",
             string officialUrl = "https://www.hatvp.fr/wordpress/wp-content/uploads/2024/01/qualification.pdf",
             string? earlierCitation = null, bool seedResponse = true, bool alternateCitations = false,
-            string? changedPeriod = null, bool changedClassification = false)
+            string? changedPeriod = null, string? proposedType = null)
     {
         const string producer = "HATVP";
         const string category = "Reconversion professionnelle (agent)";
@@ -268,13 +268,13 @@ public sealed class ArchivedMobilityTests
         }
         var request = JsonSerializer.Serialize(new { model, input, generation });
         var observations = output["observations"]!.AsArray();
-        if (changedPeriod is not null || changedClassification)
+        if (changedPeriod is not null || proposedType is not null)
         {
             var job = observations.Single(item => item!["id"]!.GetValue<string>() == "job")!;
             if (changedPeriod is not null)
                 job["exercise_period"] = changedPeriod;
-            if (changedClassification)
-                job["classification"] = JsonSerializer.SerializeToNode(new { label = "Fonction déclarée" });
+            if (proposedType is not null)
+                job["classification"] = JsonSerializer.SerializeToNode(new { label = proposedType });
         }
         if (earlierCitation is not null && (!alternateCitations || generation == 2))
             observations[0]!["prior_opinions"] = JsonSerializer.SerializeToNode(new[]
@@ -341,7 +341,8 @@ public sealed class ArchivedMobilityTests
         if (generation == 1)
         {
             await db.ExecuteAsync("""
-                INSERT INTO ingestion.source (key, revision) VALUES ('ethics', 1), (@kind, 0);
+                INSERT INTO ingestion.source AS source (key, revision) VALUES ('ethics', 1), (@kind, 0)
+                ON CONFLICT (key) DO UPDATE SET revision = EXCLUDED.revision WHERE source.revision = 0;
                 WITH catalogue AS (
                     INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at, sha256)
                     VALUES ('ethics', 'ethics:catalogue', '1', @producer, 'Catalogue de qualification', @CatalogueUrl,
@@ -523,6 +524,13 @@ public sealed class ArchivedMobilityTests
 
     [PostgreSqlFact]
     public Task ASecondReadingCannotChangeTheStatusOrClassificationOfTheSameExercise() =>
+        VerifyStableClassification(false);
+
+    [PostgreSqlFact]
+    public Task ASecondReadingCannotReclassifyTheOriginalProofOfAnUntypedRole() =>
+        VerifyStableClassification(true);
+
+    private static Task VerifyStableClassification(bool generic) =>
         WithDatabase(async (dataSource, db) =>
         {
             var reader = new HatvpMobilityOpinionEnrichment(dataSource);
@@ -530,7 +538,9 @@ public sealed class ArchivedMobilityTests
             for (var generation = 1; generation <= 3; generation++)
             {
                 var (key, _, _, bytes, approval) = await ArchiveAsync(db, generation, "Directrice", originalPdf: pdf,
-                    changedPeriod: generation == 2 ? "current" : null, changedClassification: generation == 3);
+                    changedPeriod: generation == 2 ? "current" : null,
+                    proposedType: generic ? generation == 3 ? "Directrice" : "Fonction déclarée"
+                        : generation == 3 ? "Fonction déclarée" : null);
                 pdf = bytes;
                 var claim = Assert.IsType<EnrichmentClaim>(await new EnrichmentQueue(dataSource).ClaimAsync(Kind, default, key));
                 var capture = Assert.IsType<HatvpMobilityOpinionEnrichment.Capture>(
@@ -542,7 +552,7 @@ public sealed class ArchivedMobilityTests
                 else
                     Assert.Null(accepted);
             }
-            Assert.Equal(("ended", "direction"), await db.QuerySingleAsync<(string, string)>(
+            Assert.Equal(("ended", generic ? "documented_position" : "direction"), await db.QuerySingleAsync<(string, string)>(
                 "SELECT temporal_status, position_kind FROM read_model.position"));
         });
 
@@ -887,7 +897,7 @@ public sealed class ArchivedMobilityTests
             for (var generation = 1; generation <= 2; generation++)
             {
                 var (key, attempt, _, bytes, approval) = await ArchiveAsync(db, generation, "Directrice",
-                    omitExercise: generation == 2, twoJobs: true, originalPdf: original);
+                    omitExercise: generation == 2, twoJobs: true, originalPdf: original, proposedType: "Directrice");
                 original = bytes;
                 proofs.Add($"{key}:responses:{attempt:N}");
                 var claim = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync(Kind, token, key));
@@ -896,6 +906,7 @@ public sealed class ArchivedMobilityTests
                 var accepted = Assert.IsType<SnapshotResult>(await reader.AcceptAsync(claim, approval, capture, bytes, token));
                 await projection.ProjectAsync(ObservationBatchAccepted.Create(accepted.BatchId!.Value, Kind, accepted.Revision), token);
                 Assert.Equal(generation, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
+                Assert.Contains(await PositionTypeCatalog.ReadAsync(db, null, token), type => type.Label == "Directrice");
                 Assert.Equal("unchanged", (await reader.FindAdmissionAsync(key, approval, token))?.Outcome);
                 if (generation == 2)
                     Assert.Null(await reader.FindAdmissionAsync(key, approval with { PublicLines = [1, 3] }, token));
@@ -912,6 +923,8 @@ public sealed class ArchivedMobilityTests
                     INSERT INTO ingestion.withdrawal (source, scope, external_id) VALUES (@Kind, 'document', @proof)
                     """, new { Kind, Proof = proofs[index] }, tx);
                 Assert.Equal(survivor, Assert.Single(await db.QueryAsync<string>("SELECT title FROM read_model.position", transaction: tx)));
+                Assert.Equal(survivor == "Directrice", (await PositionTypeCatalog.ReadAsync(db, tx, token))
+                    .Any(type => type.Label == "Directrice"));
                 Assert.Equal(survivor, Assert.Single(await db.QueryAsync<string>("""
                     SELECT title FROM read_model.graph_edge e WHERE read_model.ordinary_graph_edge_is_public(e)
                     """, transaction: tx)));

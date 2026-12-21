@@ -21,6 +21,7 @@ internal static class CanonicalHost
 
         var runApi = args is [] or ["api"];
         var enrichment = args is ["enrich", var kind] ? EnrichmentCatalog.Find(kind) : null;
+        var queueConcept = args is ["queue-concept-decision"];
         var verifyAgas = args is ["verify", SenatAgasConnector.Source];
         var verifyRecusals = args is ["verify", "recusals-archives"];
         var importProofs = args is ["import", HatvpParliamentChecks.Source] or ["import", HatvpParliamentChecks.Source, _];
@@ -88,12 +89,12 @@ internal static class CanonicalHost
             amendmentYear = year;
         }
         if (!runApi && importSource is null && !verifyRecusals && !collectLegalUnit && enrichment is null && (args is not (["migrate"]
-            or ["qualify-mobility"] or ["qualify-document"] or ["rebuild", _] or ["rebuild", EntrepriseConnector.Source, _]
+            or ["qualify-mobility"] or ["qualify-document"] or ["queue-concept-decision"] or ["rebuild", _] or ["rebuild", EntrepriseConnector.Source, _]
             or ["retry-registry-followup", "directory" or "careers"] or ["withdraw", _, "document" or "observation"])
             || args.Any(string.IsNullOrWhiteSpace)))
         {
 
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import dila [AAAA-MM-JJ]|import <hatvp|ethics|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import jorf [auto|stock|stock:AAAA[-AAAA]|stock:articles:JORFARTI…|JORF_aaaaMMdd-HHmmss.tar.gz]|import jorf-attributions [stock]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|import recusals|import recusals-stock|import cada <manifeste> <pièce>|import wikidata|import biographies [manifeste]|import <ecologie-biographies|bercy-biographies>|import <assemblee-hearings|senat-hearings|groupe-sos-news|france-invest-studies> [sélecteur]|verify recusals-archives|verify senat-agas|enrich <hatvp|bodacc|entreprises|hatvp-mobility-opinions|ecologie-biographies|bercy-biographies|assemblee-hearings|senat-hearings|assemblee-affiliation-search|senate-affiliation-search|employer-affiliation|groupe-sos-news|france-invest-studies>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import dila [AAAA-MM-JJ]|import <hatvp|ethics|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import jorf [auto|stock|stock:AAAA[-AAAA]|stock:articles:JORFARTI…|JORF_aaaaMMdd-HHmmss.tar.gz]|import jorf-attributions [stock]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|import recusals|import recusals-stock|import cada <manifeste> <pièce>|import wikidata|import biographies [manifeste]|import <ecologie-biographies|bercy-biographies>|import <assemblee-hearings|senat-hearings|groupe-sos-news|france-invest-studies> [sélecteur]|verify recusals-archives|verify senat-agas|enrich <hatvp|bodacc|entreprises|hatvp-mobility-opinions|ecologie-biographies|bercy-biographies|assemblee-hearings|senat-hearings|assemblee-affiliation-search|senate-affiliation-search|employer-affiliation|groupe-sos-news|france-invest-studies|concept-decisions>|queue-concept-decision|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
 
             return 2;
         }
@@ -121,6 +122,8 @@ internal static class CanonicalHost
             builder.Services.TryAddSingleton(TimeProvider.System);
             SourceCatalog.RegisterDocumentBatches(builder.Services, builder.Configuration);
         }
+        if (queueConcept)
+            ConceptDecisionEnrichment.Register(builder.Services);
         if (collectLegalUnit)
             RegisterLegalUnits(builder.Services);
         if (args is ["import", InpiConnector.Source, _])
@@ -149,6 +152,32 @@ internal static class CanonicalHost
             return await QualifyAsync(app.Services,
                 args[0] == "qualify-document", token);
 
+        if (queueConcept || enrichment?.Kind == ConceptDecisionStore.Kind)
+        {
+            var concepts = app.Services.GetRequiredService<ConceptDecisionEnrichment>();
+            if (!concepts.CanQualify)
+            {
+                Console.Error.WriteLine("Une qualification privée des concepts est requise.");
+                return 2;
+            }
+            if (queueConcept)
+            {
+                try
+                {
+                    var pair = await ConceptDecisionEnrichment.ReadPairAsync(Console.OpenStandardInput(), token);
+                    await app.Services.GetRequiredService<PostgreSqlMigrator>().ApplyAsync(token);
+                    Console.WriteLine(await concepts.QueueAsync(pair, token));
+                    return 0;
+                }
+                catch (Exception error) when (!token.IsCancellationRequested)
+                {
+                    Console.Error.WriteLine($"Enregistrement du jugement de concept interrompu ({error.GetType().Name}).");
+                    return 1;
+                }
+            }
+            await app.Services.GetRequiredService<PostgreSqlMigrator>().ApplyAsync(token);
+            return await EnrichmentCatalog.ExecuteAsync(enrichment!, app.Services, token);
+        }
         await InitializeDatabaseAsync(app.Services, token);
         if (collectLegalUnit)
             return await RunLegalUnitCollectionAsync(args, app.Services, token);
