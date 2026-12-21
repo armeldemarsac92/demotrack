@@ -46,7 +46,7 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 
 ## Travaux ponctuels
 
-**Reprise du 21 décembre 2026.** Poursuivre les six modes de recherche de parcours et leur accès depuis la fiche d’organisation (18.08-56 et 57). Mesurer séparément la qualité des nouveaux jugements de vocabulaire sur un corpus indépendant et autorisé. La [demande de #255](https://github.com/armeldemarsac92/demotrack/pull/255#issuecomment-7885551142) est qualifiée sur trois notices fictives avec réponses Luna réelles. La mesure sur corpus indépendant reste ouverte.
+**Reprise du 21 décembre 2026.** Poursuivre les employeurs communs et les téléchargements de recherche (18.08-58 et 59). Garder ouverts les parcours sans exemple réel et la latence des lectures à froid. Mesurer séparément la qualité des nouveaux jugements de vocabulaire sur un corpus indépendant et autorisé. La [demande de #255](https://github.com/armeldemarsac92/demotrack/pull/255#issuecomment-7885551142) est qualifiée sur trois notices fictives avec réponses Luna réelles. La mesure sur corpus indépendant reste ouverte.
 
 | Parcours | Preuve disponible et limite |
 |---|---|
@@ -90,7 +90,8 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 | 18.08-55 | Dans la fiche d’une personne ou d’une organisation, parcourir les fonctions et ouvrir les pièces de chaque épisode. Sur V, 182 mandats à deux preuves, 17 décalages non fusionnés, 42 emplois parlementaires vérifiés. La latence des listes longues reste à qualifier en 19. |
 | 18.08-55, revue des épisodes | Les deux contrats et le graphe distinguent titulaire, employeur vérifié et organisme cité. Sur V, 9 groupes ont un employeur commun, 68 restent séparés et un groupe ne conserve qu’une pièce publique. Une fiche régionale expose 476 observations pour 294 faits. |
 | O10, garde du cache | Une instance aux lectures désactivées reste en 404 après réchauffement par ses voisines. Les deux instances publiques partagent les fiches et le graphe avec contrôle PostgreSQL. |
-| 18.08-56 à 66, 18.09 et 19 | Recherche, exports, graphe, exploitation, bascule et charge. Les mandats, votes, amendements, collaborations, intérêts, marchés et activités de lobbying restent dans le bilan global. |
+| 18.08-56 et 57 | Les deux contrats et le site proposent les six recherches de parcours. Sur V, 4 parcours mixtes, 1 passage du privé au public, 7 transitions corroborées vers la représentation d’intérêts et deux pages de 24 titulaires de fonctions institutionnelles distinctes. Les sens public vers privé et collaboration vers lobbying restent sans exemple réel confirmé. |
+| 18.08-58 à 66, 18.09 et 19 | Employeurs communs, exports, graphe, exploitation, bascule et charge. Les mandats, votes, amendements, collaborations, intérêts, marchés et activités de lobbying restent dans le bilan global. |
 
 Distinguer contrôles simulés, archives réelles restaurées, accès au fournisseur, code intégré, déploiement et exploitation. Mesurer les parcours utilisables et les croisements de producteurs distincts. Deux flux du même producteur ne démontrent pas ce dernier point.
 

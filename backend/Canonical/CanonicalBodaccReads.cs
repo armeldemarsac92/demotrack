@@ -43,8 +43,7 @@ internal sealed partial class CanonicalReads
         if (ids.Length == 0)
             return;
 
-        var mandates = (await ReadBodaccMandatesAsync(connection, transaction, BodaccForPositions,
-            new { ids, limit = ids.Length }, token)).ToDictionary(row => row.PositionEvidenceId);
+        var mandates = await CorporateMandatesAsync(connection, transaction, ids, token);
         for (var index = 0; index < positions.Count; index++)
         {
             var position = positions[index];
@@ -56,6 +55,11 @@ internal sealed partial class CanonicalReads
                 };
         }
     }
+
+    private static async Task<Dictionary<long, BodaccMandate>> CorporateMandatesAsync(NpgsqlConnection connection,
+        NpgsqlTransaction transaction, long[] ids, CancellationToken token) =>
+        ids.Length == 0 ? [] : (await ReadBodaccMandatesAsync(connection, transaction, BodaccForPositions,
+            new { ids, limit = ids.Length }, token)).ToDictionary(row => row.PositionEvidenceId);
 
     private static async Task<List<BodaccMandate>> ReadBodaccMandatesAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction,
         string candidates, object parameters, CancellationToken token)

@@ -1,7 +1,7 @@
 import { cache } from "react";
 
 export type Kind = "organization" | "person";
-export type Career = "mixed" | "private-to-public" | "public-to-private" | "institutional";
+export type Career = "mixed" | "private-to-public" | "public-to-private" | "institutional" | "cabinet-to-lobbying" | "collaboration-to-lobbying";
 export type OrganizationSector = "public" | "associative" | "international" | "mixed";
 type DatePrecision = "year" | "month" | "day" | "second";
 
@@ -294,7 +294,7 @@ type EmployerProof = Omit<CareerEvidence, "title" | "temporalConflict" | "tempor
   title?: string | null;
 };
 
-type CanonicalPosition = PositionPeriods & CorporateProof & {
+export type CanonicalPosition = PositionPeriods & CorporateProof & {
   positionKind: string;
   evidenceId: number;
   personId?: string | null;
@@ -589,7 +589,8 @@ export function readKind(value: string): Kind | undefined {
 }
 
 export function readCareer(value: string): Career | undefined {
-  if (value === "mixed" || value === "private-to-public" || value === "public-to-private" || value === "institutional") return value;
+  if (value === "mixed" || value === "private-to-public" || value === "public-to-private" || value === "institutional" ||
+      value === "cabinet-to-lobbying" || value === "collaboration-to-lobbying") return value;
 }
 
 export const careerFilterKeys = ["source", "sector", "roleKind", "proofNature", "fromYear", "toYear"] as const;

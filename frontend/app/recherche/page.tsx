@@ -1,21 +1,19 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Download, Search } from "lucide-react";
+import { CanonicalTimeline } from "@/components/canonical-functions";
 import { CursorPagination, Empty, EntityRows, Pagination } from "@/components/directory";
 import { EvidenceList } from "@/components/evidence";
-import { Timeline } from "@/components/profile";
 import { SearchForm } from "@/components/search-form";
 import {
-  INSTITUTIONAL_SEARCH_TIMEOUT_MS, entityPath, getApi, readCareerFilters, readPage, readParam, readSearch,
-  type Career, type Entity, type Kind, type Paged, type Position, type Query, withQuery,
+  entityPath, getApi, readCareerFilters, readPage, readParam, readSearch,
+  type Career, type Entity, type Kind, type Paged, type Query, withQuery,
 } from "@/lib/api";
 import { lobbyingClientStatus } from "@/lib/canonical-lobbying";
 import { invalidSelection, readCanonicalSearch, readSearchOrganization, type OrganizationSearchMode } from "@/lib/canonical-search";
 import { canonicalEvidence } from "@/lib/source-evidence";
 
 export const metadata = { title: "Recherche" };
-
-type SearchMatch = Entity & { positions?: Position[] };
 
 const filters: { title: string; kind?: Kind }[] = [
   { title: "Tous les résultats" },
@@ -28,6 +26,8 @@ const careers: { label: string; value: Career }[] = [
   { label: "Du privé vers le public", value: "private-to-public" },
   { label: "Du public vers le privé", value: "public-to-private" },
   { label: "Plusieurs fonctions institutionnelles", value: "institutional" },
+  { label: "D’un cabinet au lobbying", value: "cabinet-to-lobbying" },
+  { label: "D’une collaboration parlementaire au lobbying", value: "collaboration-to-lobbying" },
 ];
 
 const transitionDescription = "Chaque résultat comporte une fonction dont la fin connue précède le début connu de la suivante, dans un autre secteur.";
@@ -37,6 +37,8 @@ const careerDescriptions: Record<Career, string> = {
   "private-to-public": transitionDescription,
   "public-to-private": transitionDescription,
   institutional: "La recherche retient les personnes qui ont au moins deux fonctions institutionnelles distinctes documentées par des sources officielles. Chaque fonction affichée répond aux filtres choisis.",
+  "cabinet-to-lobbying": "La fin d’une fonction en cabinet précède soit un début attesté dans la représentation d’intérêts, soit une fonction ultérieure corroborée par le répertoire HATVP. La date de début peut rester inconnue.",
+  "collaboration-to-lobbying": "Chaque résultat documente une fin de collaboration parlementaire avant un début connu de représentation d’intérêts.",
 };
 
 const path = "/recherche";
@@ -50,7 +52,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
       ? selectedMode : undefined;
   const clientSearch = mode === "lobbying-client";
   const contractSearch = mode === "public-contracts";
-  const kind = mode ? "organization" : selectedKind;
+  const kind = career ? "person" : mode ? "organization" : selectedKind;
   const organizationId = query.organizationId === undefined ? undefined : readParam(query, "organizationId");
   const after = query.after === undefined ? undefined : readParam(query, "after");
   if (invalidSelection(after ?? null, organizationId ?? null, career)) notFound();
@@ -58,11 +60,12 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
 
   const careerFilters = career ? readCareerFilters(query) : undefined;
   const { fromYear, toYear } = careerFilters ?? {};
-  const invalidYear = [fromYear, toYear].some((year) => year !== undefined && !/^[1-9][0-9]{3}$/.test(year));
+  const invalidYear = career && (Array.isArray(query.fromYear) || Array.isArray(query.toYear) ||
+    [fromYear, toYear].some((year) => year !== undefined && !/^[1-9][0-9]{3}$/.test(year)));
   const reversedPeriod = fromYear !== undefined && toYear !== undefined && Number(fromYear) > Number(toYear);
   const source = career || mode ? undefined : readParam(query, "source") || undefined;
   const invalidSource = source && !/^[a-z0-9_-]{1,80}$/i.test(source);
-  const searchError = !career && q && !/[\p{L}\p{Nd}]/u.test(q) ? (mode ? "Saisissez un mot à rechercher." : "Saisissez un nom ou un mot à rechercher.")
+  const searchError = q && !/[\p{L}\p{Nd}]/u.test(q) ? (mode ? "Saisissez un mot à rechercher." : "Saisissez un nom ou un mot à rechercher.")
     : invalidSource ? "Choisissez une source dans la liste."
     : invalidYear ? "Indiquez des années entre 1000 et 9999."
     : reversedPeriod ? "L’année de fin doit être égale ou postérieure à l’année de début." : null;
@@ -71,15 +74,14 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
   const shouldSearch = !searchError && Boolean(q || career || source || mode);
   const declaredIdentifier = !mode && !career && !after && kind !== "person" &&
     (source === "decp" || (!source && /^\d{1,14}$/.test(q)));
-  const [organization, canonical] = await Promise.all([
-    organizationId ? readSearchOrganization(organizationId) : null,
-    shouldSearch && !career && !declaredIdentifier ? readCanonicalSearch(names, after, page).catch(() => undefined) : null,
-  ]);
-  if (organizationId && !organization) notFound();
-  const legacy = shouldSearch && canonical === null && !mode && (!source || declaredIdentifier) && !after
-    ? await getApi<Paged<SearchMatch>>(withQuery("/api/search", {
-      ...search, kind: career ? "person" : kind, page: page ?? 1, pageSize: 24,
-    }), career === "institutional" ? INSTITUTIONAL_SEARCH_TIMEOUT_MS : undefined).catch(() => null) : null;
+  const organization = organizationId ? await readSearchOrganization(organizationId).catch(() => undefined) : null;
+  if (organizationId && organization === null) notFound();
+  const canonical = shouldSearch && organization !== undefined && !declaredIdentifier
+    ? await readCanonicalSearch(search, after, page).catch(() => undefined) : null;
+  const legacy = shouldSearch && canonical === null && !career && !mode && (!source || declaredIdentifier) && !after
+    ? await getApi<Paged<Entity>>(withQuery("/api/search", {
+      ...search, page: page ?? 1, pageSize: 24,
+    })).catch(() => null) : null;
   const result = canonical ?? legacy;
   const numbered = legacy ?? (canonical && page !== undefined ? { page, hasMore: canonical.next !== null } : null);
   return (
@@ -104,19 +106,23 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
       </Link></p>
       {searchError && <p className="note" role="alert">{searchError}</p>}
       <nav className="filters" aria-label="Type de recherche">
-        <Link className="filter" href={withQuery(path, mode ? { q } : names)} aria-current={!career && !mode ? "page" : undefined}>Noms</Link>
+        <Link className="filter" href={withQuery(path, career || mode ? { q } : names)} aria-current={!career && !mode ? "page" : undefined}>Noms</Link>
         <Link className="filter" href={withQuery(path, { q, mode: "lobbying-topic" })}
           aria-current={mode === "lobbying-topic" ? "page" : undefined}>Sujets de lobbying</Link>
         <Link className="filter" href={withQuery(path, { q, mode: "lobbying-client" })}
           aria-current={clientSearch ? "page" : undefined}>Clients déclarés</Link>
         <Link className="filter" href={withQuery(path, { q, mode: "public-contracts" })}
           aria-current={contractSearch ? "page" : undefined}>Marchés publics</Link>
+      </nav>
+      <nav className="filters" aria-label="Parcours professionnels">
         {careers.map(({ label, value }) => (
           <Link className="filter" key={value} href={withQuery(path, { q, career: value, organizationId, ...careerFilters })}
             aria-current={career === value ? "page" : undefined}>{label}</Link>
         ))}
       </nav>
-      {career && <p className="note">{careerDescriptions[career]}</p>}
+      {career && <p className="note">{careerDescriptions[career]}
+        {career !== "institutional" && " Au moins une fonction répond à l’ensemble des critères choisis."}
+      </p>}
       {result ? (
         <section className="search-results">
           <div className="section-lead">
@@ -138,11 +144,14 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
             ))}
           </nav>}
           {result.items.length === 0 ? <Empty>Aucun résultat sur cette page pour cette recherche.</Empty>
-            : career && legacy ? <ul className="career-results">
-              {legacy.items.map((person) => (
+            : career && canonical ? <ul className="career-results">
+              {canonical.items.map((person) => (
                 <li key={person.id}>
                   <Link className="text-link" href={entityPath(person)}>{person.name}</Link>
-                  <Timeline positions={person.positions ?? []} entity={person} />
+                  {person.corroborated && <p className="note">Parcours corroboré par plusieurs pièces documentaires. {" "}
+                    <Link className="text-link" href={`${entityPath(person)}#identite-professionnelle`} prefetch={false}>Voir les pièces du rapprochement</Link>
+                  </p>}
+                  <CanonicalTimeline positions={person.positions} entity={person} />
                 </li>
               ))}
             </ul>
@@ -165,9 +174,9 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
                 </div>
               ))
               : entity.matchedFacts.length > 0 && <EvidenceList sources={entity.matchedFacts.map(canonicalEvidence)} />
-            } /> : <EntityRows entities={result.items} />}
+            } /> : <EntityRows entities={legacy?.items ?? []} />}
           {numbered ? <Pagination result={numbered} path={path} query={search} />
-            : canonical && <CursorPagination path={path} query={names} after={after} next={canonical.next} />}
+            : canonical && <CursorPagination path={path} query={search} after={after} next={canonical.next} />}
         </section>
       ) : shouldSearch ? <p className="note" role="alert">
         La recherche {source ? "par source " : ""}est indisponible.{" "}

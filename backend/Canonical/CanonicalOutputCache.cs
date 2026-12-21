@@ -31,9 +31,10 @@ internal static class CanonicalOutputCache
             return;
 
         // A shared entry is usable only where this instance serves the route.
-        app.UseWhen(context => context.GetEndpoint() is RouteEndpoint &&
+        app.UseWhen(context => context.GetEndpoint() is RouteEndpoint endpoint &&
             (context.Request.Path.StartsWithSegments("/api/canonical/entities") ||
-             context.Request.Path.StartsWithSegments("/api/canonical/graph")) &&
+             context.Request.Path.StartsWithSegments("/api/canonical/graph") ||
+             endpoint.RoutePattern.RawText is "/api/canonical/search" or "/api/search") &&
             !context.Request.Path.Value!.TrimEnd('/').EndsWith("/declared-collaborations", StringComparison.OrdinalIgnoreCase) &&
             HttpMethods.IsGet(context.Request.Method) && context.Request.Query.All(entry => entry.Value.Count <= 1), branch =>
         {
