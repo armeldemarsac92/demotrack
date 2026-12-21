@@ -72,20 +72,11 @@ internal static class PositionAdmission
     internal static IEnumerable<PriorPosition> Unreviewed(PriorPosition[] history, int offset,
         PositionRelationAssessment[] assessments) => Missing(history, offset, assessments, requireValid: true);
 
-    // A rejected citation blocks a dependent correction but is not an
-    // unanswered question. It must not schedule an identical paid request.
+    // Dates can rule out a competitor for one known correction in Resolve.
+    // They cannot establish that the text contains no other correction.
+    // A rejected citation still counts as a response for retry purposes.
     internal static IEnumerable<PriorPosition> Omitted(PriorPosition[] history, int offset,
-        PositionRelationAssessment[] assessments, PositionRelationProposal[] proposals)
-    {
-        var changes = assessments.Where(a => a.Rectification is not null).Select(a => a.Premiere.Single().Jugement).ToArray();
-        foreach (var prior in Missing(history, offset, assessments, requireValid: false))
-        {
-            // A proposed end in 2013 cannot amend an exercise beginning in
-            // 2020. Do not retry a question the attested dates already settle.
-            if (changes.Length == 0 || changes.Any(c => CouldTarget(prior, c)) || proposals.Any(p => DependsOn(prior, p)))
-                yield return prior;
-        }
-    }
+        PositionRelationAssessment[] assessments) => Missing(history, offset, assessments, requireValid: false);
 
     private static IEnumerable<PriorPosition> Missing(PriorPosition[] history, int offset,
         PositionRelationAssessment[] assessments, bool requireValid)

@@ -43,7 +43,7 @@ public sealed class PositionRelationTests
         var prior = new PriorPosition(6, "first", Role, Organization, "2010", "2012", 6, "sha", null);
         var uncovered = PositionAdmission.Unreviewed([prior, missing], 0, [repair]).ToArray();
         Assert.Equal(missing, Assert.Single(uncovered));
-        Assert.Equal(missing, Assert.Single(PositionAdmission.Omitted([prior, missing], 0, [repair], [])));
+        Assert.Equal(missing, Assert.Single(PositionAdmission.Omitted([prior, missing], 0, [repair])));
         var pending = PositionAdmission.Resolve(repair, [repair], uncovered, []);
         Assert.Null(pending.Rectification);
         Assert.Equal("couverture incomplète", pending.Motif);
@@ -51,7 +51,7 @@ public sealed class PositionRelationTests
         // A corrected end in 2013 cannot apply to an exercise starting in 2020.
         var later = missing with { Start = "2020", End = "2022" };
         Assert.Equal(repair, PositionAdmission.Resolve(repair, [repair], [later], []));
-        Assert.Empty(PositionAdmission.Omitted([prior, later], 0, [repair], []));
+        Assert.Equal(later, Assert.Single(PositionAdmission.Omitted([prior, later], 0, [repair])));
     }
 
     [Fact]
@@ -359,6 +359,10 @@ public sealed class PositionRelationTests
         var inconclusive = Assert.Single(PositionRelation.Check(Context, [uncertainty], [uncertainty]));
         Assert.Equal("incertitude", inconclusive.Verdict);
         Assert.Null(inconclusive.Rectification);
+
+        var later = new PriorPosition(7, "other", Role, Organization, "2020", "2022", 7, "sha", null);
+        Assert.Equal(later, Assert.Single(PositionAdmission.Omitted([later], 1, [omitted])));
+        Assert.Empty(PositionAdmission.Omitted([later], 1, [inconclusive]));
     }
 
     [Fact]

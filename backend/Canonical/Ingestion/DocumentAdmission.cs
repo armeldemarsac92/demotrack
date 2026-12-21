@@ -95,7 +95,8 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
                 WHEN @outcome = 'projection-pending' THEN statement_timestamp() + interval '15 seconds'
                 WHEN @outcome = 'evidence-pending' THEN statement_timestamp() + interval '1 hour' END
             WHERE kind = 'document-admission' AND request_key = ANY(@keys)
-              AND (work.admission_event_id IS NULL OR work.next_attempt_at IS NOT NULL OR work.outcome = 'publication-pending')
+              AND (work.admission_event_id IS NULL OR work.next_attempt_at IS NOT NULL OR work.outcome = 'publication-pending'
+                 OR work.input_revision = ANY(@pending))
               AND (@outcome <> 'openai-rejected' OR NOT EXISTS (
                   SELECT FROM knowledge.enrichment_request q WHERE q.kind = 'document-facts'
                     AND q.input_revision = work.input_revision AND q.next_attempt_at IS NOT NULL))
