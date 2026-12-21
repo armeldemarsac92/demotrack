@@ -17,7 +17,7 @@ internal sealed class HatvpParliamentChecks(
     internal const int DefaultBatchSize = 24;
     internal const int BatchLimit = 96;
     internal const int MaxBatches = 4;
-    private const string IndexMappingVersion = "2";
+    private const string IndexMappingVersion = "3";
     // The qualified national catalogue carried 1,574 eligible references across the two chambers.
     private const int MinimumCatalogueReferences = 1000;
     private const int MinimumCatalogueContinuityPercent = 80;
@@ -54,19 +54,10 @@ internal sealed class HatvpParliamentChecks(
         }
     }
 
-    internal static async Task RecheckAsync(NpgsqlDataSource dataSource, string origin, CancellationToken token)
-    {
-        await using var connection = await dataSource.OpenConnectionAsync(token);
-        await using var transaction = await connection.BeginTransactionAsync(token);
-        await RecheckAsync(connection, origin, token, transaction);
-        await transaction.CommitAsync(token);
-    }
-
     private static async Task RecheckAsync(NpgsqlConnection connection, string origin, CancellationToken token,
         NpgsqlTransaction transaction)
     {
-        await connection.ExecuteAsync(new CommandDefinition("SELECT knowledge.recheck_provider_links(@origin)",
-            new { origin }, transaction, cancellationToken: token));
+        await new FilingIdentity(connection, transaction, token).RecheckAsync(origin);
         await IdentityProjection.RecheckDocumentaryLinksAsync(connection, transaction, ProjectionChange.Anchors,
             origin == "rebuild_repair" ? origin : "deferred_recheck", token);
     }
@@ -110,10 +101,9 @@ internal sealed class HatvpParliamentChecks(
 
         var backlog = await connection.QuerySingleAsync<(long Ready, long Oldest)>(new CommandDefinition("""
             SELECT count(*), coalesce(extract(epoch FROM statement_timestamp() - min(coalesce(next_check_at, active_since))), 0)::bigint
-            FROM ingestion.active_hatvp_parliament_reference
+            FROM ingestion.permitted_hatvp_reference
             WHERE (checked_at IS NULL OR checked_at < active_since OR next_check_at <= statement_timestamp())
-              AND EXISTS (SELECT FROM ingestion.current_hatvp_parliament_export)
-              AND actor_key IN (SELECT actor_key FROM read_model.hatvp_parliament_actor_proof)
+              AND actor_key IN (SELECT reference_id FROM knowledge.filing_registration)
             """, cancellationToken: token));
         var tag = new KeyValuePair<string, object?>("source", Source);
         Telemetry.EnrichmentBacklog.Record(backlog.Ready, tag);
@@ -197,6 +187,19 @@ internal sealed class HatvpParliamentChecks(
                 filenames = references.Select(reference => reference.XmlFilename).ToArray(),
                 locators = references.Select(reference => reference.Locator).ToArray()
             }, transaction, cancellationToken: token));
+
+            if (index.IndexOnly.Count > 0)
+                await connection.ExecuteAsync(new CommandDefinition("""
+                    SELECT ingestion.map_hatvp_entry(@indexId, id, actor, dossier, locator)
+                    FROM unnest(@ids, @actors, @dossiers, @locators) AS row(id, actor, dossier, locator)
+                    """, new
+                {
+                    indexId,
+                    ids = index.IndexOnly.Select(r => r.Id).ToArray(),
+                    actors = index.IndexOnly.Select(r => r.ActorId).ToArray(),
+                    dossiers = index.IndexOnly.Select(r => r.DossierUrl).ToArray(),
+                    locators = index.IndexOnly.Select(r => r.Locator).ToArray()
+                }, transaction, cancellationToken: token));
         }
 
         await connection.ExecuteAsync(new CommandDefinition("""
@@ -214,23 +217,25 @@ internal sealed class HatvpParliamentChecks(
     {
         var pending = await connection.QueryAsync<PendingCheck>(new CommandDefinition("""
             WITH actors AS MATERIALIZED (
-                SELECT actor.actor_key, bool_or(priority.normalized_name IS NOT NULL) AS priority
-                FROM read_model.hatvp_parliament_actor_proof AS actor
-                LEFT JOIN read_model.parliament_proof_priority AS priority USING (normalized_name)
-                GROUP BY actor.actor_key
+                SELECT actor.reference_id AS actor_key, bool_or(priority.normalized_name IS NOT NULL) AS priority
+                FROM knowledge.filing_registration AS actor
+                JOIN read_model.projected_identity AS person ON person.observation_id = actor.observation_id
+                LEFT JOIN read_model.parliament_proof_priority AS priority ON priority.normalized_name = person.normalized_name
+                GROUP BY actor.reference_id
             ), due AS MATERIALIZED (
                 SELECT reference.id, reference.check_revision, reference.active_since, reference.next_check_at, actors.priority,
                        parent.batch_id AS export_batch_id, edition.invalidated,
                        row_number() OVER (PARTITION BY reference.actor_key ORDER BY
                            edition.invalidated DESC, reference.next_check_at NULLS FIRST,
                            reference.active_since, reference.id) AS actor_rank
-                FROM ingestion.active_hatvp_parliament_reference AS reference
+                FROM ingestion.permitted_hatvp_reference AS reference
                 JOIN actors USING (actor_key)
-                CROSS JOIN ingestion.current_hatvp_parliament_export AS parent
+                LEFT JOIN ingestion.current_hatvp_parliament_export AS parent ON true
                 LEFT JOIN ingestion.hatvp_parliament_xml_proof AS prior
                     ON (prior.reference_id, prior.document_id) = (reference.id, reference.xml_document_id)
                 CROSS JOIN LATERAL (
-                    SELECT reference.checked_export_matched AND reference.checked_export_batch_id <> parent.batch_id
+                    SELECT parent.batch_id IS NOT NULL AND reference.checked_export_matched
+                        AND reference.checked_export_batch_id <> parent.batch_id
                         AND NOT EXISTS (SELECT FROM ingestion.declaration_observation AS current
                             WHERE (current.batch_id, current.provider_id, current.provider_version) =
                                 (parent.batch_id, prior.declaration_id, prior.declaration_version)) AS invalidated
@@ -264,10 +269,11 @@ internal sealed class HatvpParliamentChecks(
 
         var applicable = await connection.QuerySingleAsync<bool>(new CommandDefinition("""
             SELECT EXISTS (
-                SELECT FROM ingestion.active_hatvp_parliament_reference
-                CROSS JOIN ingestion.current_hatvp_parliament_export AS parent
+                SELECT FROM ingestion.permitted_hatvp_reference
+                LEFT JOIN ingestion.current_hatvp_parliament_export AS parent ON true
                 WHERE id = @Id AND check_revision = @Revision AND active_since = @ActiveSince
-                  AND parent.batch_id = @ExportBatchId
+                  AND parent.batch_id IS NOT DISTINCT FROM @ExportBatchId::uuid
+                  AND actor_key IN (SELECT reference_id FROM knowledge.filing_registration)
             )
             """, check, transaction, cancellationToken: token));
         if (!applicable)
@@ -373,7 +379,7 @@ internal sealed class HatvpParliamentChecks(
 
     private static Task SetProofInputOriginAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string origin, CancellationToken token) => connection.ExecuteAsync(new CommandDefinition(
-        "SELECT set_config('demotrack.hatvp_proof_input_origin', @origin, true)",
+        "SELECT set_config('demotrack.proof_collection_origin', @origin, true)",
         new { origin }, transaction, cancellationToken: token));
 
     private static Task<bool> DocumentWithdrawnAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
@@ -412,7 +418,7 @@ internal sealed class HatvpParliamentChecks(
     private static DateTime ParseTime(string value) => DateTimeOffset.Parse(value, CultureInfo.InvariantCulture).UtcDateTime;
 
     private sealed record IndexState(long DocumentId, DateTime ObservedAt);
-    private sealed record PendingCheck(string Id, long Revision, DateTime ActiveSince, Guid ExportBatchId);
+    private sealed record PendingCheck(string Id, long Revision, DateTime ActiveSince, Guid? ExportBatchId);
     private sealed record ProofCheck(string Outcome, TimeSpan Delay, HatvpParliamentDeclarationProof? Proof = null,
         Exception? Failure = null);
 }

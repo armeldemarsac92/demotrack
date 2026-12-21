@@ -22,9 +22,9 @@ public sealed class DeclaredCareerTests
         WithDatabase(async (dataSource, db) =>
         {
             var store = new SnapshotStore(dataSource);
-            foreach (var source in new[] { OtherSource, Authority })
+            foreach (var (source, isPrimary) in new[] { (OtherSource, false), (Authority, true) })
             {
-                var snapshot = Filing(source, earlierExercise: source == Authority);
+                var snapshot = Filing(source, isPrimary, earlierExercise: source == Authority);
                 var accepted = await store.AcceptAsync(snapshot, default);
                 await new IdentityProjection(dataSource).ProjectAsync(
                     ObservationBatchAccepted.Create(accepted.BatchId!.Value, source, accepted.Revision), default);
@@ -91,15 +91,15 @@ public sealed class DeclaredCareerTests
         {
             var store = new SnapshotStore(dataSource);
             var projection = new IdentityProjection(dataSource);
-            async Task PublishAsync(string source, int version, bool employerIdentifier)
+            async Task PublishAsync(string source, bool isPrimary, int version, bool employerIdentifier)
             {
-                var accepted = await store.AcceptAsync(Filing(source, earlierExercise: false, impreciseExercises: true,
+                var accepted = await store.AcceptAsync(Filing(source, isPrimary, earlierExercise: false, impreciseExercises: true,
                     version: version, employerIdentifier: employerIdentifier), default);
                 await projection.ProjectAsync(
                     ObservationBatchAccepted.Create(accepted.BatchId!.Value, source, accepted.Revision), default);
             }
-            await PublishAsync(Authority, 1, employerIdentifier: true);
-            await PublishAsync(OtherSource, 1, employerIdentifier: false);
+            await PublishAsync(Authority, isPrimary: true, 1, employerIdentifier: true);
+            await PublishAsync(OtherSource, isPrimary: false, 1, employerIdentifier: false);
             var canonical = await db.QuerySingleAsync<Guid>("SELECT canonical_id FROM read_model.current_person_link");
             Assert.Equal(8, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
 
@@ -152,7 +152,7 @@ public sealed class DeclaredCareerTests
             }
 
             await AssertSeparateAsync(Role, await Chronology(canonical), await Career(), await Neighbors(canonical));
-            await PublishAsync(OtherSource, 2, employerIdentifier: true);
+            await PublishAsync(OtherSource, isPrimary: false, 2, employerIdentifier: true);
             var council = await db.QuerySingleAsync<Guid>("SELECT canonical_id FROM read_model.regional_council_identity_link_evidence");
             Assert.Equal(canonical, await db.QuerySingleAsync<Guid>("SELECT canonical_id FROM read_model.current_person_link"));
 
@@ -218,7 +218,7 @@ public sealed class DeclaredCareerTests
                 await AssertSeparateAsync(title, chronology, career, edges);
 
             // A correction removes the identifier while retaining the holder and the activity.
-            await PublishAsync(OtherSource, 3, employerIdentifier: false);
+            await PublishAsync(OtherSource, isPrimary: false, 3, employerIdentifier: false);
             Assert.True(await projection.RebuildAsync(OtherSource, default));
             Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.regional_council_identity_link_evidence"));
             Assert.Equal(canonical, await db.QuerySingleAsync<Guid>("SELECT canonical_id FROM read_model.current_person_link"));
@@ -233,7 +233,7 @@ public sealed class DeclaredCareerTests
 
     private static string Digest(string source, int version = 1) => new(source == Authority ? 'a' : (char)('a' + version), 64);
 
-    private static ObservationSnapshot Filing(string source, bool earlierExercise, bool impreciseExercises = false,
+    private static ObservationSnapshot Filing(string source, bool isPrimary, bool earlierExercise, bool impreciseExercises = false,
         int version = 1, bool employerIdentifier = true)
     {
         const string record = "88";
@@ -260,7 +260,7 @@ public sealed class DeclaredCareerTests
         List<Observation> observations =
         [
             new PersonObservation(new(record, "/person", "official_record", filedOn, [], SourceRecordId: record),
-                person, "Camille", "Exemple", IdentifierAuthority: Authority),
+                person, "Camille", "Exemple", OfficialId: new PersonRegistration(Authority, record, isPrimary)),
             new DeclarationObservation(Declared(filing, "/declaration"), person, filing, edition, "DI", filedOn.ToString("yyyy-MM-dd"), "day"),
             new OrganizationObservation(new(employer, "/declaration/activities/1/employer", "official_record", filedOn, []), employer,
                 "Conseil régional d’Île-de-France", "regional_council", "public", null, [],

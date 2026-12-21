@@ -132,10 +132,10 @@ public sealed class BiographyMandateSummaryTests
         ObservationEvidence Proof(string key) => new(key, "Repère " + key, "official_record", edition, []);
         PositionObservation Term(string key, string holder, string from, string to) => new(Proof(key) with { SourceRecordId = "record:" + key }, holder, chamber,
             "Mandat", "parliamentary_mandate", "ended", DateOnly.Parse(from), DateOnly.Parse(to), EffectiveFromPrecision: "day", EffectiveToPrecision: "day");
-        ObservationSnapshot Register(string source, char digest, bool homonym = false) => new(source,
+        ObservationSnapshot Register(string source, char digest, bool isPrimary, bool homonym = false) => new(source,
             new(source, digest.ToString(), source, "Registre parlementaire fictif", "https://example.test/" + source, "Licence ouverte", now, edition,
                 new string(digest, 64), now.AddMinutes(homonym ? 1 : 0)),
-            [new PersonObservation(Proof(actor) with { SourceRecordId = "88" }, actor, "Camille", "Exemple", IdentifierAuthority: register),
+            [new PersonObservation(Proof(actor) with { SourceRecordId = "88" }, actor, "Camille", "Exemple", OfficialId: new PersonRegistration(register, "88", isPrimary)),
              new OrganizationObservation(Proof(chamber), chamber, "Chambre fictive", "parliamentary_chamber", "public", "Chamber", [], [], RegistryAuthority: true),
              Term("term-1", actor, "2000-09-10", "2006-09-10"), Term("term-2", actor, "2009-09-10", "2012-09-10"),
              .. (homonym ? new Observation[] { new PersonObservation(Proof("homonym"), "homonym", "Camille", "Exemple"),
@@ -152,11 +152,11 @@ public sealed class BiographyMandateSummaryTests
         if (noticeFirst)
         {
             await PublishNotice();
-            await Publish(Register(register, 'b'));
+            await Publish(Register(register, 'b', isPrimary: true));
         }
         else
         {
-            await Publish(Register(register, 'b'));
+            await Publish(Register(register, 'b', isPrimary: true));
             await PublishNotice();
         }
         var canonical = await db.QuerySingleAsync<Guid>("SELECT id FROM knowledge.identity WHERE source = @register AND kind = 'person'", new { register });
@@ -165,12 +165,12 @@ public sealed class BiographyMandateSummaryTests
         using var http = new HttpClient { BaseAddress = new Uri(api.Urls.Single()) };
         await CheckProofs(2, yearly, monthly);
 
-        await Publish(Register(register, 'c', homonym: true));
+        await Publish(Register(register, 'c', isPrimary: true, homonym: true));
         Assert.Equal(4, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.identity_candidate WHERE method = 'mandate_summary' AND state = 'ambiguous'"));
         await CheckUnlinked();
         await store.WithdrawAsync(register, "observation", noticeFirst ? "record:other-term" : "homonym", default);
         await CheckProofs(2, yearly, monthly);
-        await Publish(Register(other, 'd'));
+        await Publish(Register(other, 'd', isPrimary: false));
         registerSources.Add(other);
         Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.identified_person_link WHERE canonical_id = @canonical", new { canonical }));
         var references = await CheckProofs(4, yearly, monthly);
@@ -289,26 +289,29 @@ public sealed class BiographyMandateSummaryTests
         var projection = new IdentityProjection(database);
         var now = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
         var edition = new DateOnly(2026, 12, 1);
-        await Publish("register", 'a', false, "Camille");
+        await Publish("register", 'a', false, "Camille",
+            summaryAnchor ? null : new PersonRegistration("register", "88", IsPrimary: true));
         if (!summaryAnchor)
-            await Publish("register-copy", 'b', false, "Camille Anne");
-        await Publish("summary", 'c', true, "Camille");
-        await Publish("summary-copy", 'd', true, summaryAnchor ? "Camille" : "Camille Anne");
+            await Publish("register-copy", 'b', false, "Camille Anne",
+                new PersonRegistration("register", "88", IsPrimary: false));
+        await Publish("summary", 'c', true, "Camille",
+            summaryAnchor ? new PersonRegistration("summary", "88", IsPrimary: true) : null);
+        await Publish("summary-copy", 'd', true, summaryAnchor ? "Camille" : "Camille Anne",
+            summaryAnchor ? new PersonRegistration("summary", "88", IsPrimary: false) : null);
         await CheckProofs();
         Assert.True(await projection.RebuildAsync("register", default));
         await CheckProofs();
         Assert.True(await projection.RebuildAsync("summary-copy", default));
         await CheckProofs();
 
-        async Task Publish(string source, char digest, bool summary, string givenName)
+        async Task Publish(string source, char digest, bool summary, string givenName, PersonRegistration? registration)
         {
-            var authority = summary == summaryAnchor ? (summary ? "summary" : "register") : null;
-            var actor = (authority ?? source) + ":person:88";
+            var actor = (registration?.Authority ?? source) + ":person:88";
             ObservationEvidence Proof(string key) => new(key, "Repère " + key, "official_record", edition, []);
             var result = await store.AcceptAsync(new(source,
                 new(source, "v1", source, "Parcours fictif", "https://example.test/" + source, "Licence ouverte", now, edition,
                     new string(digest, 64), now),
-                [new PersonObservation(Proof(actor) with { SourceRecordId = "88" }, actor, givenName, "Exemple", IdentifierAuthority: authority),
+                [new PersonObservation(Proof(actor) with { SourceRecordId = "88" }, actor, givenName, "Exemple", OfficialId: registration),
                  new OrganizationObservation(Proof("chamber"), "chamber", "Chambre fictive",
                      summary ? "documented_organization" : "parliamentary_chamber", "public", "Chamber", [], [], RegistryAuthority: !summary),
                  new PositionObservation(Proof("term"), actor, "chamber", "Mandat",
@@ -354,12 +357,19 @@ public sealed class BiographyMandateSummaryTests
         var projection = new IdentityProjection(database);
         var now = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
         var edition = new DateOnly(2026, 12, 1);
-        var sources = reverse ? new[] { "registre-b", "registre-a" } : new[] { "registre-a", "registre-b" };
+        var registers = new (string Source, PersonRegistration? Registration)[]
+        {
+            ("registre-a", new PersonRegistration("registre-a", "88", IsPrimary: true)),
+            ("registre-b", null)
+        };
+        if (reverse)
+            Array.Reverse(registers);
+        var sources = registers.Select(register => register.Source).ToArray();
         const string third = "registre-c";
         const string copy = "copie-registre-a";
         var revisions = new Dictionary<string, long>();
-        foreach (var source in sources)
-            await Publish(source, source[^1], includeSummary: true);
+        foreach (var (source, registration) in registers)
+            await Publish(source, source[^1], registration, includeSummary: true);
         var ids = await db.QueryAsync<(string Source, Guid Id)>("SELECT source, id FROM knowledge.identity WHERE kind = 'person'");
         var holders = ids.ToDictionary(row => row.Source, row => row.Id);
         Assert.Equal(2, holders.Count);
@@ -379,7 +389,7 @@ public sealed class BiographyMandateSummaryTests
         {
             // An independently identified copy also proves A's own summary.
             // It is additional evidence for A, never its competitor.
-            await Publish(copy, 'd', includeSummary: false);
+            await Publish(copy, 'd', new PersonRegistration("registre-a", "88", IsPrimary: false), includeSummary: false);
             Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.independent_person_anchor"));
             Assert.Equal(3, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.mandate_summary_identity_support"));
             Assert.Equal(holders["registre-a"], await db.QuerySingleAsync<Guid>("SELECT canonical_id FROM read_model.mandate_summary_identity"));
@@ -388,7 +398,7 @@ public sealed class BiographyMandateSummaryTests
         }
 
         // C fits the year in A's summary, but not the exact date in B's.
-        await Publish(third, 'c', includeSummary: false);
+        await Publish(third, 'c', null, includeSummary: false);
         holders[third] = await db.QuerySingleAsync<Guid>("SELECT id FROM knowledge.identity WHERE kind = 'person' AND source = @third", new { third });
         Assert.Equal(3, await db.ExecuteScalarAsync<int>("""
             SELECT count(*) FROM knowledge.identity_candidate WHERE method = 'mandate_summary' AND state = 'ambiguous'
@@ -420,10 +430,9 @@ public sealed class BiographyMandateSummaryTests
         await Rebuild(third);
         await CheckUnlinked(holders.Values, ambiguous: false);
 
-        async Task Publish(string source, char digest, bool includeSummary)
+        async Task Publish(string source, char digest, PersonRegistration? registration, bool includeSummary)
         {
-            var authority = source is "registre-a" or copy ? "registre-a" : null;
-            var actor = (authority ?? source) + ":person:88";
+            var actor = (registration?.Authority ?? source) + ":person:88";
             ObservationEvidence Proof(string key) => new(key, "Repère " + key, "official_record", edition, []);
             PositionObservation Position(string key, string kind, string organization) => new(Proof(key), actor, organization,
                 "Mandat", kind, "ended", new DateOnly(2001, source == third ? 2 : 1, 1), new DateOnly(2012, 1, 1),
@@ -431,7 +440,7 @@ public sealed class BiographyMandateSummaryTests
             var result = await store.AcceptAsync(new(source,
                 new(source, "v1", source, "Registre et parcours fictifs", "https://example.test/" + source, "Licence ouverte", now, edition,
                     new string(digest, 64), now),
-                [new PersonObservation(Proof(actor) with { SourceRecordId = "88" }, actor, "Camille", "Exemple", IdentifierAuthority: authority),
+                [new PersonObservation(Proof(actor) with { SourceRecordId = "88" }, actor, "Camille", "Exemple", OfficialId: registration),
                  new OrganizationObservation(Proof("register-chamber"), "register-chamber", "Chambre fictive",
                      "parliamentary_chamber", "public", "Chamber", [], [], RegistryAuthority: true),
                  Position("term", "parliamentary_mandate", "register-chamber"),

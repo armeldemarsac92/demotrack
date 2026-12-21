@@ -50,16 +50,25 @@ internal sealed class AssembleeObservations(AssembleeConnector connector, Snapsh
         var edition = DateOnly.FromDateTime(updated.UtcDateTime);
         var collected = DateTimeOffset.Parse(document.CollectedAt, CultureInfo.InvariantCulture);
         var current = source == AssembleeConnector.Source;
+        var official = current ? document.Url == AssembleeConnector.ExportUrl
+            : source == AssembleeConnector.ArchiveSource && document.Url == AssembleeConnector.ArchiveUrl;
         var observations = new List<Observation>(snapshot.Actors.Count + snapshot.Bodies.Count + snapshot.Mandates.Count +
             (current ? snapshot.Collaborations.Count * 2 : 0));
 
         foreach (var actor in snapshot.Actors)
         {
             var key = PersonKey(actor.ExternalId);
+            var profileUrl = HatvpDossier(actor.HatvpDossier);
+            var registration = official && actor.Locator == $"json/acteur/{actor.ExternalId}.json#$.acteur.etatCivil.ident"
+                && actor.ExternalId.Length > 2 && actor.ExternalId.StartsWith("PA", StringComparison.Ordinal)
+                && actor.ExternalId[2..].All(char.IsAsciiDigit)
+                    ? new PersonRegistration(AssembleeConnector.Source, actor.ExternalId, current,
+                        profileUrl is null ? null : actor.Locator.Replace(".etatCivil.ident", ".uri_hatvp", StringComparison.Ordinal))
+                    : null;
             observations.Add(new PersonObservation(
                 new ObservationEvidence(key, actor.Locator, "official_record", edition, [], SourceRecordId: actor.ExternalId),
                 key, actor.GivenName, actor.FamilyName, CoverageKind: "parliamentary_actor",
-                IdentifierAuthority: AssembleeConnector.Source, ProfileUrl: HatvpDossier(actor.HatvpDossier)));
+                OfficialId: registration, ProfileUrl: profileUrl));
 
             if (current && !string.IsNullOrWhiteSpace(actor.DeclaredProfession) && !string.IsNullOrWhiteSpace(actor.ProfessionLocator))
             {
