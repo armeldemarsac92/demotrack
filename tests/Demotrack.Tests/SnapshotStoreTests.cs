@@ -1772,7 +1772,8 @@ public sealed class SnapshotStoreTests
 
             var store = new SnapshotStore(dataSource);
             var projection = new IdentityProjection(dataSource);
-            var senateResult = await store.AcceptAsync(senate, default);
+            var earlier = senate with { Document = senate.Document with { Version = "export_sens.sql:mandates-v5" } };
+            var senateResult = await store.AcceptAsync(earlier, default);
             var waiting = await SenatAgasReview.AcceptAsync(dataSource, agas, default);
             Assert.Equal("waiting", waiting.Outcome);
             Assert.Null(waiting.BatchId);
@@ -1783,6 +1784,9 @@ public sealed class SnapshotStoreTests
             Assert.Equal("accepted", accepted.Outcome);
             await projection.ProjectAsync(ObservationBatchAccepted.Create(accepted.BatchId!.Value, source, accepted.Revision), default);
 
+            var remapped = await store.AcceptAsync(senate, default);
+            Assert.Equal("accepted", remapped.Outcome);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(remapped.BatchId!.Value, senate.Source, remapped.Revision), default);
             var candidates = (await db.QueryAsync<(string OccurrenceId, string DisplayName)>("""
                 SELECT occurrence_id, display_name FROM ingestion.current_senat_agas_candidate ORDER BY pdf_locator
                 """)).AsList();

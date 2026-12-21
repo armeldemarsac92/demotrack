@@ -6,50 +6,10 @@
   margin-top: 10px;
 }
 
-.groupLabel,
 .directoryMatches summary {
   cursor: pointer;
   color: var(--forest);
   overflow-wrap: anywhere;
-}
-
-.groupLabel {
-  padding: 16px 18px;
-}
-
-.groupLabel:hover,
-.group[open] .groupLabel {
-  background: var(--soft);
-}
-
-.groupLabel span {
-  display: block;
-  padding-left: 1.15rem;
-  font-size: .88rem;
-  margin-top: 3px;
-}
-
-:global(.entity-list) > li:first-child .groupLabel {
-  border-radius: 11px 11px 0 0;
-}
-
-.groupRows {
-  list-style: none;
-  padding: 0;
-}
-
-.groupRows > li + li {
-  border-top: 1px solid var(--line);
-}
-
-.groupRows :global(.entity-row) {
-  padding-block: 9px;
-}
-
-.groupRows :global(.entity-icon) {
-  width: 34px;
-  height: 34px;
-  font-weight: 650;
 }
 
 .directoryMatches {

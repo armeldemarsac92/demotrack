@@ -27,16 +27,18 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
         [("pours", "pour"), ("contres", "contre"), ("abstentions", "abstention"), ("nonVotants", "non-votant")];
 
     public Task<AssembleeSnapshot> ReadAsync(CancellationToken cancellationToken) =>
-        ReadMandatesAsync(historical: false, cancellationToken);
+        ReadMandatesAsync(historical: false, includeMinisterialOffices: false, cancellationToken);
 
-    public Task<AssembleeSnapshot> ReadArchiveAsync(CancellationToken cancellationToken) =>
-        ReadMandatesAsync(historical: true, cancellationToken);
+    public Task<AssembleeSnapshot> ReadArchiveAsync(CancellationToken cancellationToken, bool includeMinisterialOffices = false) =>
+        ReadMandatesAsync(historical: true, includeMinisterialOffices, cancellationToken);
 
-    private async Task<AssembleeSnapshot> ReadMandatesAsync(bool historical, CancellationToken cancellationToken)
+    private async Task<AssembleeSnapshot> ReadMandatesAsync(bool historical, bool includeMinisterialOffices,
+        CancellationToken cancellationToken)
     {
         var source = historical ? ArchiveSource : Source;
         var (payload, document, versionUpdatedAt) = historical
-            ? await DownloadAsync(source, ArchiveUrl, "Mandats historiques des députés", 32 * MiB, cancellationToken)
+            ? await DownloadAsync(source, ArchiveUrl, includeMinisterialOffices ? "Mandats historiques des députés et fonctions ministérielles"
+                : "Mandats historiques des députés", 32 * MiB, cancellationToken)
             : await DownloadAsync(source, ExportUrl, "Acteurs, mandats et organes de la XVIIe législature", 16 * MiB,
                 cancellationToken);
         using var activity = Telemetry.Activities.StartActivity("ingestion.parse");
@@ -61,8 +63,9 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
             var mandateField = actor.GetProperty("mandats").GetProperty("mandat");
             var actorMandates = Items(mandateField, $"{actorLocator}.mandats.mandat").ToArray();
             received += actorMandates.Length;
-            if (!actorMandates.Any(item => IsMandateLegislature(Text(item.Element, "legislature"), historical) &&
-                Text(item.Element, "typeOrgane") == "ASSEMBLEE"))
+            if (!actorMandates.Any(item =>
+                (IsMandateLegislature(Text(item.Element, "legislature"), historical) && Text(item.Element, "typeOrgane") == "ASSEMBLEE") ||
+                (includeMinisterialOffices && IsMinisterialOffice(item.Element))))
             {
                 excluded += actorMandates.Length;
                 continue;
@@ -78,8 +81,9 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
             foreach (var (mandate, locator) in actorMandates)
             {
                 var type = RequiredText(mandate, "typeOrgane");
-                if (!IsMandateLegislature(Text(mandate, "legislature"), historical) ||
-                    (historical ? type != "ASSEMBLEE" : !IsParliamentaryMandate(type)))
+                var ministerialOffice = includeMinisterialOffices && IsMinisterialOffice(mandate);
+                if (!ministerialOffice && (!IsMandateLegislature(Text(mandate, "legislature"), historical) ||
+                    (historical ? type != "ASSEMBLEE" : !IsParliamentaryMandate(type))))
                 {
                     excluded++;
                     continue;
@@ -99,7 +103,7 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
 
                 var startsAt = ReadDate(mandate, "dateDebut");
                 var endsAt = ReadDate(mandate, "dateFin");
-                if (endsAt < startsAt || (historical && (startsAt is null || endsAt is null)))
+                if (endsAt < startsAt || (historical && (startsAt is null || (!ministerialOffice && endsAt is null))))
                 {
                     rejected++;
                     continue;
@@ -320,6 +324,9 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
 
     private static bool IsMandateLegislature(string? legislature, bool historical) =>
         historical ? legislature is "11" or "12" or "13" or "14" or "15" or "16" : legislature == Legislature;
+
+    private static bool IsMinisterialOffice(JsonElement mandate) =>
+        Text(mandate, "typeOrgane") == "MINISTERE" && Text(mandate, "@xsi:type") == "MandatSimple_Type";
 
     private static bool IsParliamentaryMandate(string type) => type is "ASSEMBLEE" or "BUREAU" or "COMPER" or
         "COMNL" or "CMP" or "CNPE" or "CNPS" or "CONFPT" or "DELEG" or "DELEGBUREAU" or "GP" or

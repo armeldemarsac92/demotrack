@@ -351,9 +351,9 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
         var batchId = Guid.NewGuid();
         await connection.ExecuteAsync(Command("""
             INSERT INTO ingestion.batch (id, source, revision, document_id, contract_version, received, rejected,
-                                         publication_scope, publication_mode, native_publication)
+                                         publication_scope, publication_mode, native_publication, reference_format)
             VALUES (@BatchId, @Source, @Revision, @DocumentId, @ContractVersion, @Received, @Rejected,
-                    @scope, @mode, @overlapping);
+                    @scope, @mode, @overlapping, @ReferenceFormat);
 
             INSERT INTO ingestion.source_scope (source, scope, revision)
             SELECT @Source, @scope, @Revision WHERE @scope <> ''
@@ -374,6 +374,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             ObservationSnapshot.ContractVersion,
             snapshot.Received,
             snapshot.Rejected,
+            snapshot.ReferenceFormat,
             Kinds = counts.Keys.ToArray(),
             Counts = counts.Values.ToArray()
         }));

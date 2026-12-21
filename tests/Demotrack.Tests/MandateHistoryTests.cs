@@ -230,6 +230,39 @@ public sealed partial class TerritorialMandateProjectionTests
     });
 
     [PostgreSqlFact]
+    public Task ANewRegisterCanConfirmAPersonFromARetainedCouncil() => WithDatabase(async (data, db) =>
+    {
+        var clock = new TestClock(new DateTimeOffset(2028, 7, 3, 12, 0, 0, TimeSpan.Zero));
+        var store = new SnapshotStore(data);
+        var projection = new IdentityProjection(data);
+        var first = await ReadRegisterAsync(clock, FormerCouncillor);
+        var birth = PersonBirthDate.ParseIso("1974-04-03", "registre/etat-civil");
+        first = first with
+        {
+            Observations = first.Observations.Select(item => item is PersonObservation person
+                ? person with { BirthDate = birth } : item).ToArray()
+        };
+        await PublishCouncilEditionAsync(store, projection, first);
+        clock.Now = clock.Now.AddDays(1);
+        await PublishCouncilEditionAsync(store, projection, await ReadRegisterAsync(clock, NewCouncillor));
+
+        var document = new ObservationDocument("annuaire", "1", "Autre registre", "Annuaire",
+            "https://example.test/annuaire", "Test", clock.Now, new DateOnly(2028, 7, 4), new string('b', 64));
+        var record = new PersonObservation(new("personne", "fiche", "official_record", null, []),
+            "annuaire:person:1", "Lou", "Exemple", OfficialId: new("annuaire", "1", true), BirthDate: birth);
+        await PublishCouncilEditionAsync(store, projection, new("annuaire", document, [record], 1, 0, new Dictionary<string, int>()));
+        var root = await db.QuerySingleAsync<Guid>("SELECT canonical_id FROM read_model.person_record_evidence");
+        await using var api = await StartApiAsync(data);
+        using var http = new HttpClient { BaseAddress = new Uri(api.Urls.Single()) };
+        var identity = await http.GetFromJsonAsync<JsonElement>($"/api/canonical/entities/{root}/identity");
+        var link = Assert.Single(identity.GetProperty("links").EnumerateArray());
+        var proof = Assert.Single(link.GetProperty("sources").EnumerateArray(), s => s.GetProperty("dataset").GetString() == first.Source);
+        Assert.Equal(first.Document.Sha256, proof.GetProperty("sha256").GetString());
+        await store.WithdrawAsync(first.Source, "document", first.Document.PublicKey!, default);
+        Assert.Empty(await db.QueryAsync<Guid>("SELECT canonical_id FROM read_model.person_record_evidence"));
+    });
+
+    [PostgreSqlFact]
     public Task RestoredPeopleUseTheOriginalBirthEvidenceAndDocumentRevision() => WithDatabase(async (data, db) =>
     {
         var clock = new TestClock(new DateTimeOffset(2028, 7, 3, 12, 0, 0, TimeSpan.Zero));

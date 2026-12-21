@@ -80,7 +80,7 @@ public sealed class ParliamentaryBirthDateTests
 
             """;
         using var provider = new ExportResponse(Zip((SenatConnector.SenatorsFile, senate + mandates)));
-        var snapshot = await new SenatConnector(provider, TimeProvider.System).ReadAsync(default, includeProfessions: true);
+        var snapshot = await new SenatConnector(provider, TimeProvider.System).ReadAsync(default);
         var people = SenatObservations.Map(snapshot).Observations.OfType<PersonObservation>()
             .ToDictionary(person => person.SourceEntityId);
 

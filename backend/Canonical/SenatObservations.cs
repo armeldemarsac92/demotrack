@@ -8,13 +8,14 @@ internal sealed class SenatObservations(SenatConnector connector, SnapshotStore 
 {
     private static readonly IReadOnlyDictionary<string, int> MinimumCoverage = new Dictionary<string, int>
     {
-        ["parliamentary_mandate"] = 1_000
+        ["parliamentary_mandate"] = 1_000,
+        ["ministerial_office"] = 0
     };
 
-    internal const string MappingVersion = SenatConnector.SenatorsFile + ":mandates-v5";
+    internal const string MappingVersion = SenatConnector.SenatorsFile + ":mandates-v6";
 
     internal async Task<SnapshotResult> ImportAsync(CancellationToken token) =>
-        await store.AcceptAsync(Map(await connector.ReadAsync(token, includeProfessions: true)), token);
+        await store.AcceptAsync(Map(await connector.ReadAsync(token, includeCanonicalDetails: true)), token);
 
     internal static ObservationSnapshot Map(SenatSnapshot snapshot)
     {
@@ -24,7 +25,8 @@ internal sealed class SenatObservations(SenatConnector connector, SnapshotStore 
         var edition = DateOnly.FromDateTime(updated.UtcDateTime);
         var collected = DateTimeOffset.Parse(document.CollectedAt, CultureInfo.InvariantCulture);
         var observations = new List<Observation>(
-            snapshot.Actors.Count + snapshot.Bodies.Count + snapshot.Mandates.Count + snapshot.RejectedTerms.Count);
+            snapshot.Actors.Count + snapshot.Bodies.Count + snapshot.Mandates.Count + snapshot.RejectedTerms.Count
+            + snapshot.MinisterialOffices.Count);
 
         foreach (var actor in snapshot.Actors)
         {
@@ -63,10 +65,29 @@ internal sealed class SenatObservations(SenatConnector connector, SnapshotStore 
         foreach (var term in snapshot.RejectedTerms)
             AddPosition(term, rejected: true);
 
+        foreach (var office in snapshot.MinisterialOffices)
+        {
+            var key = $"senat:position:{office.ExternalId}:{office.ActorId}";
+            var status = office.TemporalConflict ? "unknown" :
+                office.EndsAt?.Latest < edition ? "ended" : office.StartsAt?.Value > edition ? "planned" :
+                office.Status switch { "ANCIEN" => "ended", "ACTIF" => "observed_current", _ => "unknown" };
+            var evidence = Evidence(key, office.Locator) with { SourceRecordId = office.ExternalId, IsPublic = !office.TemporalConflict };
+            observations.Add(new PositionObservation(evidence, PersonKey(office.ActorId), OrganizationKey: null,
+                office.Title, "ministerial_office", status, office.StartsAt?.Value, office.EndsAt?.Value,
+                EffectiveFromPrecision: office.StartsAt?.Precision, EffectiveToPrecision: office.EndsAt?.Precision,
+                TemporalConflict: office.TemporalConflict, SourceStatus: office.Status,
+                EffectiveFromRaw: office.StartsAt?.Raw, EffectiveToRaw: office.EndsAt?.Raw));
+        }
+
         return new ObservationSnapshot(SenatConnector.Source,
             new ObservationDocument(document.ExternalId, MappingVersion, document.Producer, document.Title,
                 document.Url, document.License, collected, edition, document.Sha256, updated),
-            observations, snapshot.Received, snapshot.Rejected, MinimumCoverage);
+            observations, snapshot.Received + snapshot.MinisterialOffices.Count + snapshot.UnresolvedMinisterialOffices,
+            snapshot.Rejected + snapshot.UnresolvedMinisterialOffices + snapshot.MinisterialOffices.Count(office => office.TemporalConflict),
+            MinimumCoverage)
+        {
+            ReferenceFormat = document.Url == SenatConnector.ExportUrl ? "parliamentary-members-v1" : null
+        };
 
         ObservationEvidence Evidence(string key, string locator) => new(key, locator, "official_record", edition, []);
 

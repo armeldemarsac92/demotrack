@@ -18,6 +18,9 @@ internal sealed record ObservationSnapshot(
     int Received, int Rejected, IReadOnlyDictionary<string, int> MinimumCoverage)
 {
     public const int ContractVersion = 1;
+    // Only mappings that keep record keys, kinds and locators compatible
+    // may use the same reference format for identical bytes.
+    public string? ReferenceFormat { get; init; }
     public bool ReviewOnly { get; init; }
     public bool Overlapping { get; init; }
     public bool TrackDocumentCorrections { get; init; }
@@ -117,6 +120,18 @@ internal abstract record Observation(ObservationEvidence Evidence)
 // evidence locator and the identity key never contain the date.
 internal sealed record PersonBirthDate(DateOnly Value, string Precision, string Locator)
 {
+    internal static bool Compatible(DateTime? first, string? firstPrecision, DateTime? second, string? secondPrecision)
+    {
+        if (first is not { } left || second is not { } right)
+            return true;
+        if (left.Year != right.Year)
+            return false;
+        if (firstPrecision == "year" || secondPrecision == "year")
+            return true;
+        return left.Month == right.Month &&
+            (firstPrecision == "month" || secondPrecision == "month" || left.Day == right.Day);
+    }
+
     internal static PersonBirthDate? ParseIso(string? raw, string locator)
     {
         if (raw is null)

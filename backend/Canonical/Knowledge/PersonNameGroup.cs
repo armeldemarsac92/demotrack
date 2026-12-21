@@ -12,17 +12,8 @@ internal sealed class PersonNameGroup
     {
         public override string ToString() => $"Name evidence {ObservationId}";
 
-        internal bool CompatibleBirth(Member other)
-        {
-            if (BirthValue is not { } left || other.BirthValue is not { } right)
-                return true;
-            if (left.Year != right.Year)
-                return false;
-            if (BirthPrecision == "year" || other.BirthPrecision == "year")
-                return true;
-            return left.Month == right.Month &&
-                (BirthPrecision == "month" || other.BirthPrecision == "month" || left.Day == right.Day);
-        }
+        internal bool CompatibleBirth(Member other) =>
+            PersonBirthDate.Compatible(BirthValue, BirthPrecision, other.BirthValue, other.BirthPrecision);
     }
 
     private readonly Member _mostPrecise;
