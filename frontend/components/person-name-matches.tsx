@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { EntityIcon, EntityRows, kindLabels } from "@/components/directory";
 import { entityPath, sourcePath } from "@/lib/api";
-import { type DirectoryEntity, type NameMatch, type NameMatches } from "@/lib/canonical-directory";
+import { type DirectoryEntity, type NameMatch, type NameMatches, type NameWitness } from "@/lib/canonical-directory";
 import { documentarySourceLabels } from "@/lib/source-evidence";
 import styles from "./person-name-matches.module.css";
 
@@ -30,7 +30,25 @@ function sourceLabel(source: string) {
 }
 
 type MatchOrigin = Pick<DirectoryEntity, "id" | "nameMatches">;
-type MatchEntry = { match: NameMatch; rows: number[] };
+type Comparison = { match: NameMatch; rows: number[] };
+type TargetProof = { match: NameMatch; comparisons: Comparison[] };
+type MatchEntry = { match: NameMatch; proofs: TargetProof[] };
+
+function sameWitness(left?: NameWitness | null, right?: NameWitness | null) {
+  return left?.name === right?.name && left?.source === right?.source
+    && left?.sourceReference === right?.sourceReference;
+}
+
+function SourceLink({ name, source, reference }: { name: string; source: string; reference: string | null }) {
+  if (!reference) return null;
+  return <> · <Link className="text-link" href={sourcePath(reference)} prefetch={false}
+    aria-label={`Voir la source de ${name} (${sourceLabel(source)})`}>Voir la source</Link></>;
+}
+
+function WitnessCitation({ witness, label, sameReference = false }: { witness: NameWitness; label: string; sameReference?: boolean }) {
+  return <>{label} « {witness.name} » · {sourceLabel(witness.source)}
+    {sameReference ? " · Même pièce que la piste" : <SourceLink name={witness.name} source={witness.source} reference={witness.sourceReference} />}</>;
+}
 
 function MatchPanel({ origins, profile = false }: { origins: MatchOrigin[]; profile?: boolean }) {
   const members = new Set(origins.map((entity) => entity.id));
@@ -44,8 +62,20 @@ function MatchPanel({ origins, profile = false }: { origins: MatchOrigin[]; prof
     }
     for (const match of entity.nameMatches?.items ?? []) {
       if (members.has(match.id)) continue;
-      const entry = matches.get(match.id) ?? { match, rows: [] as number[] };
-      entry.rows.push(index + 1);
+      const entry: MatchEntry = matches.get(match.id) ?? { match, proofs: [] };
+      let proof = entry.proofs.find((candidate) => candidate.match.sourceReference === match.sourceReference
+        && sameWitness(candidate.match.targetWitness, match.targetWitness));
+      if (!proof) {
+        proof = { match, comparisons: [] };
+        entry.proofs.push(proof);
+      }
+      let comparison = proof.comparisons.find((candidate) => candidate.match.matchKind === match.matchKind
+        && sameWitness(candidate.match.ownerWitness, match.ownerWitness));
+      if (!comparison) {
+        comparison = { match, rows: [] };
+        proof.comparisons.push(comparison);
+      }
+      comparison.rows.push(index + 1);
       matches.set(match.id, entry);
     }
   });
@@ -59,17 +89,35 @@ function MatchPanel({ origins, profile = false }: { origins: MatchOrigin[]; prof
       Trop de correspondances pour les départager.
     </p>}
     {!!matches.size && <ul className={styles.matches}>
-      {[...matches.values()].map(({ match, rows }) => <li key={match.id}>
-        <p>
-          <Link className="text-link" href={entityPath({ kind: "person", id: match.id })} prefetch={false}>{match.name}</Link>
-          {" · "}{sourceLabel(match.source)}
-          {match.sourceReference && <> · <Link className="text-link" href={sourcePath(match.sourceReference)} prefetch={false}
-            aria-label={`Voir la source de ${match.name} (${sourceLabel(match.source)})`}>Voir la source</Link></>}
-        </p>
-        <p className="note">
-          {grouped && `${rows.length === 1 ? "Avec la fiche" : "Avec les fiches"} ${rows.join(", ")} · `}{matchLabels[match.matchKind]}
-        </p>
-      </li>)}
+      {[...matches.values()].map(({ match, proofs }) => {
+        const direct = proofs.length === 1 && !match.targetWitness;
+        return <li key={match.id}>
+          <p>
+            <Link className="text-link" href={entityPath({ kind: "person", id: match.id })} prefetch={false}>{match.name}</Link>
+            {" · "}{sourceLabel(match.source)}
+            {direct && <SourceLink name={match.name} source={match.source} reference={match.sourceReference} />}
+          </p>
+          {proofs.map(({ match: proof, comparisons }, index) => {
+            const reference = proof.targetWitness?.sourceReference ?? proof.sourceReference;
+            return <div key={index}>
+              {proof.targetWitness ? <p className="note">
+                <WitnessCitation witness={proof.targetWitness} label="Graphie associée à la piste" />
+              </p> : !direct && <p className="note">
+                Graphie de la piste « {proof.name} » · {sourceLabel(proof.source)}
+                <SourceLink name={proof.name} source={proof.source} reference={reference} />
+              </p>}
+              {comparisons.map(({ match: comparison, rows }, index) => <p className="note" key={index}>
+                {grouped && `${rows.length === 1 ? "Avec la fiche" : "Avec les fiches"} ${rows.join(", ")} · `}{matchLabels[comparison.matchKind]}
+                {comparison.ownerWitness && <><br />
+                  <WitnessCitation witness={comparison.ownerWitness}
+                    label={rows.length === 1 ? "Graphie associée à la fiche de départ" : "Graphie associée aux fiches de départ"}
+                    sameReference={comparison.ownerWitness.sourceReference === reference} />
+                </>}
+              </p>)}
+            </div>;
+          })}
+        </li>;
+      })}
     </ul>}
   </>;
 

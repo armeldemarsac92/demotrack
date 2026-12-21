@@ -10,6 +10,8 @@ internal sealed class IdentityAuditRepository(NpgsqlConnection connection, Npgsq
     private CommandDefinition Command(string sql, object? parameters = null) =>
         new(sql, parameters, transaction, cancellationToken: token);
 
+    internal PersonNameRepository People { get; } = new(connection, transaction, token);
+
     internal sealed record Cursor(Guid? After, long? Bucket, long? Inputs, bool Recent);
 
     internal Task<Cursor?> LockCursorAsync(bool scheduled) =>
@@ -21,15 +23,15 @@ internal sealed class IdentityAuditRepository(NpgsqlConnection connection, Npgsq
 
     internal Task<long> ReviewInputsAsync() => connection.QuerySingleAsync<long>(Command("""
         SELECT knowledge.identity_review_inputs(@ConsumerName)
+             + (SELECT coalesce(max(id), 0) FROM knowledge.identity_resolution_transition)
         """, new { IdentityProjection.ConsumerName }));
 
-    // The bucket keeps repeated names on the same audit page. Only the name
-    // and the observation keys are used for proposing a comparison.
+    // The bucket keeps repeated names on the same audit page.
     internal async Task<Subject[]> ReadPageAsync(Guid? after, long? bucket, int size)
     {
         await connection.ExecuteAsync(Command("SET LOCAL jit = off"));
         var rows = await connection.QueryAsync<Subject>(Command("""
-            SELECT i.id, p.normalized_name AS Name,
+            SELECT i.id,
                    hashtextextended(coalesce(p.normalized_name, ''), 0) AS Bucket
             FROM knowledge.identity i
             LEFT JOIN read_model.projected_identity p ON p.entity_id = i.id AND p.kind = 'person'
@@ -51,91 +53,8 @@ internal sealed class IdentityAuditRepository(NpgsqlConnection connection, Npgsq
             FROM unnest(@names) AS input(name)
             """, new { names }));
 
-    // Check publication once per spelling and page, after eliminating unrelated
-    // candidates. A proven group contributes at most one witness to a result.
-    internal Task<IEnumerable<Member>> MembersAsync(string[] names) =>
-        connection.QueryAsync<Member>(Command("""
-            WITH names AS MATERIALIZED (
-                SELECT unnest(@names) COLLATE "C" AS name_key
-            ), matches AS MATERIALIZED (
-                SELECT person.entity_id, person.observation_id, names.name_key,
-                       CASE WHEN EXISTS (
-                           SELECT FROM knowledge.public_link_candidate candidate
-                           WHERE candidate.alias_id = person.entity_id
-                       ) THEN read_model.directory_visible_anchor(person.entity_id)
-                         ELSE person.entity_id END AS anchor_id
-                FROM names
-                CROSS JOIN LATERAL (
-                    SELECT entity_id FROM read_model.projected_identity
-                    WHERE kind = 'person' AND normalized_name COLLATE "C" = names.name_key
-                    OFFSET 0
-                ) projected
-                CROSS JOIN LATERAL (
-                    SELECT entity_id, observation_id FROM read_model.published_identity
-                    WHERE entity_id = projected.entity_id AND kind = 'person'
-                      AND normalized_name COLLATE "C" = names.name_key LIMIT 1
-                ) person
-            ), members AS MATERIALIZED (
-                SELECT entity_id, observation_id, name_key,
-                       CASE WHEN anchor_id <> entity_id AND EXISTS (
-                           SELECT FROM read_model.published_identity visible
-                           WHERE visible.entity_id = matches.anchor_id AND visible.kind = 'person'
-                       ) THEN anchor_id ELSE entity_id END AS representative_id
-                FROM matches
-            )
-            SELECT entity_id AS Id, members.observation_id AS ObservationId, name_key AS Name, representative_id AS RepresentativeId,
-                   birth.value::timestamp AS BirthValue, birth.precision AS BirthPrecision
-            FROM members
-            LEFT JOIN read_model.admitted_origin origin USING (observation_id)
-            LEFT JOIN ingestion.person_birth_date birth ON birth.observation_id = coalesce(origin.origin_id, members.observation_id)
-            """, new { names }));
-
-    internal sealed record Subject(Guid Id, string? Name, long Bucket);
+    internal sealed record Subject(Guid Id, long Bucket);
     internal sealed record Spelling(string Name, Array Alternatives);
-    internal sealed record Member(Guid Id, long ObservationId, string Name, Guid RepresentativeId,
-        DateTime? BirthValue, string? BirthPrecision)
-    {
-        // A disagreement at a shared precision can rule out a lead. Agreement
-        // does not change the evidence required to confirm a public identity.
-        internal bool CanMatch(Member other)
-        {
-            if (BirthValue is not { } left || other.BirthValue is not { } right)
-                return true;
-            if (left.Year != right.Year)
-                return false;
-            if (BirthPrecision == "year" || other.BirthPrecision == "year")
-                return true;
-            return left.Month == right.Month &&
-                (BirthPrecision == "month" || other.BirthPrecision == "month" || left.Day == right.Day);
-        }
-    }
-
-    internal async Task<HashSet<(Guid Owner, Guid Target)>> VisiblePairsAsync(Review[] reviews)
-    {
-        var pairs = reviews.Where(review => review.Outcome == "overflow")
-            .SelectMany(review => review.Candidates
-                .Where(hit => hit.MemberId == hit.RepresentativeId)
-                .Select(hit => (Owner: review.Id, Target: hit.MemberId))).ToArray();
-        if (pairs.Length == 0)
-            return [];
-
-        var visible = await connection.QueryAsync<(Guid, Guid)>(Command($$"""
-            {{DirectoryVisibility.CurrentDirectoryRevisions}}, direct AS MATERIALIZED (
-                SELECT person.entity_id FROM unnest(@ids) AS target(id)
-                {{DirectoryVisibility.VisiblePersonById}}
-            )
-            SELECT pair.owner, pair.member
-            FROM unnest(@owners, @members) AS pair(owner, member)
-            JOIN direct ON direct.entity_id = pair.member
-            WHERE NOT read_model.identity_link_excluded(pair.owner, pair.member)
-            """, new
-        {
-            ids = pairs.Select(pair => pair.Target).Distinct().ToArray(),
-            owners = pairs.Select(pair => pair.Owner).ToArray(),
-            members = pairs.Select(pair => pair.Target).ToArray()
-        }));
-        return visible.ToHashSet();
-    }
 
     internal Task SaveAsync(Review[] reviews) => connection.ExecuteAsync(Command("""
         INSERT INTO knowledge.identity_candidate_review

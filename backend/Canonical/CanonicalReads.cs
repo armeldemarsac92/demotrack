@@ -8,6 +8,7 @@ using Demotrack.Canonical.Knowledge;
 using Demotrack.Ingestion;
 using Microsoft.AspNetCore.WebUtilities;
 using Npgsql;
+using static Demotrack.Canonical.Knowledge.ObservationReference;
 using static Demotrack.Canonical.Knowledge.PositionEmployers;
 using static Demotrack.Canonical.Knowledge.PositionPublication;
 
@@ -19,7 +20,6 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
 {
     private readonly NpgsqlDataSource dataSource = canonicalDataSource;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
-    private const int MaxEncodedKeyLength = 2048;
     private const int PositionPageSize = 25;
     private const string OfficialHolderProofKind = "official_holder_attestation";
 
@@ -231,9 +231,6 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         "declaration" => "declaration",
         _ => "observation"
     };
-
-    private static bool IsSourceKey(string source) =>
-        source.Length is >= 1 and <= 64 && source.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_');
 
     private const string SupportedOrganization = "organization-via-";
 
@@ -1499,7 +1496,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
 
     internal static string? Reference(string kind, string source, long revision, string observationKey, long? supportId = null)
     {
-        if (!IsSourceKey(source) || Encoding.UTF8.GetByteCount(observationKey) > MaxEncodedKeyLength * 3 / 4)
+        if (!CanEncode(source, observationKey))
             return null;
 
         if (supportId is not null)

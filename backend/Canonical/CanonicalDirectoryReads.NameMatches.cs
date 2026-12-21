@@ -1,7 +1,8 @@
+using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical.Knowledge;
 using Npgsql;
-using static Demotrack.Canonical.Knowledge.DirectoryVisibility;
+using static Demotrack.Canonical.Knowledge.IdentityCandidateAudit;
 
 namespace Demotrack.Canonical;
 
@@ -22,66 +23,77 @@ internal static partial class CanonicalDirectoryReads
         if (ids.Length == 0)
             return [];
 
-        var rows = await connection.QueryAsync<NameRow>(new CommandDefinition(NameWitnesses,
-            new { ids, version = IdentityCandidateAudit.RuleVersion }, transaction, commandTimeout: 2, cancellationToken: token));
-        return rows.GroupBy(row => row.OwnerId).ToDictionary(group => group.Key, group =>
+        var rows = await connection.QueryAsync<NameReview>(new CommandDefinition("""
+            SELECT entity_id AS Id, observation_id AS ObservationId, public_overflow AS PublicOverflow,
+                   candidates::text AS Candidates
+            FROM knowledge.identity_candidate_review
+            WHERE entity_id = ANY(@ids) AND rule_version = @version AND outcome IN ('candidate', 'overflow')
+            """, new { ids, version = RuleVersion }, transaction, commandTimeout: 2, cancellationToken: token));
+        var reviews = rows.ToDictionary(row => row.Id, row => (row.ObservationId, row.PublicOverflow,
+            Candidates: JsonSerializer.Deserialize<Candidate[]>(row.Candidates)!));
+        var people = new PersonNameRepository(connection, transaction, token, timeout: 2);
+        var comparisons = reviews.SelectMany(row => row.Value.Candidates.Select(c => (Owner: row.Key, Target: c.RepresentativeId))).ToArray();
+        var groups = await people.ForPeopleAsync(ids.Concat(comparisons.Select(pair => pair.Target)).Distinct().ToArray());
+        var excluded = await people.ExcludedAsync(comparisons, groups);
+        var result = new Dictionary<Guid, ReviewedName>();
+        foreach (var id in ids)
         {
-            var owner = group.First();
-            var items = group.Where(row => row.Id.HasValue).Select(row =>
-                new NameMatch(row.Id!.Value, row.Name!, row.Source!, row.MatchKind!,
-                    CanonicalReads.Reference("person", row.Source!, row.Revision!.Value, row.ObservationKey!))).ToArray();
-            // The overflow sample is incomplete. Never display it as a ranking.
-            var matches = owner.PublicOverflow || items.Length > 20
-                ? new NameMatchPage([], items.Length == 21)
-                : new NameMatchPage(items, false);
-            return new ReviewedName(owner.OwnerSource, matches);
-        });
+            if (!groups.TryGetValue(id, out var owner) || id != owner.Root.Id)
+                continue;
+            var page = new NameMatchPage([], false);
+            if (reviews.TryGetValue(id, out var review) && review.ObservationId == owner.Root.ObservationId)
+            {
+                var items = review.Candidates.Where(c => !excluded.Contains((id, c.RepresentativeId)))
+                    .Select(c => Match(owner, groups.GetValueOrDefault(c.RepresentativeId), c))
+                    .OfType<NameMatch>()
+                    .OrderByDescending(item => item.MatchKind == "normalized")
+                    .ThenBy(item => item.Name, StringComparer.Ordinal).ThenBy(item => item.Id)
+                    .ToArray();
+                // Never turn an incomplete overflow sample into a ranking.
+                page = review.PublicOverflow || items.Length > 20
+                    ? new NameMatchPage([], items.Length == 21)
+                    : new NameMatchPage(items, false);
+            }
+            result[id] = new ReviewedName(owner.Root.Source, page);
+        }
+        return result;
     }
 
-    private sealed record NameMatch(Guid Id, string Name, string Source, string MatchKind, string? SourceReference);
+    private static NameMatch? Match(PersonNameGroup owner, PersonNameGroup? target, Candidate candidate)
+    {
+        if (target is null || target.Root.Id != candidate.RepresentativeId || !owner.CanCompare(target))
+            return null;
+
+        var left = owner.Root;
+        if (candidate.OwnerWitness is { } witness)
+        {
+            if (witness.RepresentativeId != owner.Root.Id)
+                return null;
+            left = owner.Witness(witness.MemberId, witness.ObservationId);
+        }
+
+        var right = target.Witness(candidate.MemberId, candidate.MemberObservationId);
+        if (left is null || right is null || PersonNameComparison.Compare(left.Name, right.Name) != candidate.MatchKind)
+            return null;
+
+        // A public profile is the destination. The source link always points
+        // to the precise spelling, even if a different member supplied it.
+        var targetReference = Reference(right);
+        var ownerReference = Reference(left);
+        if (targetReference is null && right != target.Root || ownerReference is null && left != owner.Root)
+            return null;
+        return new NameMatch(target.Root.Id, target.Root.DisplayName, target.Root.Source, candidate.MatchKind, targetReference,
+            right == target.Root ? null : new NameWitness(right.DisplayName, right.Source, targetReference!),
+            left == owner.Root ? null : new NameWitness(left.DisplayName, left.Source, ownerReference!));
+    }
+
+    private static string? Reference(PersonNameGroup.Member proof) =>
+        CanonicalReads.Reference("person", proof.Source, proof.Revision, proof.ObservationKey);
+
+    private sealed record NameReview(Guid Id, long ObservationId, bool PublicOverflow, string Candidates);
+    private sealed record NameMatch(Guid Id, string Name, string Source, string MatchKind, string? SourceReference,
+        NameWitness? TargetWitness, NameWitness? OwnerWitness);
+    private sealed record NameWitness(string Name, string Source, string SourceReference);
     private sealed record NameMatchPage(NameMatch[] Items, bool Overflow);
     private sealed record ReviewedName(string Source, NameMatchPage NameMatches);
-    private sealed record NameRow(Guid OwnerId, string OwnerSource, bool PublicOverflow, Guid? Id,
-        string? Name, string? Source, long? Revision, string? ObservationKey, string? MatchKind);
-
-    // Revalidate both observations with the same public directory rule. No
-    // suggestion can introduce an alias, change a graph node or inherit facts.
-    private const string NameWitnesses = $$"""
-        {{CurrentDirectoryRevisions}}, requested AS MATERIALIZED (
-            SELECT id FROM unnest(@ids) AS inputs(id)
-        ), reviewed AS MATERIALIZED (
-            SELECT review.entity_id, review.observation_id, review.public_overflow, review.candidates
-            FROM requested
-            JOIN knowledge.identity_candidate_review AS review ON review.entity_id = requested.id
-            WHERE review.rule_version = @version AND review.outcome IN ('candidate', 'overflow')
-        ), comparisons AS MATERIALIZED (
-            SELECT review.entity_id, item."MemberId" AS member_id,
-                   item."MemberObservationId" AS proof_id, item."MatchKind" AS match_kind
-            FROM reviewed AS review
-            CROSS JOIN LATERAL jsonb_to_recordset(review.candidates) AS item(
-                "MemberId" uuid, "MemberObservationId" bigint, "RepresentativeId" uuid, "MatchKind" text)
-            WHERE item."MemberId" = item."RepresentativeId"
-        ), visible AS MATERIALIZED (
-            SELECT person.*
-            FROM (SELECT id FROM requested UNION SELECT member_id FROM comparisons) AS target
-            {{VisiblePersonById}}
-        ), peers AS (
-            SELECT pair.entity_id AS owner_id, member.entity_id, member.display_name, member.source,
-                   coalesce(retained.revision, proof_batch.revision) AS revision, proof.external_id, pair.match_kind
-            FROM comparisons AS pair
-            JOIN visible AS member ON (member.entity_id, member.observation_id) = (pair.member_id, pair.proof_id)
-            JOIN ingestion.observation AS proof ON proof.id = member.observation_id
-            JOIN ingestion.batch AS proof_batch ON proof_batch.id = proof.batch_id
-            LEFT JOIN read_model.admitted_origin AS retained ON retained.observation_id = proof.id
-            WHERE NOT read_model.identity_link_excluded(pair.entity_id, pair.member_id)
-        )
-        SELECT owner.entity_id AS OwnerId, owner.source AS OwnerSource, coalesce(review.public_overflow, false) AS PublicOverflow,
-               peer.entity_id AS Id, peer.display_name AS Name, peer.source AS Source, peer.revision AS Revision,
-               peer.external_id AS ObservationKey, peer.match_kind AS MatchKind
-        FROM requested
-        JOIN visible AS owner ON owner.entity_id = requested.id
-        LEFT JOIN reviewed AS review ON (review.entity_id, review.observation_id) = (owner.entity_id, owner.observation_id)
-        LEFT JOIN peers AS peer ON peer.owner_id = review.entity_id
-        ORDER BY owner.entity_id, (peer.match_kind = 'normalized') DESC, peer.display_name COLLATE "C", peer.entity_id
-        """;
 }
