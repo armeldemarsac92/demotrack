@@ -695,6 +695,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                     : new[] { ObservationNames.Normalize(person.GivenName), ObservationNames.Normalize(person.FamilyName) },
                 display_name = organization?.DisplayName,
                 title = position?.Title ?? decision?.Title ?? attestation?.Title,
+                title_is_placeholder = position?.TitleIsPlaceholder,
                 normalized_label = attachment is null ? ObservationNames.Normalize(label) : ObservationNames.Institution(label),
                 institution_key = organization is null ? null : ObservationNames.InstitutionalVariant(label),
                 organization_kind = organization?.OrganizationKind,
@@ -871,7 +872,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                 lobbying_sectors text[], lobbying_categories text[], lobbying_locators text[],
                 subject_key text, object_key text, relationship_type text,
                 alternate_key text, institution text, updated_on date,
-                position_kind text, position_type_label text, affiliation_role text, temporal_status text, effective_from date, effective_to date,
+                position_kind text, position_type_label text, title_is_placeholder boolean, affiliation_role text, temporal_status text, effective_from date, effective_to date,
                 effective_from_precision text, effective_to_precision text, source_published_on date,
                 temporal_conflict boolean, elected_at date, source_status text, mandate_basis text, mandate_role text, mandate_authorities text[],
                 lobbying_exercise_id bigint, lobbying_activity_id text, lobbying_subject text, lobbying_domains text[],
@@ -998,12 +999,12 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             WHERE kind = 'relationship'
         ), positions AS (
             INSERT INTO ingestion.position_observation (
-                observation_id, batch_id, person_key, organization_key, title, normalized_title, position_kind, position_type_label,
+                observation_id, batch_id, person_key, organization_key, title, normalized_title, position_kind, position_type_label, title_is_placeholder,
                 temporal_status, effective_from, effective_to, effective_from_precision, effective_to_precision, source_published_on,
                 effective_from_raw, effective_to_raw, declared_retained, municipality_code, municipality_code_locator,
                 temporal_conflict, elected_at, source_status, mandate_basis, mandate_role, mandate_authorities,
                 affiliation_identity_role, employer_person_key, employer_position_key)
-            SELECT observed.id, @BatchId, person_key, organization_key, title, normalized_label, position_kind, position_type_label,
+            SELECT observed.id, @BatchId, person_key, organization_key, title, normalized_label, position_kind, position_type_label, title_is_placeholder,
                    temporal_status, effective_from, effective_to, effective_from_precision, effective_to_precision, source_published_on,
                    effective_from_raw, effective_to_raw, declared_retained, municipality_code, municipality_code_locator,
                    temporal_conflict, elected_at, source_status, mandate_basis, mandate_role, mandate_authorities,

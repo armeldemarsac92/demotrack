@@ -1,12 +1,13 @@
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Network } from "lucide-react";
 import { entityPath, externalLink, graphPath, isCanonicalEntityId, sourcePath, type CanonicalEntity, type Decision, type Entity, type Position, type Related } from "@/lib/api";
-import { displayStatus, formatDate } from "@/lib/format";
+import { displayStatus, formatCivilDate, formatDate } from "@/lib/format";
 import { Empty, EntityIcon, kindLabels } from "./directory";
-import { AttestedPeriodDetails, EvidenceList } from "./evidence";
+import { AttestedPeriodDetails, DeclaredDate, DeclaredRetention, EvidenceList } from "./evidence";
 
 const statusLabels = {
   observed: "Fonction observée",
+  "observed-current": "Fonction observée en cours",
   current: "Fonction en cours",
   ended: "Fonction terminée",
   historical: "Fonction passée",
@@ -20,6 +21,13 @@ const statusLabels = {
 
 const sectorLabels = { public: "Secteur public", private: "Secteur privé" };
 const canonicalIdentityLabels = { corroborated: "Identité corroborée", provisional: "Identité provisoire" };
+export const declaredPositionLabels: Record<string, string> = {
+  declared_profession: "Profession déclarée",
+  professional: "Activité professionnelle déclarée",
+  parliamentary_collaboration: "Collaboration parlementaire déclarée",
+  elected_mandate: "Mandat déclaré",
+  public_mandate: "Mandat déclaré",
+};
 
 export function ProfileHeader({ entity }: { entity: Entity }) {
   return (
@@ -74,9 +82,9 @@ export function CanonicalProfileSource({ entity, showIdentityStatus = true }: { 
   );
 }
 
-export function Timeline({ positions, entity }: { positions: Position[]; entity: Entity }) {
+export function Timeline({ positions, entity, preserveOrder = false }: { positions: Position[]; entity: Entity; preserveOrder?: boolean }) {
   if (positions.length === 0) return <Empty>Aucune fonction documentée sur cette fiche.</Empty>;
-  const chronology = [...positions].sort((a, b) => {
+  const chronology = preserveOrder ? positions : [...positions].sort((a, b) => {
     const knownA = a.startDate ?? "";
     const knownB = b.startDate ?? "";
     return knownB.localeCompare(knownA) || (b.observedAt ?? "").localeCompare(a.observedAt ?? "");
@@ -87,33 +95,48 @@ export function Timeline({ positions, entity }: { positions: Position[]; entity:
       {chronology.map((position) => {
         const hearing = position.hearing;
         const reference = position.affiliationRole === "reference";
+        const principal = position.sources[0];
+        const declared = position.status === "declared" || position.kind === "declared_profession" || principal?.isDeclaredPosition;
+        const temporalStatus = position.temporalStatus ?? principal?.positionStatus;
+        const publication = position.publishedAt ?? principal?.publishedAt;
+        let label = displayStatus(position.status, statusLabels);
+        if (hearing) label = "Affiliation citée en audition";
+        else if (reference) label = "Fonction indiquée dans l’annuaire officiel";
+        else if (declared && (position.status === "planned" || temporalStatus === "planned")) label = "Projet déclaré";
+        else if (declared) label = declaredPositionLabels[position.kind ?? ""] ?? "Fonction déclarée";
         const counterpart = entity.kind === "person" ? position.employer ?? position.organization : position.person;
         return (
-          <li key={`${position.id}:${position.employer?.id ?? position.organization?.id}:${position.startDate}:${position.endDate}:${position.title}`}>
+          <li key={position.factId ?? `${position.id}:${position.employer?.id ?? position.organization?.id}:${position.startDate}:${position.endDate}:${position.title}`}>
             <div className="position-tags">
-              <span className="tag">{hearing ? "Affiliation citée en audition" : reference ? "Fonction indiquée dans l’annuaire officiel" : displayStatus(position.status, statusLabels)}</span>
+              <span className="tag">{label}</span>
+              {declared && !hearing && !reference && temporalStatus && temporalStatus !== "planned" && (
+                <span className="tag">{displayStatus(temporalStatus, statusLabels)}</span>
+              )}
               {position.sector && <span className="tag">{displayStatus(position.sector, sectorLabels)}</span>}
             </div>
             <h3>{position.title}</h3>
             {counterpart && <Link className="text-link" href={entityPath(counterpart)}>{counterpart.name} <ArrowRight size={16} aria-hidden="true" /></Link>}
-            {position.legalIdentity && position.organization && (
+            {(position.legalIdentity || position.employer?.kind === "person") && position.organization && (
               <p>Organisation citée dans la pièce : <Link className="text-link" href={entityPath(position.organization)}>{position.organization.name}</Link></p>
             )}
             <dl className="position-dates">
               {hearing ? <>
-                <div><dt>Date de l’audition</dt><dd>{hearing.on ? formatDate(hearing.on) : "Non établie"}</dd></div>
-                {position.sources[0]?.publishedAt && <div><dt>Publication du document</dt><dd>{formatDate(position.sources[0].publishedAt)}</dd></div>}
+                <div><dt>Date de l’audition</dt><dd>{hearing.on ? formatCivilDate(hearing.on) : "Non établie"}</dd></div>
+                {position.observedAt && <div><dt>Observation documentaire</dt><dd>{formatCivilDate(position.observedAt)}</dd></div>}
               </> : <>
                 {position.mandatePeriod && <AttestedPeriodDetails period={position.mandatePeriod} label="du mandat" />}
                 {position.functionPeriod ? <AttestedPeriodDetails period={position.functionPeriod} label="de la fonction" /> : <>
-                  <div><dt>Début</dt><dd>{formatDate(position.startDate)}</dd></div>
-                  <div><dt>Fin</dt><dd>{formatDate(position.endDate)}</dd></div>
+                  <div><dt>{declared ? "Début déclaré" : "Début"}</dt><dd><DeclaredDate value={position.startDate} raw={position.startDateRaw} precision={position.startPrecision} /></dd></div>
+                  <div><dt>{declared ? "Fin déclarée" : "Fin"}</dt><dd><DeclaredDate value={position.endDate} raw={position.endDateRaw} precision={position.endPrecision} /></dd></div>
                 </>}
-                <div><dt>{reference ? "Observation dans l’annuaire" : "Observation"}</dt><dd>{formatDate(position.observedAt)}</dd></div>
+                {declared && typeof position.declaredRetained === "boolean" && <DeclaredRetention value={position.declaredRetained} />}
+                {position.filedAt && <div><dt>Dépôt de la déclaration</dt><dd><DeclaredDate value={position.filedAt} precision={position.filedPrecision} /></dd></div>}
+                <div><dt>{reference ? "Observation dans l’annuaire" : "Observation"}</dt><dd>{formatCivilDate(position.observedAt)}</dd></div>
               </>}
+              {publication && <div><dt>{hearing ? "Publication du document" : "Publication"}</dt><dd>{formatCivilDate(publication)}</dd></div>}
             </dl>
             {hearing && <p className="note">Période d’exercice indéterminée dans cette pièce.</p>}
-            {!hearing && position.dateConflict && <p className="note">Les dates déclarées sont contradictoires.</p>}
+            {!hearing && position.dateConflict && <p className="note">{declared ? "Les dates déclarées sont contradictoires." : "Les dates documentées sont contradictoires."}</p>}
             <EvidenceList sources={position.sources} />
             {position.legalIdentity && <EvidenceList sources={position.legalIdentity.sources} label={`Unité légale SIREN ${position.legalIdentity.siren}`} />}
           </li>

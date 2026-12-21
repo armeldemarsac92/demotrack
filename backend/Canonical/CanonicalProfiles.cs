@@ -14,6 +14,12 @@ internal sealed partial class CanonicalReads
             response.Headers.CacheControl = "no-store";
             return reads.PersonProfileAsync(DecodeProfileId(id), token);
         });
+        app.MapGet("/api/persons/{id}/career", (string id, int? page, int? pageSize, CanonicalReads reads,
+            HttpResponse response, CancellationToken token) =>
+        {
+            response.Headers.CacheControl = "no-store";
+            return reads.PersonCareerAsync(DecodeProfileId(id), page ?? 1, pageSize ?? PositionPageSize, token);
+        });
         app.MapGet("/api/organizations/{id}/career", (string id, int? page, int? pageSize, CanonicalReads reads,
             HttpResponse response, CancellationToken token) =>
         {
@@ -255,25 +261,72 @@ internal sealed partial class CanonicalReads
         row.Sector,
         startDate = row.EffectiveFrom,
         startPrecision = row.EffectiveFromPrecision,
+        startDateRaw = row.EffectiveFromRaw,
         endDate = row.EffectiveTo,
         endPrecision = row.EffectiveToPrecision,
+        endDateRaw = row.EffectiveToRaw,
         row.MandatePeriod,
         row.FunctionPeriod,
         dateConflict = row.TemporalConflict,
-        observedAt = row.ObservedOn ?? row.PublishedOn,
+        observedAt = row.ObservedOn,
+        publishedAt = row.PublishedOn,
+        filedAt = row.FiledOn,
+        row.FiledPrecision,
+        row.FactId,
         row.Hearing,
         row.AffiliationRole,
         row.DeclaredRetained,
         row.CorporateMandate,
         row.CorporateMandateOrganization,
         person = new { id = row.PersonId, name = row.PersonName, kind = "person" },
-        employer = row.CorporateMandateOrganization is { } unit ? new { id = unit.LegalUnitId, unit.Name, kind = "organization" } : null,
+        row.ParliamentaryEmployer,
+        employer = row.ParliamentaryEmployer is { } elected ? new { id = elected.Id, elected.Name, kind = "person" }
+            : row.CorporateMandateOrganization is { } unit ? new { id = unit.LegalUnitId, unit.Name, kind = "organization" } : null,
         organization = row.OrganizationId is { } id ? new { id, name = row.OrganizationName, kind = "organization" } : null,
         legalIdentity = legalIdentity ?? (row.ConfirmedMandate is { LegalUnitProof: { } proof } mandate
             ? new { mandate.Siren, sources = new[] { RegistrationProofItem(proof) } } : null),
         row.MunicipalMandate,
-        sources = new[] { PositionProof(row) }.Concat(row.ConfirmedMandate?.Notices.Select(BodaccProfileProof) ?? [])
+        sources = new[] { PositionProof(row) }.Concat(row.FactEvidence?.Select(PositionProof) ?? [])
+            .Concat(EmployerProofs(row.ParliamentaryEmployer))
+            .Concat((row.FactEvidence ?? []).SelectMany(piece => EmployerProofs(piece.ParliamentaryEmployer)))
+            .Concat((row.ConfirmedMandate?.Notices ?? [])
+                .Concat((row.FactEvidence ?? []).SelectMany(piece => piece.CorporateMandate?.Notices ?? []))
+                .DistinctBy(notice => (notice.EvidenceId, notice.Locator)).Select(BodaccProfileProof))
     };
+
+    private static IEnumerable<object> EmployerProofs(ParliamentaryEmployer? employer)
+    {
+        if (employer is null)
+            yield break;
+        foreach (var piece in new[] { employer.Actor, employer.Mandate })
+            yield return new
+            {
+                id = piece.SourceReference,
+                publicReference = piece.SourceReference is not null,
+                piece.SourceReference,
+                piece.Producer,
+                dataset = piece.Source,
+                title = piece.Document,
+                externalId = piece.DocumentKey,
+                piece.ObservationKey,
+                url = piece.DocumentUrl,
+                version = piece.DocumentVersion,
+                piece.Revision,
+                sha256 = piece.DocumentSha256,
+                piece.License,
+                piece.CollectedAt,
+                publishedAt = piece.PublishedOn,
+                observedAt = piece.ObservedOn,
+                piece.Locator,
+                references = piece.OtherReferences,
+                nature = piece.AssertionKind == "official_record" ? "parliamentary-record" : EvidenceNature(piece.AssertionKind),
+                positionTitle = piece.Title,
+                positionStartDate = piece.EffectiveFrom,
+                positionStartPrecision = piece.EffectiveFromPrecision,
+                positionEndDate = piece.EffectiveTo,
+                positionEndPrecision = piece.EffectiveToPrecision
+            };
+    }
 
     private static object BodaccProfileProof(BodaccNotice notice) => new
     {
@@ -295,7 +348,9 @@ internal sealed partial class CanonicalReads
         notice.EffectiveOn
     };
 
-    private static object PositionProof(PositionDetail row) => new
+    private static object PositionProof(PositionDetail row) => PositionProof(CareerEvidence.From(row, "position"));
+
+    private static object PositionProof(CareerEvidence row) => new
     {
         id = row.SourceReference,
         publicReference = row.SourceReference is not null,
@@ -307,24 +362,52 @@ internal sealed partial class CanonicalReads
         row.ObservationKey,
         url = row.DocumentUrl,
         version = row.DocumentVersion,
+        row.Revision,
         sha256 = row.DocumentSha256,
         row.License,
         row.CollectedAt,
         publishedAt = row.PublishedOn,
+        observedAt = row.ObservedOn,
         row.Locator,
         references = row.OtherReferences,
         locators = row.MunicipalityCodeLocator is null ? null : new[] { row.Locator, row.MunicipalityCodeLocator },
         nature = EvidenceNature(row.AssertionKind),
+        row.CorporateMandate,
+        row.CorporateMandateOrganization,
+        row.ParliamentaryEmployer,
+        row.Sector,
+        positionSector = row.Sector,
+        positionSiren = row.CorporateMandate?.Siren,
+        positionEvidenceKind = row.Kind,
+        positionTitle = row.Title,
+        positionOrganization = row.OrganizationName,
+        positionOrganizationId = row.OrganizationId,
+        positionStartDate = row.Kind == "appointment" ? null : row.EffectiveFrom,
+        positionStartPrecision = row.Kind == "appointment" ? null : row.EffectiveFromPrecision,
+        positionStartRaw = row.EffectiveFromRaw,
+        positionEndDate = row.EffectiveTo,
+        positionEndPrecision = row.EffectiveToPrecision,
+        positionEndRaw = row.EffectiveToRaw,
+        positionDateConflict = row.TemporalConflict,
+        positionStatus = row.TemporalStatus,
+        row.AffiliationRole,
+        row.IsHearing,
+        hearingAt = row.HearingOn,
+        positionSignedAt = row.SignedOn,
+        positionEffectiveOn = row.EffectiveOn,
         isDeclaredPosition = row.AssertionKind == "declaration",
         row.DeclaredRetained,
+        declaredDateConflict = row.AssertionKind == "declaration" ? row.TemporalConflict : (bool?)null,
         declaredStartDate = row.AssertionKind == "declaration" ? row.EffectiveFrom : null,
-        declaredStartDateRaw = row.EffectiveFromRaw,
+        declaredStartDateRaw = row.AssertionKind == "declaration" ? row.EffectiveFromRaw : null,
         declaredStartDatePrecision = row.AssertionKind == "declaration" ? row.EffectiveFromPrecision : null,
         declaredEndDate = row.AssertionKind == "declaration" ? row.EffectiveTo : null,
-        declaredEndDateRaw = row.EffectiveToRaw,
+        declaredEndDateRaw = row.AssertionKind == "declaration" ? row.EffectiveToRaw : null,
         declaredEndDatePrecision = row.AssertionKind == "declaration" ? row.EffectiveToPrecision : null,
         filedAt = row.FiledOn,
         row.FiledPrecision,
+        row.DeclarationId,
+        row.DeclarationVersion,
         row.DeclarationReference,
         row.OriginalSourceReference,
         row.IsDeclarationReading,
@@ -449,6 +532,24 @@ internal sealed partial class CanonicalReads
         return verified is null ? null : (entry, verified, verified.Members);
     }
 
+    private async Task<IResult> PersonCareerAsync(string id, int page, int pageSize, CancellationToken token)
+    {
+        if (!ValidPersonId(id) || page is < 1 or > 2000 || pageSize is < 1 or > 100)
+            return Results.BadRequest();
+
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+        var person = await ResolvePersonAsync(connection, transaction, id, token);
+        if (person is null)
+            return Results.NotFound();
+
+        var (_, verified, members) = person.Value;
+        var rows = await ProfilePositionsAsync(connection, transaction, members, person: true,
+            first: (page - 1) * pageSize, take: pageSize + 1, token, consolidated: verified is not null, chronology: true);
+        await transaction.CommitAsync(token);
+        return Results.Ok(new { page, pageSize, hasMore = rows.Count > pageSize, items = rows.Take(pageSize).Select(row => ProfilePosition(row)) });
+    }
+
     private async Task<IResult> PersonProfileAsync(string id, CancellationToken token)
     {
         if (!ValidPersonId(id))
@@ -492,43 +593,46 @@ internal sealed partial class CanonicalReads
     // person and organization. Apply the offset to visible observations only.
     private static async Task<List<PositionDetail>> ProfilePositionsAsync(NpgsqlConnection connection,
         NpgsqlTransaction transaction, Guid[] members, bool person, int first, int take, CancellationToken token,
-        EntityDetail? preview = null, bool consolidated = false)
+        EntityDetail? preview = null, bool consolidated = false, bool chronology = false)
     {
         const string observed = """
             coalesce(proof.observed_on, detail.source_published_on,
                      CASE WHEN detail.position_kind <> 'parliamentary_mandate' THEN doc.published_on END)
             """;
-        var order = preview is not null ? "actor.display_name, role.external_id" :
+        var order = chronology ? "detail.effective_from DESC NULLS LAST, proof.observed_on DESC NULLS LAST, role.observation_id DESC" :
+            preview is not null ? "actor.display_name, role.external_id" :
             person && !consolidated ? $"(detail.position_kind = 'declared_profession') DESC, {observed} DESC NULLS LAST, role.external_id" :
             $"(detail.position_kind = 'declared_profession') DESC, detail.effective_from DESC NULLS LAST, {observed} DESC NULLS LAST, actor.source_entity_id, role.external_id";
-        var predicate = person ? "role.person_id" : "role.organization_id";
+        var predicate = person ? "person_id" : "organization_id";
+        var plan = await CareerPlanAsync(connection, transaction, members, person, token, collapse: preview is null);
         var corporate = !person && (preview is null || preview.Source == "entreprises");
-        var roles = corporate ? $"""
-            (
-                SELECT observation_id FROM read_model.projected_position WHERE organization_id = ANY(@members)
-                UNION
-                {CorporateBoundPositions}
-            ) AS requested JOIN read_model.projected_position AS role USING (observation_id)
-            """ : "read_model.projected_position AS role";
-        var membership = corporate ? "true" : $"{predicate} = ANY(@members)";
+        var requested = $"SELECT observation_id FROM read_model.projected_position WHERE {predicate} = ANY(@members)";
+        if (corporate)
+            requested += "\nUNION\n" + CorporateBoundPositions;
+        requested = CareerCandidates(requested);
+        var roles = $"({requested}) AS requested JOIN read_model.projected_position AS role USING (observation_id)";
         var otherOrganization = corporate ? "OR role.organization_id <> ALL(@members)" : "";
-        var selected = await VisibleKeysAsync(connection, transaction, $"""
-            SELECT role.observation_id, NULL::text, NULL::text
+        var (selected, witnesses) = await VisibleKeysAsync(connection, transaction, plan, $"""
+            SELECT role.observation_id, NULL::text, NULL::text, requested.proposed
             FROM {roles}
             JOIN read_model.projected_identity AS actor ON actor.entity_id = role.person_id
             JOIN ingestion.position_observation AS detail ON detail.observation_id = role.observation_id
             JOIN ingestion.observation AS proof ON proof.id = role.observation_id
             LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = role.observation_id
             JOIN ingestion.document AS doc ON doc.id = coalesce(linked.document_id, role.document_id)
-            WHERE {membership}
-              AND (@documentId::bigint IS NULL OR (doc.id, role.source, role.revision) = (@documentId, @source, @revision)
+            WHERE (@documentId::bigint IS NULL OR (doc.id, role.source, role.revision) = (@documentId, @source, @revision)
                    OR (role.source = @source AND EXISTS (
                        SELECT FROM ingestion.position_history h WHERE h.observation_id = role.observation_id))
                    {otherOrganization})
             ORDER BY {order}, role.observation_id
-            """, new { members, documentId = members.Length == 1 ? preview?.DocumentId : null, source = preview?.Source, revision = preview?.Revision },
-            first, take, token);
-        return selected.Count == 0 ? [] :
-            await PositionDetailsAsync(connection, transaction, selected.Select(k => k.Id).ToArray(), token);
+            """, new
+        {
+            members,
+            documentId = members.Length == 1 ? preview?.DocumentId : null,
+            source = preview?.Source,
+            revision = preview?.Revision,
+            episodePositions = plan.Proposals
+        }, first, take, token);
+        return await CareerPositionDetailsAsync(connection, transaction, selected.Select(k => k.Id).ToArray(), witnesses, token);
     }
 }

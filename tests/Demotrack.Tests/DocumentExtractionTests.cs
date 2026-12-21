@@ -1388,6 +1388,15 @@ public sealed class DocumentExtractionTests
             Assert.Equal("unchanged", (await admission.AcceptAsync(next, partial, token))!.Outcome);
             Assert.Equal(["directrice", "membre"], await Titles());
             Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.secondary_document_position"));
+            var person = await db.QuerySingleAsync<Guid>("SELECT person_id FROM read_model.position WHERE title = 'directrice'");
+            await using var app = await StartApiAsync(source);
+            using var api = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var chronology = $"/api/canonical/entities/{person}/chronology";
+            var page = await api.GetFromJsonAsync<JsonElement>(chronology, token);
+            var director = Assert.Single(page.GetProperty("items").EnumerateArray(), role => role.GetProperty("title").GetString() == "directrice");
+            var proof = Assert.Single(director.GetProperty("factEvidence").EnumerateArray());
+            var link = "/api/canonical/sources/" + proof.GetProperty("sourceReference").GetString();
+            Assert.Equal(HttpStatusCode.OK, (await api.GetAsync(link, token)).StatusCode);
             Assert.Equal(2, await db.ExecuteScalarAsync<int>("""
                 SELECT count(*) FROM read_model.supported_position p
                 JOIN ingestion.observation_document d USING (observation_id) WHERE d.document_id = @DocumentId
@@ -1404,6 +1413,7 @@ public sealed class DocumentExtractionTests
             Assert.Null(await admission.AcceptAsync(next, partial, token));
             await projection.RebuildAsync("minutes", token);
             Assert.Equal(["membre"], await Titles());
+            Assert.Equal(HttpStatusCode.NotFound, (await api.GetAsync(link, token)).StatusCode);
 
             await store.WithdrawAsync("minutes", "observation", "former-key", token);
             var revised = first.Facts[1] with { Aliases = ["former-key"] };

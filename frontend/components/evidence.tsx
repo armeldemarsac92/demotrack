@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowUpRight, ChevronDown, FileText } from "lucide-react";
-import { externalLink, sourcePath, type AttestedPeriod, type Evidence, type PositionRevisionEvidence } from "@/lib/api";
+import { entityPath, externalLink, sourcePath, type AttestedPeriod, type Evidence, type PositionRevisionEvidence } from "@/lib/api";
 import { displayStatus, formatCivilDate, formatDate, formatNumber } from "@/lib/format";
 import { documentarySourceLabels, sourcePermalink } from "@/lib/source-evidence";
 
@@ -103,12 +103,23 @@ function CorrectionHistory({ pieces }: { pieces: PositionRevisionEvidence[] }) {
 }
 
 export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evidence; permalink?: boolean }) {
-  const href = permalink ? sourcePermalink(evidence) : null;
+  const href = permalink && evidence.publicReference !== false && evidence.id
+    ? sourcePermalink(evidence) : null;
   const showsDeclaredRetention = evidence.dataset !== "lobbying" &&
     ((!evidence.isDeclarationReading && evidence.isDeclaredPosition) || typeof evidence.declaredRetained === "boolean");
+  const appointment = evidence.positionEvidenceKind === "appointment";
+  const hearing = evidence.isHearing || !!evidence.hearingAt;
+  const declared = evidence.isDeclaredPosition || evidence.nature === "declaration";
+  const positionDates = evidence.positionTitle && !appointment && !hearing && !evidence.functionPeriod;
+  const showsDeclaredStart = evidence.declaredStartDate || evidence.declaredStartDateRaw;
+  const showsDeclaredEnd = evidence.declaredEndDate || evidence.declaredEndDateRaw;
+  const effectiveOn = evidence.positionEffectiveOn ?? evidence.effectiveOn;
   return (
     <>
       <dl className="metadata">
+        {evidence.positionEvidenceKind && <div><dt>Rôle de la pièce</dt><dd>{displayStatus(evidence.positionEvidenceKind, {
+          position: "Pièce principale", "corroborating-position": "Pièce d’appui", appointment: "Nomination citée",
+        })}</dd></div>}
         <div><dt>Producteur</dt><dd>{evidence.producer || "Non précisé"}</dd></div>
         <div><dt>Jeu de données</dt><dd>{(documentarySourceLabels[evidence.dataset] ?? evidence.dataset) || "Non précisé"}</dd></div>
         <div><dt>{evidence.observationKey ? "Référence du document" : "Identifiant source"}</dt><dd>{evidence.externalId || "Non précisé"}</dd></div>
@@ -119,22 +130,44 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
         {evidence.electedAt && <div><dt>Date d’élection</dt><dd>{formatDate(evidence.electedAt)}</dd></div>}
         {evidence.sourceStatus && <div><dt>Statut dans la source</dt><dd>{evidence.sourceStatus}</dd></div>}
         {evidence.updatedAt && <div><dt>Mise à jour de la source</dt><dd>{formatDate(evidence.updatedAt)}</dd></div>}
-        {evidence.declarationId && <div className="metadata-full"><dt>Identifiant HATVP</dt><dd>{evidence.declarationId}</dd></div>}
-        {evidence.declarationVersion && <div><dt>Version HATVP</dt><dd>{evidence.declarationVersion}</dd></div>}
-        {evidence.filedAt && <div><dt>Dépôt de la déclaration</dt><dd>{formatCivilDate(evidence.filedAt, evidence.filedPrecision)}</dd></div>}
+        {evidence.declarationId && <div className="metadata-full"><dt>Identifiant de la déclaration</dt><dd>{evidence.declarationId}</dd></div>}
+        {evidence.declarationVersion && <div><dt>Version de la déclaration</dt><dd>{evidence.declarationVersion}</dd></div>}
+        {evidence.filedAt && <div><dt>Dépôt de la déclaration</dt><dd><DeclaredDate value={evidence.filedAt} precision={evidence.filedPrecision} /></dd></div>}
         {showsDeclaredRetention && (
           <DeclaredRetention value={evidence.declaredRetained} />
         )}
-        {(evidence.declaredStartDate || evidence.declaredStartDateRaw) && <div>
+        {showsDeclaredStart && <div>
           <dt>Début déclaré</dt>
           <dd><DeclaredDate value={evidence.declaredStartDate} raw={evidence.declaredStartDateRaw} precision={evidence.declaredStartDatePrecision} /></dd>
         </div>}
-        {(evidence.declaredEndDate || evidence.declaredEndDateRaw) && <div>
+        {showsDeclaredEnd && <div>
           <dt>Fin déclarée</dt>
           <dd><DeclaredDate value={evidence.declaredEndDate} raw={evidence.declaredEndDateRaw} precision={evidence.declaredEndDatePrecision} /></dd>
         </div>}
         {evidence.mandatePeriod && <AttestedPeriodDetails period={evidence.mandatePeriod} label="du mandat" showLocators />}
         {evidence.functionPeriod && <AttestedPeriodDetails period={evidence.functionPeriod} label="de la fonction" showLocators />}
+        {evidence.positionSector && <div><dt>Secteur</dt><dd>{displayStatus(evidence.positionSector, {
+          public: "Public", private: "Privé", unknown: "Non précisé",
+        })}</dd></div>}
+        {evidence.positionSiren && <div><dt>SIREN de l’organisme</dt><dd>{evidence.positionSiren}</dd></div>}
+        {evidence.positionTitle && <div><dt>{appointment ? "Décision citée" : "Fonction citée"}</dt><dd>{evidence.positionTitle}</dd></div>}
+        {evidence.positionOrganization && <div><dt>Organisation citée</dt><dd>{evidence.positionOrganizationId
+          ? <Link className="text-link" href={entityPath({ kind: "organization", id: evidence.positionOrganizationId })} prefetch={false}>{evidence.positionOrganization}</Link>
+          : evidence.positionOrganization}</dd></div>}
+        {positionDates && !showsDeclaredStart && <div>
+          <dt>{declared ? "Début déclaré" : "Début de la fonction"}</dt>
+          <dd><DeclaredDate value={evidence.positionStartDate} raw={evidence.positionStartRaw} precision={evidence.positionStartPrecision} /></dd>
+        </div>}
+        {positionDates && !showsDeclaredEnd && <div>
+          <dt>{declared ? "Fin déclarée" : "Fin de la fonction"}</dt>
+          <dd><DeclaredDate value={evidence.positionEndDate} raw={evidence.positionEndRaw} precision={evidence.positionEndPrecision} /></dd>
+        </div>}
+        {hearing && <div><dt>Date de l’audition</dt><dd>{evidence.hearingAt ? formatCivilDate(evidence.hearingAt) : "Non établie"}</dd></div>}
+        {(appointment || evidence.positionSignedAt) && <div><dt>Signature</dt><dd>{formatCivilDate(evidence.positionSignedAt)}</dd></div>}
+        {(appointment || effectiveOn) && <div><dt>Prise d’effet</dt><dd>{formatCivilDate(effectiveOn)}</dd></div>}
+        {!appointment && !hearing && evidence.positionStatus && <div><dt>Statut dans la pièce</dt><dd>{displayStatus(evidence.positionStatus, {
+          "observed-current": "En cours lors de l’observation", ended: "Terminée", planned: "Envisagée", unknown: "Inconnu",
+        })}</dd></div>}
         {evidence.version && <div><dt>{evidence.declarationVersion ? "Version du document" : "Version"}</dt><dd>{evidence.version}</dd></div>}
         {evidence.sha256 && <div className="metadata-full"><dt>Empreinte SHA-256 du document</dt><dd><code>{evidence.sha256}</code></dd></div>}
         {evidence.revision != null && <div><dt>Révision</dt><dd>{evidence.revision}</dd></div>}
@@ -149,6 +182,8 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
           <dt>URL de la notice</dt><dd><SourceLink value={evidence.recordUrl} /></dd>
         </div>}
       </dl>
+      {hearing && <p className="note">Période d’exercice indéterminée dans cette pièce.</p>}
+      {evidence.positionDateConflict && !evidence.declaredDateConflict && <p className="note">{declared ? "Les dates déclarées sont contradictoires." : "Les dates de cette pièce sont contradictoires."}</p>}
       {evidence.declaredDateConflict && <p className="note">Les dates déclarées sont contradictoires.</p>}
       {evidence.originalSourceReference && (
         <p><Link className="text-link" href={sourcePath(evidence.originalSourceReference)} prefetch={false}>Ligne d’origine de la déclaration</Link></p>

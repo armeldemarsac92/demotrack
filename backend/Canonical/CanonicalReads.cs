@@ -17,6 +17,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
     private readonly NpgsqlDataSource dataSource = canonicalDataSource;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private const int MaxEncodedKeyLength = 2048;
+    private const int PositionPageSize = 25;
     private const string OfficialHolderProofKind = "official_holder_attestation";
 
     public static void MapCanonicalReads(WebApplication app)
@@ -94,7 +95,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             if (after is < 0 || limit is < 1 or > 100)
                 return Results.BadRequest();
 
-            return await reads.PositionsAsync(id, after ?? 0, limit ?? 25, token);
+            return await reads.PositionsAsync(id, after ?? 0, limit ?? PositionPageSize, token);
         });
 
         routes.MapGet("/entities/{id:guid}/chronology", async (Guid id, string? after, int? limit, int? page,
@@ -116,7 +117,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                 start = date;
                 observed = on;
             }
-            var size = limit ?? 25;
+            var size = limit ?? PositionPageSize;
             return await reads.PositionsAsync(id, key, size, token, true, start, observed, ((page ?? 1) - 1) * size);
         });
 
@@ -528,11 +529,12 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             SELECT observation_id FROM read_model.projected_position
             WHERE person_id = ANY(@members) OR organization_id = ANY(@members)
             """;
-        var requested = membership.FirstOrDefault().Kind == "organization"
-            ? direct + "\nUNION\n" + CorporateBoundPositions : direct;
+        var person = membership.FirstOrDefault().Kind == "person";
+        var plan = await CareerPlanAsync(connection, transaction, members, person, token);
+        var requested = CareerCandidates(person ? direct : direct + "\nUNION\n" + CorporateBoundPositions);
         var dated = $"""
             SELECT p.observation_id AS id, coalesce(d.effective_from, DATE '0001-01-01')::text AS start_date,
-                   coalesce(o.observed_on, DATE '0001-01-01')::text AS observation_date
+                   coalesce(o.observed_on, DATE '0001-01-01')::text AS observation_date, p.proposed
             FROM ({requested}) AS p
             JOIN ingestion.position_observation d ON d.observation_id = p.observation_id
             JOIN ingestion.observation o ON o.id = p.observation_id
@@ -542,15 +544,15 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             ORDER BY start_date DESC, observation_date DESC, id DESC
             """;
         var byId = $"""
-            SELECT observation_id AS id, NULL::text, NULL::text
+            SELECT observation_id AS id, NULL::text, NULL::text, p.proposed
             FROM ({requested}) AS p
             WHERE observation_id > @after
             ORDER BY id
             """;
-        var keys = await VisibleKeysAsync(connection, transaction, chronological ? dated : byId,
-            new { members, after, start, observed }, skip, size + 1, token);
+        var (keys, witnesses) = await VisibleKeysAsync(connection, transaction, plan, chronological ? dated : byId,
+            new { members, after, start, observed, episodePositions = plan.Proposals }, skip, size + 1, token);
         var selected = keys.Take(size).Select(k => k.Id).ToArray();
-        var items = selected.Length == 0 ? [] : await PositionDetailsAsync(connection, transaction, selected, token);
+        var items = await CareerPositionDetailsAsync(connection, transaction, selected, witnesses, token);
         await transaction.CommitAsync(token);
         object? next = null;
         if (keys.Count > size)
@@ -561,21 +563,26 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         return Results.Ok(new { items, next });
     }
 
-    private static async Task<List<(long Id, string? Start, string? Observed)>> VisibleKeysAsync(
-        NpgsqlConnection connection, NpgsqlTransaction transaction, string order, object parameters,
+    private static async Task<(List<(long Id, string? Start, string? Observed)> Keys,
+        Dictionary<long, long[]> Witnesses)> VisibleKeysAsync(NpgsqlConnection connection,
+        NpgsqlTransaction transaction, CareerPlan plan, string order, object parameters,
         int skip, int take, CancellationToken token)
     {
         // Keep the remaining candidates in PostgreSQL. The transaction closes the cursor.
         await connection.ExecuteAsync(new CommandDefinition("DECLARE position_keys NO SCROLL CURSOR FOR " + order,
             parameters, transaction, commandTimeout: 2, cancellationToken: token));
         var selected = new List<(long Id, string? Start, string? Observed)>(take);
+        Dictionary<long, long[]> witnesses = [];
         while (selected.Count < take)
         {
             // Only count earlier pages. The public collaboration already checks the employee,
             // employer, chamber, mandate and role. Reopen every delivered position as for its permalink.
-            var counting = skip > 0;
-            var count = counting ? Math.Min(skip, 200) : Math.Min(take - selected.Count, 101);
-            var candidates = (await connection.QueryAsync<(long Id, string? Start, string? Observed)>(new CommandDefinition(
+            // Keep reading a whole page even when only one visible row remains.
+            // A long run of supporting observations can otherwise cause one round trip per row.
+            var counting = skip >= PositionPageSize;
+            var count = plan.HasMandates ? PositionPageSize
+                : counting ? Math.Min(skip, 200) : Math.Min(Math.Max(take + skip, PositionPageSize), 101);
+            var candidates = (await connection.QueryAsync<(long Id, string? Start, string? Observed, bool Proposed)>(new CommandDefinition(
                 FormattableString.Invariant($"FETCH FORWARD {count} FROM position_keys"),
                 transaction: transaction, commandTimeout: 2, cancellationToken: token))).AsList();
             if (candidates.Count == 0)
@@ -600,14 +607,27 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                 """ + "\n" + VisiblePosition;
             var visible = (await connection.QueryAsync<long>(new CommandDefinition(page,
                 new { chunk, counting }, transaction, commandTimeout: 2, cancellationToken: token))).ToHashSet();
-            if (counting)
-                skip -= visible.Count;
-            else
-                selected.AddRange(candidates.Where(k => visible.Contains(k.Id)));
+            var episodes = await CareerEpisodesAsync(connection, transaction, plan, chunk, token);
+            foreach (var key in candidates)
+            {
+                if (!visible.Contains(key.Id) || episodes.Hidden.Contains(key.Id) ||
+                    key.Proposed && !episodes.Additional.Contains(key.Id))
+                    continue;
+                if (skip > 0)
+                    skip--;
+                else
+                {
+                    selected.Add((key.Id, key.Start, key.Observed));
+                    if (episodes.Witnesses.TryGetValue(key.Id, out var support))
+                        witnesses.Add(key.Id, support);
+                    if (selected.Count == take)
+                        break;
+                }
+            }
             if (candidates.Count < count)
                 break;
         }
-        return selected;
+        return (selected, witnesses);
     }
 
     private static async Task<List<PositionDetail>> PositionDetailsAsync(NpgsqlConnection connection,
@@ -640,15 +660,15 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                    document.sha256 AS DocumentSha256, document.license,
                    read_model.position_references(evidence.id, evidence.document_references) AS OtherReferences,
                    person.display_name AS PersonName, organization.display_name AS OrganizationName,
-                   support.source AS SupportingSource, support.revision AS SupportingRevision,
-                   support.external_id AS SupportingObservationKey,
                    hearing.observation_id IS NOT NULL AS IsHearing, hearing.hearing_on::text AS HearingOn,
-                   CASE WHEN evidence.assertion_kind = 'declaration' THEN timing.effective_from_raw END AS EffectiveFromRaw,
-                   CASE WHEN evidence.assertion_kind = 'declaration' THEN timing.effective_to_raw END AS EffectiveToRaw,
+                   timing.effective_from_raw AS EffectiveFromRaw,
+                   timing.effective_to_raw AS EffectiveToRaw,
                    declared.filed_value AS FiledOn, declared.filed_precision AS FiledPrecision,
                    coalesce(declared.is_reading, false) AS IsDeclarationReading,
                    declared.revision AS DeclarationRevision, declared.declaration_key AS DeclarationKey,
                    declared.original_position_key AS OriginalPositionKey,
+                   CASE WHEN declared.declaration_key IS NOT NULL THEN declared.provider_id END AS DeclarationId,
+                   CASE WHEN declared.declaration_key IS NOT NULL THEN declared.provider_version END AS DeclarationVersion,
                    detail.municipality_code AS MunicipalityCode, detail.municipality_code_locator AS MunicipalityCodeLocator,
                    document.collected_at AS CollectedAt,
                    period.mandate_period::text AS MandatePeriodData, period.function_period::text AS FunctionPeriodData,
@@ -661,18 +681,11 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             LEFT JOIN read_model.hearing ON hearing.observation_id = position.observation_id
             """ + "\n" + PositionEvidence + "\n" + PositionDeclarationEvidence + "\n" + """
             LEFT JOIN ingestion.organization_observation AS office ON office.observation_id = organization.observation_id
-            LEFT JOIN LATERAL (
-                SELECT witness.source, coalesce(original.revision, witness.revision) AS revision, witness.external_id
-                FROM read_model.mandate_identity AS pair
-                JOIN read_model.projected_position AS witness ON witness.observation_id = pair.decision_observation_id
-                LEFT JOIN read_model.admitted_origin AS original ON original.observation_id = witness.observation_id
-                WHERE pair.claim_observation_id = position.observation_id AND pair.same_episode
-                LIMIT 1
-            ) AS support ON true
             WHERE position.observation_id = ANY(@keys)
             ORDER BY array_position(@keys, position.observation_id)
             """, new { keys = selected }, transaction, commandTimeout: 2, cancellationToken: token))).AsList();
         await AttachBodaccMandatesAsync(connection, transaction, positions, token);
+        await AttachParliamentaryEmployersAsync(connection, transaction, positions, token);
         var ids = positions.Where(position => position.MunicipalityCode is not null)
             .Select(position => position.EvidenceId).ToArray();
         if (ids.Length == 0)
@@ -1182,7 +1195,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             (_, "lobbying_exercise" or "lobbying_activity" or "lobbying_client") => ObservationKey + "\n" + VisibleObservation +
                 "\nAND read_model.source_document_typed_proof_is_public(key.id, @Kind)",
             (_, CanonicalDeclaredCollaborations.ProofKind) => DeclaredEmploymentProof,
-            (_, "position") => positionKey + "\n" + selectProof + VisiblePosition,
+            (_, "position") => positionKey + "\n" + selectProof + VisiblePositionProof,
             (_, "relationship") => RelationshipObservationKey + "\n" + selectProof + VisibleRelationship,
             (_, "institutional_attachment") => ObservationKey + "\n" + """
                 SELECT key.id, key.document_id FROM observation_key key
@@ -1482,12 +1495,11 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         string? PublishedOn, string? Sector,
         string Source, long Revision, string AssertionKind, string ObservationKey, string Locator, string Producer, string Document,
         string DocumentUrl, string DocumentKey, string DocumentVersion, string DocumentSha256, string License,
-        Array OtherReferences, string PersonName, string? OrganizationName, string? SupportingSource,
-        long? SupportingRevision, string? SupportingObservationKey,
+        Array OtherReferences, string PersonName, string? OrganizationName,
         [property: JsonIgnore] bool IsHearing, [property: JsonIgnore] string? HearingOn,
         string? EffectiveFromRaw, string? EffectiveToRaw, string? FiledOn, string? FiledPrecision, bool IsDeclarationReading,
         [property: JsonIgnore] long? DeclarationRevision, [property: JsonIgnore] string? DeclarationKey,
-        [property: JsonIgnore] string? OriginalPositionKey,
+        [property: JsonIgnore] string? OriginalPositionKey, string? DeclarationId, string? DeclarationVersion,
         [property: JsonIgnore] string? MunicipalityCode, [property: JsonIgnore] string? MunicipalityCodeLocator,
         [property: JsonIgnore] DateTime CollectedAt,
         [property: JsonIgnore] string? MandatePeriodData, [property: JsonIgnore] string? FunctionPeriodData,
@@ -1501,6 +1513,8 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         public Hearing? Hearing => IsHearing ? new(HearingOn) : null;
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public MunicipalMandate? MunicipalMandate { get; init; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ParliamentaryEmployer? ParliamentaryEmployer { get; init; }
         [JsonIgnore]
         public BodaccMandate? ConfirmedMandate { get; init; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -1510,9 +1524,11 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         public string? SourceReference => Reference("position", Source, Revision, ObservationKey);
         public string? DeclarationReference => DeclarationProofReference("declaration", Source, DeclarationRevision, DeclarationKey);
         public string? OriginalSourceReference => DeclarationProofReference("position", Source, DeclarationRevision, OriginalPositionKey);
-        public string? SupportingSourceReference =>
-            SupportingSource is not null && SupportingRevision is { } revision && SupportingObservationKey is not null
-                ? Reference("position", SupportingSource, revision, SupportingObservationKey) : null;
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public long? FactId { get; init; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public CareerEvidence[]? FactEvidence { get; init; }
+        public string? SupportingSourceReference => FactEvidence?.FirstOrDefault()?.SourceReference;
     }
 
     private static string? DeclarationProofReference(string kind, string source, long? revision, string? observationKey) =>

@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical;
 using Demotrack.Canonical.Ingestion;
@@ -48,12 +51,50 @@ public sealed class DeclaredParliamentaryEmploymentTests
             await PublishAsync(Assembly());
             Assert.Equal(("assemblee", $"{DeputyMandateKey}:{DeputyId}", "day", "day"), Assert.Single(await ReadEmploymentAsync()));
 
+            var (employee, employer) = await db.QuerySingleAsync<(Guid, Guid)>("""
+                SELECT person_id, employer_person_id FROM read_model.declared_parliamentary_employment
+                """);
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var chronologyUrl = $"/api/canonical/entities/{employee}/chronology";
+            var careerUrl = $"/api/persons/{employee}/career";
+            async Task<JsonElement[]> Items(string path) => (await http.GetFromJsonAsync<JsonElement>(path))
+                .GetProperty("items").EnumerateArray().ToArray();
+
+            var chronology = await Items(chronologyUrl);
+            Assert.Equal(2, chronology.Length);
+            var employment = Assert.Single(chronology, row => row.TryGetProperty("parliamentaryEmployer", out _));
+            Assert.Equal("2024-09-01", employment.GetProperty("effectiveFrom").GetString());
+            var verified = employment.GetProperty("parliamentaryEmployer");
+            Assert.Equal(employer, verified.GetProperty("id").GetGuid());
+            Assert.Equal($"{GivenName} {FamilyName}", verified.GetProperty("name").GetString());
+            var actor = verified.GetProperty("actor");
+            var mandate = verified.GetProperty("mandate");
+            Assert.Equal("Député", mandate.GetProperty("title").GetString());
+            Assert.Equal("2024-07-08", mandate.GetProperty("effectiveFrom").GetString());
+            var actorReference = actor.GetProperty("sourceReference").GetString();
+            var mandateReference = mandate.GetProperty("sourceReference").GetString();
+            await AssertPublishedProofAsync(http, actorReference, new string('b', 64),
+                $"json/acteur/{DeputyId}.json#$.acteur.etatCivil.ident");
+            await AssertPublishedProofAsync(http, mandateReference, new string('b', 64),
+                $"json/acteur/{DeputyId}.json#$.acteur.mandats.mandat[0]");
+            var career = await Items(careerUrl);
+            var role = Assert.Single(career, row => row.GetProperty("employer").ValueKind == JsonValueKind.Object);
+            Assert.Equal(employer, role.GetProperty("employer").GetProperty("id").GetGuid());
+            Assert.Equal("person", role.GetProperty("employer").GetProperty("kind").GetString());
+            Assert.Contains(role.GetProperty("sources").EnumerateArray(), proof => proof.GetProperty("sourceReference").GetString() == actorReference);
+            Assert.Contains(role.GetProperty("sources").EnumerateArray(), proof => proof.GetProperty("sourceReference").GetString() == mandateReference);
+
             // A scoped reading does not replace the export that supports this employment.
             await PublishAsync(Declaration() with { Observations = [], ReviewOnly = true }, "reading:independent-field");
             Assert.Single(await ReadEmploymentAsync());
 
             await PublishAsync(Senate());
             Assert.Empty(await ReadEmploymentAsync());
+            Assert.All(await Items(chronologyUrl), row => Assert.False(row.TryGetProperty("parliamentaryEmployer", out _)));
+            Assert.All(await Items(careerUrl), row => Assert.Equal(JsonValueKind.Null, row.GetProperty("employer").ValueKind));
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/api/canonical/sources/" + actorReference)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/api/canonical/sources/" + mandateReference)).StatusCode);
 
             await store.WithdrawAsync(AssembleeConnector.Source, "observation", DeputyMandateKey, default);
             Assert.Equal(("senat", $"{SenatorMandateKey}:{SenatorId}", "day", "day"), Assert.Single(await ReadEmploymentAsync()));

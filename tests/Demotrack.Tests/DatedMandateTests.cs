@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -183,6 +184,46 @@ public sealed class DatedMandateTests
     }
 
     [PostgreSqlFact]
+    public Task LaChronologieRegroupeUnEpisodeAttesteEtConserveLaPreuveIndependante() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string cabinet = "Cabinet de Madame Alix Blanc, alors ministre déléguée chargée de la formation";
+            await Publish(dataSource, "act", CabinetMandates.Appointment(JorfCabinetAppointmentTests.Appointment()));
+            var exercise = Assert.IsType<MandateEvidence>(CabinetMandates.Exercise("conseillère sociale", cabinet));
+            await Publish(dataSource, "opinion", Record(exercise, cabinet, End));
+            var positions = (await db.QueryAsync<(long Id, Guid Person, Guid Office, string Source)>("""
+                SELECT observation_id, person_id, organization_id, source FROM read_model.position ORDER BY observation_id
+                """)).ToArray();
+            Assert.Equal(2, positions.Length);
+            var completed = positions.Single(p => p.Source == "opinion");
+            var appointment = positions.Single(p => p.Source == "act");
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            foreach (var id in positions.SelectMany(p => new[] { p.Person, p.Office }))
+            {
+                var page = await http.GetFromJsonAsync<JsonElement>($"/api/canonical/entities/{id}/chronology?limit=1");
+                Assert.Equal(JsonValueKind.Null, page.GetProperty("next").ValueKind);
+                var episode = Assert.Single(page.GetProperty("items").EnumerateArray());
+                Assert.Equal(completed.Id, episode.GetProperty("evidenceId").GetInt64());
+                Assert.Equal("2025-03-05", episode.GetProperty("effectiveTo").GetString());
+                var support = Assert.Single(episode.GetProperty("factEvidence").EnumerateArray());
+                Assert.Equal(appointment.Id, support.GetProperty("evidenceId").GetInt64());
+                Assert.Equal(JsonValueKind.Null, support.GetProperty("effectiveTo").ValueKind);
+                var proof = support.GetProperty("sourceReference").GetString();
+                Assert.Equal(HttpStatusCode.OK, (await http.GetAsync($"/api/canonical/sources/{proof}")).StatusCode);
+            }
+            var career = await http.GetFromJsonAsync<JsonElement>($"/api/persons/{completed.Person}/career?pageSize=1");
+            Assert.False(career.GetProperty("hasMore").GetBoolean());
+            var role = Assert.Single(career.GetProperty("items").EnumerateArray());
+            Assert.Equal(2, role.GetProperty("sources").GetArrayLength());
+            await new SnapshotStore(dataSource).WithdrawAsync("act", "document", "act", default);
+            var remaining = await http.GetFromJsonAsync<JsonElement>($"/api/canonical/entities/{completed.Person}/chronology");
+            var independent = Assert.Single(remaining.GetProperty("items").EnumerateArray());
+            Assert.Equal(completed.Id, independent.GetProperty("evidenceId").GetInt64());
+            Assert.False(independent.TryGetProperty("factEvidence", out _));
+        });
+
+    [PostgreSqlFact]
     public Task LaRepriseAttesteeRelieLaCarriereEtSonRetraitConserveLaMentionDuRegistre() =>
         WithDatabase(async (dataSource, db) =>
         {
@@ -317,6 +358,12 @@ public sealed class DatedMandateTests
             await Publish(dataSource, "register", Record(seat, "Conseil", null));
             await Publish(dataSource, "directory", Record(mention, "Assemblée", End));
             Assert.False(await db.QuerySingleAsync<bool>("SELECT same_episode FROM read_model.mandate_identity"));
+            var person = await db.QuerySingleAsync<Guid>("SELECT person_id FROM read_model.position WHERE source = 'register'");
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var chronology = await http.GetFromJsonAsync<JsonElement>($"/api/canonical/entities/{person}/chronology");
+            Assert.Equal(2, chronology.GetProperty("items").GetArrayLength());
+            Assert.All(chronology.GetProperty("items").EnumerateArray(), role => Assert.False(role.TryGetProperty("factEvidence", out _)));
 
             await Publish(dataSource, "directory", Record(mention, "Assemblée", null), 2);
             Assert.True(await db.QuerySingleAsync<bool>("SELECT same_episode FROM read_model.mandate_identity"));

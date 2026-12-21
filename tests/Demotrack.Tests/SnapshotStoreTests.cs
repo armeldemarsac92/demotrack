@@ -907,7 +907,7 @@ public sealed class SnapshotStoreTests
         {
             var edition = Edition(1, 'a');
             var undated = edition.Observations.OfType<PositionObservation>().Single();
-            var recent = undated with { Evidence = undated.Evidence with { ExternalId = "recent" }, EffectiveFrom = new DateOnly(2025, 12, 1) };
+            var recent = undated with { Evidence = undated.Evidence with { ExternalId = "recent" }, EffectiveFrom = new DateOnly(2025, 12, 1), EffectiveFromPrecision = "month", EffectiveFromRaw = "12/2025" };
             var tied = recent with { Evidence = recent.Evidence with { ExternalId = "tied-a", ObservedOn = new DateOnly(2025, 12, 31) } };
             var corroborating = tied with { Evidence = tied.Evidence with { ExternalId = "tied-b" } };
             var withdrawn = recent with { Evidence = recent.Evidence with { ExternalId = "withdrawn" }, EffectiveFrom = new DateOnly(2025, 12, 15) };
@@ -933,6 +933,10 @@ public sealed class SnapshotStoreTests
                 var first = await http.GetFromJsonAsync<JsonElement>(path);
                 Assert.Equal([roles.Single(row => row.Key == "recent").Id, tiedIds[0]],
                     first.GetProperty("items").EnumerateArray().Select(row => row.GetProperty("evidenceId").GetInt64()));
+                var firstRole = first.GetProperty("items")[0];
+                Assert.Equal("2025-12", firstRole.GetProperty("effectiveFrom").GetString());
+                Assert.Equal("month", firstRole.GetProperty("effectiveFromPrecision").GetString());
+                Assert.Equal("12/2025", firstRole.GetProperty("effectiveFromRaw").GetString());
                 var next = first.GetProperty("next").GetString()!;
                 Assert.Equal($"2025-12-01/2025-12-31/{tiedIds[0]}", next);
                 var last = await http.GetFromJsonAsync<JsonElement>($"{path}&after={Uri.EscapeDataString(next)}");
@@ -942,6 +946,14 @@ public sealed class SnapshotStoreTests
                     last.GetProperty("items").EnumerateArray().Select(row => row.GetProperty("evidenceId").GetInt64()));
                 Assert.Equal(JsonValueKind.Null, last.GetProperty("next").ValueKind);
             }
+            var career = $"/api/persons/{roles[0].Person}/career?pageSize=2";
+            var careerFirst = await http.GetFromJsonAsync<JsonElement>(career);
+            var careerLast = await http.GetFromJsonAsync<JsonElement>(career + "&page=2");
+            Assert.True(careerFirst.GetProperty("hasMore").GetBoolean());
+            Assert.False(careerLast.GetProperty("hasMore").GetBoolean());
+            Assert.Equal(4, careerFirst.GetProperty("items").GetArrayLength() + careerLast.GetProperty("items").GetArrayLength());
+            Assert.Empty((await http.GetFromJsonAsync<JsonElement>(career + "&page=3")).GetProperty("items").EnumerateArray());
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync($"/api/persons/{Guid.NewGuid()}/career")).StatusCode);
         });
 
     [PostgreSqlFact]

@@ -1,5 +1,7 @@
 using System.IO.Compression;
 using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical;
 using Demotrack.Canonical.Ingestion;
@@ -35,6 +37,14 @@ public sealed class CitedAppointmentTests
             var (canonical, alias) = await PublishAsync(dataSource, db, store, projection);
 
             Assert.Equal((canonical, alias), Assert.Single(await LinksAsync(db, alias)));
+
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var page = await http.GetFromJsonAsync<JsonElement>($"/api/canonical/entities/{canonical}/chronology");
+            var role = Assert.Single(page.GetProperty("items").EnumerateArray());
+            var appointment = Assert.Single(role.GetProperty("factEvidence").EnumerateArray());
+            Assert.Equal("appointment", appointment.GetProperty("kind").GetString());
+            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/api/canonical/sources/" + appointment.GetProperty("sourceReference").GetString())).StatusCode);
 
             await store.WithdrawAsync(DilaConnector.Source, "observation", DirectoryPosition, default);
             Assert.Empty(await LinksAsync(db, alias));
