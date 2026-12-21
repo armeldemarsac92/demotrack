@@ -58,20 +58,25 @@ internal sealed partial class CanonicalReads
             members = [guid];
         else
         {
-            // Current and archived Assembly rolls use the same provider keys. Only combine
-            // these editions, never two unrelated sources with an accidental key collision.
-            var matches = (await connection.QueryAsync<(Guid Id, string Source)>(new CommandDefinition("""
-                SELECT registered.id, registered.source FROM knowledge.identity AS registered
+            var matches = (await connection.QueryAsync<Guid>(new CommandDefinition("""
+                SELECT registered.id FROM knowledge.identity AS registered
                 CROSS JOIN LATERAL (
                     SELECT FROM read_model.detailed_identity(registered.id) LIMIT 1
                 ) AS active
                 WHERE registered.kind = @kind AND registered.source_entity_id = @key
-                ORDER BY registered.source LIMIT 3
-                """, new { kind, key }, transaction, commandTimeout: 2, cancellationToken: token))).AsList();
-            if (matches.Count != 1 && !(matches is [(_, "assemblee"), (_, "assemblee-archives")] &&
-                key.StartsWith(kind == "person" ? "assemblee:person:" : "assemblee:org:", StringComparison.Ordinal)))
+                ORDER BY registered.id
+                """, new { kind, key }, transaction, commandTimeout: 2, cancellationToken: token))).ToArray();
+            if (matches.Length == 0)
                 return (null, []);
-            members = matches.Select(row => row.Id).ToArray();
+            if (matches.Length == 1)
+                members = matches;
+            else
+            {
+                var root = await SharedProfileRootAsync(connection, transaction, kind, matches, token);
+                if (root is null)
+                    return (null, matches);
+                members = matches.OrderBy(member => member != root.Value).ToArray();
+            }
         }
 
         var entry = await connection.QuerySingleOrDefaultAsync<EntityDetail>(new CommandDefinition(
@@ -80,13 +85,83 @@ internal sealed partial class CanonicalReads
         return (entry, members);
     }
 
+    private static Task<Guid?> SharedProfileRootAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string kind, Guid[] members, CancellationToken token) =>
+        connection.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition(kind == "person"
+            ? SharedPersonProfileRoot : SharedOrganizationProfileRoot,
+            new { members }, transaction, commandTimeout: 2, cancellationToken: token));
+
+    // Every requested record must have a direct, unambiguous link to one public
+    // representative. Recheck the veto independently of the graph reader.
+    private const string SharedPersonProfileRoot = """
+        WITH resolved AS MATERIALIZED (
+            SELECT member.id, coalesce((array_agg(link.canonical_id))[1], member.id) AS root,
+                   count(DISTINCT link.canonical_id) AS representatives
+            FROM unnest(@members) member(id)
+            LEFT JOIN LATERAL read_model.person_representatives(member.id) link ON true
+            GROUP BY member.id
+        ), shared AS (
+            SELECT root FROM resolved GROUP BY root
+            HAVING count(*) = cardinality(@members) AND bool_and(representatives <= 1)
+        )
+        SELECT root FROM shared
+        WHERE EXISTS (SELECT FROM read_model.published_identity WHERE entity_id = root AND kind = 'person' OFFSET 0)
+          AND NOT EXISTS (SELECT FROM read_model.person_representatives(root))
+          AND NOT EXISTS (
+              SELECT FROM unnest(array_append(@members, root)) l(id)
+              JOIN unnest(array_append(@members, root)) r(id) ON l.id < r.id
+              WHERE read_model.identity_link_excluded(l.id, r.id)
+          )
+        """;
+
+    private const string SharedOrganizationProfileRoot = """
+        WITH resolved AS MATERIALIZED (
+            SELECT member.id, visible.entity_id AS root
+            FROM unnest(@members) member(id)
+            CROSS JOIN LATERAL read_model.resolve_public_graph_node(member.id) visible
+            WHERE visible.kind = 'organization'
+        ), shared AS (
+            SELECT root FROM resolved GROUP BY root HAVING count(*) = cardinality(@members)
+        ), registered_pair AS (
+            SELECT original.entity_id AS root
+            FROM read_model.registered_organization_entry original
+            JOIN read_model.registered_organization_entry peer USING (authority, identifier, organization_kind)
+            WHERE cardinality(@members) = 2 AND original.entity_id = ANY(@members)
+              AND peer.entity_id = ANY(@members) AND peer.entity_id <> original.entity_id
+              AND original.is_primary AND NOT peer.is_primary
+              AND original.document_sha256 <> peer.document_sha256
+              AND NOT EXISTS (
+                  SELECT FROM read_model.registered_organization_entry competitor
+                  WHERE (competitor.authority, competitor.identifier) = (original.authority, original.identifier)
+                    AND competitor.entity_id <> ALL(@members)
+              )
+        ), candidate AS (
+            SELECT root FROM shared WHERE EXISTS (
+                SELECT FROM read_model.resolve_public_graph_node(root) visible WHERE visible.entity_id = root
+            )
+            UNION ALL
+            SELECT pair.root FROM registered_pair pair
+            WHERE (SELECT count(*) FROM registered_pair) = 1
+              AND (SELECT count(*) FROM resolved member WHERE member.id = member.root) = cardinality(@members)
+        )
+        SELECT root FROM candidate
+        WHERE NOT EXISTS (
+            SELECT FROM knowledge.identity_exclusion exclusion
+            JOIN knowledge.identity l ON (l.source, l.source_entity_id) = (exclusion.left_source, exclusion.left_id)
+            JOIN knowledge.identity r ON (r.source, r.source_entity_id) = (exclusion.right_source, exclusion.right_id)
+            WHERE exclusion.restored_at IS NULL AND l.kind = 'organization' AND r.kind = 'organization'
+              AND l.id = ANY(array_append(@members, root)) AND r.id = ANY(array_append(@members, root))
+        )
+        """;
+
     private static async Task<(EntityDetail? Entry, Guid[] Members, CanonicalProcurementReads.PartyProfile? Party)>
         OrganizationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string id, CancellationToken token)
     {
         var (entry, members) = await ProfileAsync(connection, transaction, "organization", id, token);
         const string prefix = "canonical:organization:";
         var key = id.StartsWith(prefix, StringComparison.Ordinal) ? id[prefix.Length..] : id;
-        var party = entry is null ? await CanonicalProcurementReads.ReadPartyAsync(connection, transaction, key, token) : null;
+        var party = entry is null && members.Length <= 1
+            ? await CanonicalProcurementReads.ReadPartyAsync(connection, transaction, key, token) : null;
         return (entry, members, party);
     }
 

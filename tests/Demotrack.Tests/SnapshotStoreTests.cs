@@ -1824,7 +1824,7 @@ public sealed class SnapshotStoreTests
             var projection = new IdentityProjection(dataSource);
             var actor = new AssembleeActor(actorId, "Camille", "Exemple", "json/acteur/PA999991.json#$.acteur.etatCivil.ident", null, null);
             var homonym = actor with { ExternalId = homonymId, Locator = "json/acteur/PA999992.json#$.acteur.etatCivil.ident" };
-            var chamber = new AssembleeBody("PO999991", "Assemblée nationale", "ASSEMBLEE", "organe/PO999991.json");
+            var chamber = new AssembleeBody("PO999991", "Assemblée nationale", "ASSEMBLEE", "json/organe/PO999991.json#$.organe");
             var seat = new AssembleeMandate("PM999991", actorId, chamber.ExternalId, chamber.Type, currentTitle,
                 new DateOnly(2024, 7, 8), null, null, actor.Locator + "#mandat");
             var previousSeat = seat with

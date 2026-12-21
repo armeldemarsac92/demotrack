@@ -90,9 +90,14 @@ internal sealed class AssembleeObservations(AssembleeConnector connector, Snapsh
                 "GP" => "parliamentary_group",
                 _ => "parliamentary_body"
             };
+            var registration = official && body.ExternalId.StartsWith("PO", StringComparison.Ordinal)
+                && body.ExternalId.Length > 2 && body.ExternalId[2..].All(char.IsAsciiDigit)
+                && body.Locator == $"json/organe/{body.ExternalId}.json#$.organe"
+                ? new RegisterEntry(AssembleeConnector.Source, body.ExternalId, current)
+                : null;
             observations.Add(new OrganizationObservation(
                 new ObservationEvidence(key, body.Locator, "official_record", edition, [], SourceRecordId: body.ExternalId),
-                key, body.Name, kind, body.Type == "ORGEXTPARL" ? "unknown" : "public", body.Type, [], []));
+                key, body.Name, kind, body.Type == "ORGEXTPARL" ? "unknown" : "public", body.Type, [], [], OfficialId: registration));
         }
 
         foreach (var mandate in snapshot.Mandates)
@@ -169,7 +174,8 @@ internal sealed class AssembleeObservations(AssembleeConnector connector, Snapsh
                     legacyDocumentV5, legacyDocumentV4, document.Id],
                 WithdrawalGroup: $"assemblee:collaborations:{actorId}", WithdrawalMember: member,
                 MemberAliases: [positionKey, .. legacyMemberAliases]);
-            observations.Add(new PersonObservation(evidence, personKey, row.GivenName, row.FamilyName));
+            observations.Add(new PersonObservation(evidence, personKey, row.GivenName, row.FamilyName,
+                MentionPositionKey: positionKey));
 
             var positionEvidence = evidence with { ExternalId = positionKey, MemberAliases = [personKey, .. legacyMemberAliases] };
             var status = row.StartsAt is null || row.EndsAt is null ? "unknown"

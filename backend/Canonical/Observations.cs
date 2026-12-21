@@ -115,12 +115,16 @@ internal abstract record Observation(ObservationEvidence Evidence)
 
 // A registration is scoped to the issuing authority. Any publication can
 // reproduce the identifier. Only a register can attest the primary record.
-internal sealed record PersonRegistration(string Authority, string Identifier, bool IsPrimary, string? ProfileLocator = null);
+internal record RegisterEntry(string Authority, string Identifier, bool IsPrimary);
+internal sealed record PersonRegistration(string Authority, string Identifier, bool IsPrimary, string? ProfileLocator = null)
+    : RegisterEntry(Authority, Identifier, IsPrimary);
 
+// A name cited in the staff list relies on the referenced position and
+// the holder's mandate. It must not be published as a stand-alone record.
 internal sealed record PersonObservation(
     ObservationEvidence Evidence, string SourceEntityId, string GivenName, string FamilyName,
     string? CoverageKind = null, PersonRegistration? OfficialId = null, string? ProfileUrl = null,
-    NamedAct? NamedAct = null) : Observation(Evidence);
+    NamedAct? NamedAct = null, string? MentionPositionKey = null) : Observation(Evidence);
 
 internal sealed record EthicsOpinionObservation(
     ObservationEvidence Evidence, string Number, DateOnly OpinionOn, string Category,
@@ -182,7 +186,7 @@ internal sealed record OrganizationObservation(
     string Sector, string? OriginalType, string[] FormerNames, string[] RegistryIdentifiers, bool? InvalidSiret = null,
     SirenEvidence? SirenEvidence = null, string? Acronym = null, string? Mission = null, string? Website = null,
     string? UsageName = null, string[]? LobbyingSectors = null, string[]? LobbyingCategories = null, string[]? LobbyingLocators = null,
-    bool RegistryAuthority = false)
+    bool RegistryAuthority = false, RegisterEntry? OfficialId = null)
     : Observation(Evidence);
 
 internal sealed record LobbyingExerciseObservation(

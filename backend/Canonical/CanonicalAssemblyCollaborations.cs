@@ -108,7 +108,7 @@ internal static class CanonicalAssemblyCollaborations
             : Results.BadRequest(new { message = "Mode de recherche invalide." });
     }
 
-    private static bool ValidPersonId(string id) => id.Length is >= 1 and <= 128 &&
+    internal static bool ValidPersonId(string id) => id.Length is >= 1 and <= 128 &&
         id.All(character => char.IsAsciiLetterOrDigit(character) || character is ':' or '-' or '_' or ' ');
 
     internal static bool ValidPage(int page, int size) => page is >= 1 and <= 2000 && size is >= 1 and <= 100;
@@ -141,7 +141,7 @@ internal static class CanonicalAssemblyCollaborations
     private const string PersonRoles = """
         FROM employers AS member
         JOIN read_model.projected_position AS candidate ON candidate.employer_person_id = member.entity_id
-            AND candidate.source = 'assemblee' AND candidate.observation_id > @after
+            AND candidate.observation_id > @after
         CROSS JOIN LATERAL (
             SELECT * FROM ingestion.public_parliamentary_collaboration AS visible
             WHERE visible.observation_id = candidate.observation_id LIMIT 1
@@ -169,7 +169,6 @@ internal static class CanonicalAssemblyCollaborations
         var rows = await CanonicalDirectoryReads.ReadRowsAsync<Collaboration>(dataSource, $$"""
             {{scope}} visible AS MATERIALIZED (
                 SELECT role.* {{roles}}
-                WHERE role.source = 'assemblee'
             ), candidates AS (
                 SELECT role.observation_id AS EvidenceId, role.person_id AS PersonId, collaborator.display_name AS PersonName,
                        mention.given_name AS GivenName, mention.family_name AS FamilyName, proof.source_record_id AS Id,
