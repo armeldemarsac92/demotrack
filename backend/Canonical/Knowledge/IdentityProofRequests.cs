@@ -8,7 +8,10 @@ internal sealed class IdentityProofRequests(NpgsqlConnection db, NpgsqlTransacti
     internal sealed record Appointment(Guid ClaimantId, int Attempts);
     internal sealed class Citation
     {
+        public long RequestId { get; init; }
+        public string? Source { get; init; }
         public required string Scope { get; init; }
+        public Guid? CaptureId { get; init; }
         public Guid[] Peers { get; init; } = [];
     }
 
@@ -49,13 +52,14 @@ internal sealed class IdentityProofRequests(NpgsqlConnection db, NpgsqlTransacti
     }
 
     internal Task RegisterCitationsAsync(long[] observations) => db.ExecuteAsync(Command("""
-        INSERT INTO knowledge.named_document_citation_recheck AS prior (scope)
-        SELECT DISTINCT publication.scope FROM knowledge.citation_review_batch publication
-        JOIN ingestion.named_act act USING (batch_id)
-        WHERE act.observation_id = ANY(@observations) AND cardinality(act.cited_acts) > 0
-        ORDER BY publication.scope
-        ON CONFLICT (scope) DO UPDATE SET attempts = 0, failed_at = NULL, next_attempt_at = statement_timestamp()
-        WHERE prior.failed_at IS NOT NULL OR prior.next_attempt_at > statement_timestamp();
+        SELECT knowledge.request_citation_review(source, scope, capture_id, '{}')
+        FROM (
+            SELECT DISTINCT publication.source, publication.scope, publication.capture_id
+            FROM knowledge.citation_review_batch publication
+            JOIN ingestion.named_act act USING (batch_id)
+            WHERE act.observation_id = ANY(@observations) AND cardinality(act.cited_acts) > 0
+            ORDER BY publication.source, publication.scope, publication.capture_id
+        ) editions
         """, new { observations }));
 
     internal async Task<Guid[]> AppointmentsAsync()
@@ -75,15 +79,17 @@ internal sealed class IdentityProofRequests(NpgsqlConnection db, NpgsqlTransacti
     }
 
     internal Task<Citation?> CitationAsync() => db.QuerySingleOrDefaultAsync<Citation>(Command("""
-        SELECT scope AS "Scope", changed_peers AS "Peers"
+        SELECT request_id AS "RequestId", source AS "Source", scope AS "Scope",
+               capture_id AS "CaptureId", changed_peers AS "Peers"
         FROM knowledge.named_document_citation_recheck
-        WHERE failed_at IS NULL AND next_attempt_at <= statement_timestamp()
-        ORDER BY next_attempt_at, scope LIMIT 1 FOR UPDATE SKIP LOCKED
+        WHERE source IS NOT NULL AND failed_at IS NULL AND next_attempt_at <= statement_timestamp()
+        ORDER BY next_attempt_at, source, scope, capture_id LIMIT 1 FOR UPDATE SKIP LOCKED
         """));
 
     internal async Task<Guid[]> CitationBatchesAsync(Citation request) =>
         (await db.QueryAsync<Guid>(Command("""
-            SELECT batch_id FROM knowledge.citation_review_batch WHERE scope = @Scope
+            SELECT batch_id FROM knowledge.citation_review_batch
+            WHERE (source, scope) = (@Source, @Scope) AND capture_id IS NOT DISTINCT FROM @CaptureId
             """, request))).ToArray();
 
     // When the latest accepted edition is waiting for its projection, also
@@ -102,6 +108,19 @@ internal sealed class IdentityProofRequests(NpgsqlConnection db, NpgsqlTransacti
             SELECT b.id FROM pending p JOIN ingestion.batch b USING (source, publication_scope)
             """, new { IdentityProjection.ConsumerName }))).ToArray();
 
+    // A holder can be present in a newly accepted edition before the identity
+    // projection knows that observation, or only in an omitted predecessor.
+    internal const string PendingHolders = """
+        SELECT i.id FROM ingestion.person_observation p
+        JOIN ingestion.batch b ON b.id = p.batch_id
+        JOIN knowledge.identity i ON (i.source, i.kind, i.source_entity_id) = (b.source, 'person', p.source_entity_id)
+        WHERE p.batch_id = ANY(@pending) AND i.id = ANY(@AffectedHolders)
+        UNION
+        SELECT e.entity_id FROM knowledge.identity_evidence e
+        JOIN ingestion.observation o ON o.id = e.observation_id
+        WHERE o.batch_id = ANY(@pending) AND e.entity_id = ANY(@AffectedHolders)
+        """;
+
     internal async Task<Guid[]> PendingOwnersAsync(Guid[] owners)
     {
         var pending = await PendingEditionsAsync();
@@ -112,16 +131,21 @@ internal sealed class IdentityProofRequests(NpgsqlConnection db, NpgsqlTransacti
             WITH pieces AS MATERIALIZED (
                 SELECT id FROM ingestion.observation WHERE batch_id = ANY(@pending)
             )
-            SELECT i.id FROM ingestion.batch b JOIN knowledge.identity i ON i.source = b.source
-            WHERE b.id = ANY(@pending) AND i.id = ANY(@owners)
+            """ + "\n" + PendingHolders + "\n" + """
             UNION
             SELECT dep.claimant_id FROM knowledge.appointment_review_dependency dep
             JOIN pieces ON pieces.id = dep.observation_id WHERE dep.claimant_id = ANY(@owners)
             UNION
             SELECT role.person_id FROM knowledge.position role
             JOIN ingestion.assignment_proof own USING (observation_id)
-            JOIN ingestion.assignment_proof incoming ON incoming.office = own.office
-            JOIN pieces ON pieces.id = incoming.observation_id
+            JOIN (
+                SELECT proof.office FROM ingestion.assignment_proof proof
+                JOIN pieces ON pieces.id = proof.observation_id
+                UNION
+                SELECT proof.office FROM knowledge.attachment_claim attachment
+                JOIN ingestion.assignment_proof proof ON proof.observation_id = attachment.claim
+                WHERE attachment.batch_id = ANY(@pending)
+            ) incoming ON incoming.office = own.office
             WHERE role.person_id = ANY(@owners)
             UNION
             SELECT claim.claimant_id FROM knowledge.appointment_claim_reference claim
@@ -130,8 +154,10 @@ internal sealed class IdentityProofRequests(NpgsqlConnection db, NpgsqlTransacti
             UNION
             SELECT claim.claimant_id FROM knowledge.registered_appointment_claim claim
             JOIN ingestion.nominal_decision_observation d ON d.effective_on = claim.starts_on
-            JOIN pieces ON pieces.id = d.observation_id WHERE claim.claimant_id = ANY(@owners)
-            """, new { pending, owners }))).ToArray();
+            JOIN ingestion.person_observation holder ON (holder.batch_id, holder.source_entity_id) = (d.batch_id, d.person_key)
+            JOIN pieces ON pieces.id = d.observation_id
+            WHERE claim.claimant_id = ANY(@owners) AND holder.normalized_name = claim.normalized_name
+            """, new { pending, owners, AffectedHolders = owners }))).ToArray();
     }
 
     internal Task DeferAsync(Guid[] owners, Citation? citation)
@@ -141,12 +167,12 @@ internal sealed class IdentityProofRequests(NpgsqlConnection db, NpgsqlTransacti
             ? db.ExecuteAsync(Command("UPDATE knowledge.nominal_evidence_recheck " + delay +
                 " WHERE claimant_id = ANY(@owners)", new { owners }))
             : db.ExecuteAsync(Command("UPDATE knowledge.named_document_citation_recheck " + delay +
-                " WHERE scope = @Scope", citation));
+                " WHERE request_id = @RequestId", citation));
     }
 
     internal Task DeferMissingAsync(Citation citation) => db.ExecuteAsync(Command("""
         UPDATE knowledge.named_document_citation_recheck
-        SET next_attempt_at = statement_timestamp() + interval '1 day' WHERE scope = @Scope
+        SET next_attempt_at = statement_timestamp() + interval '1 day' WHERE request_id = @RequestId
         """, citation));
 
     // Waiting for a typed supporting document is not a technical failure.
@@ -160,14 +186,14 @@ internal sealed class IdentityProofRequests(NpgsqlConnection db, NpgsqlTransacti
         """, new { claimants, waiting }));
 
     internal Task TakeAsync(Citation request) => db.ExecuteAsync(Command(
-        "DELETE FROM knowledge.named_document_citation_recheck WHERE scope = @Scope", request));
+        "DELETE FROM knowledge.named_document_citation_recheck WHERE request_id = @RequestId", request));
 
     internal Task<int> FailAsync(Guid[] claimants, Citation? citation)
     {
         var update = citation is null
             ? "UPDATE knowledge.nominal_evidence_recheck"
             : "UPDATE knowledge.named_document_citation_recheck";
-        var condition = citation is null ? "claimant_id = ANY(@claimants)" : "scope = @scope";
+        var condition = citation is null ? "claimant_id = ANY(@claimants)" : "request_id = @requestId";
         return db.ExecuteAsync(Command($"""
             {update}
             SET attempts = attempts + 1,
@@ -176,6 +202,6 @@ internal sealed class IdentityProofRequests(NpgsqlConnection db, NpgsqlTransacti
                                               ELSE next_attempt_at END,
                 failed_at = CASE WHEN attempts >= 2 THEN statement_timestamp() END
             WHERE {condition}
-            """, new { claimants, scope = citation?.Scope }));
+            """, new { claimants, requestId = citation?.RequestId }));
     }
 }
