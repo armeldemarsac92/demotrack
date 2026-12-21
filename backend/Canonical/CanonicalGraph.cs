@@ -2,6 +2,7 @@ using System.Data;
 using System.Globalization;
 using System.Text.Json.Serialization;
 using Dapper;
+using Demotrack.Canonical.Knowledge;
 using Microsoft.AspNetCore.Mvc;
 using Npgsql;
 
@@ -399,7 +400,8 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
                    edge.title, edge.observed_on::text AS ObservedOn,
                    proof.assertion_kind AS AssertionKind, {{DateBounds}},
                    hearing.observation_id IS NOT NULL AS IsHearing, hearing.hearing_on::text AS HearingOn,
-                   CASE WHEN role.position_kind <> 'elected_mandate' THEN role.affiliation_identity_role END AS AffiliationRole
+                   CASE WHEN role.position_kind <> 'elected_mandate' THEN role.affiliation_identity_role END AS AffiliationRole,
+                   CASE WHEN edge.fact_kind = 'position' THEN edge.observation_id END AS PositionObservationId
             FROM unnest(@ids::bigint[], @origins::uuid[], @targets::uuid[]) AS link(id, origin, target)
             JOIN read_model.graph_descriptions(@ids) AS edge ON edge.edge_id = link.id
             JOIN read_model.projected_identity AS origin ON origin.entity_id = link.origin
@@ -417,19 +419,25 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
             targets = links.Select(link => link.ToId).ToArray()
         }));
         var byId = rows.ToDictionary(row => row.EdgeId);
+        var positions = byId.Values.Select(row => row.PositionObservationId).OfType<long>().Distinct().ToArray();
+        var episodes = positions.Length == 0 ? new Dictionary<long, PositionEpisode>() :
+            await PositionEpisodes.ForObservationsAsync(connection, transaction, positions, deadline);
         return links.Select(link =>
         {
             var row = byId[link.EdgeId];
+            long? factId = row.PositionObservationId is { } observationId && episodes.TryGetValue(observationId, out var episode)
+                ? episode.Id : null;
             return new Edge(link.EdgeId, new(link.FromId, row.FromKind, row.FromName), new(link.ToId, row.ToKind, row.ToName),
                 link.RelationshipType, new(row.Title, row.ObservedOn, row.EffectiveFrom, row.EffectiveTo,
                     row.EffectiveFromPrecision, row.EffectiveToPrecision, row.TemporalConflict, row.AssertionKind,
-                    row.IsHearing ? new Hearing(row.HearingOn) : null, row.AffiliationRole));
+                    row.IsHearing ? new Hearing(row.HearingOn) : null, row.AffiliationRole), factId);
         }).ToArray();
     }
 
     private sealed record Description(long EdgeId, string FromKind, string FromName, string ToKind, string ToName,
         string? Title, string? ObservedOn, string? AssertionKind, string? EffectiveFrom, string? EffectiveTo,
-        string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict, bool IsHearing, string? HearingOn, string? AffiliationRole);
+        string? EffectiveFromPrecision, string? EffectiveToPrecision, bool TemporalConflict, bool IsHearing, string? HearingOn,
+        string? AffiliationRole, long? PositionObservationId);
 
     private sealed record Node(Guid Id, string Kind, string Name);
     private sealed record Link(Guid RootId, long EdgeId, Guid FromId, Guid ToId, string NeighborKind, string RelationshipType)
@@ -438,7 +446,8 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
     }
 
     private sealed record CommonNeighbor(Node Node, Edge[] LeftEdges, Edge[] RightEdges);
-    private sealed record Edge(long EdgeId, Node From, Node To, string RelationshipType, Dates Summary)
+    private sealed record Edge(long EdgeId, Node From, Node To, string RelationshipType, Dates Summary,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? FactId)
     {
         public Node Other(Guid root) => From.Id == root ? To : From;
     }

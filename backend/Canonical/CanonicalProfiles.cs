@@ -1,7 +1,9 @@
 using System.Data;
 using Dapper;
+using Demotrack.Canonical.Knowledge;
 using Demotrack.Ingestion;
 using Npgsql;
+using static Demotrack.Canonical.Knowledge.PositionEmployers;
 
 namespace Demotrack.Canonical;
 
@@ -604,7 +606,8 @@ internal sealed partial class CanonicalReads
             person && !consolidated ? $"(detail.position_kind = 'declared_profession') DESC, {observed} DESC NULLS LAST, role.external_id" :
             $"(detail.position_kind = 'declared_profession') DESC, detail.effective_from DESC NULLS LAST, {observed} DESC NULLS LAST, actor.source_entity_id, role.external_id";
         var predicate = person ? "person_id" : "organization_id";
-        var plan = await CareerPlanAsync(connection, transaction, members, person, token, collapse: preview is null);
+        var plan = await PositionEpisodes.ForMembersAsync(connection, transaction, members, person, token,
+            collapse: preview is null, includeMandates: !person || consolidated);
         var corporate = !person && (preview is null || preview.Source == "entreprises");
         var requested = $"SELECT observation_id FROM read_model.projected_position WHERE {predicate} = ANY(@members)";
         if (corporate)

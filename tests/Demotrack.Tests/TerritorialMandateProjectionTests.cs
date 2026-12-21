@@ -89,7 +89,12 @@ public sealed partial class TerritorialMandateProjectionTests
         using var page = JsonDocument.Parse(await client.GetStringAsync($"/api/canonical/entities/{pair.Canonical}/positions?limit=20"));
         var positions = page.RootElement.GetProperty("items").EnumerateArray().ToArray();
         Assert.Equal(4, positions.Length);
-        Assert.Contains(positions, item => item.GetProperty("supportingSource").GetString() == idf.Source);
+        var supported = Assert.Single(positions, item => item.GetProperty("supportingSource").GetString() == idf.Source);
+        var witness = Assert.Single(supported.GetProperty("factEvidence").EnumerateArray());
+        Assert.Equal(witness.GetProperty("revision").GetInt64(), supported.GetProperty("supportingRevision").GetInt64());
+        Assert.Equal(witness.GetProperty("observationKey").GetString(), supported.GetProperty("supportingObservationKey").GetString());
+        var episodeId = supported.GetProperty("factId").GetInt64();
+        Assert.Equal(2, positions.Count(item => item.TryGetProperty("factId", out var fact) && fact.GetInt64() == episodeId));
         Assert.All(positions.Where(item => item.GetProperty("positionKind").GetString() == "elected_mandate"),
             item => Assert.Equal("day", item.GetProperty("effectiveFromPrecision").GetString()));
 
@@ -97,6 +102,7 @@ public sealed partial class TerritorialMandateProjectionTests
         var links = neighbors.RootElement.GetProperty("items").EnumerateArray().ToArray();
         Assert.Equal(3, links.Length);
         var office = Assert.Single(links, item => item.GetProperty("relationshipType").GetString() == "HOLDS_OFFICE_AT");
+        Assert.Equal(episodeId, office.GetProperty("factId").GetInt64());
         var edgeId = office.GetProperty("edgeId").GetInt64();
         using var evidence = JsonDocument.Parse(await client.GetStringAsync($"/api/canonical/graph/edges/{edgeId}/evidence?rootId={pair.Canonical}"));
         Assert.Single(evidence.RootElement.GetProperty("corroboratingProofs").EnumerateArray());

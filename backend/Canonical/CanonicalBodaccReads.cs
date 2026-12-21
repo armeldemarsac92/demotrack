@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Dapper;
 using Npgsql;
+using static Demotrack.Canonical.BodaccMandates;
 
 namespace Demotrack.Canonical;
 
@@ -81,30 +82,6 @@ internal sealed partial class CanonicalReads
         )
         """;
 
-    private const string BodaccForPositions = """
-        WITH candidates AS MATERIALIZED (
-            SELECT observation_id, external_id, person_id FROM read_model.projected_position
-            WHERE observation_id = ANY(@ids) AND source = 'hatvp'
-        )
-        """;
-
-    private const string BodaccMandateMatches = """
-        , matches AS MATERIALIZED (
-            SELECT mandate.*
-            FROM candidates AS candidate
-            JOIN ingestion.source_scope AS scope ON (scope.source, scope.scope) = ('bodacc', candidate.external_id)
-            JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision) =
-                (scope.source, scope.scope, scope.revision)
-            CROSS JOIN LATERAL (
-                SELECT mandate.* FROM read_model.bodacc_mandate AS mandate
-                WHERE (mandate.batch_id, mandate.position_observation_id, mandate.person_id) =
-                      (batch.id, candidate.observation_id, candidate.person_id)
-                LIMIT 1
-            ) AS mandate
-            ORDER BY mandate.position_observation_id LIMIT @limit
-        )
-        """;
-
     internal const string BodaccNoticeColumns = $$"""
         document.version AS EvidenceId, document.id AS DocumentId, document.external_id AS DocumentKey,
         document.url AS DocumentUrl, document.sha256 AS DocumentSha256, document.producer,
@@ -145,11 +122,6 @@ internal sealed partial class CanonicalReads
         JOIN ingestion.bodacc_mandate_notice AS proof ON proof.batch_id = mandate.batch_id
         JOIN ingestion.document AS document ON document.id = proof.document_id
         ORDER BY mandate.position_observation_id, proof.ordinal
-        """;
-
-    private const string CorporateBoundPositions = """
-        SELECT position_observation_id AS observation_id FROM read_model.corporate_mandate_organization
-        WHERE legal_unit_id = ANY(@members)
         """;
 
     private sealed record BodaccMandate(long PositionEvidenceId, string PositionKey, string PositionLocator,

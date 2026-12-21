@@ -1,43 +1,22 @@
 using System.Text.Json.Serialization;
 using Dapper;
+using Demotrack.Canonical.Knowledge;
 using Npgsql;
+using static Demotrack.Canonical.Knowledge.PositionPublication;
 
 namespace Demotrack.Canonical;
 
 internal sealed partial class CanonicalReads
 {
-    private static async Task<HashSet<long>> CareerVisibleKeysAsync(NpgsqlConnection connection,
-        NpgsqlTransaction transaction, long[] ids, CancellationToken token, bool includeSecondary = false)
-    {
-        const string candidate = """
-            WITH candidate AS MATERIALIZED (
-                SELECT observation_id AS id, person_id, organization_id FROM read_model.projected_position
-                WHERE observation_id = ANY(@ids)
-            ) SELECT position.observation_id
-            """;
-        return (await connection.QueryAsync<long>(new CommandDefinition(candidate + "\n" +
-            (includeSecondary ? VisiblePositionProof : VisiblePosition), new { ids }, transaction,
-            commandTimeout: 2, cancellationToken: token))).ToHashSet();
-    }
-
-    // The ordinary position list hides redundant readings. Their exact public
-    // documentary observations are still addressable while that support exists.
-    private static readonly string VisiblePositionProof = VisiblePosition.Replace("FROM read_model.position", "FROM read_model.supported_position", StringComparison.Ordinal)
-        + """
-
-        AND (EXISTS (SELECT FROM read_model.position visible WHERE visible.observation_id = position.observation_id)
-             OR EXISTS (SELECT FROM read_model.secondary_document_position support WHERE support.observation_id = position.observation_id))
-        """;
-
     private static async Task<List<PositionDetail>> CareerPositionDetailsAsync(NpgsqlConnection connection,
-        NpgsqlTransaction transaction, long[] selected, Dictionary<long, long[]> witnessesById, CancellationToken token)
+        NpgsqlTransaction transaction, long[] selected, Dictionary<long, PositionEpisode> episodes, CancellationToken token)
     {
         if (selected.Length == 0)
             return [];
 
         // Secondary readings may belong to a corroborating declaration as
         // well as the representative. Keep their original source references.
-        var members = selected.SelectMany(id => witnessesById.GetValueOrDefault(id, []).Prepend(id)
+        var members = selected.SelectMany(id => (episodes.TryGetValue(id, out var episode) ? episode.Observations : new[] { id })
             .Select(member => (Primary: id, Member: member))).ToArray();
         var secondary = (await connection.QueryAsync<(long Primary, long Support)>(new CommandDefinition("""
             SELECT primary_observation_id, observation_id FROM read_model.secondary_document_position
@@ -48,7 +27,7 @@ internal sealed partial class CanonicalReads
                 .Where(id => id != link.Primary).Select(id => (link.Primary, Support: id)))
             .Distinct().ToArray();
         var witnesses = pairs.Select(pair => pair.Support).Distinct().ToArray();
-        var visible = witnesses.Length == 0 ? [] : await CareerVisibleKeysAsync(connection, transaction, witnesses, token, includeSecondary: true);
+        var visible = witnesses.Length == 0 ? [] : await VisibleObservationIdsAsync(connection, transaction, witnesses, token, includeSecondary: true);
         var rows = await PositionDetailsAsync(connection, transaction, selected.Concat(visible).Distinct().ToArray(), token);
         var byId = rows.ToDictionary(row => row.EvidenceId);
         var appointments = await CareerAppointmentProofsAsync(connection, transaction, byId.Keys.ToArray(), token);
@@ -63,7 +42,7 @@ internal sealed partial class CanonicalReads
                 .OrderBy(proof => proof.Kind == "appointment")
                 .ThenBy(proof => proof.Source, StringComparer.Ordinal)
                 .ThenBy(proof => proof.ObservationKey, StringComparer.Ordinal).ToArray();
-            return proofs.Length == 0 ? row : row with { FactId = id, FactEvidence = proofs };
+            return proofs.Length == 0 ? row : row with { FactId = episodes.GetValueOrDefault(id)?.Id ?? id, FactEvidence = proofs };
         }).ToList();
     }
 

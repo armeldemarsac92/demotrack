@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Serialization;
 using Dapper;
+using Demotrack.Canonical.Knowledge;
 using Npgsql;
 
 namespace Demotrack.Canonical;
@@ -40,18 +41,29 @@ internal sealed partial class CanonicalGraph
     private Task<ProofKey?> ProofKeyAsync(long edgeId) =>
         connection.QuerySingleOrDefaultAsync<ProofKey>(Query("""
             SELECT from_id AS FromId, to_id AS ToId, observation_id AS ObservationId,
-                   unit_id AS UnitId, mandate_batch_id AS MandateBatchId
+                   unit_id AS UnitId, mandate_batch_id AS MandateBatchId, edge.fact_kind = 'position' AS IsPosition
             FROM read_model.graph_proof_key(@edgeId)
+            JOIN knowledge.graph_edge_key AS edge ON edge.edge_id = @edgeId
             """, new { edgeId }));
 
     private async Task<IResult> EvidencePageAsync(Node root, Link link, ProofKey key, Cursor cursor, int size)
     {
+        long[] observations = [];
+        if (key.IsPosition && !cursor.IsNotice)
+        {
+            var episodes = await PositionEpisodes.ForObservationsAsync(connection, transaction, [key.ObservationId], deadline);
+            if (episodes.TryGetValue(key.ObservationId, out var episode))
+                observations = episode.Observations.Where(id => id != key.ObservationId).ToArray();
+        }
         var rows = (await connection.QueryAsync<long, Proof, Support>(Query(ProofsSql, new
         {
             link.EdgeId,
             key.ObservationId,
             key.UnitId,
+            EpisodeObservations = observations,
+            link.RelationshipType,
             link.FromId,
+            link.ToId,
             RootId = root.Id,
             RootKind = root.Kind,
             AfterProof = cursor.Id,
@@ -88,7 +100,7 @@ internal sealed partial class CanonicalGraph
         return Results.Ok(new EvidencePage(link.EdgeId, rows[0].Proof, proofs, notices, next));
     }
 
-    private sealed record ProofKey(Guid FromId, Guid ToId, long ObservationId, long? UnitId, Guid? MandateBatchId);
+    private sealed record ProofKey(Guid FromId, Guid ToId, long ObservationId, long? UnitId, Guid? MandateBatchId, bool IsPosition);
     private sealed record EvidencePage(long EdgeId, Proof Proof, Support[] CorroboratingProofs,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         CanonicalReads.BodaccNotice[]? CorporateMandateNotices, string? Next);
@@ -138,13 +150,41 @@ internal sealed partial class CanonicalGraph
     }
 
     private const string ProofsSql = $$"""
-        WITH candidates AS (
+        WITH episode_edges AS MATERIALIZED (
+            -- A government dossier, for example, does not by itself identify
+            -- the offices reported in its different observations.
+            SELECT edge.edge_id, edge.observation_id
+            FROM read_model.graph_edge AS edge
+            CROSS JOIN LATERAL read_model.resolve_public_graph_node(edge.from_id) origin
+            CROSS JOIN LATERAL read_model.resolve_public_graph_node(edge.to_id) target
+            WHERE @RelationshipType <> 'DECLARED_EMPLOYED_BY'
+              AND edge.fact_kind = 'position' AND edge.observation_id = ANY(@EpisodeObservations::bigint[])
+              AND read_model.ordinary_graph_edge_is_public(edge)
+              AND (origin.entity_id, target.entity_id) = (@FromId, @ToId)
+            UNION ALL
+            -- A verified parliamentary job points to the elected employer.
+            SELECT job.edge_id, job.observation_id
+            FROM read_model.declared_employment_graph_edge AS job
+            WHERE @RelationshipType = 'DECLARED_EMPLOYED_BY' AND cardinality(@EpisodeObservations::bigint[]) > 0
+              AND job.observation_id = ANY(@EpisodeObservations::bigint[])
+        ), candidates AS MATERIALIZED (
             SELECT @EdgeId::bigint AS edge_id, @ObservationId::bigint AS observation_id, false AS unit, 0 AS priority
             UNION ALL (
                 SELECT DISTINCT ON (support.observation_id) support.*, 1
                 FROM (
                     SELECT edge_id, observation_id, false AS unit
                     FROM read_model.graph_position_supports(@EdgeId, @ObservationId, @FromId, @RootId, @RootKind)
+                    UNION ALL
+                    SELECT edge_id, observation_id, false AS unit FROM episode_edges
+                    UNION ALL
+                    SELECT edge.edge_id, edge.observation_id, false AS unit
+                    FROM episode_edges member
+                    CROSS JOIN LATERAL (
+                        SELECT observation_id FROM read_model.secondary_document_position
+                        WHERE primary_observation_id = member.observation_id OFFSET 0
+                    ) secondary
+                    JOIN read_model.graph_edge edge ON edge.observation_id = secondary.observation_id
+                    WHERE edge.fact_kind = 'position' AND read_model.ordinary_graph_edge_is_public(edge)
                     UNION ALL
                     SELECT @EdgeId, @UnitId::bigint, true
                 ) AS support
@@ -153,6 +193,9 @@ internal sealed partial class CanonicalGraph
                 ORDER BY support.observation_id, support.edge_id
                 LIMIT @ProofLimit
             )
+        ), descriptions AS MATERIALIZED (
+            SELECT * FROM read_model.graph_descriptions(ARRAY(
+                SELECT DISTINCT edge_id FROM candidates WHERE NOT unit))
         )
         SELECT candidate.edge_id AS EdgeId, proof.id AS EvidenceId, coalesce(edge.fact_kind, proof.kind) AS FactKind,
                proof.source, coalesce(origin.revision, proof.revision) AS revision, edge.title,
@@ -171,9 +214,8 @@ internal sealed partial class CanonicalGraph
         ) AS proof
         JOIN ingestion.document AS document ON (document.source, document.id) = (proof.source, proof.document_id)
         LEFT JOIN read_model.admitted_origin origin ON origin.observation_id = proof.id
-        LEFT JOIN LATERAL read_model.graph_descriptions(
-            CASE WHEN NOT candidate.unit THEN ARRAY[candidate.edge_id] END
-        ) AS edge ON edge.observation_id = proof.id
+        LEFT JOIN descriptions AS edge ON NOT candidate.unit
+          AND (edge.edge_id, edge.observation_id) = (candidate.edge_id, proof.id)
         LEFT JOIN read_model.graph_position_time AS detail
             ON edge.fact_kind = 'position' AND detail.observation_id = proof.id
         LEFT JOIN read_model.position_period AS period
