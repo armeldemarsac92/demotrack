@@ -141,6 +141,7 @@ export type Position = PositionPeriods & {
 export type Related = Entity & { sources: Evidence[]; directoryGrouping?: boolean };
 
 export type Organization = Entity & {
+  canonicalId?: string | null;
   acronym?: string | null;
   mission?: string | null;
   website?: string | null;
@@ -495,6 +496,23 @@ export type IdentityLink = {
   aliasSource?: string | null;
   // Historical property name for a declaration identity proof.
   hatvpProof?: object | null;
+};
+
+export type OrganizationIdentity = {
+  id: string;
+  canonicalId: string;
+  state: "source_identity" | "ambiguous" | "corroborated";
+  identities: (Entity & { kind: "organization"; source: string })[];
+  links: {
+    method: "official_organization_registration" | "exact_regional_council";
+    canonicalId: string;
+    aliasId: string;
+    ruleVersion: number;
+    referenceId: string;
+    authority: string;
+    identifier: string;
+    sources: [Evidence, Evidence];
+  }[];
 };
 
 export type VerifiedIdentity = Entity & {

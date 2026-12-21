@@ -14,6 +14,7 @@ internal sealed class IdentityExclusionRepository(NpgsqlConnection connection, N
     internal Task<(int Changed, bool Conflict)> ApplyPairsAsync(bool restore, IdentityPair[] pairs, string defaultReason) =>
         connection.QuerySingleAsync<(int, bool)>(Command(InputPairs + PairConflicts + (restore ? RestorePairs : RevokePairs) + ConflictResult, new
         {
+            kinds = pairs.Select(pair => pair.Kind).ToArray(),
             leftSources = pairs.Select(pair => pair.Left!.Source).ToArray(),
             leftIds = pairs.Select(pair => pair.Left!.SourceEntityId).ToArray(),
             rightSources = pairs.Select(pair => pair.Right!.Source).ToArray(),
@@ -21,32 +22,32 @@ internal sealed class IdentityExclusionRepository(NpgsqlConnection connection, N
             reasons = pairs.Select(pair => pair.Reason ?? defaultReason).ToArray()
         }));
 
-    internal Task<(int Changed, bool Conflict)> ApplyGroupAsync(bool restore, Guid? id, string key, Guid reviewId) =>
+    internal Task<(int Changed, bool Conflict)> ApplyGroupAsync(bool restore, Guid? id, string key, string? kind, Guid reviewId) =>
         connection.QuerySingleAsync<(int, bool)>(Command(restore ? RestoreGroup : RevokeGroup + ConflictResult,
-            new { id, key, reviewId }));
+            new { id, key, kind, reviewId }));
 
     private const string InputPairs = """
         WITH supplied AS (
             SELECT *, (left_source COLLATE "C", left_id COLLATE "C") <
                 (right_source COLLATE "C", right_id COLLATE "C") AS ordered
-            FROM unnest(@leftSources, @leftIds, @rightSources, @rightIds, @reasons) WITH ORDINALITY
-                AS pair(left_source, left_id, right_source, right_id, reason, ordinal)
+            FROM unnest(@kinds, @leftSources, @leftIds, @rightSources, @rightIds, @reasons) WITH ORDINALITY
+                AS pair(entity_kind, left_source, left_id, right_source, right_id, reason, ordinal)
         ), normalized AS (
             SELECT (CASE WHEN ordered THEN left_source ELSE right_source END) COLLATE "C" AS left_source,
                    (CASE WHEN ordered THEN left_id ELSE right_id END) COLLATE "C" AS left_id,
                    (CASE WHEN ordered THEN right_source ELSE left_source END) COLLATE "C" AS right_source,
                    (CASE WHEN ordered THEN right_id ELSE left_id END) COLLATE "C" AS right_id,
-                   reason, ordinal FROM supplied
+                   entity_kind, reason, ordinal FROM supplied
         ), pairs AS (
-            SELECT DISTINCT ON (left_source, left_id, right_source, right_id)
-                left_source, left_id, right_source, right_id, reason
-            FROM normalized ORDER BY left_source, left_id, right_source, right_id, ordinal
+            SELECT DISTINCT ON (entity_kind, left_source, left_id, right_source, right_id)
+                entity_kind, left_source, left_id, right_source, right_id, reason
+            FROM normalized ORDER BY entity_kind, left_source, left_id, right_source, right_id, ordinal
         )
         """;
 
     private const string PairConflicts = """
         , conflicts AS (
-            SELECT FROM pairs JOIN knowledge.identity_exclusion x USING (left_source, left_id, right_source, right_id)
+            SELECT FROM pairs JOIN knowledge.identity_exclusion x USING (entity_kind, left_source, left_id, right_source, right_id)
             WHERE x.restored_at IS NULL AND x.review_id IS NOT NULL
         )
         """;
@@ -58,10 +59,10 @@ internal sealed class IdentityExclusionRepository(NpgsqlConnection connection, N
 
     private const string RevokePairs = """
         , changed AS (
-            INSERT INTO knowledge.identity_exclusion (left_source, left_id, right_source, right_id, reason)
-            SELECT left_source, left_id, right_source, right_id, reason FROM pairs
+            INSERT INTO knowledge.identity_exclusion (entity_kind, left_source, left_id, right_source, right_id, reason)
+            SELECT entity_kind, left_source, left_id, right_source, right_id, reason FROM pairs
             WHERE NOT EXISTS (SELECT FROM conflicts)
-            ON CONFLICT (left_source, left_id, right_source, right_id) WHERE restored_at IS NULL DO NOTHING
+            ON CONFLICT (entity_kind, left_source, left_id, right_source, right_id) WHERE restored_at IS NULL DO NOTHING
             RETURNING 1
         )
         """;
@@ -71,6 +72,7 @@ internal sealed class IdentityExclusionRepository(NpgsqlConnection connection, N
             UPDATE knowledge.identity_exclusion x SET restored_at = clock_timestamp(), restoration_reason = pair.reason
             FROM pairs pair WHERE x.restored_at IS NULL AND x.review_id IS NULL
               AND NOT EXISTS (SELECT FROM conflicts)
+              AND x.entity_kind = pair.entity_kind
               AND (x.left_source, x.left_id, x.right_source, x.right_id) =
                   (pair.left_source, pair.left_id, pair.right_source, pair.right_id)
             RETURNING 1
@@ -84,32 +86,37 @@ internal sealed class IdentityExclusionRepository(NpgsqlConnection connection, N
             SELECT DISTINCT root.entity_id
             FROM knowledge.identity i
             CROSS JOIN LATERAL read_model.resolve_public_graph_node(i.id) root
-            WHERE i.kind = 'person' AND root.kind = 'person'
+            WHERE i.kind = root.kind AND i.kind IN ('person','organization')
+              AND (@kind::text IS NULL OR @kind = i.kind)
+              AND (i.kind <> 'organization' OR root.entity_id = coalesce(read_model.equivalent_organization_anchor(i.id), i.id))
               AND (i.id = @id OR (@id::uuid IS NULL AND i.source_entity_id = @key))
               AND EXISTS (SELECT FROM read_model.published_identity p WHERE p.entity_id = i.id)
         ), anchor AS MATERIALIZED (
-            SELECT i.id, i.source_entity_id FROM knowledge.identity i
+            SELECT i.id, i.kind, i.source_entity_id FROM knowledge.identity i
             WHERE i.id IN (SELECT entity_id FROM anchors) AND (SELECT count(*) FROM anchors) = 1
         ), members AS MATERIALIZED (
-            SELECT DISTINCT p.source COLLATE "C" AS source, p.source_entity_id COLLATE "C" AS source_entity_id
+            SELECT DISTINCT anchor.kind AS entity_kind, p.source COLLATE "C" AS source, p.source_entity_id COLLATE "C" AS source_entity_id
             FROM anchor
-            CROSS JOIN LATERAL read_model.graph_incidence(anchor.id, 'person', 0) incidence
+            CROSS JOIN LATERAL read_model.graph_incidence(anchor.id, anchor.kind, 0) incidence
             CROSS JOIN LATERAL unnest(incidence.members) member(id)
             CROSS JOIN LATERAL (
                 SELECT p.source, p.source_entity_id FROM read_model.published_identity p
-                WHERE p.entity_id = member.id AND p.kind = 'person' LIMIT 1
+                WHERE p.entity_id = member.id AND p.kind = anchor.kind
+                  AND (anchor.kind <> 'organization' OR member.id = anchor.id
+                       OR read_model.equivalent_organization_anchor(member.id) = anchor.id)
+                LIMIT 1
             ) p
         ), pairs AS MATERIALIZED (
-            SELECT l.source AS left_source, l.source_entity_id AS left_id,
+            SELECT l.entity_kind, l.source AS left_source, l.source_entity_id AS left_id,
                    r.source AS right_source, r.source_entity_id AS right_id
             FROM members l JOIN members r ON (l.source, l.source_entity_id) < (r.source, r.source_entity_id)
         ), conflicts AS (
-            SELECT FROM pairs JOIN knowledge.identity_exclusion x USING (left_source, left_id, right_source, right_id)
+            SELECT FROM pairs JOIN knowledge.identity_exclusion x USING (entity_kind, left_source, left_id, right_source, right_id)
             WHERE x.restored_at IS NULL
         ), changed AS (
             INSERT INTO knowledge.identity_exclusion
-                (left_source, left_id, right_source, right_id, reason, review_id, review_key)
-            SELECT left_source, left_id, right_source, right_id,
+                (entity_kind, left_source, left_id, right_source, right_id, reason, review_id, review_key)
+            SELECT entity_kind, left_source, left_id, right_source, right_id,
                 'Révocation du rapprochement par l’opérateur', @reviewId, anchor.source_entity_id
             FROM pairs CROSS JOIN anchor
             WHERE NOT EXISTS (SELECT FROM conflicts)
@@ -121,12 +128,13 @@ internal sealed class IdentityExclusionRepository(NpgsqlConnection connection, N
     // Only the review that recorded the exclusions may lift them as a group.
     private const string RestoreGroup = """
         WITH requested AS MATERIALIZED (
-            SELECT source, source_entity_id FROM knowledge.identity
-            WHERE kind = 'person' AND (id = @id OR (@id::uuid IS NULL AND source_entity_id = @key))
+            SELECT kind, source, source_entity_id FROM knowledge.identity
+            WHERE (@kind::text IS NULL OR kind = @kind) AND (id = @id OR (@id::uuid IS NULL AND source_entity_id = @key))
         ), reviews AS MATERIALIZED (
             SELECT DISTINCT x.review_id FROM knowledge.identity_exclusion x
-            WHERE x.review_id IS NOT NULL AND (x.review_id = @id OR x.review_key = @key OR EXISTS (
-                SELECT FROM requested i WHERE (i.source, i.source_entity_id) IN
+            WHERE x.review_id IS NOT NULL AND (@kind::text IS NULL OR x.entity_kind = @kind)
+              AND (x.review_id = @id OR x.review_key = @key OR EXISTS (
+                SELECT FROM requested i WHERE i.kind = x.entity_kind AND (i.source, i.source_entity_id) IN
                     ((x.left_source, x.left_id), (x.right_source, x.right_id))
             ))
             AND EXISTS (SELECT FROM knowledge.identity_exclusion pending

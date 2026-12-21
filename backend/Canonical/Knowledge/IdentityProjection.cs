@@ -79,11 +79,10 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                        set_config('demotrack.projection_event_id', CAST(@EventId AS text), true)
                 """, new { message.EventId }));
             await PublishAsync(connection, transaction,
-                new PublishedEdition(edition.ImportId, edition.Source, edition.Revision, edition.Scope, previousImport), token);
+                new PublishedEdition(edition.ImportId, edition.Source, edition.Revision, edition.Scope, previousImport), "observation_batch", token);
             if (scope.Length == 0)
                 await RecusalProjection.RefreshAsync(connection, transaction, message.Source, token);
             var change = ProjectionChange.Publication(edition.ImportId, previousImport);
-            await RegionalCouncilProjection.RefreshAsync(connection, transaction, change, "observation_batch", token);
             await RecheckDocumentaryLinksAsync(connection, transaction, change, "observation_batch", token);
         }
 
@@ -108,7 +107,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             FROM knowledge.maintained_batch WHERE id = ANY(@batches) ORDER BY source, scope
             """, new { batches }, tx, cancellationToken: token));
         foreach (var edition in editions)
-            await PublishAsync(db, tx, edition, token);
+            await PublishAsync(db, tx, edition, "deferred_recheck", token);
     }
 
     // A change of independent identity proof reopens all documentary
@@ -160,7 +159,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                         AND w.external_id IN (o.external_id, o.source_record_id))))
             """, new { source }, transaction, cancellationToken: token));
         if (edition is not null)
-            await PublishAsync(connection, transaction, edition, token);
+            await PublishAsync(connection, transaction, edition, "withdrawal", token);
     }
 
     internal Task<bool> RebuildLegalUnitAsync(string siren, CancellationToken token)
@@ -193,7 +192,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             ORDER BY live.scope
             """, new { source, scope }, transaction, cancellationToken: token))).AsList();
         foreach (var edition in editions)
-            await PublishAsync(connection, transaction, edition, token);
+            await PublishAsync(connection, transaction, edition, "batch_rebuild", token);
 
         if (scope is null)
             await RecusalProjection.RefreshAsync(connection, transaction, source, token);
@@ -216,7 +215,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                 await connection.ExecuteAsync(new CommandDefinition(
                     "SELECT knowledge.refresh_dated_mandate_members(@batches)", new { batches }, transaction, cancellationToken: token));
             var change = scope is null ? ProjectionChange.Rebuild(source) : new ProjectionChange(batches);
-            await RegionalCouncilProjection.RefreshAsync(connection, transaction, change, "rebuild_repair", token);
+            await new RegisterIdentities(connection, transaction, token).RefreshAsync(change, "rebuild_repair");
             await RecheckDocumentaryLinksAsync(connection, transaction, change, "rebuild_repair", token);
         }
         await transaction.CommitAsync(token);
@@ -226,18 +225,16 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
     private sealed record PublishedEdition(Guid ImportId, string Source, long Revision, string Scope, Guid? PreviousImport);
 
     private static async Task PublishAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        PublishedEdition edition, CancellationToken token)
+        PublishedEdition edition, string origin, CancellationToken token)
     {
         // Keep the receipt and all writes atomic. Each set operation has its own ordinary command timeout.
         foreach (var sql in Projection)
             await connection.ExecuteAsync(new CommandDefinition(sql, edition, transaction, cancellationToken: token));
 
+        var change = ProjectionChange.Publication(edition.ImportId, edition.PreviousImport);
+        await new RegisterIdentities(connection, transaction, token).RefreshAsync(change, origin);
         if (edition.Scope.Length == 0)
-        {
-            var change = ProjectionChange.Publication(edition.ImportId, edition.PreviousImport);
-            await new PersonRegistrations(connection, transaction, token).RefreshAsync(change);
-            await new FilingIdentity(connection, transaction, token).RefreshAsync(change, "observation_batch");
-        }
+            await new FilingIdentity(connection, transaction, token).RefreshAsync(change, origin);
 
         foreach (var sql in DependentProjections)
             await connection.ExecuteAsync(new CommandDefinition(sql, edition, transaction, cancellationToken: token));

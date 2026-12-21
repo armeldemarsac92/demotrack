@@ -520,13 +520,12 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             transaction, cancellationToken: token));
         await PersonBirthDates.RemoveWithdrawnAsync(connection, transaction, source, token);
         var change = ProjectionChange.Withdrawal(source, scope, key);
-        await new PersonRegistrations(connection, transaction, token).RefreshAsync(change);
+        await new RegisterIdentities(connection, transaction, token).RefreshAsync(change, "withdrawal");
         await new FilingIdentity(connection, transaction, token).RefreshAsync(change, "withdrawal");
         await RecusalProjection.RefreshAsync(connection, transaction, source, token);
         await IdentityProjection.RecheckPositionHistoryAsync(connection, transaction, source, token);
         await BiographyReadingQueue.DiscardWithdrawnAsync(connection, transaction, source, token);
         await ProfessionalRevisionRepository.ReopenAsync(connection, transaction, source, token);
-        await RegionalCouncilProjection.RefreshAsync(connection, transaction, change, "withdrawal", token);
         await IdentityProjection.RecheckDocumentaryLinksAsync(connection, transaction, change, "withdrawal", token);
         await transaction.CommitAsync(token);
     }

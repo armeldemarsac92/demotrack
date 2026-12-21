@@ -233,7 +233,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
     };
 
     private static bool IsSourceKey(string source) =>
-        source.Length is >= 1 and <= 64 && source.All(character => character is >= 'a' and <= 'z' or >= '0' and <= '9' or '-');
+        source.Length is >= 1 and <= 64 && source.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_');
 
     private const string SupportedOrganization = "organization-via-";
 
