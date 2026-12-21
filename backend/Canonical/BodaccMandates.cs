@@ -20,6 +20,30 @@ internal sealed class BodaccMandates(NpgsqlDataSource dataSource, IHttpClientFac
         string OrganizationName, string Title, DateOnly FromDay, DateOnly ThroughDay, string DeclaredStart, string DeclaredEnd);
     private sealed record Prior(string Id, DateOnly PublishedOn, string Sha256, string Siren, string? StartedOn);
 
+    internal const string BodaccForPositions = """
+        WITH candidates AS MATERIALIZED (
+            SELECT observation_id, external_id, person_id FROM read_model.projected_position
+            WHERE observation_id = ANY(@ids) AND source = 'hatvp'
+        )
+        """;
+
+    internal const string BodaccMandateMatches = """
+        , matches AS MATERIALIZED (
+            SELECT mandate.*
+            FROM candidates AS candidate
+            JOIN ingestion.source_scope AS scope ON (scope.source, scope.scope) = ('bodacc', candidate.external_id)
+            JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision) =
+                (scope.source, scope.scope, scope.revision)
+            CROSS JOIN LATERAL (
+                SELECT mandate.* FROM read_model.bodacc_mandate AS mandate
+                WHERE (mandate.batch_id, mandate.position_observation_id, mandate.person_id) =
+                      (batch.id, candidate.observation_id, candidate.person_id)
+                LIMIT 1
+            ) AS mandate
+            ORDER BY mandate.position_observation_id LIMIT @limit
+        )
+        """;
+
     internal const string EffectiveDateSql = """
         coalesce(proof.verified_facts::jsonb ->> 'effectiveOn', proof.verified_facts::jsonb ->> 'startedOn',
                  proof.verified_facts::jsonb #>> '{verifiedFacts,startedOn}',

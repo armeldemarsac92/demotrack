@@ -1,5 +1,6 @@
 using Dapper;
 using Npgsql;
+using static Demotrack.Canonical.Knowledge.PositionEmployers;
 
 namespace Demotrack.Canonical;
 
@@ -32,26 +33,7 @@ internal sealed partial class CanonicalReads
         }
     }
 
-    // The active employment view owns the identity and mandate qualification.
-    // Expand it only once when this page contains a candidate parliamentary job.
-    private const string ParliamentaryEmployerProofs = """
-        WITH requested AS MATERIALIZED (
-            SELECT array_agg(observation_id) AS ids
-            FROM ingestion.position_observation
-            WHERE observation_id = ANY(@ids) AND read_model.parliamentary_job(title)
-            HAVING count(*) > 0
-        ), matched AS MATERIALIZED (
-            SELECT employment.observation_id, elected.entity_id, elected.display_name, employment.chamber,
-                   employment.employer_observation_id, employment.employer_position_observation_id
-            FROM requested
-            CROSS JOIN LATERAL (
-                SELECT * FROM read_model.graph_employments() AS job
-                WHERE job.observation_id = ANY(requested.ids) OFFSET 0
-            ) AS employment
-            CROSS JOIN LATERAL read_model.resolve_public_graph_node(employment.person_id) AS worker
-            CROSS JOIN LATERAL read_model.resolve_public_graph_node(employment.employer_person_id) AS elected
-            WHERE worker.kind = 'person' AND elected.kind = 'person' AND worker.entity_id <> elected.entity_id
-        )
+    private const string ParliamentaryEmployerProofs = ParliamentaryEmployers + "\n" + """
         SELECT employment.observation_id AS PositionId, employment.entity_id AS Id,
                employment.display_name AS Name, employment.chamber, piece.is_mandate AS IsMandate,
                proof.id AS EvidenceId, proof.source, proof.revision, proof.assertion_kind AS AssertionKind,

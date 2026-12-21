@@ -4,9 +4,12 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Dapper;
+using Demotrack.Canonical.Knowledge;
 using Demotrack.Ingestion;
 using Microsoft.AspNetCore.WebUtilities;
 using Npgsql;
+using static Demotrack.Canonical.Knowledge.PositionEmployers;
+using static Demotrack.Canonical.Knowledge.PositionPublication;
 
 namespace Demotrack.Canonical;
 
@@ -408,50 +411,12 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             ) AS organization ON true
             """;
 
-    // Bind both participants before checking visibility. An observation id alone lets the
-    // planner evaluate identity restrictions across the whole corpus.
-    private const string PositionEvidence = """
-        JOIN ingestion.observation AS evidence ON evidence.id = position.observation_id
-        LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = position.observation_id
-        JOIN ingestion.document AS document ON (document.source, document.id) =
-            (position.source, coalesce(linked.document_id, position.document_id))
-        CROSS JOIN LATERAL (
-            SELECT display_name FROM read_model.projected_identity
-            WHERE (entity_id, source) = (position.person_id, position.source)
-              AND (revision = position.revision OR EXISTS (
-                  SELECT FROM knowledge.document_support s
-                  WHERE s.source = position.source AND s.external_id = position.external_id
-                    AND s.original_observation_id IS NOT NULL AND s.withdrawn_at IS NULL))
-            LIMIT 1
-        ) AS person
-        CROSS JOIN LATERAL (
-            SELECT display_name, observation_id FROM read_model.projected_identity
-            WHERE (entity_id, source, revision) = (position.organization_id, position.source, position.revision)
-            UNION ALL
-            SELECT NULL, NULL WHERE position.organization_id IS NULL
-            LIMIT 1
-        ) AS organization
-        """;
-
-    private const string VisiblePosition = """
-        FROM candidate
-        CROSS JOIN LATERAL (
-            SELECT * FROM read_model.position
-            WHERE (observation_id, person_id) = (candidate.id, candidate.person_id)
-              AND organization_id IS NOT DISTINCT FROM candidate.organization_id
-            LIMIT 1
-        ) AS position
-        """ + "\n" + PositionEvidence + "\n" + """
-        -- The position already requires a public observation. Check the published edition
-        -- and its accepted scope together, retaining the individual exception for released pieces.
-        WHERE CASE WHEN (position.source, position.revision) IN (
-            SELECT edition.source, edition.revision FROM read_model.directory_current_revision AS edition
-            JOIN ingestion.batch AS batch USING (source, revision)
-            WHERE batch.publication_scope = '' OR EXISTS (
-                SELECT FROM ingestion.source_scope AS accepted
-                WHERE (accepted.source, accepted.scope, accepted.revision) =
-                      (batch.source, batch.publication_scope, batch.revision))
-        ) THEN true ELSE read_model.observation_is_published(position.observation_id) END
+    private static string CareerCandidates(string requested) => $"""
+        SELECT observation_id, bool_and(proposed) AS proposed
+        FROM (
+            SELECT observation_id, false AS proposed FROM ({requested}) AS direct
+            UNION ALL SELECT unnest(@episodePositions::bigint[]), true
+        ) AS positions GROUP BY observation_id
         """;
 
     // A verified reading cites the exact XML row and edition, even in a later cumulative batch.
@@ -523,14 +488,15 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         if (members.Length == 0 && chronological)
             return Results.NotFound();
 
-        // Both views paginate the same visible evidence. Dates are cursor keys only.
+        // The numeric cursor addresses individual observations. The chronology
+        // selects one local row per episode, retaining the same shared fact id.
         // Pass the floor as text because Npgsql maps DateOnly.MinValue to infinity.
         const string direct = """
             SELECT observation_id FROM read_model.projected_position
             WHERE person_id = ANY(@members) OR organization_id = ANY(@members)
             """;
         var person = membership.FirstOrDefault().Kind == "person";
-        var plan = await CareerPlanAsync(connection, transaction, members, person, token);
+        var plan = await PositionEpisodes.ForMembersAsync(connection, transaction, members, person, token, collapse: chronological);
         var requested = CareerCandidates(person ? direct : direct + "\nUNION\n" + CorporateBoundPositions);
         var dated = $"""
             SELECT p.observation_id AS id, coalesce(d.effective_from, DATE '0001-01-01')::text AS start_date,
@@ -564,15 +530,15 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
     }
 
     private static async Task<(List<(long Id, string? Start, string? Observed)> Keys,
-        Dictionary<long, long[]> Witnesses)> VisibleKeysAsync(NpgsqlConnection connection,
-        NpgsqlTransaction transaction, CareerPlan plan, string order, object parameters,
+        Dictionary<long, PositionEpisode> Witnesses)> VisibleKeysAsync(NpgsqlConnection connection,
+        NpgsqlTransaction transaction, PositionEpisodes plan, string order, object parameters,
         int skip, int take, CancellationToken token)
     {
         // Keep the remaining candidates in PostgreSQL. The transaction closes the cursor.
         await connection.ExecuteAsync(new CommandDefinition("DECLARE position_keys NO SCROLL CURSOR FOR " + order,
             parameters, transaction, commandTimeout: 2, cancellationToken: token));
         var selected = new List<(long Id, string? Start, string? Observed)>(take);
-        Dictionary<long, long[]> witnesses = [];
+        Dictionary<long, PositionEpisode> witnesses = [];
         while (selected.Count < take)
         {
             // Only count earlier pages. The public collaboration already checks the employee,
@@ -607,7 +573,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                 """ + "\n" + VisiblePosition;
             var visible = (await connection.QueryAsync<long>(new CommandDefinition(page,
                 new { chunk, counting }, transaction, commandTimeout: 2, cancellationToken: token))).ToHashSet();
-            var episodes = await CareerEpisodesAsync(connection, transaction, plan, chunk, token);
+            var episodes = await plan.ForPageAsync(chunk, token);
             foreach (var key in candidates)
             {
                 if (!visible.Contains(key.Id) || episodes.Hidden.Contains(key.Id) ||
@@ -618,7 +584,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                 else
                 {
                     selected.Add((key.Id, key.Start, key.Observed));
-                    if (episodes.Witnesses.TryGetValue(key.Id, out var support))
+                    if (episodes.Episodes.TryGetValue(key.Id, out var support))
                         witnesses.Add(key.Id, support);
                     if (selected.Count == take)
                         break;
@@ -1528,6 +1494,9 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         public long? FactId { get; init; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public CareerEvidence[]? FactEvidence { get; init; }
+        public string? SupportingSource => FactEvidence?.FirstOrDefault()?.Source;
+        public long? SupportingRevision => FactEvidence?.FirstOrDefault()?.Revision;
+        public string? SupportingObservationKey => FactEvidence?.FirstOrDefault()?.ObservationKey;
         public string? SupportingSourceReference => FactEvidence?.FirstOrDefault()?.SourceReference;
     }
 

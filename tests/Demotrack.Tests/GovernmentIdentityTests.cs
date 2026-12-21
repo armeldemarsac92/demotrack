@@ -118,6 +118,32 @@ public sealed class GovernmentIdentityTests
             Assert.Equal(12, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.government_pieces(@canonical, @appointed)",
                 new { canonical, appointed }));
             await AssertProfiles(dossiers);
+
+            // The dossier attests the assignment. It does not merge the two ministries.
+            var office = await db.QuerySingleAsync<Guid>("""
+                SELECT DISTINCT organization_id FROM read_model.position WHERE source = 'declarations'
+                """);
+            var timeline = await client.GetFromJsonAsync<JsonElement>(
+                $"/api/canonical/entities/{office}/chronology?limit=1");
+            var item = Assert.Single(timeline.GetProperty("items").EnumerateArray());
+            Assert.Equal(office, item.GetProperty("organizationId").GetGuid());
+            Assert.Equal(dossiers[2].Mandate, item.GetProperty("evidenceId").GetInt64());
+            Assert.Equal(dossiers[2].Assignment, item.GetProperty("factId").GetInt64());
+            var cursor = Uri.EscapeDataString(timeline.GetProperty("next").GetString()!);
+            var prior = await client.GetFromJsonAsync<JsonElement>(
+                $"/api/canonical/entities/{office}/chronology?limit=1&after={cursor}");
+            var earlier = Assert.Single(prior.GetProperty("items").EnumerateArray());
+            Assert.Equal(office, earlier.GetProperty("organizationId").GetGuid());
+            Assert.Equal(dossiers[0].Assignment, earlier.GetProperty("factId").GetInt64());
+            Assert.Equal(JsonValueKind.Null, prior.GetProperty("next").ValueKind);
+
+            var graph = await client.GetFromJsonAsync<JsonElement>($"/api/canonical/graph/{office}/neighbors");
+            var edge = Assert.Single(graph.GetProperty("items").EnumerateArray(),
+                row => row.GetProperty("factId").GetInt64() == dossiers[2].Assignment);
+            var proof = await client.GetFromJsonAsync<JsonElement>(
+                $"/api/canonical/graph/edges/{edge.GetProperty("edgeId").GetInt64()}/evidence?rootId={office}");
+            Assert.DoesNotContain(proof.GetProperty("corroboratingProofs").EnumerateArray(),
+                row => row.GetProperty("proof").GetProperty("evidenceId").GetInt64() == dossiers[2].Assignment);
             await store.WithdrawAsync("declarations", "observation", "filing-2", default);
             await AssertProfiles([dossiers[0], dossiers[2]]);
             await store.WithdrawAsync("official", "document", Article(2), default);
