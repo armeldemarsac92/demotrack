@@ -46,7 +46,7 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 
 ## Travaux ponctuels
 
-**Reprise du 21 décembre 2026.** Reprendre les pièces administratives et les pistes Wikidata en revue interne, puis les décisions sur les concepts. La [demande de #255](https://github.com/armeldemarsac92/demotrack/pull/255#issuecomment-7885551142) est qualifiée sur trois notices fictives avec réponses Luna réelles. La mesure sur corpus indépendant reste ouverte.
+**Reprise du 21 décembre 2026.** Poursuivre les décisions de vocabulaire et les types de fonctions, puis les opérations sur les identités. Réutiliser les 25 réponses historiques compatibles uniquement dans le cadre de leurs autorisations. La [demande de #255](https://github.com/armeldemarsac92/demotrack/pull/255#issuecomment-7885551142) est qualifiée sur trois notices fictives avec réponses Luna réelles. La mesure sur corpus indépendant reste ouverte.
 
 | Parcours | Preuve disponible et limite |
 |---|---|
@@ -79,7 +79,8 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 | 18.08-38 à 40, reprise des mandats | Passage direct de V au schéma courant sans modifier les migrations antérieures. Les 182 rapprochements datés, 907 reçus, 24 retraits et 840 tentatives sont conservés. |
 | 18.08, lectures documentaires | Batch OpenAI exclusif sur les familles du catalogue et les qualifications. Reprises et retraits vérifiés sur PostgreSQL. Premier lot réel sur texte fictif reçu, chaîne complète à confirmer. |
 | 18.08-41 à 43, corrections indépendantes | Deux corrections disjointes et une fonction conservée sur scénarios. Après réouverture de la capture antérieure, une ou deux réponses ciblées complètent la deuxième correction. Un numéro hors lot ne clôt aucune autre question. |
-| 18.08-51 à 66, 18.09 et 19 | Pièces privées, identités, carrières, recherche, exports, graphe, exploitation, bascule et charge. Les mandats, votes, amendements, collaborations, intérêts, marchés et activités de lobbying restent dans le bilan global. |
+| 18.08-51 à 52, pièces privées | Deux PDF et deux sélections Wikidata réels, 21 observations restreintes, zéro publication, aucun envoi à Luna. Après retraits et reconstruction, dix pistes et aucune transcription administrative. |
+| 18.08-53 à 66, 18.09 et 19 | Concepts, identités, carrières, recherche, exports, graphe, exploitation, bascule et charge. Les mandats, votes, amendements, collaborations, intérêts, marchés et activités de lobbying restent dans le bilan global. |
 
 Distinguer contrôles simulés, archives réelles restaurées, accès au fournisseur, code intégré, déploiement et exploitation. Mesurer les parcours utilisables et les croisements de producteurs distincts. Deux flux du même producteur ne démontrent pas ce dernier point.
 

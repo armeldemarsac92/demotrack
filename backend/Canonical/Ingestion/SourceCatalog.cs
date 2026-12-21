@@ -11,7 +11,8 @@ internal interface ISnapshotReader
     Task<ObservationSnapshot> ReadAsync(CancellationToken token);
 }
 
-internal sealed record ImportSelection(string? Archive, DateTimeOffset? ModifiedSince, int? Year, string? Period);
+internal sealed record ImportSelection(string? Archive, DateTimeOffset? ModifiedSince, int? Year, string? Period,
+    string? ManifestPath = null, string? DocumentPath = null);
 
 internal sealed record SourceAdapter(string Source, string MappingVersion, TimeSpan? Interval,
     Action<IServiceCollection> Register,
@@ -30,6 +31,9 @@ internal sealed record SourceAdapter(string Source, string MappingVersion, TimeS
     internal bool RecheckProviderLinks { get; init; }
     internal Func<string, bool>? ValidArchive { get; init; }
     internal Func<string, bool>? ImportSucceeded { get; init; }
+    internal Func<string, string?>? ObservationWithdrawalAlias { get; init; }
+    internal bool RequiresPiece { get; init; }
+    internal (string Key, string Message)? ManualActivation { get; init; }
 
     internal bool IsEnabled(IConfiguration config) =>
         Enabled?.Invoke(config) ?? config.GetValue($"Sync:Sources:{Source}", true);
@@ -170,10 +174,29 @@ internal static class SourceCatalog
         }, async (services, _, token) => await SenatAgasReview.AcceptAsync(services.GetRequiredService<NpgsqlDataSource>(),
             await services.GetRequiredService<SenatAgasConnector>().ReadAsync(token), token), SenatConnector.Source)
         {
+            ManualActivation = (SenatAgasConnector.EnabledKey, CanonicalHost.SenatAgasActivationRequired),
             Enabled = config => config.GetValue<bool>(SenatAgasConnector.EnabledKey) &&
                 config.GetValue($"Sync:Sources:{SenatAgasConnector.Source}", true)
         },
         .. HearingSource.BuiltIn.Select(Hearings),
+        new(CadaConnector.Source, "", null, RegisterDocumentaryReview,
+            async (services, selection, token) => await services.GetRequiredService<DocumentaryReviewImport>().ImportCadaAsync(
+                selection.ManifestPath ?? throw new ArgumentException("Indiquer le manifeste de la pièce administrative."),
+                selection.DocumentPath ?? throw new ArgumentException("Indiquer la pièce administrative."), token))
+        {
+            RequiresPiece = true,
+            ObservationWithdrawalAlias = CanonicalCadaObservations.StableAssertionKey
+        },
+        new(WikidataConnector.Source, "", Weekly, RegisterDocumentaryReview,
+            async (services, _, token) => DocumentaryReviewImport.Summarize(
+                await services.GetRequiredService<DocumentaryReviewImport>().ImportWikidataAsync(token)))
+        {
+            ManualActivation = (WikidataConnector.EnabledKey, "Configurer Wikidata__Enabled=true et les sélections autorisées."),
+            Enabled = config => config.GetValue<bool>(WikidataConnector.EnabledKey) &&
+                config.GetValue($"Sync:Sources:{WikidataConnector.Source}", true),
+            Collect = (services, _, now, token) => services.GetRequiredService<DocumentaryReviewImport>()
+                .CollectWikidataAsync(now, Weekly, token)
+        },
         Amendments(AmendmentsConnector.AssembleeSource, AmendmentsConnector.AssembleeUrl),
         Amendments(AmendmentsConnector.SenatSource, AmendmentsConnector.SenatUrl),
         .. ProfessionalPublisher.BuiltIn.Select(Publication)
@@ -226,6 +249,13 @@ internal static class SourceCatalog
                 throw new InvalidDataException("La source du lot diffère de celle de l’adaptateur.");
             return await services.GetRequiredService<SnapshotStore>().AcceptAsync(snapshot, token);
         }, client);
+
+    private static void RegisterDocumentaryReview(IServiceCollection services)
+    {
+        services.TryAddSingleton<CadaConnector>();
+        services.TryAddSingleton<WikidataConnector>();
+        services.TryAddSingleton<DocumentaryReviewImport>();
+    }
 
     private static void RegisterJournal(IServiceCollection services)
     {

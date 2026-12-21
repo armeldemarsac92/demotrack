@@ -68,8 +68,11 @@ internal static class CanonicalHost
             Console.Error.WriteLine("Indiquer une période DECP au format AAAA ou AAAA-MM.");
             return 2;
         }
-        var importSource = verifyAgas || importProofs || importContracts || jorf || directoryArchive || sourceArchive ||
-            args is ["import", var simple] && SourceCatalog.SupportsImport(simple) ||
+        var importPiece = args is ["import", var pieceSource, var manifest, var document] &&
+            SourceCatalog.Find(pieceSource) is { RequiresPiece: true } &&
+            !string.IsNullOrWhiteSpace(manifest) && !string.IsNullOrWhiteSpace(document);
+        var importSource = importPiece || verifyAgas || importProofs || importContracts || jorf || directoryArchive || sourceArchive ||
+            args is ["import", var simple] && SourceCatalog.Find(simple) is { Import: not null, RequiresPiece: false } ||
             args is ["import", HatvpMunicipalChecks.Source] or ["import", JorfAttributions.Source, "stock"]
                 or ["import", AmendmentsConnector.AssembleeSource or AmendmentsConnector.SenatSource, _]
             ? args[1] : null;
@@ -90,15 +93,16 @@ internal static class CanonicalHost
             || args.Any(string.IsNullOrWhiteSpace)))
         {
 
-            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import dila [AAAA-MM-JJ]|import <hatvp|ethics|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import jorf [auto|stock|stock:AAAA[-AAAA]|stock:articles:JORFARTI…|JORF_aaaaMMdd-HHmmss.tar.gz]|import jorf-attributions [stock]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|import recusals|import recusals-stock|import biographies [manifeste]|import <ecologie-biographies|bercy-biographies>|import <assemblee-hearings|senat-hearings|groupe-sos-news|france-invest-studies> [sélecteur]|verify recusals-archives|verify senat-agas|enrich <hatvp|bodacc|entreprises|hatvp-mobility-opinions|ecologie-biographies|bercy-biographies|assemblee-hearings|senat-hearings|assemblee-affiliation-search|senate-affiliation-search|employer-affiliation|groupe-sos-news|france-invest-studies>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
+            Console.Error.WriteLine("Demotrack canonical [api|worker|migrate|import dila [AAAA-MM-JJ]|import <hatvp|ethics|hatvp-municipal-registry|lobbying|assemblee|assemblee-archives|senat|senat-agas|assemblee-votes|senat-votes>|import <assemblee-amendments|senat-amendments> [AAAA]|import jorf [auto|stock|stock:AAAA[-AAAA]|stock:articles:JORFARTI…|JORF_aaaaMMdd-HHmmss.tar.gz]|import jorf-attributions [stock]|import decp [AAAA|AAAA-MM]|import hatvp-parliament-proofs [1..96]|import <entreprises|inpi> <SIREN>|import recusals|import recusals-stock|import cada <manifeste> <pièce>|import wikidata|import biographies [manifeste]|import <ecologie-biographies|bercy-biographies>|import <assemblee-hearings|senat-hearings|groupe-sos-news|france-invest-studies> [sélecteur]|verify recusals-archives|verify senat-agas|enrich <hatvp|bodacc|entreprises|hatvp-mobility-opinions|ecologie-biographies|bercy-biographies|assemblee-hearings|senat-hearings|assemblee-affiliation-search|senate-affiliation-search|employer-affiliation|groupe-sos-news|france-invest-studies>|qualify-document|qualify-mobility|rebuild <source>|rebuild entreprises <SIREN>|retry-registry-followup <directory|careers>|withdraw <source> <document|observation>]");
 
             return 2;
         }
 
         var builder = WebApplication.CreateBuilder();
-        if (importSource == SenatAgasConnector.Source && !builder.Configuration.GetValue<bool>(SenatAgasConnector.EnabledKey))
+        if (importSource is not null && SourceCatalog.Find(importSource)?.ManualActivation is { } requirement &&
+            !builder.Configuration.GetValue<bool>(requirement.Key))
         {
-            Console.Error.WriteLine(SenatAgasActivationRequired);
+            Console.Error.WriteLine(requirement.Message);
             return 2;
         }
         Configure(builder, "demotrack-canonical", 32, prepareReads: runApi);
@@ -153,7 +157,8 @@ internal static class CanonicalHost
         if (importSource is HatvpParliamentChecks.Source or HatvpMunicipalChecks.Source)
             return await RunHatvpProofImportAsync(app.Services, importSource, proofLimit, token);
         if (importSource is not null)
-            return await RunImportAsync(app.Services, importSource, amendmentYear, contractPeriod, archive, token);
+            return await RunImportAsync(app.Services, importSource, amendmentYear, contractPeriod, archive,
+                importPiece ? args[2] : null, importPiece ? args[3] : null, token);
         if (!runApi)
             return await RunCommandAsync(args, app.Services, token);
 
@@ -299,11 +304,12 @@ internal static class CanonicalHost
     }
 
     private static async Task<int> RunImportAsync(IServiceProvider services, string source, int? amendmentYear,
-        string? contractPeriod, string? archive, CancellationToken token)
+        string? contractPeriod, string? archive, string? manifestPath, string? documentPath, CancellationToken token)
     {
         try
         {
-            var result = await ImportAsync(services, source, token, amendmentYear: amendmentYear, contractPeriod: contractPeriod, archive: archive);
+            var result = await ImportAsync(services, source, token, amendmentYear: amendmentYear, contractPeriod: contractPeriod,
+                archive: archive, manifestPath: manifestPath, documentPath: documentPath);
             if (result is null)
                 return 1;
 
@@ -319,11 +325,12 @@ internal static class CanonicalHost
     }
 
     internal static async Task<SnapshotResult?> ImportAsync(IServiceProvider services, string source, CancellationToken token,
-        DateTimeOffset? modifiedSince = null, int? amendmentYear = null, string? contractPeriod = null, string? archive = null)
+        DateTimeOffset? modifiedSince = null, int? amendmentYear = null, string? contractPeriod = null, string? archive = null,
+        string? manifestPath = null, string? documentPath = null)
     {
         await services.GetRequiredService<JournalRecovery>().RecoverAsync(source, token, importing: true);
         var import = SourceCatalog.Get(source).Import ?? throw new ArgumentOutOfRangeException(nameof(source));
-        return await import(services, new ImportSelection(archive, modifiedSince, amendmentYear, contractPeriod), token);
+        return await import(services, new ImportSelection(archive, modifiedSince, amendmentYear, contractPeriod, manifestPath, documentPath), token);
     }
 
     internal static void RegisterImports(IServiceCollection services, IEnumerable<string> sources)
@@ -481,6 +488,8 @@ internal static class CanonicalHost
         builder.Services.AddSingleton(JorfStock.Journal);
         builder.Services.AddSingleton(JorfAttributions.Journal);
         builder.Services.AddSingleton(PublicContracts.Journal);
+        builder.Services.AddSingleton(DocumentaryReviewImport.CadaJournal);
+        builder.Services.AddSingleton(DocumentaryReviewImport.WikidataJournal);
         builder.Services.AddHttpClient(nameof(LunaResponses), http => http.Timeout = Timeout.InfiniteTimeSpan)
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
             .RemoveAllLoggers()

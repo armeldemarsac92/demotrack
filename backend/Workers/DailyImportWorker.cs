@@ -170,7 +170,7 @@ internal sealed class DailyImportWorker(
                 services.GetRequiredService<BiographyImport>().RunEcologieAsync(ct)), CadenceDays: 7, CanWait: true),
             new(BercyBiographyConnector.Source, (_, ct) => ImportResultAsync(
                 services.GetRequiredService<BiographyImport>().RunBercyAsync(ct)), CadenceDays: 7, CanWait: true),
-            new("wikidata", (_, ct) => ImportResultAsync(services.GetRequiredService<WikidataImport>().RunAsync(ct)),
+            new(WikidataConnector.Source, (_, ct) => ImportResultAsync(services.GetRequiredService<WikidataImport>().RunAsync(ct)),
                 CadenceDays: 7, CanWait: true),
             new(EntrepriseConnector.Source, RefreshCompaniesAsync, CanWait: true),
             new(HatvpMunicipalRegistryConnector.Source, async (_, ct) =>
@@ -213,19 +213,21 @@ internal sealed class DailyImportWorker(
         var hatvpParliamentEnabled = configuration.GetValue("Sync:Sources:hatvp", true) &&
             (configuration.GetValue("Sync:Sources:senat", true) || configuration.GetValue("Sync:Sources:assemblee", true));
         var senatAgasEnabled = configuration.GetValue<bool>(SenatAgasConnector.EnabledKey);
+        var wikidataEnabled = configuration.GetValue<bool>(WikidataConnector.EnabledKey);
         return jobs.Where(job => job.Name != SenatAgasConnector.Source || senatAgasEnabled)
+            .Where(job => job.Name != WikidataConnector.Source || wikidataEnabled)
             .Where(job => configuration.GetValue($"Sync:Sources:{job.Name}", job.Name switch
-        {
-            "wikidata" or EcologieBiographyConnector.Source or BercyBiographyConnector.Source => biographiesEnabled,
-            GraphStore.HatvpParliamentProofSource => hatvpParliamentEnabled,
-            GraphStore.HatvpBodaccSource or HatvpMunicipalRegistryConnector.Source => configuration.GetValue("Sync:Sources:hatvp", true),
-            "identity" => hatvpParliamentEnabled || (biographiesEnabled && configuration.GetValue("Sync:Sources:senat", true)) ||
-                (configuration.GetValue("Sync:Sources:dila", true) && configuration.GetValue("Sync:Sources:jorf", true)),
-            "jorf-history" => configuration.GetValue("Sync:Sources:jorf", true),
-            AssembleeConnector.ArchiveSource => configuration.GetValue("Sync:Sources:assemblee", true),
-            PreventionImport.ArchiveSource => configuration.GetValue("Sync:Sources:recusals", true),
-            _ => true
-        })).ToArray();
+            {
+                WikidataConnector.Source or EcologieBiographyConnector.Source or BercyBiographyConnector.Source => biographiesEnabled,
+                GraphStore.HatvpParliamentProofSource => hatvpParliamentEnabled,
+                GraphStore.HatvpBodaccSource or HatvpMunicipalRegistryConnector.Source => configuration.GetValue("Sync:Sources:hatvp", true),
+                "identity" => hatvpParliamentEnabled || (biographiesEnabled && configuration.GetValue("Sync:Sources:senat", true)) ||
+                    (configuration.GetValue("Sync:Sources:dila", true) && configuration.GetValue("Sync:Sources:jorf", true)),
+                "jorf-history" => configuration.GetValue("Sync:Sources:jorf", true),
+                AssembleeConnector.ArchiveSource => configuration.GetValue("Sync:Sources:assemblee", true),
+                PreventionImport.ArchiveSource => configuration.GetValue("Sync:Sources:recusals", true),
+                _ => true
+            })).ToArray();
     }
 
     private Task PrepareSchedulesAsync(IEnumerable<Job> jobs, bool updateExisting, CancellationToken token) =>
