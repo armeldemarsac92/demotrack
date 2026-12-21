@@ -32,15 +32,43 @@ internal static class PositionRelationRepository
         return inputs is null ? configurationFingerprint : DocumentExtraction.Digest(configurationFingerprint + ":" + inputs);
     }
 
+    internal static async Task<int[]> PendingCandidatesAsync(NpgsqlDataSource dataSource, long documentId, Guid first,
+        Guid second, CancellationToken token)
+    {
+        await using var db = await dataSource.OpenConnectionAsync(token);
+        return (await db.QueryAsync<int>(new CommandDefinition("""
+            SELECT DISTINCT candidate FROM knowledge.position_relation
+                WHERE document_id = @documentId AND first_attempt = @first AND second_attempt = @second
+                  AND reason = 'candidate-omitted' AND candidate IS NOT NULL
+            """, new { documentId, first, second }, cancellationToken: token))).ToArray();
+    }
+
+    internal static async Task<bool> RecordMissingAsync(NpgsqlConnection db, NpgsqlTransaction tx, long documentId,
+        PriorPosition[] history, int offset, PositionRelationAssessment[] assessments, PositionRelationProposal[] proposals,
+        Guid? first, Guid? second, CancellationToken token)
+    {
+        var omitted = PositionAdmission.Omitted(history, offset, assessments, proposals).ToArray();
+        foreach (var missing in omitted)
+            await RecordAsync(db, tx, new(documentId, missing.ObservationId, offset + Array.IndexOf(history, missing) + 1,
+                null, first, second, null, "candidate-omitted", []), token);
+        return omitted.Length != 0;
+    }
+
     internal static Task<bool> AnswersAvailableAsync(NpgsqlConnection db, NpgsqlTransaction tx, long documentId, Guid? readingAttempt,
-        Guid? reviewAttempt, CancellationToken token) =>
-        db.ExecuteScalarAsync<bool>(new CommandDefinition("""
-            SELECT count(DISTINCT b.attempt_id) = 2 FROM knowledge.document_analysis_binding b
+        Guid? reviewAttempt, CancellationToken token, PositionRelationAssessment[]? assessments = null)
+    {
+        if (readingAttempt is null || reviewAttempt is null || readingAttempt == reviewAttempt)
+            return Task.FromResult(false);
+        var attempts = (assessments ?? []).SelectMany(a => new[] { a.FirstSupplement, a.SecondSupplement })
+            .OfType<Guid>().Append(readingAttempt.Value).Append(reviewAttempt.Value).Distinct().ToArray();
+        return db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT count(DISTINCT b.attempt_id) = cardinality(@attempts) FROM knowledge.document_analysis_binding b
             JOIN knowledge.document_analysis_attempt a ON a.id = b.attempt_id
             JOIN ingestion.available_document_reading d ON d.id = b.input_document_id
             WHERE d.id = @DocumentId AND b.withdrawn_at IS NULL AND a.payload_redacted_at IS NULL
-              AND a.status = 'response_received' AND b.attempt_id IN (@ReadingAttempt, @ReviewAttempt)
-            """, new { documentId, readingAttempt, reviewAttempt }, tx, cancellationToken: token));
+              AND a.status = 'response_received' AND b.attempt_id = ANY(@attempts)
+            """, new { documentId, attempts }, tx, cancellationToken: token));
+    }
 
     internal static Task<long> RecordAsync(NpgsqlConnection db, NpgsqlTransaction tx, PositionRelationDecision decision,
         CancellationToken token)

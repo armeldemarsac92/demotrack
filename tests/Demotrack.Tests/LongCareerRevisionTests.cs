@@ -49,15 +49,19 @@ public sealed partial class BiographyNoticesTests
             "lire 2013 au lieu de 2012", "le premier exercice", null, null, null, new("2013", "2013"),
             new("2010", "2010"), new("2012", "2012"), [new(1, Holder), new(2, correction)], [new(1, Holder), new(2, original.Passages[1])]);
         var answer = Serialize(judgment);
-        var rest = string.Join("\n", Enumerable.Range(2, 20).Select(Undecided));
-        Assert.Equal("accepted", (await fixture.Resume([answer, answer, rest, rest])).Outcome);
+        var rest = string.Join("\n", Enumerable.Range(2, 18).Select(Undecided));
+        await fixture.Resume([answer, answer, rest, string.Join("\n", rest, Undecided(20), Undecided(21))]);
+        await fixture.AssertEpisodes([.. history, ("2020", "2022")]);
+        Assert.False(await db.ExecuteScalarAsync<bool>("SELECT completed FROM ingestion.biography_capture"));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.active_position_revision"));
+        Assert.Equal("accepted", (await fixture.Resume([Undecided(20), Undecided(21)])).Outcome);
         await fixture.AssertEpisodes([.. history.Skip(1), ("2010", "2013"), ("2020", "2022")]);
         Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.position_revision"));
         Assert.Equal(21, await db.ExecuteScalarAsync<int>("SELECT count(DISTINCT previous_id) FROM knowledge.position_relation WHERE first_attempt IS NOT NULL"));
         await db.ExecuteAsync("UPDATE ingestion.biography_capture SET completed = false");
         var replay = await BiographyNotices.ResumeAsync(database, settings, adapter, new DocumentExtraction(database, null), default);
         Assert.Equal("unchanged", replay?.Outcome);
-        Assert.Equal(10, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+        Assert.Equal(12, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
         await new SnapshotStore(database).WithdrawAsync(adapter.Source, "observation", ExerciseKey("2010", "2012"), default);
         Assert.True(await projection.RebuildAsync(adapter.Source, default));
         await fixture.AssertEpisodes([.. history.Skip(1), ("2020", "2022")]);
@@ -89,7 +93,8 @@ public sealed partial class BiographyNoticesTests
         var different = new PositionRelationJudgment(20, 1, Holder, true, "nouvel_exercice", [], secondText, null,
             "directrice", "Conseil fictif", new("2011", "2011"), new("2012", "2012"),
             new("2010", "2010"), new("2012", "2012"), [new(1, Holder), new(2, secondText)], [new(1, Holder), new(2, original.Passages[^1])]);
-        await fixture.Publish(second, [.. ExerciseReplies(second, "2011", "2011", "2012", "2012"), Serialize(different), Serialize(different)], 1);
+        var compared = string.Join("\n", Enumerable.Range(1, 19).Select(Undecided).Append(Serialize(different)));
+        await fixture.Publish(second, [.. ExerciseReplies(second, "2011", "2011", "2012", "2012"), compared, compared], 1);
         var originals = history.Append(("2011", "2012")).ToArray();
         await fixture.AssertEpisodes(originals);
 
