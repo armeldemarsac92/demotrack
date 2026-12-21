@@ -43,16 +43,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         CanonicalProcurementReads.Map(app, routes);
         CanonicalPreventionReads.Map(app, routes);
         MapBodaccReads(routes);
-        routes.MapGet("/search/organization", async (string? identity, CanonicalReads reads, CancellationToken token) =>
-        {
-            if (identity is not { Length: > 0 and <= 200 } ||
-                identity.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not (':' or '-' or '_' or ' ')))
-                return Results.BadRequest();
-
-            var id = Guid.TryParse(identity, out var guid) ? guid : await reads.ResolveAsync("organization", identity, token);
-            var entity = id is { } key ? await reads.EntityAsync(key, token) : null;
-            return entity is { Kind: "organization" } ? Results.Ok(new { entity.Id, entity.Kind, entity.Name }) : Results.NotFound();
-        });
+        routes.MapGet("/search/organization", SearchOrganizationAsync);
 
         routes.MapGet("/directory", (string? kind, string? view, string? source, string? after, string? limit,
             string? page, CanonicalReads reads, CancellationToken token) =>

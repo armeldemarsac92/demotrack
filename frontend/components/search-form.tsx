@@ -16,17 +16,28 @@ const textSources = [
 
 const careerChoices = [
   { key: "source", label: "Source", options: [
-    ["dila", "Annuaire de l’État"], ["hatvp", "HATVP"], ["assemblee", "Assemblée nationale"],
-    ["senat", "Sénat"], ["biographies", "Notices institutionnelles"],
+    ...textSources,
+    ["hatvp-mobility-opinions", "Avis de mobilité de la HATVP"],
+    ["assemblee-hearings", "Auditions de l’Assemblée nationale"],
+    ["senat-hearings", "Auditions du Sénat"],
+    ["employer-affiliation", "Site de l’employeur"],
+    ["groupe-sos-news", "Publications du Groupe SOS"],
+    ["france-invest-studies", "Études de France Invest"],
   ] },
   { key: "sector", label: "Secteur de la fonction", options: [["public", "Public"], ["private", "Privé"]] },
   { key: "roleKind", label: "Type de fonction", options: [
     ["mandate", "Mandat"], ["public_mandate", "Mandat déclaré"], ["professional", "Activité professionnelle"],
+    ["parliamentary_mandate", "Mandat parlementaire"], ["elected_mandate", "Mandat électif"],
     ["management", "Fonction dirigeante"], ["consulting", "Activité de conseil"],
+    ["lobbying_representative", "Représentation d’intérêts"], ["parliamentary_collaboration", "Collaboration parlementaire"],
+    ["administrative_assignment", "Fonction administrative"], ["ministerial_cabinet", "Cabinet ministériel"],
+    ["ministerial_office", "Fonction ministérielle"],
+    ["professional_affiliation", "Affiliation professionnelle"], ["registered_management", "Direction déclarée au répertoire"],
   ] },
   { key: "proofNature", label: "Nature de la preuve", options: [
     ["observed", "Observation documentaire"], ["declaration", "Déclaration publiée"],
     ["parliamentary-record", "Document parlementaire"], ["institutional-biography", "Notice institutionnelle"],
+    ["official_record", "Document officiel"],
   ] },
 ] as const;
 

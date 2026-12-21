@@ -16,8 +16,9 @@ internal static class CanonicalSearch
             CancellationToken token) => SearchAsync(dataSource, context, query, false, token));
     }
 
-    private sealed record Query(string? Q, string? Kind, string? Source, Guid? After, int? Limit, int? Page, int? PageSize,
-        string? Mode);
+    internal sealed record Query(string? Q, string? Kind, string? Source, Guid? After, int? Limit, int? Page, int? PageSize,
+        string? Mode, string? Career = null, string? OrganizationId = null, string? Sector = null,
+        string? RoleKind = null, string? ProofNature = null, int? FromYear = null, int? ToYear = null);
 
     private static async Task<IResult> OrganizationsAsync(NpgsqlDataSource dataSource, HttpContext context, bool? roots,
         int? page, int? pageSize, string? source, CancellationToken token)
@@ -67,12 +68,22 @@ internal static class CanonicalSearch
             query.After is not null && (legacy || query.Page is not null) ||
             context.Request.Query.ContainsKey("mode") && !organizationMode ||
             organizationMode && (query.Kind == "person" || query.Source is not null || query.Page is not null || query.PageSize is not null) ||
-            context.Request.Query.Keys.Any(key => UnsupportedFilters.Contains(key, StringComparer.OrdinalIgnoreCase)))
+            query.Career is not (null or "mixed" or "private-to-public" or "public-to-private" or "institutional" or
+                "cabinet-to-lobbying" or "collaboration-to-lobbying") ||
+            query.Career is not null && (query.Kind == "organization" || organizationMode) ||
+            query.Career is null && (query.OrganizationId is not null || query.Sector is not null || query.RoleKind is not null ||
+                query.ProofNature is not null || query.FromYear is not null || query.ToYear is not null) ||
+            query.OrganizationId is not null && !CanonicalReads.ValidCareerOrganization(query.OrganizationId) ||
+            query.Sector is not (null or "public" or "private") ||
+            !ValidFilter(query.RoleKind) || !ValidFilter(query.ProofNature) ||
+            query.FromYear is < 1000 or > 9999 || query.ToYear is < 1000 or > 9999 || query.FromYear > query.ToYear)
             return Results.BadRequest(new { message = "Recherche ou type invalide." });
 
         var terms = needle.Length == 0 ? null :
             string.Join(" & ", needle.Split(' ').Distinct(StringComparer.Ordinal).Select(word => word + ":*"));
         var number = text.Length is 9 or 14 && text.All(char.IsAsciiDigit) ? text : null;
+        if (query.Career is not null)
+            return await CanonicalReads.SearchCareerAsync(dataSource, query, needle, terms, page, size, legacy, token);
         if (organizationMode)
             return await SearchOrganizationsAsync(dataSource, query, terms, number, size, token);
 
@@ -155,8 +166,8 @@ internal static class CanonicalSearch
             next
         });
 
-    private static readonly string[] UnsupportedFilters =
-        ["career", "organizationId", "sector", "roleKind", "proofNature", "fromYear", "toYear"];
+    private static bool ValidFilter(string? value) => value is null || value is { Length: > 0 and <= 80 } &&
+        value.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
 
     private sealed record Match(Guid Id, string Kind, string Name, string Label, string Source, long Revision,
         string ProofKind, long EvidenceId, string AssertionKind, string ObservationKey, string Locator, string? ObservedOn,

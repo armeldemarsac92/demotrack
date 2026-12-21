@@ -25,6 +25,8 @@ internal sealed record SourceAdapter(string Source, string MappingVersion, TimeS
     internal Func<IServiceProvider, IConfiguration, DateTimeOffset, CancellationToken, Task<(TimeSpan Delay, string? Outcome)>>? Collect { get; init; }
     internal Func<IConfiguration, bool>? Enabled { get; init; }
     internal bool AcceptsArchive { get; init; }
+    internal bool InstitutionalBiography { get; init; }
+    internal string? OrganizationKeyAuthority { get; init; }
     internal HearingProofAdapter? HearingProof { get; init; }
 
     internal Func<IServiceProvider, DocumentBatchSource>? DocumentBatch { get; init; }
@@ -141,6 +143,7 @@ internal static class SourceCatalog
             (services, selection, token) => BiographyNotices.ImportManifestAsync(services, selection.Archive, token))
         {
             AcceptsArchive = true,
+            InstitutionalBiography = true,
             Enabled = config => config.GetValue($"Sync:Sources:{BiographyConnector.Source}", false),
             Collect = (services, _, now, token) => BiographyNotices.CollectAsync(services, BiographyConnector.Source, Monthly, now,
                 ct => BiographyNotices.ImportManifestAsync(services, null, ct), token, pendingInterval: TimeSpan.FromHours(1))
@@ -230,6 +233,15 @@ internal static class SourceCatalog
 
     internal static bool SupportsImport(string source) => BySource.TryGetValue(source, out var adapter) && adapter.Import is not null;
 
+    // The historical selector for official notices also covers their individual publishers.
+    internal static string[]? CareerSources(string? source) => source switch
+    {
+        null => null,
+        BiographyConnector.Source => Adapters.Where(adapter => adapter.InstitutionalBiography)
+            .Select(adapter => adapter.Source).ToArray(),
+        _ => [source]
+    };
+
     internal static SourceAdapter? Find(string source) => BySource.GetValueOrDefault(source);
 
     internal static SourceAdapter Get(string source) => Find(source)
@@ -239,6 +251,7 @@ internal static class SourceCatalog
         new(adapter.Source, BiographyNotices.CaptureVersion, interval, BiographyNotices.Register,
             (services, _, token) => BiographyNotices.ImportAsync(services, adapter, token))
         {
+            InstitutionalBiography = true,
             Collect = (services, _, now, token) => BiographyNotices.CollectAsync(services, adapter.Source, interval, now,
                 ct => BiographyNotices.ImportAsync(services, adapter, ct), token),
             DocumentBatch = services => BiographyNotices.BatchSource(services.GetRequiredService<NpgsqlDataSource>(),
@@ -280,7 +293,7 @@ internal static class SourceCatalog
             services.TryAddSingleton<AssembleeConnector>();
             services.TryAddSingleton<AssembleeObservations>();
         }, async (services, _, token) => await services.GetRequiredService<AssembleeObservations>().ImportAsync(source, token))
-        { RecheckProviderLinks = true };
+        { RecheckProviderLinks = true, OrganizationKeyAuthority = AssembleeConnector.Source };
 
     internal static SourceAdapter Hearings(HearingSource reader) =>
         new(reader.Source, "", Daily, services =>

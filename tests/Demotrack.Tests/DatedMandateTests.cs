@@ -216,6 +216,8 @@ public sealed class DatedMandateTests
             Assert.False(career.GetProperty("hasMore").GetBoolean());
             var role = Assert.Single(career.GetProperty("items").EnumerateArray());
             Assert.Equal(2, role.GetProperty("sources").GetArrayLength());
+            var search = await http.GetFromJsonAsync<JsonElement>("/api/canonical/search?career=institutional");
+            Assert.Empty(search.GetProperty("items").EnumerateArray());
             await new SnapshotStore(dataSource).WithdrawAsync("act", "document", "act", default);
             var remaining = await http.GetFromJsonAsync<JsonElement>($"/api/canonical/entities/{completed.Person}/chronology");
             var independent = Assert.Single(remaining.GetProperty("items").EnumerateArray());
@@ -237,14 +239,46 @@ public sealed class DatedMandateTests
             await AssertCareerConfirmedAsync(db);
             var firstProofs = await FirstCareerProofsAsync(db);
             Assert.Equal(2, firstProofs.Length);
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            const string searchPath = "/api/canonical/search?career=cabinet-to-lobbying";
+            var search = await http.GetFromJsonAsync<JsonElement>(searchPath);
+            var hit = Assert.Single(search.GetProperty("items").EnumerateArray());
+            Assert.Equal(await db.QuerySingleAsync<Guid>("SELECT DISTINCT canonical_id FROM read_model.career_identity"),
+                hit.GetProperty("id").GetGuid());
+            Assert.Equal("person", hit.GetProperty("kind").GetString());
+            Assert.Equal("Camille Robin", hit.GetProperty("name").GetString());
+            Assert.True(hit.GetProperty("corroborated").GetBoolean());
+            Assert.Empty(hit.GetProperty("matchedFacts").EnumerateArray());
+            var roles = hit.GetProperty("positions").EnumerateArray().ToArray();
+            Assert.Equal(["opinion", "employment", "lobbying"], roles.Select(role => role.GetProperty("source").GetString()));
+            Assert.Equal(["ministerial_cabinet", "professional_affiliation", "lobbying_representative"],
+                roles.Select(role => role.GetProperty("positionKind").GetString()));
+            Assert.Equal("2025-03-05", roles[0].GetProperty("effectiveTo").GetString());
+            Assert.Equal("2025-04-06", roles[1].GetProperty("effectiveFrom").GetString());
+            Assert.Equal(JsonValueKind.Null, roles[2].GetProperty("effectiveFrom").ValueKind);
+            var unit = await db.QuerySingleAsync<Guid>("SELECT DISTINCT canonical_id FROM read_model.lobbying_legal_unit_identity_evidence");
+            var filtered = await http.GetFromJsonAsync<JsonElement>($"{searchPath}&source=employment&organizationId={unit}");
+            Assert.Equal(hit.GetProperty("id").GetGuid(),
+                Assert.Single(filtered.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+            foreach (var role in roles)
+            {
+                var proof = role.GetProperty("sourceReference").GetString();
+                Assert.False(string.IsNullOrEmpty(proof));
+                Assert.Equal(HttpStatusCode.OK, (await http.GetAsync($"/api/canonical/sources/{proof}")).StatusCode);
+            }
 
             await ApplyCareerExclusionAsync(dataSource, db, "opinion", "employment", restore: false);
             Assert.DoesNotContain(await db.QueryAsync<(string, string, string, int)>(CareerLinks),
                 link => link.Item1 == "opinion" && link.Item2 == "employment");
             Assert.DoesNotContain("employment", await IndependentCareerAliasesAsync(db));
+            var excluded = await http.GetFromJsonAsync<JsonElement>(searchPath);
+            Assert.Empty(excluded.GetProperty("items").EnumerateArray());
             Assert.Equal(firstProofs, await FirstCareerProofsAsync(db));
             await ApplyCareerExclusionAsync(dataSource, db, "opinion", "employment", restore: true);
             await AssertCareerConfirmedAsync(db);
+            var restored = await http.GetFromJsonAsync<JsonElement>(searchPath);
+            Assert.Single(restored.GetProperty("items").EnumerateArray());
 
             Assert.Equal(firstProofs, await FirstCareerProofsAsync(db));
             Assert.Single(await db.QueryAsync("SELECT request_key FROM knowledge.professional_publication_stock"));
@@ -255,6 +289,8 @@ public sealed class DatedMandateTests
             await store.WithdrawAsync("act", "document", "act", default);
             Assert.Empty(await db.QueryAsync(CareerLinks));
             Assert.Empty(await IndependentCareerAliasesAsync(db));
+            search = await http.GetFromJsonAsync<JsonElement>(searchPath);
+            Assert.Empty(search.GetProperty("items").EnumerateArray());
             Assert.Equal(CareerTitle, await db.QuerySingleAsync<string>(publishedEmployment));
             Assert.Equal(firstProofs, await FirstCareerProofsAsync(db));
 

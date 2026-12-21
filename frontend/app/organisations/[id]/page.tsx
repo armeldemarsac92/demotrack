@@ -44,6 +44,7 @@ export default async function OrganizationPage({ params, searchParams }: Props) 
         <LegalUnitIdentity {...result} />
         <OrganizationActivities marketPath={entityPath({ kind: "organization", id: result.legalUnit.entityId })}
           lobbyingPath={hasLobbying ? entityPath({ kind: "organization", id }) : undefined} />
+        <OrganizationCareerLinks id={result.legalUnit.entityId} />
       </div>
     );
   }
@@ -75,9 +76,7 @@ export default async function OrganizationPage({ params, searchParams }: Props) 
           <section className="profile-section">
             <h2>Fonctions documentées</h2>
             <p><Link className="text-link" href={`${entityPath(organization)}/fonctions`}>Voir toutes les fonctions documentées</Link></p>
-            <Link className="text-link" href={withQuery("/recherche", { career: "mixed", organizationId: organization.id })}>
-              Voir les parcours public et privé liés à cette organisation
-            </Link>
+            <OrganizationCareerLinks id={organization.id} />
             <Timeline positions={organization.positions} entity={organization} />
           </section>
         </div>
@@ -147,6 +146,17 @@ function OrganizationActivities({ marketPath, lobbyingPath }: { marketPath: stri
   </nav>;
 }
 
+function OrganizationCareerLinks({ id }: { id: string }) {
+  return <nav className="filters" aria-label="Parcours liés à cette organisation">
+    <Link className="filter" href={withQuery("/recherche", { career: "mixed", organizationId: id })} prefetch={false}>
+      Voir les parcours public et privé liés à cette organisation
+    </Link>
+    <Link className="filter" href={withQuery("/recherche", { career: "institutional", organizationId: id })} prefetch={false}>
+      Voir les parcours institutionnels liés à cette organisation
+    </Link>
+  </nav>;
+}
+
 async function CanonicalOrganizationProfile({ organization, after, hierarchyAfter }: { organization: CanonicalEntity; after?: string; hierarchyAfter?: number }) {
   const path = entityPath(organization);
   const registration = await readOrganizationLegalUnit(organization).catch(() => null);
@@ -172,6 +182,7 @@ async function CanonicalOrganizationProfile({ organization, after, hierarchyAfte
           <section className="profile-section">
             <h2>Fonctions documentées</h2>
             <p><Link className="text-link" href={`${path}/fonctions`} prefetch={false}>Voir toutes les fonctions documentées</Link></p>
+            <OrganizationCareerLinks id={organization.id} />
             <CanonicalFunctions entity={organization} path={path} after={after} query={{ hierarchyAfter }} />
           </section>
         </div>
