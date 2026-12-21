@@ -47,17 +47,19 @@ public sealed class NamedActTests
                 new { source = input.Source });
             const string scope = "missing:edition";
             await db.ExecuteAsync("""
-                INSERT INTO knowledge.named_document_citation_recheck (scope, changed_peers) VALUES (@scope, ARRAY[@peer])
-                ON CONFLICT (scope) DO UPDATE SET changed_peers = ARRAY[@peer], attempts = 0,
+                INSERT INTO knowledge.named_document_citation_recheck (source, scope, changed_peers)
+                VALUES (@source, @scope, ARRAY[@peer])
+                ON CONFLICT (source, scope, capture_id) DO UPDATE SET changed_peers = ARRAY[@peer], attempts = 0,
                     next_attempt_at = now(), failed_at = NULL
-                """, new { scope, peer });
+                """, new { source = input.Source, scope, peer });
 
             var rechecks = new IdentityEvidenceRechecks(dataSource, NullLogger<IdentityEvidenceRechecks>.Instance);
             Assert.True(await rechecks.CitationsAsync(default));
             var request = await db.QuerySingleAsync<(int Attempts, bool Deferred, Guid[] Peers)>("""
                 SELECT attempts, next_attempt_at > now() AND failed_at IS NULL, changed_peers
-                FROM knowledge.named_document_citation_recheck WHERE scope = @scope
-                """, new { scope });
+                FROM knowledge.named_document_citation_recheck
+                WHERE source = @source AND scope = @scope AND capture_id IS NULL
+                """, new { source = input.Source, scope });
             Assert.Equal(0, request.Attempts);
             Assert.True(request.Deferred);
             Assert.Equal([peer], request.Peers);
@@ -90,9 +92,11 @@ public sealed class NamedActTests
             var batch = await db.QuerySingleAsync<Guid>("SELECT id FROM ingestion.batch WHERE source = @source",
                 new { source = later.Source });
             var scope = scoped ? edition : $"batch:{batch:D}";
+            var key = new { source = later.Source, scope, captureId = scoped ? (Guid?)null : batch };
             Assert.True(await db.ExecuteScalarAsync<bool>("""
-                SELECT EXISTS (SELECT FROM knowledge.named_document_citation_recheck WHERE scope = @scope)
-                """, new { scope }));
+                SELECT EXISTS (SELECT FROM knowledge.named_document_citation_recheck
+                    WHERE source = @source AND scope = @scope AND capture_id IS NOT DISTINCT FROM @captureId)
+                """, key));
 
             // An undelivered, unrelated act must not delay this citation.
             var unrelated = Publication("tiers", 'f', new NamedAct(Earlier with { Number = "98" }, "subject", []));
@@ -114,14 +118,16 @@ public sealed class NamedActTests
                 """));
             Assert.Equal((1, true), await db.QuerySingleAsync<(int, bool)>("""
                 SELECT attempts, failed_at IS NULL AND next_attempt_at > now()
-                FROM knowledge.named_document_citation_recheck WHERE scope = @scope
-                """, new { scope }));
+                FROM knowledge.named_document_citation_recheck
+                WHERE source = @source AND scope = @scope AND capture_id IS NOT DISTINCT FROM @captureId
+                """, key));
             Assert.False(await rechecks.CitationsAsync(default));
 
             await db.ExecuteAsync("""
                 ALTER TABLE knowledge.identity_candidate DROP CONSTRAINT test_recheck_failure;
-                UPDATE knowledge.named_document_citation_recheck SET next_attempt_at = now() WHERE scope = @scope
-                """, new { scope });
+                UPDATE knowledge.named_document_citation_recheck SET next_attempt_at = now()
+                WHERE source = @source AND scope = @scope AND capture_id IS NOT DISTINCT FROM @captureId
+                """, key);
             Assert.True(await rechecks.CitationsAsync(default));
             Assert.Equal(link, Assert.Single(await Links()));
             var transitions = await db.ExecuteScalarAsync<int>("""
@@ -135,8 +141,9 @@ public sealed class NamedActTests
                 SELECT count(*) FROM knowledge.identity_resolution_transition WHERE method = 'named_document_citation'
                 """));
             Assert.False(await db.ExecuteScalarAsync<bool>("""
-                SELECT EXISTS (SELECT FROM knowledge.named_document_citation_recheck WHERE scope = @scope)
-                """, new { scope }));
+                SELECT EXISTS (SELECT FROM knowledge.named_document_citation_recheck
+                    WHERE source = @source AND scope = @scope AND capture_id IS NOT DISTINCT FROM @captureId)
+                """, key));
             Assert.False(await rechecks.CitationsAsync(default));
             Assert.Equal(imports, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.batch"));
 
@@ -146,8 +153,9 @@ public sealed class NamedActTests
             Assert.True(await rechecks.CitationsAsync(default));
             Assert.Empty(await Links());
             Assert.False(await db.ExecuteScalarAsync<bool>("""
-                SELECT EXISTS (SELECT FROM knowledge.named_document_citation_recheck WHERE scope = @scope)
-                """, new { scope }));
+                SELECT EXISTS (SELECT FROM knowledge.named_document_citation_recheck
+                    WHERE source = @source AND scope = @scope AND capture_id IS NOT DISTINCT FROM @captureId)
+                """, key));
 
             // A new witness of the cited act does affect this scope.
             var pending = Publication("temoin", 'e', new NamedAct(Earlier, "subject", []));
@@ -156,8 +164,9 @@ public sealed class NamedActTests
             Assert.True(await rechecks.CitationsAsync(default));
             Assert.Equal((0, true), await db.QuerySingleAsync<(int, bool)>("""
                 SELECT attempts, next_attempt_at > now() AND failed_at IS NULL
-                FROM knowledge.named_document_citation_recheck WHERE scope = @scope
-                """, new { scope }));
+                FROM knowledge.named_document_citation_recheck
+                WHERE source = @source AND scope = @scope AND capture_id IS NOT DISTINCT FROM @captureId
+                """, key));
             Assert.Empty(await Links());
 
             Task<IEnumerable<(Guid, Guid, string)>> Links() => db.QueryAsync<(Guid, Guid, string)>("""
@@ -166,9 +175,106 @@ public sealed class NamedActTests
                 """);
 
             Task EnqueueAsync() => db.ExecuteAsync("""
-                INSERT INTO knowledge.named_document_citation_recheck (scope) VALUES (@scope)
-                ON CONFLICT (scope) DO UPDATE SET next_attempt_at = now(), failed_at = NULL, attempts = 0
+                INSERT INTO knowledge.named_document_citation_recheck (source, scope, capture_id) VALUES (@source, @scope, @captureId)
+                ON CONFLICT (source, scope, capture_id) DO UPDATE SET next_attempt_at = now(), failed_at = NULL, attempts = 0
+                """, key);
+        });
+
+    [PostgreSqlFact]
+    public Task IndependentSourcesSharingAnEditionDoNotShareCitationRetries() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            var rechecks = new IdentityEvidenceRechecks(dataSource, NullLogger<IdentityEvidenceRechecks>.Instance);
+            const string scope = "edition:shared";
+            const string sourceA = "rapport-a";
+            const string sourceB = "rapport-b";
+            var earlierB = Earlier with { Number = "43" };
+            var laterB = Later with { Number = "8" };
+            await projection.ProjectAsync(await Accept(Publication("registre-a", 'a', new NamedAct(Earlier, "subject", []))), default);
+            await projection.ProjectAsync(await Accept(OtherHolder("registre-b", 'b', new NamedAct(earlierB, "subject", []))), default);
+            await projection.ProjectAsync(await Accept(Publication(sourceA, 'c', new NamedAct(Later, "subject", [Earlier])), scope), default);
+            await projection.ProjectAsync(await Accept(OtherHolder(sourceB, 'd', new NamedAct(laterB, "subject", [earlierB])), scope), default);
+            Assert.Equal([Earlier.Key, earlierB.Key], await Links());
+            Assert.Equal([sourceA, sourceB], await Requests());
+
+            // Recreate both confirmations from their admitted evidence, failing B first.
+            Assert.Equal(2, await db.ExecuteAsync("""
+                UPDATE knowledge.identity_candidate SET state = 'superseded'
+                WHERE method = 'named_document_citation' AND rule_version = 1 AND state = 'confirmed'
+                """));
+            await db.ExecuteAsync("""
+                ALTER TABLE knowledge.identity_candidate ADD CONSTRAINT test_recheck_failure
+                CHECK (method <> 'named_document_citation' OR state <> 'confirmed') NOT VALID
+                """);
+            await DueB();
+            Assert.True(await rechecks.CitationsAsync(default));
+            Assert.Empty(await Links());
+            var retry = await RetryB();
+            Assert.Equal(1, retry.Attempts);
+            Assert.True(retry.Deferred);
+            Assert.Equal([sourceA, sourceB], await Requests());
+            await db.ExecuteAsync("ALTER TABLE knowledge.identity_candidate DROP CONSTRAINT test_recheck_failure");
+
+            // A second edition attests B's citing holder and act without creating a new citation.
+            var copyB = OtherHolder(sourceB, 'e', new NamedAct(laterB, "subject", []));
+            copyB = copyB with { Document = copyB.Document with { ExternalId = "copie", Url = "https://example.test/copie-b" } };
+            var nextB = await Accept(copyB, "edition:copy-b");
+            Assert.True(await rechecks.CitationsAsync(default));
+            Assert.Equal([Earlier.Key], await Links());
+            Assert.Equal([sourceB], await Requests());
+            Assert.Equal(retry, await RetryB());
+
+            await DueB();
+            Assert.True(await rechecks.CitationsAsync(default));
+            var pending = await RetryB();
+            Assert.Equal(retry.Id, pending.Id);
+            Assert.Equal(retry.Attempts, pending.Attempts);
+            Assert.True(pending.Deferred);
+            Assert.Equal([Earlier.Key], await Links());
+
+            await projection.ProjectAsync(nextB, default);
+            Assert.True(await rechecks.CitationsAsync(default));
+            Assert.Equal([Earlier.Key, earlierB.Key], await Links());
+            Assert.Empty(await Requests());
+            Assert.False(await rechecks.CitationsAsync(default));
+
+            async Task<ObservationBatchAccepted> Accept(ObservationSnapshot input, string publicationScope = "")
+            {
+                var accepted = await store.AcceptAsync(input with { Overlapping = publicationScope != "" }, default, scope: publicationScope);
+                Assert.Equal("accepted", accepted.Outcome);
+                return ObservationBatchAccepted.Create(accepted.BatchId!.Value, input.Source, accepted.Revision);
+            }
+
+            static ObservationSnapshot OtherHolder(string source, char digest, NamedAct act)
+            {
+                var input = Publication(source, digest, act);
+                var person = Assert.IsType<PersonObservation>(Assert.Single(input.Observations));
+                return input with { Observations = [person with { GivenName = "Dominique" }] };
+            }
+
+            Task<IEnumerable<string>> Links() => db.QueryAsync<string>("""
+                SELECT reference_id FROM read_model.cited_identity
+                WHERE method = 'named_document_citation' ORDER BY reference_id
+                """);
+
+            Task<IEnumerable<string>> Requests() => db.QueryAsync<string>("""
+                SELECT source FROM knowledge.named_document_citation_recheck
+                WHERE scope = @scope AND capture_id IS NULL ORDER BY source
                 """, new { scope });
+
+            Task<(long Id, int Attempts, DateTime Deadline, bool Deferred)> RetryB() =>
+                db.QuerySingleAsync<(long, int, DateTime, bool)>("""
+                    SELECT request_id, attempts, next_attempt_at, next_attempt_at > now() AND failed_at IS NULL
+                    FROM knowledge.named_document_citation_recheck
+                    WHERE source = @sourceB AND scope = @scope AND capture_id IS NULL
+                    """, new { sourceB, scope });
+
+            Task DueB() => db.ExecuteAsync("""
+                UPDATE knowledge.named_document_citation_recheck SET next_attempt_at = '-infinity'
+                WHERE source = @sourceB AND scope = @scope AND capture_id IS NULL
+                """, new { sourceB, scope });
         });
 
     [PostgreSqlFact]

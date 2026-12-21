@@ -86,6 +86,7 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 | 18.08-54, concurrence | Deux répliques sur V, une interruption, une reprise et un seul tour planifié. Les 1 974 décisions et 1 143 premières preuves gardent leurs empreintes. |
 | 18.08-54, familles de preuves | Une échéance et un curseur par famille et périmètre. Sur V, deux workers hors synchronisation traitent une relivraison en un seul passage. Les deux périmètres fictifs couvrent interruption et expiration. |
 | 18.08-54, O69 | Sur V, 5 170 titulaires réexaminés, 4 741 demandes closes et 429 en attente de preuves. Aucun échec technique. Les deux contrats restituent les 52 liens et leurs 109 pièces. |
+| 18.08-54, périmètres | Des producteurs qui emploient le même libellé et des éditions indépendantes d’un producteur se réexaminent séparément. Les deux workers ont traité 29 demandes de V portant sur 47 pairs, à preuves et retraits inchangés. |
 | 18.08-55 à 66, 18.09 et 19 | Carrières, recherche, exports, graphe, exploitation, bascule et charge. Les mandats, votes, amendements, collaborations, intérêts, marchés et activités de lobbying restent dans le bilan global. |
 
 Distinguer contrôles simulés, archives réelles restaurées, accès au fournisseur, code intégré, déploiement et exploitation. Mesurer les parcours utilisables et les croisements de producteurs distincts. Deux flux du même producteur ne démontrent pas ce dernier point.

@@ -139,22 +139,31 @@ public sealed class CitedAppointmentTests
         {
             var store = new SnapshotStore(dataSource);
             var projection = new IdentityProjection(dataSource);
-            var (canonical, _) = await PublishAsync(dataSource, db, store, projection);
-            var other = NamedActTests.Publication("other", 'b', null);
-            var first = await store.AcceptAsync(other, default);
+            var (canonical, alias) = await PublishAsync(dataSource, db, store, projection);
+            Assert.Equal((canonical, alias), Assert.Single(await LinksAsync(db, alias)));
+            const string otherScope = "other-directory";
+            var other = NamedActTests.Publication(DilaConnector.Source, 'b', null);
+            var person = Assert.Single(other.Observations.OfType<PersonObservation>());
+            var first = await store.AcceptAsync(other, default, scope: otherScope);
+            Assert.Equal("accepted", first.Outcome);
             await projection.ProjectAsync(ObservationBatchAccepted.Create(
                 first.BatchId!.Value, other.Source, first.Revision), default);
-            var waiting = await db.QuerySingleAsync<Guid>("SELECT id FROM knowledge.identity WHERE source = @Source",
-                new { other.Source });
+            var waiting = await db.QuerySingleAsync<Guid>("""
+                SELECT id FROM knowledge.identity WHERE source = @Source AND source_entity_id = @SourceEntityId
+                """, new { other.Source, person.SourceEntityId });
+            Assert.NotEqual(canonical, waiting);
             await db.ExecuteAsync("""
                 INSERT INTO knowledge.nominal_evidence_recheck (claimant_id) VALUES (@waiting)
                 ON CONFLICT (claimant_id) DO NOTHING
                 """, new { waiting });
-            var newer = NamedActTests.Publication(other.Source, 'c', null);
-            var next = await store.AcceptAsync(newer with
+            // The replacement no longer contains any observation of the waiting holder.
+            const string replacement = "dila:person:replacement";
+            var next = await store.AcceptAsync(other with
             {
-                Document = newer.Document with { PublishedOn = other.Document.PublishedOn?.AddDays(1) }
-            }, default);
+                Document = other.Document with { Sha256 = new string('c', 64), PublishedOn = other.Document.PublishedOn?.AddDays(1) },
+                Observations = [new PersonObservation(person.Evidence with { ExternalId = replacement, SourceRecordId = null },
+                    replacement, "Jeanne", "Autre")]
+            }, default, scope: otherScope);
             Assert.Equal("accepted", next.Outcome);
 
             var rechecks = new IdentityEvidenceRechecks(dataSource, NullLogger<IdentityEvidenceRechecks>.Instance);
@@ -167,6 +176,16 @@ public sealed class CitedAppointmentTests
                 """, new { canonical, waiting }));
             Assert.Equal(canonical, await db.QuerySingleAsync<Guid>(
                 "SELECT DISTINCT claimant_id FROM knowledge.appointment_evidence_review"));
+
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(
+                next.BatchId!.Value, other.Source, next.Revision), default);
+            await db.ExecuteAsync("""
+                UPDATE knowledge.nominal_evidence_recheck SET next_attempt_at = now() WHERE claimant_id = @waiting
+                """, new { waiting });
+            Assert.True(await rechecks.AppointmentsAsync(default));
+            Assert.Equal("missing_evidence", await db.QuerySingleAsync<string>("""
+                SELECT outcome FROM knowledge.appointment_evidence_review WHERE claimant_id = @waiting
+                """, new { waiting }));
         });
 
     [PostgreSqlFact]
@@ -533,7 +552,16 @@ public sealed class CitedAppointmentTests
 
             // The other staffed office cites the same decision. Once both offices
             // match the institution, neither assignment can claim the subject.
-            await PublishAttachmentAsync("concurrente", '1', effective, otherOffice, service);
+            await PublishAttachmentAsync("concurrente", '1', effective, otherOffice, service, beforeProjection: async () =>
+            {
+                var rechecks = new IdentityEvidenceRechecks(dataSource, NullLogger<IdentityEvidenceRechecks>.Instance);
+                Assert.True(await rechecks.AppointmentsAsync(default));
+                Assert.True(await db.QuerySingleAsync<bool>("""
+                    SELECT attempts = 0 AND completed_at IS NULL AND next_attempt_at > now()
+                    FROM knowledge.nominal_evidence_recheck
+                    """));
+                Assert.Empty(await db.QueryAsync<int>("SELECT 1 FROM knowledge.appointment_evidence_review"));
+            });
             await CheckAsync([]);
             await store.WithdrawAsync(directorySource, "document", "concurrente", default);
             await CheckAsync([(assignment, citation, recordUrl)]);
@@ -573,7 +601,8 @@ public sealed class CitedAppointmentTests
 
             Task PublishAttachmentAsync(string edition, char fingerprint, DateOnly date, string officeKey,
                 string officeName, string? parentKey = null, string? parentName = null,
-                string? alternate = null, DateOnly? updatedOn = null, bool competing = false)
+                string? alternate = null, DateOnly? updatedOn = null, bool competing = false,
+                Func<Task>? beforeProjection = null)
             {
                 InstitutionalAttachmentObservation Row(string key, string name) =>
                     new(new(edition + ":" + key, "notice de service", "official_record", date, []),
@@ -585,13 +614,15 @@ public sealed class CitedAppointmentTests
                 {
                     Overlapping = true,
                     Document = snapshot.Document with { ExternalId = edition, Url = $"https://example.test/annuaire/{fingerprint}" }
-                }, edition);
+                }, edition, beforeProjection);
             }
 
-            async Task PublishSnapshotAsync(ObservationSnapshot snapshot, string scope)
+            async Task PublishSnapshotAsync(ObservationSnapshot snapshot, string scope, Func<Task>? beforeProjection = null)
             {
                 var accepted = await store.AcceptAsync(snapshot, default, scope: scope);
                 Assert.Equal("accepted", accepted.Outcome);
+                if (beforeProjection is not null)
+                    await beforeProjection();
                 await projection.ProjectAsync(
                     ObservationBatchAccepted.Create(accepted.BatchId!.Value, snapshot.Source, accepted.Revision), default);
             }

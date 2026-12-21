@@ -30,8 +30,9 @@ internal sealed class CitationDependencies(NpgsqlConnection connection, NpgsqlTr
                 SELECT FROM ingestion.act_registration r JOIN acts a ON r.act_id = a.act_id AND a.needs_registration
                 WHERE r.batch_id = ANY(@pending)
                 UNION ALL
-                SELECT FROM ingestion.batch b JOIN knowledge.identity i ON i.source = b.source
-                WHERE b.id = ANY(@pending) AND i.id = ANY(@AffectedHolders)
+                SELECT FROM (
+            """ + "\n" + IdentityProofRequests.PendingHolders + "\n" + """
+                ) holders
             )
             """, new { change.Batches, change.Scope, change.Key, change.Source, change.AffectedHolders, pending },
             transaction, cancellationToken: token));
