@@ -1,0 +1,101 @@
+# Repérer les personnes à vérifier dans l’annuaire
+
+Contrôle du 21 décembre 2026 sur la branche issue de #292. La [demande du propriétaire](https://github.com/armeldemarsac92/demotrack/pull/288#issuecomment-7910556873) porte sur les pistes à partir du seul nom. La [règle d’indépendance des producteurs](https://github.com/armeldemarsac92/demotrack/pull/288#issuecomment-7912403280) s’applique aussi aux décisions et aux retraits.
+
+## Ce qui se répète
+
+Sur l’archive V, tri par `normalized_name COLLATE "C", entity_id` dans `read_model.projected_identity`, puis même tri avec le prédicat de l’annuaire, y compris les droits et les identités déjà regroupées.
+
+| Ensemble | Fiches | UUID distincts | Noms normalisés distincts | Noms partagés |
+| --- | ---: | ---: | ---: | ---: |
+| Personnes projetées | 88 410 | 88 410 | 44 832 | 15 541 |
+| Annuaire public | 85 713 | 85 713 | 43 917 | 14 887 |
+
+Aucun UUID affiché deux fois. Les 14 887 noms partagés concernent 56 683 fiches et produisent 189 904 paires possibles. On trouve 9 803 groupes chez un producteur unique, dont 8 546 à graphie identique, et 5 084 chez plusieurs producteurs. Un même nom peut correspondre à des mentions distinctes dans plusieurs actes, à une identité insuffisamment étayée ou à des homonymes. Le nom seul ne donne donc aucun décompte fiable des personnes physiques.
+
+L’ancien audit par égalité écartait les graphies différentes avant toute comparaison. Sur les seules graphies publiques consécutives du tri, 64 voisines distinctes passent les nouveaux critères, dont 51 avec une lettre modifiée ou intervertie, 10 avec un élément intermédiaire et 3 avec une séparation différente. Les candidats de l’audit complet ne sont pas limités aux voisins. Les liens déjà validés sur plusieurs pièces privilégient les noms identiques et seraient un mauvais échantillon de test.
+
+| Cas anonymisé | Avant | Avec la nouvelle lecture |
+| --- | --- | --- |
+| Premier nom du tri public, même producteur | Deux lignes identiques | Un résumé dépliable et deux liens distincts |
+| 16ᵉ nom, deux graphies et deux producteurs | Trois lignes | Un résumé, trois fiches et leurs libellés originaux à l’ouverture |
+| 467ᵉ et 468ᵉ noms distincts, même producteur | Hors sélection par égalité | Une variation d’une lettre détectée, sans partage de parcours |
+| Deux mentions de même nom et dates incompatibles chez le même producteur | Le nom permet la comparaison | Les dates connues écartent la piste. Chaque fiche et ses preuves restent distinctes |
+
+Le découpage SQL en 3 572 pages de 24 fiches conserve les 85 713 liens. Il donne 30 265 lignes seules et 15 361 résumés, soit **45 626 lignes visibles avant ouverture** et 40 087 de moins (46,77 %). Il s’agit du calcul sur les résultats de l’annuaire, avec le même ordre et les mêmes frontières de page. Le navigateur a vérifié la première page et un parcours avec curseur. 1 675 noms s’étendent sur plusieurs pages, jusqu’à quatre. Le compteur annonce le nombre de fiches sur la page en cours.
+
+## Règle et coût
+
+Le [ministère britannique de la Justice](https://www.gov.uk/algorithmic-transparency-records/moj-data-first-splink) décrit le couplage probabiliste avec Splink. L’[Insee](https://www.insee.fr/fr/information/5398689?sommaire=5398695) et l’[ONS](https://www.ons.gov.uk/methodology/methodologicalpublications/generalmethodology/onsworkingpaperseries/developingstandardtoolsfordatalinkagefebruary2021) exposent la sélection et la comparaison de paires. [Splink](https://moj-analytical-services.github.io/splink/topic_guides/comparisons/term-frequency.html) permet d’ajuster le poids des accords fréquents. Ici, les mentions répétées d’une même personne faussent les fréquences et les éléments du nom ne sont pas indépendants. On mesure la fréquence du nom complet sur un autre fichier. On n’en déduit aucune probabilité de correspondance.
+
+1. Le libellé original reste attaché à l’observation. La normalisation commune fait abstraction de la casse, des accents et des séparateurs. Un libellé vide ne donne aucune piste. Aucune analyse linguistique des patronymes.
+2. L’index GIN de `knowledge.person_name_blocks` cherche des débuts ou fins de nom compact de deux longueurs voisines, les deux extrémités du nom et les éléments triés. Il ne consulte ni producteur, ni employeur, ni date, ni rôle. Un élément isolé ne peut donner qu’une égalité.
+3. [PersonNameComparison](../backend/Canonical/Knowledge/PersonNameComparison.cs) explique l’accord par l’égalité normalisée, la séparation, l’inversion des éléments, l’ajout de termes intermédiaires à extrémités et ordre conservés, ou une coquille dans un seul élément. L’interversion de deux lettres adjacentes est admise. Pour une autre édition élémentaire, le plus court des deux mots modifiés doit comporter au moins huit caractères. Au moins un mot reste intact.
+4. [IdentityCandidateAudit](../backend/Canonical/Knowledge/IdentityCandidateAudit.cs) exclut les paires déjà unifiées et les dates incompatibles à la précision commune. Une date manquante permet la comparaison. L’accord sur une date ne confirme rien. Une piste ne transmet aucun emploi, vote, intérêt ou autre attribut. Aucune composition transitive.
+5. Le travail planifié `identity-candidates` peut tourner à collecte désactivée. Le journal des entrées relance le balayage, y compris après correction ou retrait. La commande `canonical identity audit` reprend au curseur, jusqu’à `HasMore=false`. L’annuaire et `GET /api/canonical/entities/{id}/name-matches` revérifient les deux observations et les exclusions au moment de la lecture. Une piste publique doit mener directement à la fiche comparée. Au-delà de 20 candidats visibles, on signale l’ambiguïté sans classer un échantillon incomplet. Une perte de preuve pendant ce dépassement impose un réexamen avant toute liste partielle.
+
+Essai PostgreSQL local sur 88 410 graphies avec répétitions, 650 noms distincts choisis par ordre de hachage. Les paires sorties de l’index précèdent le filtre en C#. Les durées dépendent des plans et du cache.
+
+| Présélection | Construction | Index | Lecture | Graphies candidates cumulées |
+| --- | ---: | ---: | ---: | ---: |
+| Trigrammes à 0,3 | 0,28 s | 3 Mio | 2 548 ms | 111 847 |
+| Trigrammes à 0,5 | idem | idem | 1 197 ms | 4 531 |
+| Trigrammes à 0,65 | idem | idem | 630 ms | 742 |
+| Extrémités de quatre caractères, premier et dernier mots, mots triés | 1,78 s | 8 Mio | 186 ms | 350 097 |
+| Moitiés de deux longueurs, extrémités et mots triés | 3,01 s | 12 Mio | 73 ms | 75 583 |
+| Suppressions symétriques | 16,95 s | 61 Mio | 123 ms | 714 |
+
+Les seuils de similarité ne garantissent pas la couverture des inversions ou des prénoms supplémentaires. Les moitiés limitent le travail avant la comparaison exacte, avec un coût de construction et un volume plus faibles que les suppressions symétriques. Aucune requête au modèle pour ces opérations structurées.
+
+## Contrôle indépendant du nom
+
+Les appariements ont été établis hors du moteur, sans consulter les noms, puis la fonction C# a été appliquée aux deux graphies normalisées. La [méthode d’évaluation britannique](https://www.gov.uk/government/publications/joined-up-data-in-government-the-future-of-data-linking-methods/quality-assessment-in-data-linkage) motive la distinction entre liens manqués et liens indus. Ici, l’objet évalué est la **proposition de vérifier deux fiches**. Une piste n’a aucun pouvoir de fusion.
+
+Les exports de l’[Assemblée nationale](https://data.assemblee-nationale.fr/) et du [Sénat](https://data.senat.fr/), comparés aux fichiers du Répertoire national des élus pour les [députés](https://www.data.gouv.fr/api/1/datasets/r/1ac42ff4-1336-44f8-a221-832039dbc142) et les [sénateurs](https://www.data.gouv.fr/api/1/datasets/r/b78f8945-509f-4609-a4a7-3048b8370479), donnent 886 paires de référence.
+
+- Assemblée, 551 paires sur 574. Même naissance, même département et même circonscription.
+- Sénat, 335 paires sur 348. Même naissance et même date de début de mandat. Les codes internes du Sénat ne servent pas à comparer les départements.
+- Unicité de la clé de contrôle de chaque côté, département renseigné et mandat courant. Les 36 entrées sans alignement unique sont écartées de l’évaluation. Les 414 904 autres paires de ces cohortes, au sein de chaque chambre et avec des dates de naissance différentes, servent de témoins négatifs. Ces clés sont propres au protocole de mesure et n’entrent pas dans l’application.
+
+| Comparaison par le nom seul | Pistes sur 886 | Manquées | Rappel | Faux positifs sur 414 904 | Précision sur ce panel |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Égalité normalisée | 872 | 14 | 98,42 % | 0 | 100 % |
+| Règle retenue | 877 | 9 | 98,98 % | 0 | 100 % |
+
+Quatre termes intermédiaires et une séparation expliquent les cinq gains. Le même contrôle sur 18 couples de graphies d’usage d’un même matricule sénatorial retrouve 9 égalités et 1 terme intermédiaire. Huit variantes restent sans piste. Les changements de nom ne sont pas déductibles d’une simple coquille.
+
+Les 64 001 lignes du [fichier intercommunal](https://www.data.gouv.fr/api/1/datasets/r/41d95d7d-b172-4636-ac44-32656367cdc7) avec date donnent un indicateur externe de fréquence. On prend le maximum, entre les deux graphies, du nombre de dates distinctes par nom complet. Sur 661 paires sans occurrence, le résultat passe de 651 à 654. Sur 218 avec une seule date observée, il passe de 214 à 216. Les 7 paires dont une graphie possède plusieurs dates sont déjà exactes. Cet effectif est trop faible pour généraliser aux noms courants.
+
+### Épreuve sur les homonymes et les coquilles
+
+Sur 34 845 lignes de [maires](https://www.data.gouv.fr/api/1/datasets/r/2876a346-d50c-4911-934e-19ee07b0e503) avec date, les noms complets et dates distinctes fournissent le jeu de réglage. Parmi 2 261 paires proches de dates différentes, une édition sans contrainte proposait 1 174 fausses pistes de coquille. Les interversions seules en donnent 8 et retrouvent 8 408 des 33 976 altérations artificielles. L’ajout des mots longs porte ces chiffres à 83 et 14 321. Ces altérations mesurent la sensibilité de la règle, sans simuler une fréquence réelle des fautes.
+
+Jeu réservé après réglage, sans aucun nom normalisé du fichier des maires. Il reste 33 006 couples distincts de nom et de date dans le fichier intercommunal, soit 32 780 noms. Les témoins difficiles ont des dates différentes. Pour les graphies voisines, on rassemble les paires ayant les mêmes éléments triés, les mêmes extrémités, ou une forme compacte commune après suppression d’au plus un caractère de chaque côté.
+
+| Témoins réservés | Paires | Fausses pistes par égalité | Fausses pistes avec variantes | Abstentions de la règle retenue |
+| --- | ---: | ---: | ---: | ---: |
+| Homonymes exacts | 248 | 248 | 248 | 0 |
+| Noms distincts mais proches | 772 | 0 | 112 | 660 |
+
+Les 112 fausses pistes comportent 57 coquilles, 50 ajouts et 5 inversions. En réunissant volontairement ces deux groupes difficiles avec les 886 paires positives, la précision des propositions passe de 77,86 % à **70,90 %** (877 sur 1 237), pour cinq liens potentiels retrouvés. Ce mélange artificiel ne mesure pas la précision en production. Sur 32 505 altérations de ces noms réservés (graine 5288, suppression, transposition adjacente, insertion ou substitution), 13 988 sont reconnues, soit 43,03 %. Les 18 517 autres restent sans piste. Le test explique le choix de garder l’avertissement d’homonymie et d’exiger des preuves indépendantes. Les dates ont servi à construire les témoins, leur réutilisation comme filtre dans cette mesure serait circulaire.
+
+Préfixes SHA-256 des fichiers contrôlés, dans l’ordre Sénat, Assemblée courante, archives de l’Assemblée, RNE sénateurs, députés, maires et intercommunalités. `748fc16b83d464`, `04e95127fe54aa`, `e1b2b373f0583d`, `661e373548d25b`, `121e85f54abea2`, `5e58fa18f80b82` et `64293fc437fdd1`.
+
+## Ce que les imports et les lectures ont vérifié
+
+La date structurée est liée à une observation de personne dans `ingestion.person_birth_date`, avec sa précision (année, mois ou jour) et le repère du champ. L’observation donne le document et sa révision. Une absence n’invente aucune valeur. La date reste en interne, en dehors du JSON générique des observations, des identifiants, des pistes et des preuves publiques. Une pièce historique réadmise retrouve la date de l’observation d’origine. Un retrait supprime la valeur correspondante. Ces limites tiennent compte des [recommandations de la CNIL aux réutilisateurs](https://www.cnil.fr/sites/default/files/2024-06/recommandations_reutilisateurs_donnees_publiees_sur_internet.pdf#page=33).
+
+**Quatre imports réels, hors archive V.** Sur 8 447 observations de personnes, 6 343 ont une naissance au jour avec un repère distinct dans chaque fichier. Elles se répartissent entre l’Assemblée courante (658 sur 2 762), ses archives (1 921), le Sénat (2 015) et les conseillers régionaux (1 749). Les 2 104 mentions de collaborateurs ne fournissent aucune date. Les deux ordres d’intégration donnent les mêmes 8 447 résultats après exclusion des numéros techniques d’observation. On compte 830 dossiers avec pistes, 7 617 en attente et 448 liens déjà justifiés par inscription au registre. Après reprise du schéma et nouvel audit de 17 pages, les mêmes résultats sont conservés.
+
+- Sur les 818 paires de même nom et même jour, 448 ont cette preuve de registre et 370 restent des pistes. Les 110 paires privées d’au moins une date restent comparables. Les 9 incompatibilités, dont 2 internes à un producteur, ne donnent aucune piste.
+- Un contrôle par adaptateur sur la fiche, les pistes, l’identité, le graphe, la recherche, l’annuaire et la pièce donne 28 lectures HTTP 200 sans champ de naissance ni valeur de la date recherchée. Une pièce source publique peut elle-même mentionner la date.
+- Retrait réel sur une copie de contrôle, avec deux instances et Redis chaud. Les dates passent de 6 343 à 6 342. Une variante entre une archive parlementaire et le répertoire régional disparaît de la fiche et de l’annuaire en moins de 4 s, la preuve passe à 404, puis ces résultats persistent après reconstruction. Aucun appel IA.
+- Lors du premier chargement, deux projections ont échoué pendant une saturation du stockage temporaire et ont nécessité une reprise ciblée. Le second ordre a abouti en première passe avec une limite de fichiers temporaires de 160 Mio. La cause précise du volume intermédiaire reste à reproduire aux lots 18.08-62 et 19.
+
+**Stock historique V.** Aucune date rétroattribuée à une édition sans le champ enregistré. Le balayage par le worker a couvert les 90 527 identités en 535,9 s. Il retrouve 54 094 dossiers avec pistes, dont 669 sans aucune égalité, 28 579 en attente, 3 996 inactifs et 3 858 au-dessus du seuil. Le précédent contrôle d’égalité donnait 53 425 dossiers avec pistes. Les 1 974 décisions, 1 140 paires confirmées, 1 143 premières preuves, 2 688 transitions et 24 retraits gardent leurs empreintes. **Aucune fusion issue du nom seul.**
+
+Dix paires ont été contrôlées dans les deux sens, une par famille de ressemblance chez le même producteur et une entre producteurs. Les 120 lectures HTTP 200 vérifient les pistes réciproques, les fiches, les liens d’identité, la recherche, les racines distinctes du graphe et les empreintes, URL et repères des 20 pièces. Chrome à 390 et 1 280 pixels montre 17 lignes dont 5 groupes et 24 liens, puis le suivi d’une piste de coquille vers les deux fiches et la pièce. Sur une copie de travail, le retrait d’une observation régionale réduit de deux à une les pistes d’une autre fiche. La pièce devient inaccessible sur les deux instances avant l’expiration de Redis et reste inaccessible après reconstruction.
+
+Sur V, lectures de 24 et 100 fiches en 1,62 s et 1,16 s, puis 121 et 9 ms avec `Age: 0` sur l’autre instance et contenu identique. Le maximum des 120 lectures du contrôle est de 11,59 s. Un essai sur base neuve a rendu 500 sur une pièce avec annulation SQL, puis le même scénario a réussi sans modification. Ce point reste à qualifier en charge au §19.
+
+**Scénarios contrôlés.** Les tests font passer les mêmes propriétés dans des adaptateurs de test CSV et JSON, y compris un troisième flux après retrait, avec une autre clé locale et la même graphie altérée. Ils vérifient le maintien des cinq catégories de pistes, le changement de justificatif, la correction d’une date, le réexamen des observations conservées, les exclusions, la non-transitivité, le retrait et la reconstruction. L’essai des nouvelles dénominations de producteurs complète les imports réels.

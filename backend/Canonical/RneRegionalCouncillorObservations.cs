@@ -13,6 +13,7 @@ internal sealed class RneRegionalCouncillorObservations(IHttpClientFactory clien
     private const string DatasetUrl =
         "https://www.data.gouv.fr/datasets/repertoire-national-des-elus-1?resource_id=" + ResourceId;
     private const int MaximumRows = 10_000;
+    private const string BirthDateColumn = "Date de naissance";
 
     private static readonly string[] RequiredColumns =
     [
@@ -21,7 +22,7 @@ internal sealed class RneRegionalCouncillorObservations(IHttpClientFactory clien
         "Libellé de la fonction", "Date de début de la fonction"
     ];
 
-    public const string MappingVersion = "csv-export-v2";
+    public const string MappingVersion = "csv-export-v3";
 
     public async Task<ObservationSnapshot> ReadAsync(CancellationToken cancellationToken)
     {
@@ -50,6 +51,7 @@ internal sealed class RneRegionalCouncillorObservations(IHttpClientFactory clien
         var columns = RequiredColumns.Select(column => Array.IndexOf(header, column)).ToArray();
         if (columns.Contains(-1) || header.Distinct(StringComparer.Ordinal).Count() != header.Length)
             throw new InvalidDataException("Les colonnes du fichier RNE des conseillers régionaux ont changé.");
+        var birthDateColumn = Array.IndexOf(header, BirthDateColumn);
 
         while (!parser.EndOfData)
         {
@@ -88,6 +90,9 @@ internal sealed class RneRegionalCouncillorObservations(IHttpClientFactory clien
 
             var councilKey = $"{Source}:org:{code}";
             var locator = FormattableString.Invariant($"csv:row:{line}");
+            PersonBirthDate? birthDate = birthDateColumn >= 0 && TryDate(fields[birthDateColumn], out var parsedBirthDate)
+                ? new(parsedBirthDate, "day", $"{locator}:{BirthDateColumn}")
+                : null;
             var evidence = new ObservationEvidence(councilKey, locator, "official_record", observedOn, [DatasetUrl]);
             if (councils.TryAdd(code, region))
             {
@@ -107,7 +112,8 @@ internal sealed class RneRegionalCouncillorObservations(IHttpClientFactory clien
             personOccurrences[fingerprint] = occurrence;
             var rowId = occurrence == 1 ? fingerprint : FormattableString.Invariant($"{fingerprint}:{occurrence}");
             var personKey = $"{Source}:person:{rowId}";
-            observations.Add(new PersonObservation(RowEvidence(personKey, "person"), personKey, givenName, familyName));
+            observations.Add(new PersonObservation(RowEvidence(personKey, "person"), personKey, givenName, familyName,
+                BirthDate: birthDate));
             observations.Add(new PositionObservation(RowEvidence(personKey + ":mandate", "mandate"),
                 personKey, councilKey, "Conseiller régional", "elected_mandate", mandateStart > observedOn ? "planned" : "observed_current", mandateStart,
                 EffectiveFromPrecision: mandateStart.HasValue ? "day" : null, EffectiveFromRaw: mandateStart.HasValue ? mandateRaw : null,

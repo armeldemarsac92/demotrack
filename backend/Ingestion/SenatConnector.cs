@@ -4,6 +4,8 @@ using System.Net;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Serialization;
+using Demotrack.Canonical;
 
 namespace Demotrack.Ingestion;
 
@@ -48,7 +50,8 @@ internal sealed class SenatConnector(IHttpClientFactory clients, TimeProvider cl
                     var profession = includeProfessions ? row.Value(professionField) : null;
                     actors.Add(actorId, new SenatActor(actorId, row.Required("senprenomuse"), row.Required("sennomuse"),
                         row.Locator(SenatorsFile, actorId), profession,
-                        profession is null ? null : row.Locator(SenatorsFile, $"{actorId}:{professionField}")));
+                        profession is null ? null : row.Locator(SenatorsFile, $"{actorId}:{professionField}"),
+                        row.BirthDate(actorId)));
                     break;
                 case "elusen":
                     received++;
@@ -423,6 +426,19 @@ internal sealed class SenatConnector(IHttpClientFactory clients, TimeProvider cl
             throw new InvalidDataException($"Champ {field} de date invalide à {Location}.");
         }
 
+        public PersonBirthDate? BirthDate(string actorId)
+        {
+            const string field = "sendatnai";
+            if (!Columns.TryGetValue(field, out var index))
+                return null;
+
+            var value = Fields[index].Trim();
+            if (DateTime.TryParseExact(value, "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var timestamp))
+                value = timestamp.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+            return PersonBirthDate.ParseIso(value, Locator(SenatorsFile, $"{actorId}:{field}"));
+        }
+
         public string? Value(string field)
         {
             if (!Columns.TryGetValue(field, out var index))
@@ -473,7 +489,7 @@ internal sealed record SenatSnapshot(SourceDocument Document, IReadOnlyList<Sena
     IReadOnlyList<SenatBody> Bodies, IReadOnlyList<SenatMandate> Mandates, IReadOnlyList<SenatMandate> RejectedTerms,
     int Received, int Excluded, int Rejected);
 internal sealed record SenatActor(string ExternalId, string GivenName, string FamilyName, string Locator,
-    string? DeclaredProfession, string? ProfessionLocator);
+    string? DeclaredProfession, string? ProfessionLocator, [property: JsonIgnore] PersonBirthDate? BirthDate = null);
 internal sealed record SenatBody(string ExternalId, string Name, string Type, string Locator);
 internal sealed record SenatMandate(string ExternalId, string ActorId, string BodyId, string Type, string Title,
     DateOnly? StartsAt, DateOnly? EndsAt, DateOnly? ElectedAt, string Status, string Locator);

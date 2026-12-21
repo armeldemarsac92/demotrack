@@ -451,6 +451,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                     { DocumentAliases.Length: > 0 } or { WithdrawalGroup: not null } or
                     { WithdrawalMember: not null } or { MemberAliases.Length: > 0 }))
                     await connection.ExecuteAsync(Command(WriteWithdrawalKeys, rows));
+                await PersonBirthDates.SaveAsync(connection, transaction, batchId, group, cancellationToken);
             }
         }
 
@@ -517,6 +518,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             SELECT ingestion.restrict_members(@source, @key, NULL) WHERE @scope = 'observation';
             """, new { source, scope, key, keys },
             transaction, cancellationToken: token));
+        await PersonBirthDates.RemoveWithdrawnAsync(connection, transaction, source, token);
         var change = ProjectionChange.Withdrawal(source, scope, key);
         await new PersonRegistrations(connection, transaction, token).RefreshAsync(change);
         await new FilingIdentity(connection, transaction, token).RefreshAsync(change, "withdrawal");

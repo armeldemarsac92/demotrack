@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { UsersRound } from "lucide-react";
-import { CursorPagination, Empty, EntityRows, Pagination } from "@/components/directory";
+import { CursorPagination, Empty, Pagination } from "@/components/directory";
+import { PersonDirectoryRows } from "@/components/person-name-matches";
 import { type Query } from "@/lib/api";
 import { readDirectoryPagination, readDirectoryWithLegacy } from "@/lib/canonical-directory";
 
@@ -23,7 +24,7 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
       </nav>
       {!result ? <Empty>L’annuaire est temporairement indisponible.</Empty> : (
         <>
-          {result.items.length ? <EntityRows entities={result.items} /> : <Empty>Aucune personne sur cette page.</Empty>}
+          {result.items.length ? <PersonDirectoryRows entities={result.items} /> : <Empty>Aucune personne sur cette page.</Empty>}
           {result.numbered
             ? <Pagination result={result.numbered} path="/personnes" query={{}} />
             : <CursorPagination path="/personnes" after={after} next={result.next} page={cursorPage} />}

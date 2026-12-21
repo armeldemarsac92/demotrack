@@ -7,8 +7,10 @@ import { CanonicalInterestsPreview, declaredInterestsTitle } from "@/components/
 import { canonicalDecision, readCanonicalDecisions } from "@/lib/canonical-graph";
 import { readCanonicalInterests } from "@/lib/canonical-interests";
 import { EvidenceList } from "@/components/evidence";
+import { PersonNameMatches } from "@/components/person-name-matches";
 import { CanonicalProfileSource, Decisions, ProfileHeader, Timeline } from "@/components/profile";
 import { type Entity, type Evidence, type IdentityLink, type Query, type VerifiedIdentity, entityPath, getApi, readEntitySegment, readPositionCursor } from "@/lib/api";
+import { readCanonicalNameMatches } from "@/lib/canonical-directory";
 import { displayStatus } from "@/lib/format";
 import { legacyProfileEndpoint, readProfileEntity } from "@/lib/profile-reads";
 import { documentarySourceLabels } from "@/lib/source-evidence";
@@ -176,11 +178,12 @@ export default async function PersonPage({ params, searchParams }: Props) {
   if (result.canonical) {
     const person = result.canonical;
     const path = entityPath(person);
-    const [query, identity, interests, decisions] = await Promise.all([
+    const [query, identity, interests, decisions, nameMatches] = await Promise.all([
       searchParams,
       getApi<CanonicalIdentity>(`/api/canonical/entities/${encodeURIComponent(person.id)}/identity`).catch(() => null),
       readCanonicalInterests(person.id, undefined, 3).catch(() => null),
       readCanonicalDecisions(person.id, undefined, 3).catch(() => null),
+      readCanonicalNameMatches(person.id).catch(() => null),
     ]);
     const positionsAfter = readPositionCursor(query);
     const declarationsAfter = readPositionCursor({ after: query.declarationsAfter });
@@ -212,6 +215,7 @@ export default async function PersonPage({ params, searchParams }: Props) {
           </div>
           <div>
             <CanonicalPersonIdentity identity={identity} source={person.source} />
+            <PersonNameMatches id={person.id} matches={nameMatches} />
             <CanonicalProfileSource entity={person} showIdentityStatus={false} />
           </div>
         </div>

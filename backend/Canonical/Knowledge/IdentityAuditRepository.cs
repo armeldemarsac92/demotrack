@@ -23,22 +23,40 @@ internal sealed class IdentityAuditRepository(NpgsqlConnection connection, Npgsq
         SELECT knowledge.identity_review_inputs(@ConsumerName)
         """, new { IdentityProjection.ConsumerName }));
 
-    // Page related names together so each witness needs only one publication check per page.
-    // The bucket is only a cursor. Equality is always checked on the actual name.
-    internal async Task<IEnumerable<ReviewRow>> ReadPageAsync(Guid? after, long? bucket, int size)
+    // The bucket keeps repeated names on the same audit page. Only the name
+    // and the observation keys are used for proposing a comparison.
+    internal async Task<Subject[]> ReadPageAsync(Guid? after, long? bucket, int size)
     {
         await connection.ExecuteAsync(Command("SET LOCAL jit = off"));
-        return await connection.QueryAsync<ReviewRow>(Command("""
-            WITH page AS MATERIALIZED (
-                SELECT i.id, p.normalized_name COLLATE "C" AS name_key,
-                       hashtextextended(coalesce(p.normalized_name, ''), 0) AS bucket
-                FROM knowledge.identity i
-                LEFT JOIN read_model.projected_identity p ON p.entity_id = i.id AND p.kind = 'person'
-                WHERE i.kind = 'person'
-                  AND (@after::uuid IS NULL OR (hashtextextended(coalesce(p.normalized_name, ''), 0), i.id) > (@bucket, @after))
-                ORDER BY bucket, i.id LIMIT @size
-            ), names AS MATERIALIZED (
-                SELECT DISTINCT name_key FROM page WHERE name_key IS NOT NULL
+        var rows = await connection.QueryAsync<Subject>(Command("""
+            SELECT i.id, p.normalized_name AS Name,
+                   hashtextextended(coalesce(p.normalized_name, ''), 0) AS Bucket
+            FROM knowledge.identity i
+            LEFT JOIN read_model.projected_identity p ON p.entity_id = i.id AND p.kind = 'person'
+            WHERE i.kind = 'person'
+              AND (@after::uuid IS NULL OR (hashtextextended(coalesce(p.normalized_name, ''), 0), i.id) > (@bucket, @after))
+            ORDER BY Bucket, i.id LIMIT @size
+            """, new { after, bucket, size }));
+        return rows.ToArray();
+    }
+
+    internal Task<IEnumerable<Spelling>> SpellingsAsync(string[] names) =>
+        connection.QueryAsync<Spelling>(Command("""
+            SELECT input.name, ARRAY(
+                SELECT DISTINCT p.normalized_name
+                FROM read_model.projected_identity p
+                WHERE p.kind = 'person'
+                  AND knowledge.person_name_blocks(p.normalized_name) && knowledge.person_name_blocks(input.name)
+            ) AS Alternatives
+            FROM unnest(@names) AS input(name)
+            """, new { names }));
+
+    // Check publication once per spelling and page, after eliminating unrelated
+    // candidates. A proven group contributes at most one witness to a result.
+    internal Task<IEnumerable<Member>> MembersAsync(string[] names) =>
+        connection.QueryAsync<Member>(Command("""
+            WITH names AS MATERIALIZED (
+                SELECT unnest(@names) COLLATE "C" AS name_key
             ), matches AS MATERIALIZED (
                 SELECT person.entity_id, person.observation_id, names.name_key,
                        CASE WHEN EXISTS (
@@ -64,37 +82,74 @@ internal sealed class IdentityAuditRepository(NpgsqlConnection connection, Npgsq
                            WHERE visible.entity_id = matches.anchor_id AND visible.kind = 'person'
                        ) THEN anchor_id ELSE entity_id END AS representative_id
                 FROM matches
-            ), targets AS MATERIALIZED (
-                SELECT DISTINCT ON (name_key, representative_id)
-                       name_key, representative_id, entity_id, observation_id
-                FROM members WHERE name_key <> '' ORDER BY name_key, representative_id, entity_id
             )
-            SELECT page.id, self.observation_id AS ObservationId, page.bucket,
-                   hit.entity_id AS MemberId, hit.observation_id AS MemberObservationId,
-                   hit.representative_id AS RepresentativeId
-            FROM page
-            LEFT JOIN members self ON self.entity_id = page.id
-            LEFT JOIN LATERAL (
-                SELECT entity_id, observation_id, representative_id
-                FROM targets
-                WHERE name_key = self.name_key AND representative_id <> self.representative_id
-                ORDER BY representative_id LIMIT 21
-            ) hit ON true
-            ORDER BY page.bucket, page.id, hit.representative_id
-            """, new { after, bucket, size }));
+            SELECT entity_id AS Id, members.observation_id AS ObservationId, name_key AS Name, representative_id AS RepresentativeId,
+                   birth.value::timestamp AS BirthValue, birth.precision AS BirthPrecision
+            FROM members
+            LEFT JOIN read_model.admitted_origin origin USING (observation_id)
+            LEFT JOIN ingestion.person_birth_date birth ON birth.observation_id = coalesce(origin.origin_id, members.observation_id)
+            """, new { names }));
+
+    internal sealed record Subject(Guid Id, string? Name, long Bucket);
+    internal sealed record Spelling(string Name, Array Alternatives);
+    internal sealed record Member(Guid Id, long ObservationId, string Name, Guid RepresentativeId,
+        DateTime? BirthValue, string? BirthPrecision)
+    {
+        // A disagreement at a shared precision can rule out a lead. Agreement
+        // does not change the evidence required to confirm a public identity.
+        internal bool CanMatch(Member other)
+        {
+            if (BirthValue is not { } left || other.BirthValue is not { } right)
+                return true;
+            if (left.Year != right.Year)
+                return false;
+            if (BirthPrecision == "year" || other.BirthPrecision == "year")
+                return true;
+            return left.Month == right.Month &&
+                (BirthPrecision == "month" || other.BirthPrecision == "month" || left.Day == right.Day);
+        }
+    }
+
+    internal async Task<HashSet<(Guid Owner, Guid Target)>> VisiblePairsAsync(Review[] reviews)
+    {
+        var pairs = reviews.Where(review => review.Outcome == "overflow")
+            .SelectMany(review => review.Candidates
+                .Where(hit => hit.MemberId == hit.RepresentativeId)
+                .Select(hit => (Owner: review.Id, Target: hit.MemberId))).ToArray();
+        if (pairs.Length == 0)
+            return [];
+
+        var visible = await connection.QueryAsync<(Guid, Guid)>(Command($$"""
+            {{DirectoryVisibility.CurrentDirectoryRevisions}}, direct AS MATERIALIZED (
+                SELECT person.entity_id FROM unnest(@ids) AS target(id)
+                {{DirectoryVisibility.VisiblePersonById}}
+            )
+            SELECT pair.owner, pair.member
+            FROM unnest(@owners, @members) AS pair(owner, member)
+            JOIN direct ON direct.entity_id = pair.member
+            WHERE NOT read_model.identity_link_excluded(pair.owner, pair.member)
+            """, new
+        {
+            ids = pairs.Select(pair => pair.Target).Distinct().ToArray(),
+            owners = pairs.Select(pair => pair.Owner).ToArray(),
+            members = pairs.Select(pair => pair.Target).ToArray()
+        }));
+        return visible.ToHashSet();
     }
 
     internal Task SaveAsync(Review[] reviews) => connection.ExecuteAsync(Command("""
         INSERT INTO knowledge.identity_candidate_review
-            (entity_id, observation_id, outcome, candidates)
-        SELECT id, observation_id, outcome, candidates::jsonb
-        FROM unnest(@ids, @observations::bigint[], @outcomes, @candidates)
-            AS review(id, observation_id, outcome, candidates)
+            (entity_id, observation_id, outcome, candidates, rule_version, public_overflow)
+        SELECT id, observation_id, outcome, candidates::jsonb, @version, public_overflow
+        FROM unnest(@ids, @observations::bigint[], @outcomes, @candidates, @overflow)
+            AS review(id, observation_id, outcome, candidates, public_overflow)
         ON CONFLICT (entity_id) DO UPDATE SET observation_id = EXCLUDED.observation_id,
             outcome = EXCLUDED.outcome, candidates = EXCLUDED.candidates,
-            checked_at = clock_timestamp()
+            checked_at = clock_timestamp(), rule_version = EXCLUDED.rule_version, public_overflow = EXCLUDED.public_overflow
         """, new
     {
+        version = RuleVersion,
+        overflow = reviews.Select(r => r.PublicOverflow).ToArray(),
         ids = reviews.Select(r => r.Id).ToArray(),
         observations = reviews.Select(r => r.ObservationId).ToArray(),
         outcomes = reviews.Select(r => r.Outcome).ToArray(),
@@ -107,7 +162,4 @@ internal sealed class IdentityAuditRepository(NpgsqlConnection connection, Npgsq
             started_at = CASE WHEN last_id IS NULL THEN transaction_timestamp() ELSE started_at END
         WHERE singleton
         """, new { inputs, lastId, lastBucket }));
-
-    internal sealed record ReviewRow(Guid Id, long? ObservationId, long Bucket,
-        Guid? MemberId, long? MemberObservationId, Guid? RepresentativeId);
 }

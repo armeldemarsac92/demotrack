@@ -53,6 +53,8 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             CancellationToken token) =>
             CanonicalDirectoryReads.EntitiesAsync(reads.dataSource, kind, name, after, limit, token));
 
+        routes.MapGet("/entities/{id:guid}/name-matches", CanonicalDirectoryReads.NameMatchesAsync);
+
         routes.MapGet("/entities/resolve", async (string? kind, string? sourceId, CanonicalReads reads, CancellationToken token) =>
         {
             if (kind is not ("person" or "organization") || sourceId is not { Length: > 0 and <= 2048 } || sourceId.Contains('\0'))

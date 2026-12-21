@@ -516,7 +516,7 @@ internal static class CanonicalHost
     internal static void Configure(IHostApplicationBuilder builder, string service, int maxPoolSize, bool prepareReads = false)
     {
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(ConnectionString(builder.Configuration, maxPoolSize, prepareReads)));
-        IdentityJobs.Register(builder.Services);
+        IdentityJobs.Register(builder.Services, builder.Configuration);
         builder.Services.AddSingleton<PostgreSqlMigrator>();
         builder.Services.AddSingleton<JournalRecovery>();
         builder.Services.AddSingleton(JorfStock.Journal);

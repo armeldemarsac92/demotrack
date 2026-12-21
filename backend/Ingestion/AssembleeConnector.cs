@@ -4,6 +4,8 @@ using System.Net;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using Demotrack.Canonical;
 
 namespace Demotrack.Ingestion;
 
@@ -66,7 +68,8 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
                 continue;
             }
 
-            var identity = actor.GetProperty("etatCivil").GetProperty("ident");
+            var civilStatus = actor.GetProperty("etatCivil");
+            var identity = civilStatus.GetProperty("ident");
             var occupation = !historical &&
                 actor.TryGetProperty("profession", out var profession) && profession.ValueKind == JsonValueKind.Object &&
                 profession.TryGetProperty("libelleCourant", out var label) && label.ValueKind == JsonValueKind.String
@@ -136,7 +139,8 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
                     $"{actorLocator}.etatCivil.ident", occupation,
                     occupation is null ? null : $"{actorLocator}.profession.libelleCourant",
                     !historical && actor.TryGetProperty("uri_hatvp", out var uri) && uri.ValueKind == JsonValueKind.String
-                        ? Text(actor, "uri_hatvp") : null));
+                        ? Text(actor, "uri_hatvp") : null,
+                    ReadBirthDate(civilStatus, actorLocator)));
             }
         }
 
@@ -423,13 +427,23 @@ internal sealed class AssembleeConnector(IHttpClientFactory clients, TimeProvide
             ? date
             : throw new InvalidDataException($"Le champ {field} de l’Assemblée contient une date invalide.");
     }
+
+    private static PersonBirthDate? ReadBirthDate(JsonElement civilStatus, string actorLocator)
+    {
+        if (!civilStatus.TryGetProperty("infoNaissance", out var birth) || birth.ValueKind != JsonValueKind.Object ||
+            !birth.TryGetProperty("dateNais", out var date) || date.ValueKind != JsonValueKind.String)
+            return null;
+
+        return PersonBirthDate.ParseIso(date.GetString(), $"{actorLocator}.etatCivil.infoNaissance.dateNais");
+    }
 }
 
 internal sealed record AssembleeSnapshot(SourceDocument Document, IReadOnlyList<AssembleeActor> Actors,
     IReadOnlyList<AssembleeBody> Bodies, IReadOnlyList<AssembleeMandate> Mandates,
     IReadOnlyList<ParliamentaryCollaboration> Collaborations, int Received, int Excluded, int Rejected, string? VersionUpdatedAt);
 internal sealed record AssembleeActor(string ExternalId, string GivenName, string FamilyName, string Locator,
-    string? DeclaredProfession, string? ProfessionLocator, string? HatvpDossier = null);
+    string? DeclaredProfession, string? ProfessionLocator, string? HatvpDossier = null,
+    [property: JsonIgnore] PersonBirthDate? BirthDate = null);
 internal sealed record AssembleeBody(string ExternalId, string Name, string Type, string Locator);
 internal sealed record AssembleeMandate(string ExternalId, string ActorId, string BodyId, string Type, string Title,
     DateOnly? StartsAt, DateOnly? EndsAt, DateOnly? PublishedAt, string Locator);
