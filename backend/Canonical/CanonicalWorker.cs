@@ -75,8 +75,6 @@ internal static class CanonicalWorker
         var enabled = syncEnabled ? EnabledSchedules(worker.Configuration) : [];
         SourceCatalog.RegisterDocumentBatches(worker.Services, worker.Configuration);
         var jobs = EnrichmentCatalog.Scheduled(worker.Configuration);
-        if (!jobs.Any(job => job.Kind == "identity"))
-            jobs = [.. jobs, IdentityJobs.PublishedProofs];
         var sources = enabled.Select(s => s.Source).Concat(jobs.Select(j => j.Source).OfType<string>());
         CanonicalHost.RegisterImports(worker.Services, sources.Distinct(StringComparer.Ordinal));
         foreach (var job in jobs)

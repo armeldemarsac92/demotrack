@@ -4,7 +4,8 @@ using Npgsql;
 
 namespace Demotrack.Canonical.Knowledge;
 
-internal sealed class IdentityOperations(NpgsqlDataSource dataSource, ILogger<IdentityOperations>? logger = null)
+internal sealed class IdentityOperations(NpgsqlDataSource dataSource, ILogger<IdentityOperations>? logger = null,
+    IEnumerable<IdentityReviewFamily>? localFamilies = null)
 {
     internal const string ResolutionLock = "SELECT pg_advisory_xact_lock(501794120947239668)";
 
@@ -20,28 +21,53 @@ internal sealed class IdentityOperations(NpgsqlDataSource dataSource, ILogger<Id
         await IdentityProjection.RecheckDocumentaryLinksAsync(connection, transaction, ProjectionChange.Anchors, "identity_exclusion", token);
     }
 
+    private static readonly IdentityRules Rules = new();
+
     internal async Task<ReconciliationResult> ReconcileAsync(CancellationToken token)
     {
         var manual = new IdentitySweep();
-        while (await ReconcileUnitAsync(manual, false, token))
+        foreach (var family in localFamilies ?? [])
+        {
+            var local = new IdentitySweep { Phase = family.InitialPhase };
+            while (await ReconcileUnitAsync(family, local, token))
+                token.ThrowIfCancellationRequested();
+            manual.Changed |= local.Changed;
+        }
+
+        while (await ReconcileUnitAsync(Rules, manual, token))
             token.ThrowIfCancellationRequested();
         return new ReconciliationResult(manual.Changed, manual.ProviderSources, manual.Offices, manual.HolderNames);
     }
 
-    internal Task<bool> ReconcileNextAsync(CancellationToken token) => ReconcileUnitAsync(null, false, token);
+    internal Task<bool> ReconcileNextAsync(CancellationToken token) => ReviewNextAsync(Rules, token);
 
-    internal Task<bool> RecheckPublishedProofsAsync(CancellationToken token) => ReconcileUnitAsync(null, true, token);
+    internal Task<bool> ReviewNextAsync(IdentityReviewFamily family, CancellationToken token) =>
+        ReconcileUnitAsync(family, null, token);
 
-    private async Task<bool> ReconcileUnitAsync(IdentitySweep? manual, bool localOnly, CancellationToken token)
+    private async Task<bool> ReconcileUnitAsync(IdentityReviewFamily family, IdentitySweep? manual, CancellationToken token)
     {
         using var activity = Telemetry.Activities.StartActivity("canonical.identity.reconcile");
-        await using var db = await dataSource.OpenConnectionAsync(token);
-        await using var tx = await db.BeginTransactionAsync(token);
-        var repository = new IdentityReconciliationRepository(db, tx, token);
+        activity?.SetTag("demotrack.identity.family", family.Kind);
         var scheduled = manual is null;
-        var sweep = manual ?? await repository.ClaimAsync(localOnly);
+        await using var db = await dataSource.OpenConnectionAsync(token);
+        if (scheduled)
+            await IdentityReconciliationRepository.EnsureAsync(db, family, token);
+        await using var tx = await db.BeginTransactionAsync(token);
+        var session = new IdentityReviewSession(db, tx, token);
+        var repository = session.Repository;
+        var sweep = manual ?? await repository.ClaimAsync(family);
         if (sweep is null)
             return false;
+        if (!sweep.Started)
+        {
+            var window = await family.InspectAsync(session, sweep.StartedAt);
+            if (window is null || (scheduled && !sweep.Due && sweep.Inputs == window.Inputs && window.Pending is null))
+                return false;
+            sweep.Started = true;
+            sweep.Inputs = window.Inputs;
+            sweep.Pending = window.Pending;
+            sweep.ExpiresAt = window.ExpiresAt;
+        }
 
         var phase = sweep.Phase;
         var started = Stopwatch.GetTimestamp();
@@ -49,25 +75,25 @@ internal sealed class IdentityOperations(NpgsqlDataSource dataSource, ILogger<Id
             return true;
         var acquired = Stopwatch.GetTimestamp();
         await repository.StartAsync();
-        if (sweep.LocalProofs && sweep.LastKey is null)
-            await repository.BeginProofReviewAsync();
-        var more = await sweep.AdvanceAsync(repository);
-        // Dependents observe changed_in for this transaction only. Finish
-        // them before committing the unit, even if a later page fails.
-        var changed = await repository.ChangedAsync();
-        if (changed || (!more && !sweep.LocalProofs))
+        var more = await family.AdvanceAsync(session, sweep);
+        // Dependents observe changed_in for this transaction only.
+        if (await repository.ChangedAsync())
         {
-            if (changed && phase != IdentitySweep.Careers)
-                await repository.RecheckAffectedCareersAsync();
+            await repository.RecheckAffectedCareersAsync();
             await IdentityProjection.RecheckDocumentaryLinksAsync(db, tx, ProjectionChange.Anchors,
                 "deferred_recheck", token);
-            sweep.Changed |= await repository.ChangedAsync();
+            sweep.Changed = true;
         }
 
-        if (!more)
-            await repository.FinishAsync(sweep, scheduled);
+        if (scheduled && more)
+            await repository.SaveAsync(family, sweep);
         else if (scheduled)
-            await repository.SaveAsync(sweep);
+        {
+            await family.AcknowledgeAsync(session, sweep);
+            await repository.FinishAsync(family, sweep);
+        }
+        else if (!more && family == Rules)
+            await repository.RecordRunAsync(sweep, scheduled: false);
         await tx.CommitAsync(token);
 
         var duration = Stopwatch.GetElapsedTime(acquired);
@@ -80,6 +106,6 @@ internal sealed class IdentityOperations(NpgsqlDataSource dataSource, ILogger<Id
             logger?.LogInformation(
             "Réexamen {Phase} planifié {Scheduled}, acquisition {WaitMs} ms, traitement {WorkMs} ms, modification {Changed}, suite {More}",
             phase, scheduled, wait.TotalMilliseconds, duration.TotalMilliseconds, sweep.Changed, more);
-        return more || (sweep.LocalProofs && !localOnly);
+        return more;
     }
 }

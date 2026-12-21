@@ -1584,7 +1584,7 @@ public sealed class SnapshotStoreTests
                 """);
             Assert.Empty(await PublicLinksAsync());
             var recovery = new IdentityOperations(dataSource);
-            Assert.False(await recovery.RecheckPublishedProofsAsync(default));
+            Assert.False(await recovery.ReviewNextAsync(new ParliamentaryDeclarationReview(), default));
             Assert.Equal(canonical, Assert.Single(await PublicLinksAsync()));
             Assert.False(await db.ExecuteScalarAsync<bool>("SELECT EXISTS (SELECT FROM knowledge.identity_reconciliation_run)"));
             Assert.Equal((first.Id, uuid, version), Assert.Single(await PublicProofsAsync()));
