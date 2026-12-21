@@ -210,6 +210,16 @@ public sealed partial class TerritorialMandateProjectionTests
         Assert.Equal(2, await db.ExecuteScalarAsync<int>("""
             SELECT count(*) FROM read_model.regional_council_identity_link_evidence WHERE canonical_id = @Canonical
             """, new { council.Canonical }));
+        using var registryProof = JsonDocument.Parse(await client.GetStringAsync($"/api/canonical/entities/{council.Alias}/identity"));
+        Assert.Equal(council.Canonical, registryProof.RootElement.GetProperty("canonicalId").GetGuid());
+        var registrations = registryProof.RootElement.GetProperty("links").EnumerateArray().ToArray();
+        Assert.Equal(2, registrations.Length);
+        Assert.All(registrations, link =>
+        {
+            Assert.Equal("insee:region", link.GetProperty("authority").GetString());
+            Assert.Equal("11", link.GetProperty("identifier").GetString());
+            Assert.Equal(2, link.GetProperty("sources").GetArrayLength());
+        });
         await using var unrelated = await db.BeginTransactionAsync();
         await db.ExecuteAsync("SELECT pg_advisory_xact_lock(hashtextextended('insee:region:24', 514))", transaction: unrelated);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -360,6 +370,51 @@ public sealed partial class TerritorialMandateProjectionTests
             SELECT count(*) FROM knowledge.identity_candidate WHERE method = 'exact_regional_council' AND state = 'confirmed'
             """));
         Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.regional_council_identity_link_evidence"));
+    });
+
+    [PostgreSqlFact]
+    public Task OppositeRegistrationsCannotBeEachOthersRepresentative() => WithDatabase(async (data, db) =>
+    {
+        var store = new SnapshotStore(data);
+        var projection = new IdentityProjection(data);
+        var register = new RegisterEntry("registre-officiel", "office-27", true);
+        await PublishCouncilEditionAsync(store, projection, CouncilEdition("council-a", "one", 'a',
+            RegionalCouncil("first", "one", "11", true) with { OfficialId = register with { IsPrimary = false } }));
+        await PublishCouncilEditionAsync(store, projection, CouncilEdition("council-b", "two", 'b',
+            RegionalCouncil("second", "two", "11") with { OfficialId = register }));
+
+        const string visible = "SELECT count(*) FROM read_model.organization_registration_links";
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>(visible));
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.identity_candidate WHERE state = 'ambiguous'"));
+        await projection.RebuildAsync("council-a", default);
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>(visible));
+
+        await store.WithdrawAsync("council-b", "observation", "second", default);
+        await PublishCouncilEditionAsync(store, projection, CouncilEdition("council-c", "three", 'c',
+            RegionalCouncil("third", "three", "11")));
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>(visible));
+    });
+
+    [PostgreSqlFact]
+    public Task ExclusionBetweenRegionalAliasesBlocksTheIndirectPath() => WithDatabase(async (data, db) =>
+    {
+        var store = new SnapshotStore(data);
+        var projection = new IdentityProjection(data);
+        foreach (var source in "abc")
+            await PublishCouncilEditionAsync(store, projection, CouncilEdition("council-" + source, "one", source,
+                RegionalCouncil("record", "council", "11", source == 'a')));
+
+        const string pair = """
+            [{"kind":"organization","left":{"source":"council-b","sourceEntityId":"council"},
+              "right":{"source":"council-c","sourceEntityId":"council"}}]
+            """;
+        const string visible = "SELECT count(*) FROM read_model.organization_registration_links";
+        var exclusions = new IdentityExclusions(data);
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>(visible));
+        Assert.Equal(1, await exclusions.ApplyAsync(false, new StringReader(pair), default));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>(visible));
+        Assert.Equal(1, await exclusions.ApplyAsync(true, new StringReader(pair), default));
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>(visible));
     });
 
     private static ObservationSnapshot CouncilEdition(string source, string edition, char fingerprint, params OrganizationObservation[] councils) =>

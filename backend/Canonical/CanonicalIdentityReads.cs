@@ -4,7 +4,7 @@ using Npgsql;
 
 namespace Demotrack.Canonical;
 
-internal static class CanonicalIdentityReads
+internal static partial class CanonicalIdentityReads
 {
     internal static void Map(WebApplication app, RouteGroupBuilder canonical)
     {
@@ -31,7 +31,7 @@ internal static class CanonicalIdentityReads
         if (legacy)
             return ToVerifiedProfile(rows) is { } profile ? Results.Ok(profile) : Results.NotFound();
         if (rows.Count == 0)
-            return Results.NotFound();
+            return await ReadOrganizationAsync(dataSource, id, token);
 
         var head = rows[0];
         return Results.Ok(new

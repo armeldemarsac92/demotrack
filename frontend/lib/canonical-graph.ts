@@ -141,7 +141,7 @@ const assertionNatures: Record<string, string> = {
 };
 
 function graphProofReference(edgeId: number, proof: CanonicalGraphProof) {
-  if (!Number.isSafeInteger(edgeId) || edgeId < 1 || !/^[a-z0-9-]{1,64}$/.test(proof.source) ||
+  if (!Number.isSafeInteger(edgeId) || edgeId < 1 || !/^[A-Za-z0-9_-]{1,64}$/.test(proof.source) ||
       !Number.isSafeInteger(proof.revision) || proof.revision < 1 || !proof.observationKey) return undefined;
   const key = Buffer.from(proof.observationKey, "utf8").toString("base64url");
   if (key.length > 2048) return undefined;

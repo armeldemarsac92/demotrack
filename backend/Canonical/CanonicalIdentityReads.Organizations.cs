@@ -1,0 +1,161 @@
+using Npgsql;
+
+namespace Demotrack.Canonical;
+
+internal static partial class CanonicalIdentityReads
+{
+    private static async Task<IResult> ReadOrganizationAsync(NpgsqlDataSource dataSource, Guid id, CancellationToken token)
+    {
+        var rows = await CanonicalDirectoryReads.ReadRowsAsync<OrganizationPiece>(dataSource, OrganizationProofs, new { id }, token);
+        if (rows.Count == 0)
+            return Results.NotFound();
+
+        var head = rows[0];
+        var links = rows.Where(p => p.AliasId.HasValue)
+            .GroupBy(p => (p.AliasId, p.Method, p.RuleVersion, p.ReferenceId, p.Authority, p.Identifier,
+                p.CanonicalObservationId, p.AliasObservationId))
+            .Select(group => group.OrderBy(p => p.Side).ToArray())
+            .Where(pair => pair.Length == 2 && pair[0].Side == 1 && pair[1].Side == 2
+                && pair.All(p => p.SourceReference is not null))
+            .ToArray();
+        if (links.Length == 0 || (head.CanonicalId != id && !links.Any(pair => pair[0].AliasId == id)))
+            return Results.Ok(new
+            {
+                id,
+                canonicalId = id,
+                state = head.Ambiguous ? "ambiguous" : "source_identity",
+                identities = new[] { new { id, name = head.RequestedName, source = head.RequestedSource, kind = "organization" } },
+                links = Array.Empty<object>()
+            });
+
+        var canonical = links[0][0];
+        return Results.Ok(new
+        {
+            id,
+            canonicalId = canonical.CanonicalId,
+            state = "corroborated",
+            identities = links.Select(pair => new
+            {
+                id = pair[0].AliasId!.Value,
+                name = pair[0].AliasName,
+                source = pair[0].AliasSource,
+                kind = "organization"
+            }).Prepend(new
+            {
+                id = canonical.CanonicalId,
+                name = canonical.CanonicalName,
+                source = canonical.CanonicalSource,
+                kind = "organization"
+            }).DistinctBy(organization => organization.id),
+            links = links.Select(pair => new
+            {
+                pair[0].Method,
+                pair[0].CanonicalId,
+                pair[0].AliasId,
+                pair[0].RuleVersion,
+                pair[0].ReferenceId,
+                pair[0].Authority,
+                pair[0].Identifier,
+                sources = pair.Select(p => p.Evidence())
+            })
+        });
+    }
+
+    private const string OrganizationProofs = """
+        WITH requested AS MATERIALIZED (
+            SELECT entry.entity_id, entry.display_name, entry.source,
+                   EXISTS (
+                       SELECT FROM knowledge.identity_candidate candidate
+                       WHERE candidate.method IN ('official_organization_registration', 'exact_regional_council')
+                         AND candidate.state = 'ambiguous'
+                         AND ((candidate.claimant_id, candidate.claim_observation_id) = (entry.entity_id, entry.observation_id)
+                           OR (candidate.subject_id, candidate.decision_observation_id) = (entry.entity_id, entry.observation_id))
+                         AND EXISTS (
+                             SELECT FROM read_model.published_identity other
+                             WHERE other.entity_id <> entry.entity_id
+                               AND ((other.entity_id, other.observation_id) = (candidate.subject_id, candidate.decision_observation_id)
+                                 OR (other.entity_id, other.observation_id) = (candidate.claimant_id, candidate.claim_observation_id))
+                         )
+                   ) AS ambiguous
+            FROM read_model.published_identity entry
+            WHERE entry.entity_id = @id AND entry.kind = 'organization'
+        ), root AS MATERIALIZED (
+            SELECT requested.*, coalesce(read_model.equivalent_organization_anchor(requested.entity_id), requested.entity_id) AS canonical_id
+            FROM requested
+        ), links AS MATERIALIZED (
+            SELECT link.* FROM root
+            JOIN read_model.organization_registration_links link ON link.canonical_id = root.canonical_id
+        )
+        SELECT root.display_name AS RequestedName, root.source AS RequestedSource, root.ambiguous,
+               root.canonical_id AS CanonicalId, piece.CanonicalName, piece.CanonicalSource,
+               piece.AliasId, piece.AliasName, piece.AliasSource,
+               piece.Method, piece.RuleVersion, piece.ReferenceId, piece.Authority, piece.Identifier,
+               piece.CanonicalObservationId, piece.AliasObservationId, piece.Side,
+               piece.Dataset, piece.Producer, piece.ExternalId, piece.Title, piece.Url, piece.License,
+               piece.CollectedAt, piece.PublishedAt, piece.ObservedAt, piece.Locator, piece.Version,
+               piece.Sha256, piece.Revision, piece.ObservationKey, piece.AssertionKind
+        FROM root
+        LEFT JOIN LATERAL (
+            SELECT anchor.display_name AS CanonicalName, anchor.source AS CanonicalSource,
+                   link.alias_id AS AliasId, alias.display_name AS AliasName, alias.source AS AliasSource,
+                   link.method, link.rule_version AS RuleVersion, link.reference_id AS ReferenceId, link.authority, link.identifier,
+                   link.canonical_observation_id AS CanonicalObservationId, link.alias_observation_id AS AliasObservationId,
+                   side.ordinal AS Side, batch.source AS Dataset, doc.producer, doc.external_id AS ExternalId,
+                   doc.title, doc.url, doc.license, doc.collected_at AS CollectedAt, doc.published_on::text AS PublishedAt,
+                   observation.observed_on::text AS ObservedAt, observation.locator, doc.version, doc.sha256,
+                   batch.revision, observation.external_id AS ObservationKey, observation.assertion_kind AS AssertionKind
+            FROM links link
+            -- Keep both publication checks scoped to the attested observations.
+            CROSS JOIN LATERAL (
+                SELECT display_name, source FROM read_model.published_identity
+                WHERE (entity_id, observation_id) = (link.canonical_id, link.canonical_observation_id) LIMIT 1
+            ) anchor
+            CROSS JOIN LATERAL (
+                SELECT display_name, source FROM read_model.published_identity
+                WHERE (entity_id, observation_id) = (link.alias_id, link.alias_observation_id) LIMIT 1
+            ) alias
+            CROSS JOIN LATERAL (VALUES (1, link.canonical_observation_id), (2, link.alias_observation_id)) side(ordinal, observation_id)
+            JOIN ingestion.public_observation observation ON observation.id = side.observation_id
+            JOIN ingestion.batch batch ON batch.id = observation.batch_id
+            LEFT JOIN ingestion.observation_document linked ON linked.observation_id = observation.id
+            JOIN ingestion.document doc ON doc.id = coalesce(linked.document_id, batch.document_id)
+            WHERE link.canonical_id = root.canonical_id
+              AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document withdrawn WHERE withdrawn.id = doc.id)
+        ) piece ON true
+        ORDER BY piece.AliasId, piece.ReferenceId, piece.CanonicalObservationId, piece.AliasObservationId, piece.Side
+        """;
+
+    private sealed record OrganizationPiece(string RequestedName, string RequestedSource, bool Ambiguous,
+        Guid CanonicalId, string? CanonicalName, string? CanonicalSource, Guid? AliasId, string? AliasName, string? AliasSource,
+        string? Method, int? RuleVersion, string? ReferenceId, string? Authority, string? Identifier,
+        long? CanonicalObservationId, long? AliasObservationId, int? Side, string? Dataset, string? Producer,
+        string? ExternalId, string? Title, string? Url, string? License, DateTime? CollectedAt, string? PublishedAt,
+        string? ObservedAt, string? Locator, string? Version, string? Sha256, long? Revision, string? ObservationKey,
+        string? AssertionKind)
+    {
+        public string? SourceReference => Revision is { } revision && Dataset is not null && ObservationKey is not null
+            ? CanonicalReads.Reference("organization", Dataset, revision, ObservationKey) : null;
+
+        public object Evidence() => new
+        {
+            id = SourceReference,
+            SourceReference,
+            publicReference = true,
+            Dataset,
+            Producer,
+            ExternalId,
+            Title,
+            Url,
+            License,
+            CollectedAt,
+            PublishedAt,
+            ObservedAt,
+            Locator,
+            Version,
+            Sha256,
+            Revision,
+            ObservationKey,
+            nature = CanonicalReads.EvidenceNature(AssertionKind!)
+        };
+    }
+}
