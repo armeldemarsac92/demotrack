@@ -1,8 +1,8 @@
-using System.Data;
 using System.Globalization;
 using System.Net;
 using System.Runtime.ExceptionServices;
 using Dapper;
+using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Knowledge;
 using Demotrack.Ingestion;
 using Npgsql;
@@ -35,40 +35,22 @@ internal sealed class HatvpParliamentChecks(
         ArgumentOutOfRangeException.ThrowIfGreaterThan(batches, MaxBatches);
 
         await using var connection = await dataSource.OpenConnectionAsync(token);
-        // Share one collector between the CLI and worker replicas without a transaction over HTTP.
-        if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
-            "SELECT pg_try_advisory_lock(hashtextextended(@Source, 0))", new { Source }, cancellationToken: token)))
+        await using var collection = new ProviderCollection(connection, Source);
+        if (!await collection.TryLockAsync(token))
             return 0;
 
+        var now = clock.GetUtcNow();
+        if (await collection.PendingAsync(now, token) is { } blocked)
+            throw new HatvpRateLimitedException(blocked.Until - now.UtcDateTime);
         try
         {
-            var blockedUntil = await connection.QuerySingleOrDefaultAsync<DateTime?>(new CommandDefinition("""
-                SELECT blocked_until FROM knowledge.enrichment_provider_cooldown WHERE provider = @Source
-                """, new { Source }, cancellationToken: token));
-            if (blockedUntil - clock.GetUtcNow().UtcDateTime is { } delay && delay > TimeSpan.Zero)
-                throw new HatvpRateLimitedException(delay);
-
             var origin = scheduled ? "scheduled_collection" : "manual_import";
-            try
-            {
-                return await CollectIndexAsync(connection, limit, batches, origin, token);
-            }
-            catch (HatvpRateLimitedException error)
-            {
-                await connection.ExecuteAsync(new CommandDefinition("""
-                    INSERT INTO knowledge.enrichment_provider_cooldown AS provider (provider, blocked_until)
-                    VALUES (@Source, @blockedUntil)
-                    ON CONFLICT (provider) DO UPDATE
-                    SET blocked_until = greatest(provider.blocked_until, EXCLUDED.blocked_until)
-                    """, new { Source, blockedUntil = clock.GetUtcNow() + error.RetryAfter }));
-                throw;
-            }
+            return await CollectIndexAsync(connection, limit, batches, origin, token);
         }
-        finally
+        catch (HatvpRateLimitedException error)
         {
-            if (connection.State == ConnectionState.Open)
-                await connection.ExecuteAsync(new CommandDefinition(
-                    "SELECT pg_advisory_unlock(hashtextextended(@Source, 0))", new { Source }));
+            await collection.DeferAsync(clock.GetUtcNow() + error.RetryAfter, error.StatusCode);
+            throw;
         }
     }
 

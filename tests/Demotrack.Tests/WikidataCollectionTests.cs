@@ -45,8 +45,38 @@ public sealed class WikidataCollectionTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OversizedBatchYieldsAValidPartBeforeFailureOrCancellation(bool cancel)
+    {
+        using var provider = new EntityProvider(ids => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(ids.Length > 1 ? new string('a', 300 * 1024) : ids[0] == "Q11"
+                ? "{\"success\":1,\"entities\":{\"Q11\":" + Entity("Q11", 0) + "}}" : "{", Encoding.UTF8, "application/json")
+        });
+        var connector = new WikidataConnector(provider, TimeProvider.System, Configuration("Q11", "Q12"));
+        using var stop = new CancellationTokenSource();
+        await using var parts = connector.ReadBatchesAsync(connector.Selections(), stop.Token).GetAsyncEnumerator();
+
+        Assert.True(await parts.MoveNextAsync());
+        Assert.Equal("Q11", Assert.Single(parts.Current.Items).Qid);
+        Assert.Equal(["Q11|Q12", "Q11"], provider.Calls);
+        if (cancel)
+        {
+            stop.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => parts.MoveNextAsync().AsTask());
+            Assert.Equal(["Q11|Q12", "Q11"], provider.Calls);
+            return;
+        }
+        await Assert.ThrowsAsync<InvalidDataException>(() => parts.MoveNextAsync().AsTask());
+        Assert.Equal(["Q11|Q12", "Q11", "Q12"], provider.Calls);
+    }
+
+    [Theory]
     [InlineData(HttpStatusCode.OK)]
     [InlineData(HttpStatusCode.TooManyRequests)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    [InlineData(HttpStatusCode.Forbidden)]
     public async Task InvalidResponseOrRateLimitDoesNotSplitTheBatch(HttpStatusCode status)
     {
         using var provider = new EntityProvider(_ => new HttpResponseMessage(status)
@@ -54,12 +84,16 @@ public sealed class WikidataCollectionTests
             Content = new StringContent("{", Encoding.UTF8, "application/json"),
             Headers = { RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromMinutes(1)) }
         });
-        var connector = new WikidataConnector(provider, TimeProvider.System, Configuration("Q11", "Q12"));
+        var connector = new WikidataConnector(provider, new CollectionClock(provider), Configuration("Q11", "Q12"));
 
         if (status == HttpStatusCode.OK)
             await Assert.ThrowsAsync<InvalidDataException>(() => connector.ReadAsync(connector.Selections(), default));
         else
-            await Assert.ThrowsAsync<HttpRequestException>(() => connector.ReadAsync(connector.Selections(), default));
+        {
+            var error = await Assert.ThrowsAsync<PublicationRateLimitedException>(() => connector.ReadAsync(connector.Selections(), default));
+            Assert.Equal(status, error.StatusCode);
+            Assert.Equal(DateTimeOffset.UnixEpoch.AddSeconds(61), error.BlockedUntil);
+        }
         Assert.Equal("Q11|Q12", Assert.Single(provider.Calls));
     }
 

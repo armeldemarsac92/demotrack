@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using static Demotrack.Canonical.Ingestion.DocumentaryReviewRepository;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Messaging;
@@ -7,7 +8,8 @@ using Npgsql;
 
 namespace Demotrack.Canonical;
 
-internal sealed class DocumentaryReviewImport(NpgsqlDataSource dataSource, CadaConnector cada, WikidataConnector wikidata)
+internal sealed class DocumentaryReviewImport(NpgsqlDataSource dataSource, CadaConnector cada, WikidataConnector wikidata,
+    TimeProvider clock)
 {
     internal static readonly JournalSource CadaJournal = new(CadaConnector.Source, "b.publication_mode = 'private_facts'");
     internal static readonly JournalSource WikidataJournal = new(WikidataConnector.Source, "b.publication_mode = 'private_facts'");
@@ -39,25 +41,51 @@ internal sealed class DocumentaryReviewImport(NpgsqlDataSource dataSource, CadaC
 
     public async Task<IReadOnlyList<SnapshotResult>> ImportWikidataAsync(CancellationToken token)
     {
-        var (eligible, _) = await SelectWikidataAsync(null, TimeSpan.Zero, token);
-        if (eligible.Count == 0)
+        var (results, _) = await ReadWikidataAsync(null, TimeSpan.Zero, token);
+        if (results.Count == 0)
             throw new InvalidOperationException("Aucune notice biographique officielle active pour la sélection Wikidata.");
-        return await ImportWikidataAsync(eligible, token);
+        return results;
     }
 
     public async Task<(TimeSpan Delay, string? Outcome)> CollectWikidataAsync(DateTimeOffset now, TimeSpan interval, CancellationToken token)
     {
-        var (eligible, delay) = await SelectWikidataAsync(now, interval, token);
-        if (eligible.Count == 0)
-            return (delay, null);
-        var results = await ImportWikidataAsync(eligible, token);
+        var (results, delay) = await ReadWikidataAsync(now, interval, token);
         return (delay, Summarize(results)?.Outcome);
+    }
+
+    private async Task<(IReadOnlyList<SnapshotResult> Results, TimeSpan Delay)> ReadWikidataAsync(
+        DateTimeOffset? now, TimeSpan interval, CancellationToken token)
+    {
+        await using var db = await dataSource.OpenConnectionAsync(token);
+        await using var collection = new ProviderCollection(db, WikidataConnector.Source);
+        if (!await collection.TryLockAsync(token))
+            throw new InvalidOperationException("Une collecte Wikidata est déjà en cours.");
+        if (await collection.PendingAsync(clock.GetUtcNow(), token) is { } blocked)
+            throw new PublicationRateLimitedException(blocked.Until, (HttpStatusCode?)blocked.Status ?? HttpStatusCode.TooManyRequests);
+
+        var (eligible, delay) = await SelectWikidataAsync(db, now, interval, token);
+        if (eligible.Count == 0)
+            return ([], delay);
+
+        var notices = eligible.ToDictionary(i => i.Qid, CanonicalWikidataObservations.PrimaryNotice);
+        try
+        {
+            var results = await IndependentCaptures.AcceptAsync(
+                wikidata.ReadBatchesAsync(eligible, token),
+                item => AcceptWikidataAsync(db, item, notices[item.Qid], token), token);
+            return (results, delay);
+        }
+        catch (PublicationRateLimitedException error)
+        {
+            await collection.DeferAsync(error.BlockedUntil, error.StatusCode);
+            throw;
+        }
     }
 
     // A due edition is selected by entity. Successful captures persist their next
     // collection deadline even if another entity fails or the worker restarts.
     private async Task<(IReadOnlyList<WikidataSelection> Eligible, TimeSpan Delay)> SelectWikidataAsync(
-        DateTimeOffset? now, TimeSpan interval, CancellationToken token)
+        NpgsqlConnection db, DateTimeOffset? now, TimeSpan interval, CancellationToken token)
     {
         var selections = wikidata.Selections();
         if (selections.Count == 0)
@@ -65,7 +93,6 @@ internal sealed class DocumentaryReviewImport(NpgsqlDataSource dataSource, CadaC
 
         var eligible = new List<WikidataSelection>();
         var delay = interval;
-        await using var db = await dataSource.OpenConnectionAsync(token);
         foreach (var selection in selections)
         {
             var notice = CanonicalWikidataObservations.PrimaryNotice(selection);
@@ -97,26 +124,10 @@ internal sealed class DocumentaryReviewImport(NpgsqlDataSource dataSource, CadaC
         return new(null, results.Max(result => result.Revision), outcome, results.Sum(result => result.Observations));
     }
 
-    private async Task<IReadOnlyList<SnapshotResult>> ImportWikidataAsync(IReadOnlyList<WikidataSelection> eligible, CancellationToken token)
-    {
-        var (snapshots, errors) = await wikidata.ReadAsync(eligible, token);
-        var notices = eligible.ToDictionary(i => i.Qid, CanonicalWikidataObservations.PrimaryNotice);
-        var results = new List<SnapshotResult>();
-        var rejected = errors.Count;
-        foreach (var snapshot in snapshots)
-        {
-            try { results.Add(await AcceptWikidataAsync(snapshot, notices[snapshot.Qid], token)); }
-            catch (InvalidDataException) { rejected++; }
-        }
-        if (rejected != 0)
-            throw new InvalidDataException($"{rejected} entités Wikidata n’ont pas fourni de réponse valide.");
-        return results;
-    }
-
-    private async Task<SnapshotResult> AcceptWikidataAsync(WikidataSnapshot input, OfficialNotice notice, CancellationToken token)
+    private static async Task<SnapshotResult> AcceptWikidataAsync(NpgsqlConnection db, WikidataSnapshot input,
+        OfficialNotice notice, CancellationToken token)
     {
         var snapshot = CanonicalWikidataObservations.Build(input);
-        await using var db = await dataSource.OpenConnectionAsync(token);
         await using var transaction = await db.BeginTransactionAsync(token);
         // Serialize the admission with corrections and withdrawals of the official notice.
         await SnapshotStore.LockSourceAsync(db, transaction, notice.Source, token);

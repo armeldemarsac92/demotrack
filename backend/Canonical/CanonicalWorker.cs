@@ -175,7 +175,18 @@ internal static class CanonicalWorker
 
         internal async Task<TimeSpan> RunOnceAsync(CollectionSchedule schedule, CancellationToken token)
         {
-            var delay = await CollectAsync(schedule, token);
+            TimeSpan delay;
+            try
+            {
+                delay = await CollectAsync(schedule, token);
+            }
+            catch (PublicationRateLimitedException error) when (!token.IsCancellationRequested)
+            {
+                var remaining = error.BlockedUntil - clock.GetUtcNow();
+                logger.LogWarning("Collecte {Source} différée jusqu’au {Until} (HTTP {StatusCode})",
+                    schedule.Source, error.BlockedUntil, (int?)error.StatusCode);
+                return remaining > TimeSpan.Zero ? remaining : RetryInterval;
+            }
             if (schedule.Source != HatvpConnector.Source ||
                 !services.GetRequiredService<IConfiguration>().GetSection(HatvpDeclarationFields.Authorizations).Exists())
                 return delay;
