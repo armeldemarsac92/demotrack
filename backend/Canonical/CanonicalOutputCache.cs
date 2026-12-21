@@ -30,8 +30,10 @@ internal static class CanonicalOutputCache
         if (host is null || host.Contains(','))
             return;
 
-        app.UseWhen(context => (context.Request.Path.StartsWithSegments("/api/canonical/entities") ||
-            context.Request.Path.StartsWithSegments("/api/canonical/graph")) &&
+        // A shared entry is usable only where this instance serves the route.
+        app.UseWhen(context => context.GetEndpoint() is RouteEndpoint &&
+            (context.Request.Path.StartsWithSegments("/api/canonical/entities") ||
+             context.Request.Path.StartsWithSegments("/api/canonical/graph")) &&
             !context.Request.Path.Value!.TrimEnd('/').EndsWith("/declared-collaborations", StringComparison.OrdinalIgnoreCase) &&
             HttpMethods.IsGet(context.Request.Method) && context.Request.Query.All(entry => entry.Value.Count <= 1), branch =>
         {

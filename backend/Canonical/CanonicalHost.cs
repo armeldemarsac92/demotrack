@@ -134,7 +134,8 @@ internal static class CanonicalHost
             builder.Services.AddSingleton<RneImport>();
         }
 
-        var redis = builder.Configuration.GetConnectionString("Redis");
+        var publishReads = runApi && builder.Configuration.GetValue("Canonical:PublishReads", true);
+        var redis = publishReads ? builder.Configuration.GetConnectionString("Redis") : null;
         if (runApi)
         {
             builder.Services.AddApiServices();
@@ -211,7 +212,7 @@ internal static class CanonicalHost
                 return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
             }
         });
-        if (app.Configuration.GetValue("Canonical:PublishReads", true))
+        if (publishReads)
             CanonicalReads.MapCanonicalReads(app);
         await app.RunAsync();
         return 0;
