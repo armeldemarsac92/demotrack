@@ -73,12 +73,7 @@ public sealed partial class BiographyNoticesTests
                 [capture], [], 1, sha, Acquired.AddMinutes(ordinal), default)).Outcome);
         }
 
-        async Task<SnapshotResult?> Resume(string[] replies)
-        {
-            using var provider = new HttpClient(new Replies(replies));
-            return await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Ecologie,
-                new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false)), default);
-        }
+        Task<SnapshotResult?> Resume(string[] replies) => ResumeWithRepliesAsync(database, settings, BiographyNotices.Ecologie, replies);
 
         PositionRelationJudgment Judgment(string text, string former, string replacement, RawCitation[] support) =>
             new(1, null, Holder, true, "rectification", ["fin"], text, "Pour le premier exercice", null, null, null,

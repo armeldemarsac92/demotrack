@@ -98,12 +98,16 @@ internal static class SourceCatalog
 
         new(HatvpConnector.Source, HatvpObservations.MappingVersion, Daily, services => services.TryAddSingleton<HatvpConnector>(),
             async (services, _, token) => await HatvpDeclarationFields.ImportAsync(services, token))
-        { RecheckProviderLinks = true },
+        {
+            RecheckProviderLinks = true,
+            DocumentBatch = services => HatvpDeclarationFields.BatchSource(services.GetRequiredService<IConfiguration>())
+        },
         new(EthicsConnector.Source, EthicsObservations.MappingVersion, Daily, services =>
         {
             services.TryAddSingleton<EthicsConnector>();
             services.TryAddSingleton<EthicsObservations>();
-        }, async (services, _, token) => await services.GetRequiredService<EthicsObservations>().ImportAsync(token)),
+        }, async (services, _, token) => await services.GetRequiredService<EthicsObservations>().ImportAsync(token))
+        { DocumentBatch = services => MobilityAnalysisBinding.BatchSource(services.GetRequiredService<IConfiguration>()) },
         new(HatvpParliamentChecks.Source, "", TimeSpan.FromHours(1), services =>
         {
             services.TryAddSingleton<HatvpParliamentReferences>();
@@ -120,6 +124,8 @@ internal static class SourceCatalog
         }) { Enabled = config => HatvpEnabled(config, HatvpMunicipalChecks.Source) },
         new(BodaccMandates.Source, "", TimeSpan.FromHours(1), services => services.TryAddSingleton<BodaccMandates>())
         {
+            DocumentBatch = services => BodaccAdministration.BatchSource(services.GetRequiredService<NpgsqlDataSource>(),
+                services.GetRequiredService<IConfiguration>()),
             Enabled = config => config.GetValue($"Sync:Sources:{BodaccMandates.Source}", HatvpEnabled(config, "hatvp-bodacc"))
         },
 
@@ -129,7 +135,7 @@ internal static class SourceCatalog
             AcceptsArchive = true,
             Enabled = config => config.GetValue($"Sync:Sources:{BiographyConnector.Source}", false),
             Collect = (services, _, now, token) => BiographyNotices.CollectAsync(services, BiographyConnector.Source, Monthly, now,
-                ct => BiographyNotices.ImportManifestAsync(services, null, ct), token)
+                ct => BiographyNotices.ImportManifestAsync(services, null, ct), token, pendingInterval: TimeSpan.FromHours(1))
         },
         Biography(BiographyNotices.Ecologie, Weekly),
         Biography(BiographyNotices.Bercy, Daily) with { DocumentWithdrawalAlias = BiographyAdapters.PermalinkAlias },
@@ -177,11 +183,13 @@ internal static class SourceCatalog
 
     internal static IEnumerable<SourceAdapter> Scheduled => Adapters.Where(a => a.Interval.HasValue);
 
-    internal static void RegisterDocumentBatches(IServiceCollection services)
+    internal static void RegisterDocumentBatches(IServiceCollection services, IConfiguration configuration)
     {
         foreach (var adapter in Adapters)
             if (adapter.DocumentBatch is { } factory)
                 services.AddTransient(factory);
+        foreach (var policy in DocumentQualification.Sources(configuration))
+            services.AddSingleton(policy);
     }
 
     private static bool HatvpEnabled(IConfiguration config, string source) =>
@@ -246,6 +254,7 @@ internal static class SourceCatalog
             AcceptsArchive = true,
             ValidArchive = reader.IsSelector,
             HearingProof = reader.Proof,
+            DocumentBatch = services => ParliamentaryHearingImport.BatchSource(services.GetRequiredService<IConfiguration>(), reader),
             Collect = (services, config, _, token) => services.GetRequiredService<ParliamentaryHearingImport>()
                 .CollectAsync(reader.Source, config, Daily, token)
         };
@@ -264,14 +273,19 @@ internal static class SourceCatalog
             publisher.Register(services);
         }
 
+        DocumentBatchSource Batch(IServiceProvider services) =>
+            ProfessionalPublication.BatchSource(services.GetRequiredService<IConfiguration>(), publisher.Source);
+
         if (publisher.Import is not { } import)
-            return new(publisher.Source, ProfessionalPublication.MappingVersion, null, Register);
+            return new(publisher.Source, ProfessionalPublication.MappingVersion, null, Register) { DocumentBatch = Batch };
         return new(publisher.Source, ProfessionalPublication.MappingVersion, Daily, Register,
             (services, selection, token) => import(services, selection.Archive, token))
         {
             AcceptsArchive = true,
+            DocumentBatch = Batch,
             ValidArchive = ProfessionalPublicationWindows.ValidSelector,
-            ImportSucceeded = outcome => outcome is "catalogue-collected" or "catalogue-current" or "archive-complete" or "no-eligible-leads" or
+            ImportSucceeded = outcome => DocumentExtraction.AwaitingBatch(outcome) ||
+                outcome is "catalogue-collected" or "catalogue-current" or "archive-complete" or "no-eligible-leads" or
                 "publication-pending" or "evidence-pending" or "transfer-pending" or "unverified" or "no-anchored-fact",
             Collect = (services, _, now, token) => ProfessionalPublicationWindows.CollectAsync(services, publisher.Source, import, now, token)
         };

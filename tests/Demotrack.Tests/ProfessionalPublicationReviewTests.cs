@@ -1,4 +1,3 @@
-using System.Net;
 using System.Text.Json;
 using Dapper;
 using Demotrack.Ingestion;
@@ -162,7 +161,15 @@ public sealed class ProfessionalPublicationReviewTests
         string Confirm(NormalizedFact fact) => Lines([new DecisionReview(holder, "confirmed", raw[fact.N - 1].Citations,
             fact.N, fact.Fonction, fact.Organisme, Prenom: "Alice Marie", Nom: "Exemple")]);
         var abstention = Lines([new DecisionReview("Marie Exemple", "unknown", [], 1)]);
-        using var http = new HttpClient(new Replies(Lines(raw), Lines(facts), Confirm(facts[0]), Confirm(facts[1]), abstention));
+        using var http = new HttpClient(new BatchReplies(body =>
+        {
+            var input = JsonElement.Parse(body.GetProperty("input").GetString()!);
+            if (input.ValueKind == JsonValueKind.Array)
+                return input[0].TryGetProperty("n", out _) ? Lines(facts) : Lines(raw);
+            var question = input.GetProperty("proposition");
+            return question.GetProperty("titulaire").GetString() == holder
+                ? Confirm(facts[question.GetProperty("passage").GetInt32() - 1]) : abstention;
+        }));
         var luna = new LunaResponses(http, "test", "qualification", false);
         var config = new ConfigurationManager();
         var grant = ProfessionalPublication.Authorizations + ":0:";
@@ -170,6 +177,7 @@ public sealed class ProfessionalPublicationReviewTests
         config[grant + "Sha256"] = digest;
         config[grant + "Reference"] = "fixture-rights";
         config[grant + "MayPublish"] = "true";
+        config[grant + "MayUpload"] = "true";
         config[grant + "Destination"] = luna.Destination;
         config["Canonical:DocumentAnalysis:Region"] = "Global";
         config["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
@@ -181,7 +189,7 @@ public sealed class ProfessionalPublicationReviewTests
             "fixture", "Test", digest);
         Assert.Equal("captured", await ProfessionalPublication.CaptureAsync(services, source,
             new(document, passages, ["paragraphe 1", "paragraphe 2"], []), default));
-        var result = await ProfessionalPublication.ResumeAsync(services, source, default);
+        var result = await ProfessionalPublicationTests.ResumeBatchesAsync(services, source, luna);
         Assert.Equal("accepted", result?.Outcome);
         Assert.Equal(6, result?.Observations);
         var roles = (await db.QueryAsync<(string Person, string Employer, string Title)>("""
@@ -236,21 +244,5 @@ public sealed class ProfessionalPublicationReviewTests
         Assert.True(ProfessionalPublication.PublisherSiteMatches("https://cabinet.example", "https://cabinet.example/legal", "https://cabinet.example/equipe"));
         Assert.False(ProfessionalPublication.PublisherSiteMatches("https://cabinet.example", "https://cabinet.example:444/legal", "https://cabinet.example/equipe"));
         Assert.False(ProfessionalPublication.PublisherSiteMatches("https://cabinet.example", "https://autre.cabinet.example/legal", "https://cabinet.example/equipe"));
-    }
-    private sealed class Replies(params string[] answers) : HttpMessageHandler
-    {
-        private int index;
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(JsonSerializer.Serialize(new
-                {
-                    model = LunaResponses.Model,
-                    status = "completed",
-                    output = new[] { new { type = "message", role = "assistant", status = "completed",
-                        content = new[] { new { type = "output_text", text = answers[index++] } } } },
-                    usage = new { input_tokens = 20, input_tokens_details = new { cached_tokens = 0 }, output_tokens = 32 }
-                }))
-            });
     }
 }

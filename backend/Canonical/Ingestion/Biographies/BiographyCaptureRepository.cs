@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Ingestion;
@@ -25,6 +26,8 @@ internal sealed record BiographyCaptureState
 
 internal sealed record BiographyReadingDocument(long Id, string Sha256, string InputSha256, string Input, string Url, DateTime? Publication);
 internal sealed record BiographyReadingAnswer(Guid AttemptId, string Facts, string Raw);
+internal sealed record PendingBiographyNotice(long DocumentId, string Sha256, BiographyNotice Notice);
+internal sealed record PendingBiographyManifest(Guid CaptureId, DateTime CapturedAt, long Revision, PendingBiographyNotice[] Notices);
 
 internal static class BiographyCaptureRepository
 {
@@ -154,14 +157,54 @@ internal static class BiographyCaptureRepository
     }
 
     internal static Task FinishManifestAsync(NpgsqlConnection db, NpgsqlTransaction tx, string source, DateTimeOffset collectedAt,
-        string fingerprint, string[] gone, int received, CancellationToken token) =>
+        string fingerprint, string[] gone, int received, CancellationToken token, bool pending) =>
         db.ExecuteAsync(new CommandDefinition("""
             INSERT INTO ingestion.biography_capture(source, captured_at, fingerprint, members, gone, received, ready, completed)
-            VALUES (@source, @collectedAt, @fingerprint, '{}', @gone, @Received, false, true)
+            VALUES (@source, @collectedAt, @fingerprint, '{}', @gone, @Received, false, @completed)
             ON CONFLICT (source) DO UPDATE SET captured_at = EXCLUDED.captured_at, fingerprint = EXCLUDED.fingerprint,
-                gone = EXCLUDED.gone, received = EXCLUDED.received, completed = true
-            """, new { source, collectedAt = collectedAt.ToUniversalTime(), fingerprint, gone, Received = received },
+                gone = EXCLUDED.gone, received = EXCLUDED.received, completed = EXCLUDED.completed
+            """, new { source, collectedAt = collectedAt.ToUniversalTime(), fingerprint, gone, Received = received, completed = !pending },
             tx, cancellationToken: token));
+
+    internal static async Task<PendingBiographyManifest?> ReadPendingManifestAsync(NpgsqlConnection db,
+        NpgsqlTransaction? tx, CancellationToken token)
+    {
+        var rows = (await db.QueryAsync<(Guid CaptureId, DateTime CapturedAt, long Revision, long DocumentId, string Sha256, string Notice)>(
+            new CommandDefinition("""
+                SELECT p.capture_id, c.captured_at, s.revision, d.id, d.sha256, p.notice::text
+                FROM ingestion.available_pending_biography_manifest p
+                JOIN ingestion.document d ON d.id = p.input_id
+                JOIN ingestion.biography_capture c ON c.source = d.source AND NOT c.completed
+                JOIN ingestion.source s ON s.key = c.source
+                ORDER BY d.id
+                """, transaction: tx, cancellationToken: token))).ToArray();
+        if (rows.Length == 0)
+            return null;
+        var first = rows[0];
+        return new(first.CaptureId, first.CapturedAt, first.Revision, rows.Select(row =>
+            new PendingBiographyNotice(row.DocumentId, row.Sha256, JsonSerializer.Deserialize<BiographyNotice>(row.Notice)!)).ToArray());
+    }
+
+    internal static async Task<bool> ReplacePendingManifestAsync(NpgsqlConnection db, NpgsqlTransaction tx,
+        IReadOnlyList<(long DocumentId, BiographyNotice Notice)> pending, CancellationToken token)
+    {
+        await db.ExecuteAsync(new CommandDefinition("DELETE FROM ingestion.pending_biography_manifest",
+            transaction: tx, cancellationToken: token));
+        if (pending.Count == 0)
+            return false;
+        var captureId = Guid.NewGuid();
+        foreach (var item in pending)
+            await db.ExecuteAsync(new CommandDefinition("""
+                INSERT INTO ingestion.pending_biography_manifest (capture_id, input_id, notice)
+                VALUES (@captureId, @DocumentId, @notice::jsonb)
+                """, new { captureId, item.DocumentId, notice = JsonSerializer.Serialize(item.Notice) }, tx, cancellationToken: token));
+        await db.ExecuteAsync(new CommandDefinition("""
+            DELETE FROM ingestion.pending_biography_manifest pending
+            WHERE NOT EXISTS (SELECT FROM ingestion.available_pending_biography_manifest allowed WHERE allowed.input_id = pending.input_id)
+            """, transaction: tx, cancellationToken: token));
+        return await db.ExecuteScalarAsync<bool>(new CommandDefinition("SELECT EXISTS (SELECT FROM ingestion.pending_biography_manifest)",
+            transaction: tx, cancellationToken: token));
+    }
 
     internal static Task<IEnumerable<BiographyReadingDocument>> ReadMembersAsync(NpgsqlConnection db, string source, long[] members, CancellationToken token) =>
         db.QueryAsync<BiographyReadingDocument>(new CommandDefinition("""

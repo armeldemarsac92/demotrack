@@ -57,7 +57,7 @@ public sealed partial class BiographyNoticesTests
         await PublishAsync(new string('b', 64), current, "2013", 1, answer, answer);
 
         Assert.True(attested);
-        Assert.Equal("rectification", await db.QuerySingleAsync<string>("SELECT verdict FROM knowledge.position_relation"));
+        Assert.Equal("rectification", await db.QuerySingleAsync<string>("SELECT verdict FROM knowledge.position_relation WHERE reason IS NULL"));
         Assert.Equal("2013", await db.QuerySingleAsync<string>("SELECT to_char(effective_to,'YYYY') FROM read_model.position"));
         Assert.Equal(new[] { act.Document.Url, registry.Document.Url }, await db.QueryAsync<string>("""
             SELECT a.url FROM read_model.biography_attachment a JOIN read_model.position p ON p.observation_id = a.role_observation_id
@@ -78,9 +78,8 @@ public sealed partial class BiographyNoticesTests
                 "2026-10-25", Holder, "Parcours professionnel", [Holder, text], [0, 1]);
             Assert.Equal("analysis-queued", (await BiographyCapture.StageAsync(database, settings, adapter, [notice], [], 1, sha,
                 Acquired.AddMinutes(ordinal), default)).Outcome);
-            using var provider = new HttpClient(new Replies([.. ExerciseReplies(notice, "2010", "2010", end, end), .. relations]));
-            var result = await BiographyNotices.ResumeAsync(database, settings, adapter,
-                new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false)), default, clients, TimeProvider.System);
+            var result = await ResumeWithRepliesAsync(database, settings, adapter,
+                [.. ExerciseReplies(notice, "2010", "2010", end, end), .. relations], clients, TimeProvider.System);
             Assert.Equal("accepted", result?.Outcome);
             await projection.ProjectAsync(ObservationBatchAccepted.Create(result!.BatchId!.Value, source, result.Revision), default);
         }

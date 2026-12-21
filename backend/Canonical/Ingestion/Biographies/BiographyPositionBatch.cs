@@ -36,7 +36,9 @@ internal sealed record BiographyPositionBatch(PriorPosition[] History, int Offse
         var context = new PositionRelationContext(input.Subject!, input.Passages, candidates, questions);
         var approvals = evidence.Approvals;
         var binding = new JointDocumentBinding(source, notice.Approval, approvals, evidence.Observations);
-        var result = await extraction.ReviewPositionsAsync(notice.Approval, context, approvals, Allowed, binding, token, evidence.PassageCounts);
+        var reader = extraction.ForTransfer(BiographyCapture.Permitted(configuration, source, input, upload: true) &&
+            evidence.Inputs.All(previous => BiographyCapture.Permitted(configuration, source, previous, upload: true)));
+        var result = await reader.ReviewPositionsAsync(notice.Approval, context, approvals, Allowed, binding, token, evidence.PassageCounts);
         return this with
         {
             Binding = binding,

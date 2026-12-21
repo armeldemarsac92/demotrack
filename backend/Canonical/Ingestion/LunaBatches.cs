@@ -10,7 +10,7 @@ using System.Text.Json;
 namespace Demotrack.Canonical.Ingestion;
 
 internal sealed record OpenAiBatchState(string Id, string Status, string InputFileId, string? OutputFileId,
-    string? ErrorFileId);
+    string? ErrorFileId, int[] ValidationErrors);
 
 internal sealed class OpenAiBatchException(HttpStatusCode status, DateTimeOffset retryAt)
     : HttpRequestException("OpenAI Batch request failed.", null, status)
@@ -171,8 +171,14 @@ internal sealed partial class LunaResponses
         if (status is not ("validating" or "failed" or "in_progress" or "finalizing" or "completed" or "expired"
             or "cancelling" or "cancelled"))
             throw new InvalidDataException("OpenAI returned an invalid batch status.");
+        var lines = batch.TryGetProperty("errors", out var errors) && errors.ValueKind == JsonValueKind.Object
+            && errors.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array
+            ? data.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object)
+                .Select(e => e.TryGetProperty("line", out var n) && n.ValueKind == JsonValueKind.Number &&
+                    n.TryGetInt32(out var position) ? position : 0).Where(i => i > 0).ToArray()
+            : [];
         return new OpenAiBatchState(id, status, RequiredId(batch, "input_file_id"),
-            OptionalId(batch, "output_file_id"), OptionalId(batch, "error_file_id"));
+            OptionalId(batch, "output_file_id"), OptionalId(batch, "error_file_id"), lines);
     }
 
     private async Task<T?> FindResourceAsync<T>(string listPath, DateTimeOffset submittedAfter, bool newestFirst,

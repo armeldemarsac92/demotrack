@@ -1,4 +1,3 @@
-using System.Net;
 using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical;
@@ -8,6 +7,7 @@ using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Xunit;
 using static Demotrack.Tests.PostgreSqlTest;
 
@@ -85,6 +85,7 @@ public sealed class ProfessionalPublicationTests
         config[grant + "Sha256"] = digest;
         config[grant + "Reference"] = "fixture-rights";
         config[grant + "MayPublish"] = "true";
+        config[grant + "MayUpload"] = "true";
         var reply = ConfirmedAffiliation(text);
         using var http = new HttpClient(reply);
         var luna = new LunaResponses(http, "test", "qualification", false);
@@ -97,7 +98,7 @@ public sealed class ProfessionalPublicationTests
         Assert.Equal("captured", await ProfessionalPublication.CaptureAsync(services, source, new(document, [text], ["Page PDF 2"], [url]), default));
         if (prewithdrawn)
             await new SnapshotStore(dataSource).WithdrawAsync(source, "observation", externalId, default);
-        var admitted = await ProfessionalPublication.ResumeAsync(services, source, default);
+        var admitted = await ResumeBatchesAsync(services, source, luna);
         if (prewithdrawn)
         {
             Assert.Empty(await db.QueryAsync("SELECT id FROM ingestion.batch WHERE source = @source", new { source }));
@@ -148,7 +149,8 @@ public sealed class ProfessionalPublicationTests
         config[grant + "Sha256"] = digest;
         config[grant + "Reference"] = "fixture-rights";
         config[grant + "MayPublish"] = "false";
-        var reply = new Reply(JsonSerializer.Serialize(new RawFact("attribution", [new(1, text)])),
+        config[grant + "MayUpload"] = "true";
+        var reply = new BatchReplies(JsonSerializer.Serialize(new RawFact("attribution", [new(1, text)])),
             JsonSerializer.Serialize(new NormalizedFact(1, "exercice", "affirme", "Alix Exemple", "directrice", "Société Exemple"), JsonSerializerOptions.Web),
             JsonSerializer.Serialize(new DecisionReview("Alix Exemple", "confirmed", [new(1, text)], 1,
                 Objet: "directrice", Portee: "Société Exemple", Prenom: "Alix", Nom: "Exemple"), JsonSerializerOptions.Web));
@@ -161,7 +163,7 @@ public sealed class ProfessionalPublicationTests
         var document = new SourceDocument("fixture-edition", "Groupe SOS", "Actualités", "/actualites/fixture/", url,
             "Article fictif", "2026-12-20T00:00:00Z", "2026-12-01", "fixture", "Droits réservés", digest);
         Assert.Equal("captured", await ProfessionalPublication.CaptureAsync(services, source, new(document, [text], ["paragraphe 1"], [url]), default));
-        Assert.Equal("publication-pending", (await ProfessionalPublication.ResumeAsync(services, source, default))?.Outcome);
+        Assert.Equal("publication-pending", (await ResumeBatchesAsync(services, source, luna))?.Outcome);
         Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.batch"));
         var answer = await db.QuerySingleAsync<(Guid Attempt, string Facts)>("SELECT attempt_id,facts::text FROM knowledge.document_normalized_facts");
         config[grant + "MayPublish"] = "true";
@@ -172,7 +174,7 @@ public sealed class ProfessionalPublicationTests
         config[review + "Review"] = JsonSerializer.Serialize(new ProfessionalPublication.Review(answer.Attempt,
             DocumentExtraction.Digest(answer.Facts), [new("Alix", "Exemple", [new(1, [1], "exercice", "directrice", "Société Exemple")])],
             Complete: true), JsonSerializerOptions.Web);
-        var admitted = await ProfessionalPublication.ResumeAsync(services, source, default);
+        var admitted = await ResumeBatchesAsync(services, source, luna);
         Assert.Equal("accepted", admitted?.Outcome);
         Assert.Equal(3, admitted?.Observations);
         Assert.Equal(1, await db.ExecuteScalarAsync<int>("""
@@ -211,7 +213,7 @@ public sealed class ProfessionalPublicationTests
                     Objet: role, Portee: "Société Exemple", Prenom: "Alix", Nom: "Exemple"), JsonSerializerOptions.Web)
             ];
         }
-        var reply = new Reply([.. Review("directrice"), .. Review("financière")]);
+        var reply = new BatchReplies([.. Review("directrice"), .. Review("financière")]);
         using var http = new HttpClient(reply);
         var luna = new LunaResponses(http, "test", "qualification", false);
         await using var services = new ServiceCollection().AddSingleton(dataSource)
@@ -227,12 +229,13 @@ public sealed class ProfessionalPublicationTests
             config[grant + "Sha256"] = digest;
             config[grant + "Reference"] = "fixture-rights";
             config[grant + "MayPublish"] = "true";
+            config[grant + "MayUpload"] = "true";
             config[grant + "Destination"] = luna.Destination;
             var document = new SourceDocument("edition", "France Invest", "Études", "etude", url + "#page=1", "Étude",
                 $"{year}-11-22T00:00:00Z", $"{year}-11-01", "etude.pdf", "Test", digest);
             var piece = new ProfessionalPublication.Piece(document, [text], ["Page PDF 1"], [url, "edition-" + year]);
             Assert.Equal("captured", await ProfessionalPublication.CaptureAsync(services, source, piece, default));
-            var admitted = await ProfessionalPublication.ResumeAsync(services, source, default);
+            var admitted = await ResumeBatchesAsync(services, source, luna);
             Assert.Equal("accepted", admitted?.Outcome);
             await projection.ProjectAsync(ObservationBatchAccepted.Create(admitted!.BatchId!.Value, source, admitted.Revision), default);
         }
@@ -263,7 +266,11 @@ public sealed class ProfessionalPublicationTests
     public Task EmployerProfileRequiresAnIndependentPublisherAndLosesSupportWithItsLegalNotice() =>
         CheckCareerAsync(verifiedSite: true);
 
-    private static Task CheckCareerAsync(bool verifiedSite) => WithDatabase(async (dataSource, db) =>
+    [PostgreSqlFact]
+    public Task EmployerProfileAndLegalNoticeHaveIndependentTransferRights() =>
+        CheckCareerAsync(verifiedSite: true, independentTransfers: true);
+
+    private static Task CheckCareerAsync(bool verifiedSite, bool independentTransfers = false) => WithDatabase(async (dataSource, db) =>
     {
         await DatedMandateTests.PublishCareerPlanAsync(dataSource, db);
         const string lead = "SELECT DISTINCT request_key FROM knowledge.professional_publication_lead";
@@ -282,22 +289,30 @@ public sealed class ProfessionalPublicationTests
         var url = verifiedSite ? "https://atelier.example.test/equipe" : "https://revue.example.test/publications";
         var organization = verifiedSite ? null : employer;
         var text = verifiedSite ? "Camille Robin, directrice." : "Camille Robin, directrice de Atelier des Rivages.";
-        var answers = new List<string>();
-        void Read(string quote, NormalizedFact proposal)
+        string[] Reading(string quote, NormalizedFact proposal, DecisionReview review) =>
+        [
+            JsonSerializer.Serialize(new RawFact("attribution", [new(1, quote)])),
+            JsonSerializer.Serialize(proposal, JsonSerializerOptions.Web),
+            JsonSerializer.Serialize(review, JsonSerializerOptions.Web)
+        ];
+        var answers = new Dictionary<string, string[]>
         {
-            answers.Add(JsonSerializer.Serialize(new RawFact("attribution", [new(1, quote)])));
-            answers.Add(JsonSerializer.Serialize(proposal, JsonSerializerOptions.Web));
-        }
+            [text] = Reading(text, new(1, "exercice", "affirme", "Camille Robin", "directrice", organization),
+                new("Camille Robin", "confirmed", [new(1, text)], 1,
+                    Objet: "directrice", Portee: organization, Prenom: "Camille", Nom: "Robin"))
+        };
         if (verifiedSite)
-            Read(legal, new(1, "autre", "affirme", null, null, employer));
-        Read(text, new(1, "exercice", "affirme", "Camille Robin", "directrice", organization));
-        answers.Add(JsonSerializer.Serialize(new DecisionReview("Camille Robin", "confirmed", [new(1, text)], 1,
-            Objet: "directrice", Portee: organization, Prenom: "Camille", Nom: "Robin"), JsonSerializerOptions.Web));
-        if (verifiedSite)
-            answers.Add(JsonSerializer.Serialize(new DecisionReview(employer, "confirmed", [new(1, legal)], 1,
-                Objet: "123456782"), JsonSerializerOptions.Web));
-
-        var reply = new Reply([.. answers]);
+            answers[legal] = Reading(legal, new(1, "autre", "affirme", null, null, employer),
+                new(employer, "confirmed", [new(1, legal)], 1, Objet: "123456782"));
+        var reply = new BatchReplies(body =>
+        {
+            var input = JsonElement.Parse(body.GetProperty("input").GetString()!);
+            if (input.ValueKind == JsonValueKind.Object)
+                return answers[input.GetProperty("passages")[0].GetString()!][2];
+            return input[0].TryGetProperty("citations", out var citations)
+                ? answers[citations[0].GetString()!][1]
+                : answers[input[0].GetProperty("texte").GetString()!][0];
+        });
         using var http = new HttpClient(reply);
         var luna = new LunaResponses(http, "test", "qualification", false);
         var config = new ConfigurationManager();
@@ -320,16 +335,49 @@ public sealed class ProfessionalPublicationTests
             config[grant + "Sha256"] = digest;
             config[grant + "Reference"] = "fixture-rights";
             config[grant + "MayPublish"] = "true";
+            config[grant + "MayUpload"] = "true";
             config[grant + "Destination"] = luna.Destination;
             Assert.Equal("captured", await ProfessionalPublication.CaptureAsync(services, source, piece, default));
         }
         if (verifiedSite)
             await Capture("issuer", legalUrl, legal, true, [request]);
+        var legalTransfer = ProfessionalPublication.Authorizations + ":0:MayUpload";
+        var profileTransfer = ProfessionalPublication.Authorizations + ":1:MayUpload";
+        if (independentTransfers)
+        {
+            // Read the legal notice before the profile asks for its independent publisher review.
+            await ResumeBatchesAsync(services, source, luna);
+            Assert.Equal(2, reply.Calls);
+            config[legalTransfer] = "false";
+        }
         await Capture("article", url, text, false, verifiedSite ? [request, legalUrl] : []);
-        Assert.Equal("accepted", verifiedSite
-            ? (await ProfessionalPublication.ResumeAsync(services, source, default))?.Outcome
-            : await EnrichmentCatalog.Publication(publisher).Run(services, default));
-        Assert.Equal(answers.Count, reply.Calls);
+        if (independentTransfers)
+        {
+            Assert.Equal("evidence-pending", (await ResumeBatchesAsync(services, source, luna))?.Outcome);
+            Assert.Equal(5, reply.Calls);
+            Assert.False(await db.ExecuteScalarAsync<bool>("SELECT EXISTS (SELECT FROM ingestion.professional_publication_receipt)"));
+            Assert.Equal("affiliation-professionnelle", await db.QuerySingleAsync<string>("""
+                SELECT (request_json::jsonb->>'input')::jsonb->'proposition'->>'nature'
+                FROM knowledge.document_analysis_attempt WHERE contract_version = 'verified-decisions-v1'
+                """));
+            config[profileTransfer] = "false";
+            config[legalTransfer] = "true";
+            await db.ExecuteAsync("""
+                UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp()
+                WHERE kind = 'document-admission' AND outcome = 'evidence-pending'
+                """);
+        }
+        if (!verifiedSite)
+        {
+            Assert.Equal("BatchPending", await EnrichmentCatalog.Publication(publisher).Run(services, default));
+            await BatchReplies.DrainAsync(dataSource, luna, ProfessionalPublication.BatchSource(config, source));
+            await db.ExecuteAsync("""
+                UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp()
+                WHERE kind = 'document-admission' AND next_attempt_at IS NOT NULL
+                """);
+        }
+        Assert.Equal("accepted", (await ResumeBatchesAsync(services, source, luna))?.Outcome);
+        Assert.Equal(3 * answers.Count, reply.Calls);
         var message = await db.QuerySingleAsync<ObservationBatchAccepted>("""
             SELECT j.event_id AS "EventId",j.import_id AS "ImportId",j.source AS "Source",j.revision AS "Revision",
                    j.contract_version AS "ContractVersion"
@@ -354,29 +402,37 @@ public sealed class ProfessionalPublicationTests
         Assert.True(await db.QuerySingleAsync<bool>("SELECT same_episode FROM read_model.mandate_identity"));
     });
 
-    internal static Reply ConfirmedAffiliation(string text) =>
+    internal static BatchReplies ConfirmedAffiliation(string text) =>
         new(JsonSerializer.Serialize(new RawFact("attribution", [new(1, text)])),
             JsonSerializer.Serialize(new NormalizedFact(1, "exercice", "affirme", "Alix Exemple", "directrice", "Société Exemple"), JsonSerializerOptions.Web),
             JsonSerializer.Serialize(new DecisionReview("Alix Exemple", "confirmed", [new(1, text)], 1,
                 Objet: "directrice", Portee: "Société Exemple", Prenom: "Alix", Nom: "Exemple"), JsonSerializerOptions.Web));
 
-    internal sealed class Reply(params string?[] answers) : HttpMessageHandler
+    // A provider completion permits another admission pass, without advancing an unrelated
+    // scheduled retry or an edition that has deliberately been deferred by a test.
+    internal static async Task<SnapshotResult?> ResumeBatchesAsync(IServiceProvider services, string source, LunaResponses luna)
     {
-        public int Calls { get; private set; }
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        var database = services.GetRequiredService<NpgsqlDataSource>();
+        var configuration = services.GetRequiredService<IConfiguration>();
+        var policy = ProfessionalPublication.BatchSource(configuration, source);
+        await using var db = database.CreateConnection();
+        var grants = configuration.GetSection(ProfessionalPublication.Authorizations).GetChildren().ToArray();
+        SnapshotResult? accepted = null;
+        for (var pass = 0; pass < 30; pass++)
         {
-            var text = answers[Calls++];
-            if (text is null)
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
-            var body = JsonSerializer.Serialize(new
-            {
-                model = LunaResponses.Model,
-                status = "completed",
-                output = new[] { new { type = "message", role = "assistant", status = "completed", content = new[] { new { type = "output_text", text } } } },
-                usage = new { input_tokens = 20, input_tokens_details = new { cached_tokens = 0, cache_write_tokens = 0 }, output_tokens = 32 }
-            });
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+            var due = (await ProfessionalPublicationRepository.ResumeDueAsync(db, source, grants, default))
+                .Select(work => work.Id).ToArray();
+            var result = await ProfessionalPublication.ResumeAsync(services, source, default);
+            if (result?.Outcome == "accepted")
+                accepted = result;
+            if (!await BatchReplies.DrainAsync(database, luna, policy))
+                return accepted ?? result;
+            await db.ExecuteAsync("""
+                UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp()
+                WHERE kind = 'document-admission' AND input_revision = ANY(@due) AND next_attempt_at IS NOT NULL
+                """, new { due });
         }
+        throw new InvalidOperationException("Publication did not settle after 30 admission passes.");
     }
 
     [PostgreSqlFact]

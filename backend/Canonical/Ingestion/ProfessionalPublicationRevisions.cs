@@ -45,12 +45,12 @@ internal static class ProfessionalPublicationRevisions
             return selection.Complete;
         var captures = statements.DistinctBy(s => s.DocumentId).ToDictionary(s => s.DocumentId,
             s => JsonSerializer.Deserialize<ProfessionalPublication.Stored>(s.Json)!);
-        bool Permitted(Statement statement)
+        bool Permitted(Statement statement, bool upload = false)
         {
             var input = captures[statement.DocumentId];
             var permission = DocumentTransfer.Find(configuration, ProfessionalPublication.Authorizations,
                 input.GrantId, input.ArchiveSha256, publication: true);
-            return permission is { MayPublish: true } && permission.Reference == input.Authorization &&
+            return permission is { MayPublish: true } && (!upload || permission.Online) && permission.Reference == input.Authorization &&
                 permission.Destination == input.Destination;
         }
 
@@ -66,7 +66,7 @@ internal static class ProfessionalPublicationRevisions
         var verified = new List<Comparison>();
         foreach (var pair in comparisons)
         {
-            if (pair.Result.Reason is not null || !pair.Current.Concat(pair.History).All(Permitted) ||
+            if (pair.Result.Reason is not null || !pair.Current.Concat(pair.History).All(s => Permitted(s)) ||
                 !await pair.Binding.IsAvailableAsync(db, tx, token) ||
                 !await PositionRelationRepository.AnswersAvailableAsync(db, tx, pair.Current[0].DocumentId,
                     pair.Result.First, pair.Result.Second, token, pair.Result.Assessments))
@@ -151,7 +151,7 @@ internal static class ProfessionalPublicationRevisions
 
     private static async Task<List<Comparison>> CompareAsync(Statement[] statements, string source,
         Dictionary<long, ProfessionalPublication.Stored> captures, DocumentExtraction extraction,
-        Func<Statement, bool> permitted, CancellationToken token)
+        Func<Statement, bool, bool> permitted, CancellationToken token)
     {
         List<Comparison> comparisons = [];
         foreach (var holder in statements.GroupBy(s => s.Holder, StringComparer.OrdinalIgnoreCase))
@@ -183,8 +183,9 @@ internal static class ProfessionalPublicationRevisions
                     var context = new PositionRelationContext(current.Holder, captures[current.DocumentId].Passages,
                         candidates, questions)
                     { SamePublication = true };
-                    bool Allowed() => permitted(current) && previous.All(permitted);
-                    var result = await extraction.ReviewPositionsAsync(current.Approval, context, approvals, Allowed, binding, token);
+                    bool Allowed() => permitted(current, false) && previous.All(p => permitted(p, false));
+                    var reader = extraction.ForTransfer(permitted(current, true) && previous.All(p => permitted(p, true)));
+                    var result = await reader.ReviewPositionsAsync(current.Approval, context, approvals, Allowed, binding, token);
                     comparisons.Add(new(piece.ToArray(), previous, binding, result));
                     offset += batch.Length;
                 }

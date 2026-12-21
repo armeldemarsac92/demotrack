@@ -73,7 +73,7 @@ internal static class CanonicalWorker
             worker.Services.AddHostedService(provider => provider.GetRequiredService<LegalUnitEnrichment>());
         }
         var enabled = syncEnabled ? EnabledSchedules(worker.Configuration) : [];
-        SourceCatalog.RegisterDocumentBatches(worker.Services);
+        SourceCatalog.RegisterDocumentBatches(worker.Services, worker.Configuration);
         var jobs = EnrichmentCatalog.Scheduled(worker.Configuration);
         if (enabled.Length > 0 || jobs.Length > 0 || FollowBatches(worker.Configuration))
         {

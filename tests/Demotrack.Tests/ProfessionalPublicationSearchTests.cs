@@ -35,7 +35,8 @@ public sealed class ProfessionalPublicationSearchTests
         config["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
         var reply = ProfessionalPublicationTests.ConfirmedAffiliation("Alix Exemple, directrice de Société Exemple.");
         using var http = new HttpClient(reply);
-        await using var services = Services(dataSource, config, connector, new LunaResponses(http, "test", "qualification", false));
+        var luna = new LunaResponses(http, "test", "qualification", false);
+        await using var services = Services(dataSource, config, connector, luna);
 
         for (var completed = 0; completed + 3 < count; completed += 3)
         {
@@ -46,8 +47,14 @@ public sealed class ProfessionalPublicationSearchTests
                 FROM knowledge.enrichment_request WHERE kind = 'groupe-sos-news'
                 """));
         }
-        Assert.Equal("accepted", await GroupeSosAffiliationEnrichment.EnrichAsync(services, default));
+        Assert.Equal("BatchPending", await GroupeSosAffiliationEnrichment.EnrichAsync(services, default));
         Assert.Equal(Enumerable.Range(1, count), pages.Visits);
+        await BatchReplies.DrainAsync(dataSource, luna, ProfessionalPublication.BatchSource(config, GroupeSosNewsConnector.Source));
+        await db.ExecuteAsync("""
+            UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp()
+            WHERE kind = 'document-admission' AND next_attempt_at IS NOT NULL
+            """);
+        Assert.Equal("accepted", (await ProfessionalPublicationTests.ResumeBatchesAsync(services, GroupeSosNewsConnector.Source, luna))?.Outcome);
         Assert.Equal(3, reply.Calls);
         var batch = await db.QuerySingleAsync<(Guid Id, long Revision)>("""
             SELECT import_id, revision FROM events.event_journal WHERE source = 'groupe-sos-news'
@@ -381,6 +388,7 @@ public sealed class ProfessionalPublicationSearchTests
         config[grant + "Sha256"] = document.Sha256;
         config[grant + "Reference"] = "fixture-rights";
         config[grant + "MayPublish"] = "true";
+        config[grant + "MayUpload"] = "true";
         config[grant + "Destination"] = DocumentExtraction.Digest("Global:qualification");
         pages.Visits.Clear();
     }

@@ -90,7 +90,7 @@ public sealed class ReviewedHearingTests
         var archive = buffer.ToArray();
         using var transport = new Pages(request => request.RequestUri == AssembleeHearingConnector.CatalogueUrl
             ? new ByteArrayContent(archive) : new StringContent(html, Encoding.UTF8, "text/html"));
-        using var responses = new HttpClient(new Replies(
+        using var responses = new HttpClient(new BatchReplies(
             string.Join('\n', Raw.Select(f => JsonSerializer.Serialize(f))),
             string.Join('\n', Facts.Select(f => JsonSerializer.Serialize(f, JsonSerializerOptions.Web))),
             string.Join('\n', Witnesses.Select(w => JsonSerializer.Serialize(w with { Scission = null }, JsonSerializerOptions.Web))),
@@ -106,6 +106,7 @@ public sealed class ReviewedHearingTests
             [grant + "Reference"] = "qualification-reviewed-split",
             [grant + "Destination"] = luna.Destination,
             [grant + "MayPublish"] = "true",
+            [grant + "MayUpload"] = "true",
             [grant + "PublishFields"] = HearingRelease.DatedAffiliation
         }).Build();
 
@@ -113,14 +114,14 @@ public sealed class ReviewedHearingTests
             new AssembleeHearingConnector(transport, TimeProvider.System),
             new SenatHearingObservations(transport, TimeProvider.System), new DocumentExtraction(database, luna), TimeProvider.System);
         Assert.Equal("accepted", (await service.ImportAsync(Source, "publication:2024-11-04..2024-11-04", default))!.Outcome);
-        Assert.Equal("unchanged", await service.EnrichAsync(Source, default));
+        Assert.Equal("unchanged", await HearingReaderTests.DrainEnrichmentAsync(database, configuration, luna, service, Source));
         Assert.Equal("unverified", await db.ExecuteScalarAsync<string>("SELECT outcome FROM knowledge.enrichment_request WHERE kind = 'document-admission'"));
         Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_support"));
         Assert.Equal(3, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
 
         // A later review of the same line reuses both extraction stages.
         configuration[grant + "ReviewedSplit"] = Approval;
-        Assert.Equal("accepted", await service.EnrichAsync(Source, default));
+        Assert.Equal("accepted", await HearingReaderTests.DrainEnrichmentAsync(database, configuration, luna, service, Source));
         Assert.Equal("unchanged", await service.EnrichAsync(Source, default));
         Assert.Equal(4, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
 
@@ -248,22 +249,5 @@ public sealed class ReviewedHearingTests
         public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = request, Content = reply(request) });
-    }
-
-    private sealed class Replies(params string[] answers) : HttpMessageHandler
-    {
-        private readonly Queue<string> pending = new(answers);
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(JsonSerializer.Serialize(new
-                {
-                    model = LunaResponses.Model,
-                    status = "completed",
-                    output = new[] { new { type = "message", role = "assistant", status = "completed",
-                    content = new[] { new { type = "output_text", text = pending.Dequeue() } } } },
-                    usage = new { input_tokens = 20, input_tokens_details = new { cached_tokens = 0, cache_write_tokens = 0 }, output_tokens = 32 }
-                }))
-            });
     }
 }

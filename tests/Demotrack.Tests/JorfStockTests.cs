@@ -190,31 +190,28 @@ public sealed class JorfStockTests
             var raw = new RawFact("Signatures", lines.Select((line, i) => new RawCitation(i + 2, line)).ToArray());
             var proposals = new[] { first, second, "directrice" }.Select(name => JsonSerializer.Serialize(
                 new NormalizedFact(1, kind, "affirme", name, Date: new("3 novembre 2026", "2026-11-03")), JsonSerializerOptions.Web));
-            using var transport = new StockReadingReplies(JsonSerializer.Serialize(raw), string.Join('\n', proposals), first: null)
+            using var transport = ReadingReplies(JsonSerializer.Serialize(raw), string.Join('\n', proposals), input =>
             {
-                Review = input =>
+                Assert.Equal([title, .. lines], input.GetProperty("passages").Deserialize<string[]>()!);
+                var question = input.GetProperty("proposition");
+                Assert.Equal(3, question.EnumerateObject().Count());
+                Assert.Equal(kind, question.GetProperty("nature").GetString());
+                var name = question.GetProperty("titulaire").GetString()!;
+                var passage = question.GetProperty("passage").GetInt32();
+                return passage switch
                 {
-                    Assert.Equal([title, .. lines], input.GetProperty("passages").Deserialize<string[]>()!);
-                    var question = input.GetProperty("proposition");
-                    Assert.Equal(3, question.EnumerateObject().Count());
-                    Assert.Equal(kind, question.GetProperty("nature").GetString());
-                    var name = question.GetProperty("titulaire").GetString()!;
-                    var passage = question.GetProperty("passage").GetInt32();
-                    return passage switch
-                    {
-                        7 => new(name, "contradicted", [new(6, denied), new(7, member)], 7, Negation: "est refusée"),
-                        9 => new(name, "confirmed", [new(2, heading), new(8, personnel), new(9, member)],
-                            9, Objet: "signer les décisions de personnel"),
-                        _ => new(name, "confirmed", [new(2, heading), new(passage, lines[passage - 2]), new(5, limit)],
-                            passage, Objet: "signer les actes de gestion", Exceptions: [limit])
-                    };
-                }
-            };
+                    7 => new(name, "contradicted", [new(6, denied), new(7, member)], 7, Negation: "est refusée"),
+                    9 => new(name, "confirmed", [new(2, heading), new(8, personnel), new(9, member)],
+                        9, Objet: "signer les décisions de personnel"),
+                    _ => new(name, "confirmed", [new(2, heading), new(passage, lines[passage - 2]), new(5, limit)],
+                        passage, Objet: "signer les actes de gestion", Exceptions: [limit])
+                };
+            });
             using var http = new HttpClient(transport);
             using var catalogue = new StockCatalogue();
-            var (service, config) = AuthorizedStock(dataSource, catalogue, http, snapshot.Document.Sha256);
+            var (service, config, luna) = AuthorizedStock(dataSource, catalogue, http, snapshot.Document.Sha256);
             var projection = new IdentityProjection(dataSource);
-            var result = await service.ImportSnapshotAsync(snapshot, default);
+            var result = await ReadWithBatchAsync(dataSource, service, config, luna, snapshot);
             Assert.Equal(6, transport.Calls);
             await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, "jorf", result.Revision), default);
             const string decisions = """
@@ -264,18 +261,15 @@ public sealed class JorfStockTests
             stock = stock with { Acts = [stock.Acts.Single() with { Title = title, Facts = [witness], Readings = [article] }] };
             var raw = new RawFact("Signature", [new(2, heading), new(3, member)]);
             var normalized = new NormalizedFact(1, "delegation_signature", "affirme", holder);
-            using var transport = new StockReadingReplies(JsonSerializer.Serialize(raw),
-                JsonSerializer.Serialize(normalized, JsonSerializerOptions.Web), first: null)
-            {
-                Review = _ => new(holder, "confirmed", [new(2, heading), new(3, member)],
-                    3, Objet: "signer les actes de gestion")
-            };
+            using var transport = ReadingReplies(JsonSerializer.Serialize(raw),
+                JsonSerializer.Serialize(normalized, JsonSerializerOptions.Web), _ => new(holder, "confirmed", [new(2, heading), new(3, member)],
+                    3, Objet: "signer les actes de gestion"));
             using var http = new HttpClient(transport);
             using var catalogue = new StockCatalogue();
-            var (service, config) = AuthorizedStock(dataSource, catalogue, http, stock.Document.Sha256);
+            var (service, config, luna) = AuthorizedStock(dataSource, catalogue, http, stock.Document.Sha256);
             var projection = new IdentityProjection(dataSource);
             await AcceptAndProjectAsync(dataSource, projection, stock);
-            var imported = await service.ImportSnapshotAsync(stock, default);
+            var imported = await ReadWithBatchAsync(dataSource, service, config, luna, stock);
             Assert.Equal("accepted", imported.Outcome);
 
             // Before migration 498, published readings carried only their analysis binding.
@@ -340,16 +334,14 @@ public sealed class JorfStockTests
             const string count = "SELECT count(*) FROM read_model.jorf_decision";
             Assert.Equal(1, await db.ExecuteScalarAsync<int>(count));
 
-            using var transport = new StockReadingReplies(
+            using var transport = ReadingReplies(
                 JsonSerializer.Serialize(new RawFact("Signature", [new(2, clause), new(3, denial)])),
-                JsonSerializer.Serialize(new NormalizedFact(1, native.Kind, "affirme", holder), JsonSerializerOptions.Web), first: null)
-            {
-                Review = _ => new(holder, "contradicted", [new(2, clause), new(3, denial)], 2, Negation: denial)
-            };
+                JsonSerializer.Serialize(new NormalizedFact(1, native.Kind, "affirme", holder), JsonSerializerOptions.Web),
+                _ => new(holder, "contradicted", [new(2, clause), new(3, denial)], 2, Negation: denial));
             using var http = new HttpClient(transport);
             using var catalogue = new StockCatalogue();
-            var (service, _) = AuthorizedStock(dataSource, catalogue, http, stock.Document.Sha256);
-            var selected = await service.ImportSnapshotAsync(stock, default, (batch, [SecondArticle]));
+            var (service, config, luna) = AuthorizedStock(dataSource, catalogue, http, stock.Document.Sha256);
+            var selected = await ReadWithBatchAsync(dataSource, service, config, luna, stock, (batch, [SecondArticle]));
             Assert.Equal(batch, selected.BatchId);
             Assert.Equal(3, transport.Calls);
             Assert.Equal(0, await db.ExecuteScalarAsync<int>(count));
@@ -401,7 +393,7 @@ public sealed class JorfStockTests
         Assert.Null(Assert.IsType<JorfFact>(Read("2026-11-03", after)).EffectiveAt);
     }
 
-    private static (JorfStock, IConfiguration) AuthorizedStock(NpgsqlDataSource dataSource, StockCatalogue catalogue,
+    private static (JorfStock, IConfiguration, LunaResponses) AuthorizedStock(NpgsqlDataSource dataSource, StockCatalogue catalogue,
         HttpClient http, string digest)
     {
         var luna = new LunaResponses(http, "test", "qualification", europe: false);
@@ -409,7 +401,7 @@ public sealed class JorfStockTests
         config["Canonical:DocumentAnalysis:Region"] = "Global";
         config["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
         return (new JorfStock(dataSource, new JorfConnector(catalogue, TimeProvider.System),
-            new JorfCatalogueReader(catalogue), config, new DocumentExtraction(dataSource, luna)), config);
+            new JorfCatalogueReader(catalogue), config, new DocumentExtraction(dataSource, luna)), config, luna);
     }
 
     private static IConfiguration Grant(LunaResponses luna, string digest)
@@ -421,7 +413,43 @@ public sealed class JorfStockTests
         config[grant + "Destination"] = luna.Destination;
         config[grant + "Reference"] = "qualification-jorf";
         config[grant + "MayPublish"] = "true";
+        config[grant + "MayUpload"] = "true";
         return config;
+    }
+
+    private static async Task<SnapshotResult> ReadWithBatchAsync(NpgsqlDataSource dataSource, JorfStock stock,
+        IConfiguration configuration, LunaResponses luna, JorfSnapshot snapshot, (Guid BaseId, string[] Articles)? selection = null)
+    {
+        Guid? projected = null;
+        async Task ProjectIntermediateAsync(SnapshotResult accepted)
+        {
+            if (accepted.Outcome == "accepted" && accepted.BatchId != projected)
+            {
+                await new IdentityProjection(dataSource).ProjectAsync(
+                    ObservationBatchAccepted.Create(accepted.BatchId!.Value, "jorf", accepted.Revision), default);
+                projected = accepted.BatchId;
+            }
+        }
+        var result = await stock.ImportSnapshotAsync(snapshot, default, selection);
+        if (selection is null && result.Outcome == "accepted")
+        {
+            // The archive must be available before a file can be sent.
+            await ProjectIntermediateAsync(result);
+            var replay = await stock.ImportSnapshotAsync(snapshot, default);
+            if (replay.Outcome != "unchanged")
+                result = replay;
+        }
+
+        var source = JorfReading.BatchSource(dataSource, configuration);
+        while (await BatchReplies.DrainAsync(dataSource, luna, source))
+        {
+            // Independent facts can already have an accepted receipt while a review is pending.
+            await ProjectIntermediateAsync(result);
+            var replay = await stock.ImportSnapshotAsync(snapshot, default, selection);
+            if (replay.Outcome != "unchanged" || result.Outcome != "accepted")
+                result = replay;
+        }
+        return result;
     }
 
     [Fact]
@@ -786,34 +814,30 @@ public sealed class JorfStockTests
                 JsonSerializer.Serialize(second, JsonSerializerOptions.Web),
                 JsonSerializer.Serialize(new NormalizedFact(4, "fin_fonctions", "affirme", holder, endRole), JsonSerializerOptions.Web));
             var reviewedPassages = new List<int>();
-            using var transport = new StockReadingReplies(raw, normalized, first: null)
+            using var transport = ReadingReplies(raw, normalized, input =>
             {
-                ReviewInstructions = DecisionReview.AppointmentInstructions,
-                Review = input =>
+                Assert.Equal([title, .. lines], input.GetProperty("passages").Deserialize<string[]>()!);
+                var question = input.GetProperty("proposition");
+                Assert.Equal("nomination", question.GetProperty("nature").GetString());
+                Assert.Equal(holder, question.GetProperty("titulaire").GetString());
+                Assert.False(question.TryGetProperty("fonction", out _));
+                var passage = question.GetProperty("passage").GetInt32();
+                reviewedPassages.Add(passage);
+                return passage switch
                 {
-                    Assert.Equal([title, .. lines], input.GetProperty("passages").Deserialize<string[]>()!);
-                    var question = input.GetProperty("proposition");
-                    Assert.Equal("nomination", question.GetProperty("nature").GetString());
-                    Assert.Equal(holder, question.GetProperty("titulaire").GetString());
-                    Assert.False(question.TryGetProperty("fonction", out _));
-                    var passage = question.GetProperty("passage").GetInt32();
-                    reviewedPassages.Add(passage);
-                    return passage switch
-                    {
-                        4 => new(holder, "confirmed", firstEvidence, 4, Objet: firstRemit, Portee: firstOffice,
-                            Fonction: firstRole, Qualite: quality, Accord: "ministre déléguée"),
-                        6 => new(holder, "confirmed", secondEvidence, 6, Objet: secondRemit, Portee: secondOffice,
-                            Fonction: secondRole, Qualite: quality, Accord: "ministre déléguée"),
-                        7 => new(holder, "unknown", [], 7),
-                        _ => throw new InvalidOperationException("La vérification ne vise pas un alinéa personnel.")
-                    };
-                }
-            };
+                    4 => new(holder, "confirmed", firstEvidence, 4, Objet: firstRemit, Portee: firstOffice,
+                        Fonction: firstRole, Qualite: quality, Accord: "ministre déléguée"),
+                    6 => new(holder, "confirmed", secondEvidence, 6, Objet: secondRemit, Portee: secondOffice,
+                        Fonction: secondRole, Qualite: quality, Accord: "ministre déléguée"),
+                    7 => new(holder, "unknown", [], 7),
+                    _ => throw new InvalidOperationException("La vérification ne vise pas un alinéa personnel.")
+                };
+            }, DecisionReview.AppointmentInstructions);
             using var http = new HttpClient(transport);
             using var catalogue = new StockCatalogue();
-            var (service, _) = AuthorizedStock(dataSource, catalogue, http, snapshot.Document.Sha256);
+            var (service, config, luna) = AuthorizedStock(dataSource, catalogue, http, snapshot.Document.Sha256);
             var projection = new IdentityProjection(dataSource);
-            var result = await service.ImportSnapshotAsync(snapshot, default);
+            var result = await ReadWithBatchAsync(dataSource, service, config, luna, snapshot);
             Assert.Equal("accepted", result.Outcome);
             Assert.Equal(5, transport.Calls);
             Assert.Equal([4, 6, 7], reviewedPassages.Order());
@@ -982,15 +1006,11 @@ public sealed class JorfStockTests
                 NormalizedFact fact, DecisionReview review)
             {
                 var selected = source with { Acts = [act with { Facts = [], Readings = [scope] }] };
-                using var replies = new StockReadingReplies(JsonSerializer.Serialize(new RawFact(review.Negation ?? member, review.Preuves)),
-                    JsonSerializer.Serialize(fact, JsonSerializerOptions.Web), first: null)
-                {
-                    ReviewInstructions = DecisionReview.AppointmentInstructions,
-                    Review = _ => review
-                };
+                using var replies = ReadingReplies(JsonSerializer.Serialize(new RawFact(review.Negation ?? member, review.Preuves)),
+                    JsonSerializer.Serialize(fact, JsonSerializerOptions.Web), _ => review, DecisionReview.AppointmentInstructions);
                 using var client = new HttpClient(replies);
-                var (reader, _) = AuthorizedStock(dataSource, catalogue, client, source.Document.Sha256);
-                var result = await reader.ImportSnapshotAsync(selected, default, (batch, [SecondArticle]));
+                var (reader, config, luna) = AuthorizedStock(dataSource, catalogue, client, source.Document.Sha256);
+                var result = await ReadWithBatchAsync(dataSource, reader, config, luna, selected, (batch, [SecondArticle]));
                 Assert.Equal(3, replies.Calls);
                 return result;
             }
@@ -1089,16 +1109,13 @@ public sealed class JorfStockTests
             async Task<ObservationBatchAccepted> Confirm(JorfArticleScope scope, RawCitation[] proof, CitedDate? date)
             {
                 var selected = stock with { Acts = [act with { Facts = [], Readings = [scope] }] };
-                using var replies = new StockReadingReplies(JsonSerializer.Serialize(new RawFact(member, proof)),
-                    JsonSerializer.Serialize(new NormalizedFact(1, "nomination", "affirme", holder, role, Date: date), JsonSerializerOptions.Web), first: null)
-                {
-                    ReviewInstructions = DecisionReview.PersonalInstructions,
-                    Review = _ => new(holder, "confirmed", proof, proof[^1].Passage, Objet: remit,
-                        Portee: office, Date: date, Fonction: role, Qualite: quality, Accord: "ministre déléguée")
-                };
+                using var replies = ReadingReplies(JsonSerializer.Serialize(new RawFact(member, proof)),
+                    JsonSerializer.Serialize(new NormalizedFact(1, "nomination", "affirme", holder, role, Date: date), JsonSerializerOptions.Web),
+                    _ => new(holder, "confirmed", proof, proof[^1].Passage, Objet: remit,
+                        Portee: office, Date: date, Fonction: role, Qualite: quality, Accord: "ministre déléguée"), DecisionReview.PersonalInstructions);
                 using var client = new HttpClient(replies);
-                var (reader, _) = AuthorizedStock(dataSource, catalogue, client, stock.Document.Sha256);
-                var result = await reader.ImportSnapshotAsync(selected, default, (initial.BatchId.Value, [SecondArticle]));
+                var (reader, config, luna) = AuthorizedStock(dataSource, catalogue, client, stock.Document.Sha256);
+                var result = await ReadWithBatchAsync(dataSource, reader, config, luna, selected, (initial.BatchId.Value, [SecondArticle]));
                 Assert.Equal("accepted", result.Outcome);
                 Assert.Equal(3, replies.Calls);
                 var message = ObservationBatchAccepted.Create(result.BatchId!.Value, "jorf", result.Revision);
@@ -1112,16 +1129,13 @@ public sealed class JorfStockTests
                 var selected = next with { Acts = [act with { Facts = [], Readings = [article with { Segments = segments }] }] };
                 var proof = segments.Select((segment, i) => new RawCitation(i + 2, segment))
                     .Where(c => citeDate || c.Passage != 3).ToArray();
-                using var replies = new StockReadingReplies(JsonSerializer.Serialize(new RawFact(denial, proof)),
-                    JsonSerializer.Serialize(new NormalizedFact(1, "nomination", "nie", holder, Organisme: office), JsonSerializerOptions.Web), first: null)
-                {
-                    ReviewInstructions = DecisionReview.AppointmentInstructions,
-                    Review = _ => new(holder, "contradicted", proof, segments.Length, Objet: remit,
-                        Portee: office, Negation: denial, Qualite: quality)
-                };
+                using var replies = ReadingReplies(JsonSerializer.Serialize(new RawFact(denial, proof)),
+                    JsonSerializer.Serialize(new NormalizedFact(1, "nomination", "nie", holder, Organisme: office), JsonSerializerOptions.Web),
+                    _ => new(holder, "contradicted", proof, segments.Length, Objet: remit,
+                        Portee: office, Negation: denial, Qualite: quality), DecisionReview.AppointmentInstructions);
                 using var client = new HttpClient(replies);
-                var (reader, _) = AuthorizedStock(dataSource, catalogue, client, next.Document.Sha256);
-                var result = await reader.ImportSnapshotAsync(selected, default, (baseline.BatchId.Value, [SecondArticle]));
+                var (reader, config, luna) = AuthorizedStock(dataSource, catalogue, client, next.Document.Sha256);
+                var result = await ReadWithBatchAsync(dataSource, reader, config, luna, selected, (baseline.BatchId.Value, [SecondArticle]));
                 Assert.Equal(("unchanged", baseline.BatchId), (result.Outcome, result.BatchId));
                 Assert.Equal(3, replies.Calls);
             }
@@ -1185,19 +1199,16 @@ public sealed class JorfStockTests
                 var other = first with { N = 2, Date = null, Fonction = secondRole, Portee = secondOffice };
                 var normalized = string.Join('\n', JsonSerializer.Serialize(first, JsonSerializerOptions.Web),
                     JsonSerializer.Serialize(other, JsonSerializerOptions.Web));
-                using var initialReplies = new StockReadingReplies(raw, normalized, first: null)
-                {
-                    ReviewInstructions = DecisionReview.PersonalInstructions,
-                    Review = input => input.GetProperty("proposition").GetProperty("passage").GetInt32() switch
+                using var initialReplies = ReadingReplies(raw, normalized,
+                    input => input.GetProperty("proposition").GetProperty("passage").GetInt32() switch
                     {
                         4 => new(holder, "confirmed", firstEvidence, 4, Date: date, Objet: remit, Portee: firstOffice, Fonction: firstRole, Qualite: quality, Accord: "ministre déléguée"),
                         8 => new(holder, "confirmed", secondEvidence, 8, Objet: remit, Portee: secondOffice, Fonction: secondRole, Qualite: quality, Accord: "ministre déléguée"),
                         _ => throw new InvalidOperationException("La vérification ne vise pas un alinéa personnel.")
-                    }
-                };
+                    }, DecisionReview.PersonalInstructions);
                 using var http = new HttpClient(initialReplies);
-                var (service, _) = AuthorizedStock(dataSource, catalogue, http, stock.Document.Sha256);
-                var imported = await service.ImportSnapshotAsync(stock, default);
+                var (service, config, luna) = AuthorizedStock(dataSource, catalogue, http, stock.Document.Sha256);
+                var imported = await ReadWithBatchAsync(dataSource, service, config, luna, stock);
                 Assert.Equal("accepted", imported.Outcome);
                 Assert.Equal(4, initialReplies.Calls);
                 await projection.ProjectAsync(ObservationBatchAccepted.Create(imported.BatchId!.Value, "jorf", imported.Revision), default);
@@ -1260,16 +1271,13 @@ public sealed class JorfStockTests
                 var partialArticle = article with { Segments = segments };
                 var selected = next with { Acts = [act with { Facts = [], Readings = [partialArticle] }] };
                 var proof = segments.Select((segment, i) => new RawCitation(i + 2, segment)).ToArray();
-                using var replies = new StockReadingReplies(JsonSerializer.Serialize(new RawFact(denial, proof)),
-                    JsonSerializer.Serialize(new NormalizedFact(1, "nomination", "nie", holder, Organisme: citedOffice), JsonSerializerOptions.Web), first: null)
-                {
-                    ReviewInstructions = DecisionReview.AppointmentInstructions,
-                    Review = _ => new(holder, "contradicted", proof, segments.Length, Objet: remit,
-                        Portee: citedOffice, Negation: denial, Qualite: citedQuality)
-                };
+                using var replies = ReadingReplies(JsonSerializer.Serialize(new RawFact(denial, proof)),
+                    JsonSerializer.Serialize(new NormalizedFact(1, "nomination", "nie", holder, Organisme: citedOffice), JsonSerializerOptions.Web),
+                    _ => new(holder, "contradicted", proof, segments.Length, Objet: remit,
+                        Portee: citedOffice, Negation: denial, Qualite: citedQuality), DecisionReview.AppointmentInstructions);
                 using var client = new HttpClient(replies);
-                var (reader, _) = AuthorizedStock(dataSource, catalogue, client, next.Document.Sha256);
-                var result = await reader.ImportSnapshotAsync(selected, default, (baseline.BatchId.Value, [SecondArticle]));
+                var (reader, config, luna) = AuthorizedStock(dataSource, catalogue, client, next.Document.Sha256);
+                var result = await ReadWithBatchAsync(dataSource, reader, config, luna, selected, (baseline.BatchId.Value, [SecondArticle]));
                 Assert.Equal(("unchanged", baseline.BatchId), (result.Outcome, result.BatchId));
                 Assert.Equal(3, replies.Calls);
             }
@@ -1299,10 +1307,11 @@ public sealed class JorfStockTests
             var nomination = new NormalizedFact(1, "nomination", "affirme", holder, role,
                 Date: new("3 novembre 2026", effective));
             var wrongHolder = new NormalizedFact(2, "nomination", "affirme", "Ariane Casinventé", "responsable du suivi");
-            using var transport = new StockReadingReplies(
+            using var transport = new BatchReplies(null,
                 JsonSerializer.Serialize(raw) + "\n" + JsonSerializer.Serialize(rawOther),
                 JsonSerializer.Serialize(nomination, JsonSerializerOptions.Web) + "\n" +
-                    JsonSerializer.Serialize(wrongHolder, JsonSerializerOptions.Web));
+                    JsonSerializer.Serialize(wrongHolder, JsonSerializerOptions.Web))
+            { Refusal = HttpStatusCode.TooManyRequests };
             using var client = new HttpClient(transport);
             var luna = new LunaResponses(client, "test", "qualification", europe: false);
             var configuration = Grant(luna, new string('b', 64));
@@ -1343,14 +1352,27 @@ public sealed class JorfStockTests
             configuration["Canonical:DocumentAnalysis:Region"] = "Global";
             configuration["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
             Assert.Equal("unchanged", (await stock.ImportSnapshotAsync(snapshot, default)).Outcome);
-            Assert.Equal(1, transport.Calls);
-            transport.OnRaw = () => configuration[JorfReading.BatchStock] = "invalide";
-            Assert.Null(await JorfReading.ResumeAsync(dataSource, configuration, new DocumentExtraction(dataSource, luna),
-                [SecondArticle], default));
-            Assert.Equal(2, transport.Calls);
-            configuration[JorfReading.BatchStock] = "false";
-            var resumed = await JorfReading.ResumeAsync(dataSource, configuration, new DocumentExtraction(dataSource, luna),
+            Assert.Equal(0, transport.Calls);
+            var source = JorfReading.BatchSource(dataSource, configuration);
+            Task<SnapshotResult?> Resume() => JorfReading.ResumeAsync(dataSource, configuration, new DocumentExtraction(dataSource, luna),
                 [SecondArticle], default);
+            await BatchReplies.DrainAsync(dataSource, luna, source);
+            Assert.Equal(1, transport.Calls);
+            await db.ExecuteAsync("""
+                UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp() WHERE outcome = 'rate-limited';
+                UPDATE knowledge.enrichment_provider_cooldown SET blocked_until = statement_timestamp() WHERE provider = 'document-facts';
+                """);
+            Assert.Null(await Resume());
+            await BatchReplies.DrainAsync(dataSource, luna, source);
+            Assert.Equal(2, transport.Calls);
+            configuration[JorfStock.Authorizations + ":0:MayUpload"] = "false";
+            Assert.Null(await Resume());
+            Assert.False(await BatchReplies.DrainAsync(dataSource, luna, source));
+            Assert.Equal(2, transport.Calls);
+            configuration[JorfStock.Authorizations + ":0:MayUpload"] = "true";
+            Assert.Null(await Resume());
+            await BatchReplies.DrainAsync(dataSource, luna, source);
+            var resumed = await Resume();
             await Project(Assert.IsType<SnapshotResult>(resumed));
             Assert.Equal(3, transport.Calls);
             Assert.Equal([expectedNative, expectedReading], await Decisions());
@@ -1385,6 +1407,85 @@ public sealed class JorfStockTests
                 """, new { SecondArticle });
             await new SnapshotStore(dataSource).WithdrawAsync("jorf", "document", readingKey, default);
             Assert.Equal([expectedNative], await Decisions());
+        });
+
+    [PostgreSqlFact]
+    public Task LaQuotidiennePasseAvantLeStockEtReprendSaLectureParLot() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string holder = "Camille Casdémonstratif";
+            const string role = "responsable de la coordination";
+            const string line = $"Mme {holder} est nommée {role}.";
+            var snapshot = Stock('a');
+            var act = snapshot.Acts.Single();
+            var article = new JorfArticleScope(TextId, SecondArticle, new DateOnly(2026, 11, 9))
+            {
+                Path = "article.xml",
+                Title = act.Title,
+                Segments = [line]
+            };
+            var stockArticle = article with { PublishedOn = new(2026, 11, 2), Segments = ["Article préexistant."] };
+            snapshot = snapshot with { Acts = [act with { Facts = [act.Facts[0]], Readings = [stockArticle] }] };
+            var daily = Daily('b', 9) with
+            {
+                Acts = [act with { PublishedAt = "2026-11-09", Facts = [], Readings = [article] }],
+                ReplacedArticles = [article]
+            };
+            var projection = new IdentityProjection(dataSource);
+            await AcceptAndProjectAsync(dataSource, projection, snapshot);
+            Assert.True(JorfConnector.TryDailyEditionOrder(daily.Document.ExternalId, out var edition));
+            await db.ExecuteAsync("""
+                INSERT INTO ingestion.collection_jorf_daily_issue(archive, edition_order, outcome)
+                VALUES (@ExternalId, @edition, 'announced')
+                """, new { daily.Document.ExternalId, edition });
+
+            using var transport = new BatchReplies(JsonSerializer.Serialize(new RawFact("Nomination", [new(2, line)])),
+                JsonSerializer.Serialize(new NormalizedFact(1, "nomination", "affirme", holder, role), JsonSerializerOptions.Web));
+            using var http = new HttpClient(transport);
+            using var catalogue = new StockCatalogue();
+            var (stock, configuration, luna) = AuthorizedStock(dataSource, catalogue, http, snapshot.Document.Sha256);
+            var extraction = new DocumentExtraction(dataSource, luna);
+            var source = JorfReading.BatchSource(dataSource, configuration);
+            const string grant = JorfStock.Authorizations + ":1:";
+            configuration[grant + "Id"] = SecondArticle;
+            configuration[grant + "Sha256"] = daily.Document.Sha256;
+            configuration[grant + "Destination"] = luna.Destination;
+            configuration[grant + "Reference"] = "qualification-quotidienne";
+            configuration[grant + "MayPublish"] = "true";
+
+            Assert.Equal("unchanged", (await stock.ImportSnapshotAsync(snapshot, default)).Outcome);
+            Assert.Empty(await extraction.FollowAsync([source], default));
+            const string attempts = "SELECT count(*) FROM knowledge.document_analysis_attempt";
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>(attempts));
+            configuration[JorfStock.Authorizations + ":0:MayUpload"] = "false";
+
+            var baseline = await stock.ImportSnapshotAsync(daily, default);
+            Assert.Equal("accepted", baseline.Outcome);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(baseline.BatchId!.Value, "jorf", baseline.Revision), default);
+            Assert.Empty(await extraction.FollowAsync([source], default));
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>(attempts));
+            Assert.Equal(0, transport.Calls);
+
+            configuration[grant + "MayUpload"] = "true";
+            Assert.Empty(await extraction.FollowAsync([source], default));
+            Assert.Equal(1, await db.QuerySingleAsync<int>("""
+                SELECT q.priority FROM knowledge.enrichment_request q
+                JOIN knowledge.document_analysis_attempt a ON a.id::text = q.continuation
+                WHERE q.kind = 'document-facts' AND a.status = 'submission_started'
+                """));
+            Assert.True(await BatchReplies.DrainAsync(dataSource, luna, source));
+            Assert.Empty(await extraction.FollowAsync([source], default));
+            Assert.True(await BatchReplies.DrainAsync(dataSource, luna, source));
+            var resumed = Assert.Single(await extraction.FollowAsync([source], default));
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(resumed.BatchId!.Value, "jorf", resumed.Revision), default);
+            Assert.Equal((holder, role, daily.Document.ExternalId), await db.QuerySingleAsync<(string, string, string)>("""
+                SELECT subject_name, extracted_role_title, document_key FROM read_model.jorf_decision
+                WHERE article_id = @SecondArticle
+                """, new { SecondArticle }));
+            Assert.Equal(2, transport.Calls);
+            Assert.Equal("unchanged", (await stock.ImportSnapshotAsync(daily, default)).Outcome);
+            Assert.Empty(await extraction.FollowAsync([source], default));
+            Assert.Equal(2, transport.Calls);
         });
 
     [PostgreSqlFact]
@@ -1426,7 +1527,6 @@ public sealed class JorfStockTests
             var configuration = Grant(luna, snapshot.Document.Sha256);
             configuration["Canonical:DocumentAnalysis:Region"] = "Global";
             configuration["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
-            configuration[JorfReading.BatchStock] = "true";
             configuration["Sync:Enabled"] = "true";
             configuration["Sync:Sources:jorf"] = "true";
 
@@ -1521,7 +1621,7 @@ public sealed class JorfStockTests
             static bool Permitted() => true;
             foreach (var capture in new[] { minutes, unknown })
                 Assert.Equal("BatchPending", (await extraction.ReadAsync(capture, Permitted, default,
-                    requireCurrentEdition: false, batch: true)).Outcome);
+                    requireCurrentEdition: false)).Outcome);
 
             var minutesResumed = false;
             sources = [jorf, new DocumentBatchSource(minutesSource, Permitted,
@@ -1533,7 +1633,7 @@ public sealed class JorfStockTests
                 async (reader, token) =>
                 {
                     if (!minutesResumed && await reader.ReadAsync(minutes, Permitted, token,
-                            requireCurrentEdition: false, batch: true) is ("normalized", { } request))
+                            requireCurrentEdition: false) is ("normalized", { } request))
                     {
                         Assert.Equal("normalized", await DocumentExtraction.ReconcileAsync(db, minutes, request, token));
                         minutesResumed = true;
@@ -1553,13 +1653,13 @@ public sealed class JorfStockTests
 
             await FollowUntil(() => transport.Uploads.Any(file => !file.FromMinutes && file.Normalization));
             var stopped = Assert.Single(transport.Uploads, file => !file.FromMinutes && file.Normalization);
-            configuration[JorfReading.BatchStock] = "false";
+            configuration[JorfStock.Authorizations + ":0:MayUpload"] = "false";
             transport.CompleteMinutesRaw = true;
             await FollowUntil(() => transport.Deleted.Contains($"/v1/files/input-{stopped.Number}") &&
                 transport.Submissions.Any(file => file.FromMinutes && file.Normalization));
             Assert.DoesNotContain(stopped, transport.Submissions);
 
-            configuration[JorfReading.BatchStock] = "true";
+            configuration[JorfStock.Authorizations + ":0:MayUpload"] = "true";
             await Follow();
             Assert.True(await db.ExecuteScalarAsync<bool>("""
                 SELECT EXISTS (
@@ -1590,7 +1690,7 @@ public sealed class JorfStockTests
 
             configuration["Sync:Sources:jorf"] = "true";
             await FollowUntil(() => transport.Submissions.Any(file => !file.FromMinutes && file.Normalization));
-            configuration[JorfReading.BatchStock] = "false";
+            configuration["Sync:Sources:jorf"] = "false";
             await FollowUntil(() => published && transport.Deleted.Count >= 10);
             Assert.Equal((holder, effective, role, signature),
                 await db.QuerySingleAsync<(string, string, string, string)>(reading, new { SecondArticle }));
@@ -1637,7 +1737,7 @@ public sealed class JorfStockTests
                 """, new { SecondArticle });
             await new SnapshotStore(dataSource).WithdrawAsync("jorf", "document", readingKey, default);
             Assert.True(await projection.RebuildAsync("jorf", default));
-            configuration[JorfReading.BatchStock] = "true";
+            configuration["Sync:Sources:jorf"] = "true";
             await Follow();
             Assert.Equal(FirstArticle, await db.QuerySingleAsync<string>("SELECT article_id FROM read_model.jorf_decision"));
             Assert.Equal((minutesSource, "nomination", holder), await db.QuerySingleAsync<(string, string, string)>(facts));
@@ -2657,8 +2757,8 @@ public sealed class JorfStockTests
             var raw = new RawFact("Nomination à la coordination", [new(2, appointment)]);
             var nomination = new NormalizedFact(1, "nomination", "affirme", holder, role,
                 Date: new("3 novembre 2026", "2026-11-03"));
-            using var transport = new StockReadingReplies(JsonSerializer.Serialize(raw),
-                JsonSerializer.Serialize(nomination, JsonSerializerOptions.Web), HttpStatusCode.Forbidden);
+            using var transport = new BatchReplies(null, JsonSerializer.Serialize(raw),
+                JsonSerializer.Serialize(nomination, JsonSerializerOptions.Web));
             using var client = new HttpClient(transport);
             var luna = new LunaResponses(client, "test", "qualification", europe: false);
             var reader = new DocumentExtraction(dataSource, luna);
@@ -2671,6 +2771,7 @@ public sealed class JorfStockTests
                 [grant + "Sha256"] = snapshot.Document.Sha256,
                 [grant + "Destination"] = luna.Destination,
                 [grant + "Reference"] = "qualification-jorf",
+                [grant + "MayUpload"] = "true",
                 [grant + "MayPublish"] = "false"
             }).Build();
             using var catalogue = new StockCatalogue();
@@ -2680,6 +2781,8 @@ public sealed class JorfStockTests
             var baseline = await JorfStock.AcceptAsync(dataSource, snapshot, default);
             await projection.ProjectAsync(ObservationBatchAccepted.Create(baseline.BatchId!.Value, "jorf", baseline.Revision), default);
             Task<SnapshotResult?> Resume() => JorfReading.ResumeAsync(dataSource, configuration, reader, [SecondArticle], default);
+            var source = JorfReading.BatchSource(dataSource, configuration);
+            Task<bool> Drain() => BatchReplies.DrainAsync(dataSource, luna, source);
 
             // Commit the preceding step, then interrupt the first write of the next one.
             await db.ExecuteAsync("""
@@ -2695,13 +2798,18 @@ public sealed class JorfStockTests
             Assert.Equal("interrupted", (await Assert.ThrowsAsync<PostgresException>(
                 () => stock.ImportSnapshotAsync(snapshot, default))).MessageText);
             await db.ExecuteAsync("DROP TRIGGER capture ON knowledge.enrichment_request");
-            Assert.Null(await Resume()); // The first HTTP 403 schedules a retry.
+            Assert.Null(await Resume());
+            Assert.True(await Drain()); // The first line's HTTP 403 schedules a retry.
             Assert.Null(await Resume());
             Assert.Equal(1, transport.Calls);
             Assert.Equal(1, await db.ExecuteAsync("""
                 UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp()
                 WHERE kind = 'document-facts' AND next_attempt_at > statement_timestamp()
                 """));
+            Assert.Null(await Resume());
+            Assert.True(await Drain());
+            Assert.Null(await Resume());
+            Assert.True(await Drain());
             Assert.Equal("interrupted", (await Assert.ThrowsAsync<PostgresException>(Resume)).MessageText);
             await db.ExecuteAsync("DROP TRIGGER normalization ON knowledge.document_analysis_binding");
             Assert.Null(await Resume());
@@ -2770,46 +2878,31 @@ public sealed class JorfStockTests
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
-    private sealed class StockReadingReplies(string raw, string normalized,
-        HttpStatusCode? first = HttpStatusCode.TooManyRequests) : HttpMessageHandler
+    private static BatchReplies ReadingReplies(string raw, string normalized, Func<JsonElement, DecisionReview> review,
+        string reviewInstructions = DecisionReview.Instructions)
     {
-        public string ReviewInstructions { get; init; } = DecisionReview.Instructions;
-        public Func<JsonElement, DecisionReview>? Review { get; init; }
-        public int Calls { get; private set; }
-        public Action? OnRaw { get; set; }
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        var stage = 0;
+        return new BatchReplies(payload =>
         {
-            Assert.Equal(HttpMethod.Post, request.Method);
-            if (Calls++ == 0 && first is { } refusal)
-                return new HttpResponseMessage(refusal)
-                {
-                    Headers = { RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.Zero) }
-                };
-            var stage = first is null ? Calls : Calls - 1;
-            using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
-            var instructions = stage switch
+            var instructions = ++stage switch
             {
                 1 => DocumentExtraction.Instructions,
                 2 => DocumentNormalization.Instructions,
-                _ => ReviewInstructions
+                _ => reviewInstructions
             };
-            var actual = payload.RootElement.GetProperty("instructions").GetString();
+            var actual = payload.GetProperty("instructions").GetString();
             if (instructions == DecisionReview.AppointmentInstructions)
                 Assert.Contains(actual, new[] { instructions, DecisionReview.PersonalInstructions });
             else
                 Assert.Equal(instructions, actual);
-            if (stage == 1)
-                OnRaw?.Invoke();
-            var answer = stage switch
+            return stage switch
             {
                 1 => raw,
                 2 => normalized,
-                _ => JsonSerializer.Serialize(Review!(JsonElement.Parse(payload.RootElement.GetProperty("input").GetString()!)),
+                _ => JsonSerializer.Serialize(review(JsonElement.Parse(payload.GetProperty("input").GetString()!)),
                     JsonSerializerOptions.Web)
             };
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(Answer(answer, "completed")) };
-        }
+        });
     }
 
     private static object Answer(string text, string status) => new

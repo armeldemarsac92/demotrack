@@ -15,8 +15,57 @@ internal static partial class BodaccAdministration
 
     internal static string Fingerprint(BodaccNotice notice) => DocumentExtraction.Digest(JsonSerializer.Serialize(notice));
 
+    internal static DocumentBatchSource BatchSource(NpgsqlDataSource database, IConfiguration configuration) =>
+        new DocumentBatchSource(BodaccMandates.Source, configuration, (db, ids, token) =>
+            BatchDocument.AllowedAsync(db, BodaccMandates.Source, ids, doc =>
+                doc.Permits(DocumentTransfer.Find(configuration, Authorizations, doc.ExternalId, doc.Sha256)), token))
+        {
+            Resume = (reader, token) => ResumeAsync(database, configuration, reader, token)
+        };
+
+    private static async Task<SnapshotResult?> ResumeAsync(NpgsqlDataSource database, IConfiguration configuration,
+        DocumentExtraction reader, CancellationToken token)
+    {
+        if (!SourceCatalog.Get(BodaccMandates.Source).IsEnabled(configuration) ||
+            !configuration.GetSection(Authorizations).Exists())
+            return null;
+
+        await using var db = database.CreateConnection();
+        var pending = await db.QueryAsync<(long Id, string ExternalId, string Sha256, string InputSha256, string Excerpt,
+            string Authorization, string Destination)>(new CommandDefinition("""
+            SELECT DISTINCT d.id, doc.external_id, d.sha256, d.input_sha256, d.analysis_input->'Passages'->>0,
+                   d.analysis_input->>'Authorization', d.analysis_input->>'Destination'
+            FROM knowledge.enrichment_request q
+            JOIN ingestion.available_document_reading d ON d.id = q.input_revision
+            JOIN ingestion.document doc USING (id)
+            LEFT JOIN knowledge.document_analysis_attempt a ON a.id::text = q.continuation
+            WHERE q.kind = @Kind AND d.source = @Source AND doc.version LIKE 'administration:%'
+              AND (a.status = 'response_received' OR q.continuation IS NULL AND q.next_attempt_at <= statement_timestamp())
+              AND NOT ingestion.bodacc_notice_withdrawn(doc.external_id)
+            """, new { DocumentExtraction.Kind, BodaccMandates.Source }, cancellationToken: token));
+        foreach (var item in pending)
+        {
+            DocumentTransfer? Grant() => DocumentTransfer.Find(configuration, Authorizations, item.ExternalId, item.Sha256);
+            var grant = Grant();
+            if (grant is null || grant.Reference != item.Authorization || grant.Destination != item.Destination)
+                continue;
+            await ReadApprovedAsync(db, reader.ForTransfer(grant.Online), new(item.Id, item.Sha256, item.InputSha256),
+                item.ExternalId, item.Excerpt, () => Grant() == grant, token);
+        }
+        return null;
+    }
+
+    // One acquisition can consult several notices before issuing a verdict.
+    internal sealed class Readings(IServiceProvider services)
+    {
+        internal bool Pending { get; private set; }
+
+        internal Task<BodaccAdministrationFact[]> ReadAsync(BodaccNotice notice, BodaccCompany company, CancellationToken token) =>
+            BodaccAdministration.ReadAsync(services, notice, company, token, () => Pending = true);
+    }
+
     internal static async Task<BodaccAdministrationFact[]> ReadAsync(IServiceProvider services, BodaccNotice notice,
-        BodaccCompany company, CancellationToken token)
+        BodaccCompany company, CancellationToken token, Action? defer = null)
     {
         if (notice is not { Id: { Length: >= 10 and <= 32 } id, PublishedAt: { } date, Type: "annonce", Registry.Length: > 0 } ||
             id[0] is not ('A' or 'B' or 'C') || !id.Skip(1).All(char.IsAsciiDigit) ||
@@ -78,18 +127,33 @@ internal static partial class BodaccAdministration
         }
         // The common stages use their own connections and take the withdrawal lock at binding.
         await db.CloseAsync();
-        string? request;
-        try
+        return await ReadApprovedAsync(db, extraction.ForTransfer(authorization.Online), approval, id, excerpt, Permitted, token, defer);
+    }
+
+    private static async Task<BodaccAdministrationFact[]> ReadApprovedAsync(NpgsqlConnection db, DocumentExtraction extraction,
+        DocumentApproval approval, string id, string excerpt, Func<bool> Permitted, CancellationToken token, Action? defer = null)
+    {
+        // The parent must follow the actual queue. Temporary refusals and an
+        // offline import may have the same empty facts as a final abstention.
+        async Task<BodaccAdministrationFact[]> IncompleteAsync()
         {
-            var reading = await extraction.ReadAsync(approval, Permitted, token, requireCurrentEdition: false, documentRelations: true);
-            request = reading.Outcome == "normalized" ? reading.Request : null;
-        }
-        catch (HttpRequestException) when (!token.IsCancellationRequested)
-        {
+            if (defer is not null && await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+                SELECT EXISTS (
+                    SELECT FROM knowledge.enrichment_request q
+                    JOIN ingestion.available_document_reading d ON d.id = q.input_revision
+                    WHERE q.kind = @Kind AND d.id = @DocumentId
+                      AND (q.next_attempt_at IS NOT NULL OR q.continuation IS NOT NULL
+                           OR q.analysis_budget_wait_usd IS NOT NULL)
+                      AND NOT ingestion.bodacc_notice_withdrawn(@id))
+                """, new { DocumentExtraction.Kind, approval.DocumentId, id }, cancellationToken: token)))
+                defer();
             return [];
         }
+
+        var reading = await extraction.ReadAsync(approval, Permitted, token, requireCurrentEdition: false, documentRelations: true);
+        var request = reading.Outcome == "normalized" ? reading.Request : null;
         if (request is null || !Permitted())
-            return [];
+            return await IncompleteAsync();
 
         var answer = await db.QuerySingleOrDefaultAsync<(Guid Attempt, string Facts, string Raw)>(new CommandDefinition("""
             SELECT normalized.attempt_id, normalized.facts::text, raw.anchored_facts::text
@@ -117,17 +181,9 @@ internal static partial class BodaccAdministration
             n = item.Index,
             citations = raw[item.Fact.N - 1].Citations
         }), JsonSerializerOptions.Web);
-        (string Outcome, Guid? Attempt, PositionReview[] Witnesses) verification;
-        try
-        {
-            verification = await extraction.VerifyAsync(approval, question, PositionReviewKind.Relation, Permitted, token);
-        }
-        catch (HttpRequestException) when (!token.IsCancellationRequested)
-        {
-            return [];
-        }
+        var verification = await extraction.VerifyAsync(approval, question, PositionReviewKind.Relation, Permitted, token);
         if (verification is not { Outcome: "verified", Attempt: { } review } || !Permitted())
-            return [];
+            return await IncompleteAsync();
 
         var fingerprint = DocumentExtraction.Digest(answer.Facts);
         var reviewFacts = await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition("""

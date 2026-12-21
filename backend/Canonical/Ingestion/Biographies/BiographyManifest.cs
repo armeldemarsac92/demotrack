@@ -11,7 +11,8 @@ internal static class BiographyManifest
     private static readonly BiographyPublicationMapping Manifest = new(BiographyConnector.Source, "urn:demotrack:biographies", BiographyEpisodeAnchor.ManifestPosition);
 
     internal static async Task<SnapshotResult> AcceptAsync(NpgsqlDataSource database, BiographyCollection collection,
-        DateTimeOffset collectedAt, CancellationToken token)
+        DateTimeOffset collectedAt, CancellationToken token,
+        IReadOnlyDictionary<string, BiographyNotice>? pending = null, Guid? resumedCapture = null)
     {
         await using var db = await database.OpenConnectionAsync(token);
         await using var tx = await db.BeginTransactionAsync(token);
@@ -20,8 +21,21 @@ internal static class BiographyManifest
         var previous = await BiographyCaptureRepository.ReadCaptureAsync(db, tx, source, token);
         if (previous is not null && previous.CapturedAt > collectedAt.UtcDateTime)
             return new(null, revision, "superseded", 0);
+        if (resumedCapture is { } captureId)
+        {
+            var current = await BiographyCaptureRepository.ReadPendingManifestAsync(db, tx, token);
+            if (current is null || current.CaptureId != captureId)
+                return new(null, revision, "superseded", 0);
+            collection = collection with
+            {
+                Profiles = collection.Profiles.Where(p => current.Notices.Any(n => n.Notice.Id == p.Id &&
+                    n.Sha256 == p.Document.Sha256)).ToArray(),
+                Gone = collection.Gone.Where(url => current.Notices.Any(n => n.Notice.Url.AbsoluteUri == url)).ToArray()
+            };
+        }
         await BiographyCaptureRepository.WithdrawGoneAsync(db, tx, source, collection.Gone, token);
         List<BiographyFact> facts = [];
+        List<(long DocumentId, BiographyNotice Notice)> waiting = [];
         foreach (var profile in collection.Profiles)
         {
             var document = profile.Document;
@@ -29,6 +43,8 @@ internal static class BiographyManifest
             var aliases = new[] { profile.Id, document.Id, document.Url, document.ExternalId, legacyKey, document.Sha256 }.Distinct().ToArray();
             var id = await BiographyCaptureRepository.InsertDocumentAsync(db, tx, source, legacyKey, document, "manifest:" + document.Sha256,
                 aliases, null, token);
+            if (pending?.GetValueOrDefault(profile.Id) is { } notice)
+                waiting.Add((id, notice));
             foreach (var position in profile.Positions)
             {
                 var person = NoticePersonKey(profile.Id);
@@ -60,14 +76,22 @@ internal static class BiographyManifest
                 });
             }
         }
-        var fingerprint = Digest(new { Notices = collection.Profiles.Select(p => new { p.Id, p.Document.Sha256 }), collection.Gone });
-        var result = await BiographyPublication.PublishAsync(db, tx, Manifest, fingerprint, collection.Received, facts, collection.Gone, collectedAt, ParisDay(collectedAt), token);
+        var fingerprint = resumedCapture is not null && previous is not null && collection.Gone.Length == 0
+            ? previous.Fingerprint
+            : Digest(new { Notices = collection.Profiles.Select(p => new { p.Id, p.Document.Sha256 }), collection.Gone });
+        var received = resumedCapture is not null && previous is not null ? previous.Received : collection.Received;
+        var result = await BiographyPublication.PublishAsync(db, tx, Manifest, fingerprint, received, facts, collection.Gone, collectedAt, ParisDay(collectedAt), token);
         if (result.Outcome is "accepted" or "unchanged")
         {
-            await BiographyCaptureRepository.FinishManifestAsync(db, tx, source, collectedAt, fingerprint, collection.Gone, collection.Received, token);
             if (collection.Gone.Length != 0)
                 await IdentityProjection.RecheckDocumentaryLinksAsync(db, tx, ProjectionChange.Anchors, "withdrawal", token);
+            var hasPending = await BiographyCaptureRepository.ReplacePendingManifestAsync(db, tx, waiting, token);
+            var gone = resumedCapture is not null && previous is not null
+                ? previous.Gone.Concat(collection.Gone).Distinct().ToArray() : collection.Gone;
+            await BiographyCaptureRepository.FinishManifestAsync(db, tx, source, collectedAt, fingerprint, gone, received, token, hasPending);
             await tx.CommitAsync(token);
+            if (hasPending)
+                return result with { Outcome = "analysis-queued" };
         }
         return result;
     }

@@ -1,4 +1,3 @@
-using System.Net;
 using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical;
@@ -54,15 +53,15 @@ public sealed class BiographyReadingSafeguardsTests
             settings[chapter + "Destination"] = DocumentExtraction.Digest("Global:qualification");
             settings[chapter + "Reference"] = "synthetic-grant-" + i;
             settings[chapter + "MayPublish"] = "true";
+            settings[chapter + "MayUpload"] = "true";
             settings[chapter + "Passages:0"] = "1";
         }
         var clock = new CollectionClock(Acquired);
         var reader = new DocumentExtraction(database, null);
         Assert.Equal("analysis-queued", (await BiographyCapture.StageAsync(database, settings, BiographyNotices.Bercy,
             notices, [], notices.Length, new string('c', 64), Acquired, default)).Outcome);
-        using var provider = new HttpClient(new Replies(notices.SelectMany(AppointmentReplies)));
-        var published = await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Bercy,
-            new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false)), default, clock: clock);
+        var published = await BiographyNoticesTests.ResumeWithNoticeRepliesAsync(database, settings, BiographyNotices.Bercy,
+            notices.Select(notice => (notice, (string?[])AppointmentReplies(notice))).ToArray(), clock);
         Assert.Equal("accepted", published?.Outcome);
         Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.position_observation WHERE temporal_status = 'planned'"));
         var projection = new IdentityProjection(database);
@@ -150,21 +149,5 @@ public sealed class BiographyReadingSafeguardsTests
     {
         internal DateTimeOffset Now { get; set; } = now;
         public override DateTimeOffset GetUtcNow() => Now;
-    }
-
-    private sealed class Replies(IEnumerable<string> answers) : HttpMessageHandler
-    {
-        private readonly Queue<string> replies = new(answers);
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(JsonSerializer.Serialize(new
-                {
-                    model = LunaResponses.Model,
-                    status = "completed",
-                    output = new[] { new { type = "message", role = "assistant", status = "completed", content = new[] { new { type = "output_text", text = replies.Dequeue() } } } },
-                    usage = new { input_tokens = 20, input_tokens_details = new { cached_tokens = 0, cache_write_tokens = 0 }, output_tokens = 32 }
-                }))
-            });
     }
 }

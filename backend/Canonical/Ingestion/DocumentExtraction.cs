@@ -19,7 +19,7 @@ internal sealed record DocumentTransfer(string Reference, string Destination, bo
             ? DocumentExtraction.Digest(settings["Region"] + ":" + settings["ProjectId"]) : null;
         var matches = configuration.GetSection(section).GetChildren()
             .Where(item => item["Id"] == id && item["Sha256"] == sha256).Take(2).ToArray();
-        string[] fields = ["Id", "Sha256", "Destination", "Reference"];
+        string[] fields = ["Id", "Sha256", "Destination", "Reference", "MayUpload"];
         if (publication)
             fields = [.. fields, "MayPublish"];
         if (extraFields is not null)
@@ -34,7 +34,8 @@ internal sealed record DocumentTransfer(string Reference, string Destination, bo
             return null;
 
         return new DocumentTransfer(reference, approved,
-            publication && bool.TryParse(approval["MayPublish"], out var publish) && publish, destination is not null);
+            publication && bool.TryParse(approval["MayPublish"], out var publish) && publish,
+            destination is not null && bool.TryParse(approval["MayUpload"], out var upload) && upload);
     }
 }
 
@@ -46,6 +47,9 @@ internal sealed record RawFact([property: JsonPropertyName("fait")] string State
 
 internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, LunaResponses? luna)
 {
+    internal DocumentExtraction ForTransfer(bool mayUpload) =>
+        mayUpload || luna is null ? this : new DocumentExtraction(dataSource, null);
+
     internal async Task<IReadOnlyList<SnapshotResult>> FollowAsync(IEnumerable<DocumentBatchSource> sources,
         CancellationToken token, ILogger? logger = null)
     {
@@ -74,6 +78,9 @@ internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, Lu
         """;
 
     internal const string Kind = "document-facts";
+
+    internal static bool AwaitingBatch(string outcome) =>
+        outcome is nameof(DocumentAnalysisStartKind.BatchPending) or "openai-batch" or "batch-pending";
     private static readonly JsonSerializerOptions Strict = new()
     {
         AllowDuplicateProperties = false,
@@ -89,13 +96,13 @@ internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, Lu
 
     // Always follow the binding of this exact question, including an offline replay.
     internal async Task<(string Outcome, string? Request)> ReadAsync(DocumentApproval approval, Func<bool> permitted,
-        CancellationToken token, bool requireCurrentEdition = true, bool batch = false, string[]? preferredRequests = null,
-        bool documentRelations = false)
+        CancellationToken token, bool requireCurrentEdition = true, string[]? preferredRequests = null,
+        bool documentRelations = false, int priority = 1)
     {
         if (!permitted())
             return ("transfer-pending", null);
         var extraction = await RunStageAsync(approval, token, null, permitted, requireCurrentEdition: requireCurrentEdition,
-            batch: batch, preferredRequests: preferredRequests);
+            priority: priority, preferredRequests: preferredRequests);
         if (extraction.Outcome != "documented")
             return extraction;
 
@@ -108,7 +115,7 @@ internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, Lu
         if (raw is null || !permitted())
             return ("withdrawn", null);
         return await RunStageAsync(approval, token, raw, permitted, requireCurrentEdition: requireCurrentEdition,
-            batch: batch, preferredRequests: preferredRequests, documentRelations: documentRelations);
+            priority: priority, preferredRequests: preferredRequests, documentRelations: documentRelations);
     }
 
     // Ask a separate question against the original passages, without the proposed employer,
@@ -135,8 +142,8 @@ internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, Lu
     }
 
     internal async Task<(string Outcome, string? Request)> ReviewAsync(DocumentApproval approval, string nature,
-        string? holder, int? passage, Func<bool> permitted, CancellationToken token, bool batch = false,
-        string[]? preferredRequests = null, bool personal = false)
+        string? holder, int? passage, Func<bool> permitted, CancellationToken token,
+        string[]? preferredRequests = null, bool personal = false, int priority = 1)
     {
         if (!permitted())
             return ("transfer-pending", null);
@@ -145,7 +152,7 @@ internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, Lu
             return ("no-anchored-fact", null);
 
         var result = await RunStageAsync(approval, token, null, permitted, requireCurrentEdition: false,
-            batch: batch, preferredRequests: preferredRequests, decision: new(nature, holder, passage, personal));
+            priority: priority, preferredRequests: preferredRequests, decision: new(nature, holder, passage, personal));
         return permitted() ? result : ("transfer-pending", null);
     }
 
@@ -154,10 +161,21 @@ internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, Lu
         Operation(DecisionReview.Contract, DecisionReview.Question(nature, personal).Text, notice),
         new DecisionProposal(nature, holder, passage).Version);
 
+    internal static Task<bool> CurrentEditionAsync(NpgsqlConnection db, DocumentApproval approval, CancellationToken token) =>
+        db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT EXISTS (
+                SELECT FROM ingestion.available_document_reading field
+                JOIN knowledge.source_projection current ON current.source = field.source
+                JOIN ingestion.batch b ON (b.source, b.revision) = (current.source, current.revision)
+                JOIN ingestion.document doc ON doc.id = b.document_id AND doc.sha256 = field.sha256
+                WHERE (field.id, field.sha256, field.input_sha256) = (@DocumentId, @Sha256, @InputSha256)
+                  AND NOT EXISTS (SELECT FROM knowledge.superseded_edition n WHERE n.source = field.source))
+            """, approval, cancellationToken: token));
+
     private async Task<(string Outcome, string? Request)> RunStageAsync(DocumentApproval approval, CancellationToken token,
         Guid? rawAttemptId, Func<bool>? permitted = null, (string Question, PositionReviewKind Kind)? verification = null,
-        bool requireCurrentEdition = true, bool batch = false, string[]? preferredRequests = null,
-        DecisionProposal? decision = null, bool documentRelations = false, RelationComparison? comparison = null)
+        bool requireCurrentEdition = true, string[]? preferredRequests = null,
+        DecisionProposal? decision = null, bool documentRelations = false, RelationComparison? comparison = null, int priority = 1)
     {
         await using var db = dataSource.CreateConnection();
         var capture = await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition("""
@@ -272,7 +290,7 @@ internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, Lu
         var key = StageKey(approval, operation, bindingVersion);
         var isVerification = verification is not null || decision is not null || comparison is not null;
         var reuseKey = Digest($"{operation}:{scope.ContentKey}{version}");
-        var parameters = new { Kind, key, approval.DocumentId, generation, priority = batch ? 0 : 1, review = decision is not null };
+        var parameters = new { Kind, key, approval.DocumentId, generation, priority, review = decision is not null };
         // A new decision review can follow an admission already closed for the same capture.
         // Make its continuation durable in the same statement as the new question.
         await db.ExecuteAsync(new CommandDefinition("""
@@ -293,9 +311,8 @@ internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, Lu
               AND admission.input_revision = scheduled.input_revision
               AND admission.outcome IN ('admitted', 'unverified') AND admission.next_attempt_at IS NULL
             """, parameters, cancellationToken: token));
-        // Stock intake first offers compatible results. The worker reserves new batch lines
-        // after the day's direct jobs, without consuming an attempt just to put them on hold.
-        if (batch && luna is null)
+        // An offline import can replay a receipt or leave the request for a configured worker.
+        if (luna is null && preferredRequests is not null)
         {
             var deferred = await db.ExecuteScalarAsync<string>(new CommandDefinition("""
                 SELECT CASE WHEN outcome = 'openai-rejected' AND next_attempt_at IS NULL
@@ -322,7 +339,7 @@ internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, Lu
         var input = new DocumentAnalysisInput(reuseKey, LunaResponses.Model, contract, promptVersion, "1", approval, rawAttemptId, rawFactsSha256,
             comparison?.Binding);
         var request = !legacyPositionDates && luna?.Destination == scope.Destination && (raw is not null || isVerification || instructions == Instructions)
-            && permitted?.Invoke() is not false
+            && permitted?.Invoke() is not false && (permitted is null || !requireCurrentEdition || await CurrentEditionAsync(db, approval, token))
             ? luna.Prepare(instructions, relationInput ?? (decision is not null
                 ? JsonSerializer.Serialize(new { passages = scope.Passages, proposition = decision }, Fields)
                 : verification is { } positionQuestion
@@ -330,7 +347,7 @@ internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, Lu
                 : raw is null
                 ? JsonSerializer.Serialize(scope.Passages.Select((texte, i) => new { passage = i + 1, texte }))
                 : JsonSerializer.Serialize(raw.Select((f, i) => new { n = i + 1, citations = f.Citations.Select(c => c.Quote) }))),
-                scope.Notice, batch)
+                scope.Notice)
             : null;
         var store = new DocumentAnalysisStore(dataSource);
         var started = await store.BeginAsync(claim, input, request, token, preferredRequests);
@@ -341,32 +358,8 @@ internal sealed partial class DocumentExtraction(NpgsqlDataSource dataSource, Lu
             await EnrichmentQueue.FinishAsync(db, null, claim, "transfer-pending", DateTimeOffset.UtcNow, false, token);
             return ("transfer-pending", null);
         }
-        if (started is not { Kind: DocumentAnalysisStartKind.Reuse or DocumentAnalysisStartKind.Submit, Attempt: { } attempt })
+        if (started is not { Kind: DocumentAnalysisStartKind.Reuse, Attempt: { } attempt })
             return (started.Kind.ToString(), null);
-        if (started.Kind == DocumentAnalysisStartKind.Submit && permitted is not null &&
-            (!permitted() || !await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
-                SELECT EXISTS (
-                    SELECT FROM ingestion.available_document_reading field
-                    WHERE (field.id, field.sha256, field.input_sha256) = (@DocumentId, @Sha256, @InputSha256)
-                      AND (NOT @requireCurrentEdition OR EXISTS (
-                          SELECT FROM knowledge.source_projection current
-                          JOIN ingestion.batch b ON (b.source, b.revision) = (current.source, current.revision)
-                          JOIN ingestion.document doc ON doc.id = b.document_id AND doc.sha256 = field.sha256
-                          WHERE current.source = field.source AND NOT EXISTS (
-                              SELECT FROM knowledge.superseded_edition n WHERE n.source = field.source))))
-                """, new { approval.DocumentId, approval.Sha256, approval.InputSha256, requireCurrentEdition },
-                cancellationToken: token))))
-        {
-            await store.RejectAsync(claim, attempt.Id, "transfer-pending", DateTimeOffset.UtcNow, token);
-            return ("transfer-pending", null);
-        }
-        if (started.Kind == DocumentAnalysisStartKind.Submit)
-        {
-            var refusal = comparison is null ? await luna!.SubmitAsync(claim, attempt, store, token) :
-                await SubmitRelationAsync(comparison.Binding, permitted!, claim, attempt, store, approval, token);
-            if (refusal is not null)
-                return (refusal, refusal == "openai-rejected" ? "reading:" + key : null);
-        }
         if (attempt.FailureOutcome is { } outcomeOfFailure)
         {
             await queue.FinishAsync(claim, outcomeOfFailure, token);

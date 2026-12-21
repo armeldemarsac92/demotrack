@@ -117,13 +117,25 @@ internal sealed partial class ParliamentaryHearingImport
         return new(grant, document.Sha256, right, passages, locators, reading.Document, reading.Hearing, reading.Page);
     }
 
-    private DocumentTransfer? GrantRight(string source, string id, string hash)
+    internal static DocumentBatchSource BatchSource(IConfiguration configuration, HearingSource adapter) =>
+        new(adapter.Source, configuration, (db, ids, token) => BatchDocument.AllowedAsync(db, adapter.Source, ids, doc =>
+        {
+            var input = JsonElement.Parse(doc.Input);
+            return input.TryGetProperty("HearingGrantId", out var id) && id.GetString() is { } grant &&
+                input.TryGetProperty("HearingGrantSha256", out var sha) && sha.GetString() is { } hash &&
+                doc.Permits(GrantRight(configuration, adapter, grant, hash));
+        }, token));
+
+    private DocumentTransfer? GrantRight(string source, string id, string hash) =>
+        GrantRight(configuration, Reader(source).Adapter, id, hash);
+
+    private static DocumentTransfer? GrantRight(IConfiguration configuration, HearingSource adapter, string id, string hash)
     {
-        if (ReviewedSplit(source, id, hash) is { } split &&
-            (!Reader(source).Adapter.Proof.AcceptsReviewedSplit || HearingSplitApproval.Parse(split) is not { } approval ||
+        if (ReviewedSplit(configuration, adapter, id, hash) is { } split &&
+            (!adapter.Proof.AcceptsReviewedSplit || HearingSplitApproval.Parse(split) is not { } approval ||
                 id.Split('|') is not [_, var locators] || !locators.Split(',').Contains(approval.Locator, StringComparer.Ordinal)))
             return null;
-        return DocumentTransfer.Find(configuration, Reader(source).Adapter.Authorizations, id, hash, publication: true,
+        return DocumentTransfer.Find(configuration, adapter.Authorizations, id, hash, publication: true,
             extraFields: ["PublishFields", "ReviewedSplit"]);
     }
 
@@ -134,7 +146,10 @@ internal sealed partial class ParliamentaryHearingImport
             .Take(2).ToArray() is [var grant] ? grant["PublishFields"] : null;
 
     private string? ReviewedSplit(string source, string id, string hash) =>
-        configuration.GetSection(Reader(source).Adapter.Authorizations).GetChildren().Where(g => g["Id"] == id && g["Sha256"] == hash)
+        ReviewedSplit(configuration, Reader(source).Adapter, id, hash);
+
+    private static string? ReviewedSplit(IConfiguration configuration, HearingSource adapter, string id, string hash) =>
+        configuration.GetSection(adapter.Authorizations).GetChildren().Where(g => g["Id"] == id && g["Sha256"] == hash)
             .Take(2).ToArray() is [var grant] ? grant["ReviewedSplit"] : null;
 
     public async Task<string> EnrichAsync(string kind, CancellationToken token)
@@ -155,10 +170,11 @@ internal sealed partial class ParliamentaryHearingImport
                      bool.TryParse(g["MayPublish"], out var mayPublish) && mayPublish))
             await RecheckReleaseAsync(db, source, grant, token);
 
-        var pending = await DocumentAdmission.DueAsync(db, source, "HearingGrantId", "HearingGrantSha256", grants, token);
+        var pending = (await DocumentAdmission.DueAsync(db, source, "HearingGrantId", "HearingGrantSha256", grants, token,
+            oldestFirst: true)).Take(20).ToArray();
         var processed = 0;
         var admitted = false;
-        foreach (var (id, _, _) in pending.Take(20))
+        foreach (var (id, _, _) in pending)
         {
             var row = await HearingReadingRepository.FindReadingAsync(db, source, id, token);
             if (row is null)
@@ -171,7 +187,7 @@ internal sealed partial class ParliamentaryHearingImport
                 continue;
             bool Allowed() => Permitted(source, row.Id, row.GrantSha, right);
             var approval = new DocumentApproval(row.DocumentId, row.Sha256, row.InputSha256);
-            var (outcome, request) = await extraction.ReadAsync(approval, Allowed, token, requireCurrentEdition: false);
+            var (outcome, request) = await extraction.ForTransfer(right.Online).ReadAsync(approval, Allowed, token, requireCurrentEdition: false);
             if (outcome == "normalized" && request is not null && Allowed())
             {
                 var fields = PublicationFields(source, row.Id, row.GrantSha);
@@ -190,6 +206,8 @@ internal sealed partial class ParliamentaryHearingImport
             else if (outcome is "no-anchored-fact" or "withdrawn" or "openai-rejected")
                 await DocumentAdmission.FinishAsync(db, null, [id], outcome, token);
         }
+        if (pending.Length > 0)
+            await DocumentAdmission.RotateDueAsync(db, pending.Select(item => item.Id).ToArray(), token);
         if (admitted)
             return "accepted";
         if (processed > 0)
@@ -227,7 +245,7 @@ internal sealed partial class ParliamentaryHearingImport
         var facts = JsonSerializer.Deserialize<NormalizedFact[]>(answer.Facts, JsonSerializerOptions.Web)!;
         var raw = JsonSerializer.Deserialize<RawFact[]>(answer.Raw)!;
         var passages = JsonSerializer.Deserialize<string[]>(row.Passages)!;
-        var verification = await extraction.VerifyAsync(approval, HearingAdmission.Question(facts, raw),
+        var verification = await extraction.ForTransfer(right.Online).VerifyAsync(approval, HearingAdmission.Question(facts, raw),
             split is not null ? PositionReviewKind.HearingSplit : PositionReviewKind.Hearing, Allowed, token);
         if (verification is not { Outcome: "verified", Attempt: { } review } || !Allowed())
         {

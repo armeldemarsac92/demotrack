@@ -55,7 +55,8 @@ public sealed partial class BiographyNoticesTests
             new("2010", "2010"), new("2012", "2012"), [new(1, Holder), new(2, correction)], [new(1, Holder), new(2, original.Passages[1])]);
         var answer = Serialize(judgment);
         var rest = string.Join("\n", Enumerable.Range(2, 18).Select(Undecided));
-        await fixture.Resume([answer, answer, rest, string.Join("\n", rest, Undecided(20), Undecided(21))]);
+        // The first reading of each historical group is reserved before its independent reading.
+        await fixture.Resume([answer, rest, answer, string.Join("\n", rest, Undecided(20), Undecided(21))]);
         await fixture.AssertEpisodes([.. history, ("2020", "2022")]);
         Assert.False(await db.ExecuteScalarAsync<bool>("SELECT completed FROM ingestion.biography_capture"));
         Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.active_position_revision"));
@@ -144,7 +145,7 @@ public sealed partial class BiographyNoticesTests
         // comparison is forbidden or interrupted before its first answer.
         var available = missingGrant == 0 ? otherAnswer : firstAnswer;
         string?[] submissions = [.. replies, available, available];
-        await fixture.Publish(challenged, missingGrant is null ? [.. submissions, null] : submissions, 2);
+        await fixture.Publish(challenged, missingGrant is null ? [.. replies, available, null, available] : submissions, 2);
 
         var retained = originals.Append(("2020", "2022")).ToArray();
         var revised = retained.Where(e => e != ("2010", "2012")).Append(("2010", "2013")).ToArray();
@@ -173,19 +174,17 @@ public sealed partial class BiographyNoticesTests
         }
         else
         {
-            // Recover the paid first reading of the second batch from its late
-            // response; only the second reading needs a new dispatch.
-            var attempt = await db.QuerySingleAsync<Guid>("""
-                SELECT id FROM knowledge.document_analysis_attempt
-                WHERE contract_version = 'position-relations-v1' AND status = 'submission_started' AND response_json IS NULL
+            // Make the scheduled retry due after the simulated refusal. Both readings
+            // of this historical group must then arrive through the batch worker.
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM knowledge.document_analysis_attempt
+                WHERE contract_version = 'position-relations-v1' AND status = 'retryable_failure'
+                """));
+            await db.ExecuteAsync("""
+                UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp()
+                WHERE kind = 'document-facts' AND outcome = 'openai-rejected'
                 """);
-            using var provider = new HttpClient(new Replies([otherAnswer]));
-            using var response = await provider.PostAsync("https://example.test", null);
-            await new LunaResponses(provider, "test", "qualification", false).RecordAsync(new DocumentAnalysisStore(database), attempt,
-                await response.Content.ReadAsStringAsync(), false, default);
-            await db.ExecuteAsync("UPDATE knowledge.enrichment_request SET lease_expires_at = statement_timestamp() WHERE continuation = @attempt",
-                new { attempt = attempt.ToString() });
-            await fixture.Resume([otherAnswer]);
+            await fixture.Resume([otherAnswer, otherAnswer]);
         }
         await fixture.AssertEpisodes(unique ? revised : retained);
         await AssertConfirmations(unique ? 1 : 0);
@@ -259,9 +258,7 @@ public sealed partial class BiographyNoticesTests
 
         internal async Task<SnapshotResult> Resume(string?[] replies)
         {
-            using var provider = new HttpClient(new Replies(replies));
-            var result = await BiographyNotices.ResumeAsync(database, Settings, Adapter,
-                new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false)), default);
+            var result = await ResumeWithRepliesAsync(database, Settings, Adapter, replies);
             Assert.NotNull(result);
             Assert.Contains(result.Outcome, new[] { "accepted", "unchanged" });
             if (result.Outcome == "accepted")

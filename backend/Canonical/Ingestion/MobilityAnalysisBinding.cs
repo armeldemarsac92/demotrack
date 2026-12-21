@@ -49,51 +49,68 @@ internal sealed record MobilityAnalysisBinding(long CatalogueObservationId, stri
             DocumentVersion
         }, transaction, cancellationToken: token));
 
-    internal async Task<string?> SubmitAsync(NpgsqlDataSource dataSource, EnrichmentClaim claim,
-        DocumentAnalysisAttempt attempt, DocumentAnalysisStore store, LunaResponses luna, Func<bool> permitted,
-        CancellationToken token)
+    internal sealed class BatchAttempt
     {
-        Task<string?>? submission = null;
-        await using (var db = await dataSource.OpenConnectionAsync(token))
-        await using (var tx = await db.BeginTransactionAsync(token))
-        {
-            // Serialize the start of the transfer with withdrawals. Release the locks before waiting for the response.
-            if (await IsAvailableAsync(db, tx, claim, token) &&
-                await EnrichmentQueue.LockCurrentAsync(db, tx, claim, token) &&
-                await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
-                    SELECT true
-                    FROM knowledge.document_analysis_binding b
-                    JOIN knowledge.document_analysis_attempt a ON a.id = b.attempt_id
-                    WHERE (b.attempt_id, b.catalogue_observation_id, b.kind, b.request_key, b.input_revision,
-                           b.documentary_generation, b.document_sha256, b.document_version) =
-                        (@Id, @CatalogueObservationId, @Kind, @RequestKey, @InputRevision, @DocumentaryGeneration,
-                         @DocumentSha256, @DocumentVersion)
-                      AND b.withdrawn_at IS NULL AND a.payload_redacted_at IS NULL AND a.request_json = @RequestJson
-                      AND a.status = 'submission_started' AND a.origin_lease_token = @LeaseToken
-                      AND NOT knowledge.hatvp_analysis_withdrawn(b.catalogue_observation_id, b.request_key,
-                          b.document_version, b.document_sha256, a.id)
-                    FOR SHARE OF b, a
-                    """, new
-                {
-                    attempt.Id,
-                    CatalogueObservationId,
-                    claim.Kind,
-                    claim.RequestKey,
-                    claim.InputRevision,
-                    claim.DocumentaryGeneration,
-                    DocumentSha256,
-                    DocumentVersion,
-                    attempt.RequestJson,
-                    claim.LeaseToken
-                },
-                    tx, cancellationToken: token)) && permitted())
-            {
-                submission = luna.SubmitAsync(claim, attempt, store, token);
-            }
-        }
-        if (submission is not null)
-            return await submission;
-        await store.RejectAsync(claim, attempt.Id, "transfer-pending", DateTimeOffset.UtcNow.AddMinutes(15), token);
-        return "transfer-pending";
+        public required Guid Id { get; init; }
+        public required string RequestKey { get; init; }
+        public required string Sha256 { get; init; }
+        public required byte[] Fingerprint { get; init; }
+        public required string Destination { get; init; }
+        public required string Contract { get; init; }
+        public required string ReuseKey { get; init; }
+        public required string Request { get; init; }
+        public required string Producer { get; init; }
+        public required string License { get; init; }
+        public required string[] FirstKeys { get; init; }
+
+        public override string ToString() => nameof(BatchAttempt);
+    }
+
+    internal static DocumentBatchSource BatchSource(IConfiguration configuration) => new(EthicsConnector.Source,
+        () => configuration.GetValue("Sync:Enabled", true) && configuration.GetValue("Canonical:Enrichment:Enabled", true) &&
+            configuration.GetValue($"Sync:Sources:{EthicsConnector.Source}", true) &&
+            configuration.GetValue($"Sync:Sources:{HatvpMobilityOpinionEnrichment.Kind}", true),
+        (_, _, _) => Task.FromResult(new HashSet<long>()), (_, _) => Task.FromResult<SnapshotResult?>(null))
+    {
+        AdditionalSourceLock = HatvpMobilityOpinionEnrichment.Kind,
+        AllowedAttempts = (db, attempts, token) => AllowedAsync(db, attempts, configuration, token)
+    };
+
+    private static async Task<HashSet<Guid>> AllowedAsync(NpgsqlConnection db, Guid[] attempts,
+        IConfiguration configuration, CancellationToken token)
+    {
+        var bindings = await db.QueryAsync<BatchAttempt>(new CommandDefinition("""
+            SELECT a.id, b.request_key AS "RequestKey", b.document_sha256 AS "Sha256", q.documentary_input AS "Fingerprint",
+                   a.batch_project_id AS "Destination", a.contract_version AS "Contract", a.reuse_key AS "ReuseKey",
+                   a.request_json AS "Request", catalogue.producer, catalogue.license,
+                   ARRAY(SELECT witness_attempt.reuse_key FROM knowledge.document_analysis_binding witness
+                       JOIN knowledge.document_analysis_attempt witness_attempt ON witness_attempt.id = witness.attempt_id
+                       WHERE (witness.kind, witness.request_key, witness.input_revision, witness.documentary_generation,
+                              witness.catalogue_observation_id, witness.document_sha256, witness.document_version) =
+                           (b.kind, b.request_key, b.input_revision, b.documentary_generation,
+                            b.catalogue_observation_id, b.document_sha256, b.document_version)
+                         AND witness_attempt.contract_version = @FirstContract AND witness_attempt.status = 'response_received'
+                         AND witness_attempt.response_json IS NOT NULL AND witness_attempt.payload_redacted_at IS NULL
+                         AND witness.withdrawn_at IS NULL AND NOT knowledge.hatvp_analysis_withdrawn(witness.catalogue_observation_id,
+                             witness.request_key, witness.document_version, witness.document_sha256, witness_attempt.id)) AS "FirstKeys"
+            FROM knowledge.document_analysis_binding b
+            JOIN knowledge.document_analysis_attempt a ON a.id = b.attempt_id
+            JOIN knowledge.enrichment_request q ON (q.kind, q.request_key, q.input_revision, q.documentary_generation, q.continuation) =
+                (b.kind, b.request_key, b.input_revision, b.documentary_generation, b.attempt_id::text)
+            JOIN read_model.prevention_proof proof ON (proof.source, proof.external_id, proof.id) =
+                (@Source, b.request_key, b.catalogue_observation_id)
+            JOIN ingestion.ethics_opinion_observation e ON e.observation_id = proof.id
+            JOIN ingestion.batch origin ON (origin.id, origin.revision) = (e.batch_id, b.input_revision)
+            JOIN ingestion.source active ON (active.key, active.revision) = (origin.source, origin.revision)
+            JOIN ingestion.document catalogue ON catalogue.id = proof.document_id
+            WHERE b.kind = @Kind AND a.id = ANY(@attempts) AND b.withdrawn_at IS NULL
+              AND a.payload_redacted_at IS NULL AND a.request_json IS NOT NULL AND a.batch_project_id IS NOT NULL
+              AND q.documentary_input IS NOT NULL AND proof.assertion_kind = 'official_record'
+              AND e.reference_url = ANY(proof.document_references)
+              AND NOT knowledge.hatvp_analysis_withdrawn(b.catalogue_observation_id, b.request_key,
+                  b.document_version, b.document_sha256, a.id)
+            """, new { attempts, Kind = HatvpMobilityOpinionEnrichment.Kind, EthicsConnector.Source, MobilityReadingInstructions.FirstContract },
+            cancellationToken: token));
+        return bindings.Where(binding => MobilityOpinionReading.AllowsBatchAttempt(configuration, binding)).Select(binding => binding.Id).ToHashSet();
     }
 }

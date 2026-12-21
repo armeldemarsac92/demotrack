@@ -27,6 +27,10 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
     public async Task<BiographyCollection> ReadAsync(string manifestPath, CancellationToken cancellationToken,
         Func<BodaccNotice, BodaccCompany, CancellationToken, Task<BodaccAdministrationFact[]>>? read = null,
         Action<string>? reportCorrection = null)
+        => await ReadAsync(await LoadManifestAsync(manifestPath, cancellationToken), cancellationToken,
+            read is null ? null : (_, notice, company, token) => read(notice, company, token), reportCorrection);
+
+    internal static async Task<BiographyNotice[]> LoadManifestAsync(string manifestPath, CancellationToken cancellationToken)
     {
         await using var manifest = File.OpenRead(manifestPath);
         if (manifest.Length > 128 * 1024)
@@ -35,7 +39,16 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
         }
 
         var notices = await JsonSerializer.DeserializeAsync<BiographyNotice[]>(manifest, ManifestOptions, cancellationToken);
-        if (notices is null || notices.Length is 0 or > MaxProfiles || notices.Any(notice => notice is null) ||
+        if (notices is null)
+            throw new InvalidDataException("Le manifeste doit contenir des notices biographiques distinctes.");
+        return notices;
+    }
+
+    internal async Task<BiographyCollection> ReadAsync(BiographyNotice[] notices, CancellationToken cancellationToken,
+        Func<BiographyNotice, BodaccNotice, BodaccCompany, CancellationToken, Task<BodaccAdministrationFact[]>>? read = null,
+        Action<string>? reportCorrection = null, IReadOnlyDictionary<string, string>? expectedHashes = null)
+    {
+        if (notices.Length is 0 or > MaxProfiles || notices.Any(notice => notice is null) ||
             notices.Select(notice => notice.Id).Distinct(StringComparer.Ordinal).Count() != notices.Length ||
             notices.Select(notice => (notice.Url, Identity: notice.Url is { IsAbsoluteUri: true, Host: AgricultureHost }
                 ? NoticeIdentity(notice).ToUpperInvariant() : "")).Distinct().Count() != notices.Length)
@@ -50,31 +63,37 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
         foreach (var notice in notices)
         {
             Validate(notice);
-            var profile = await ReadNoticeAsync(client, notice, bodaccEvidence, cancellationToken, read, reportCorrection);
+            var (profile, withdrawn) = await ReadNoticeAsync(client, notice, bodaccEvidence, cancellationToken,
+                read is null ? null : (record, company, token) => read(notice, record, company, token),
+                reportCorrection, expectedHashes?.GetValueOrDefault(notice.Id));
             if (profile is not null)
             {
                 profiles.Add(profile);
             }
-            else
+            else if (withdrawn)
                 gone.Add(notice.Url.AbsoluteUri);
         }
 
         return new BiographyCollection(profiles, notices.Length) { Gone = gone.ToArray() };
     }
 
-    private async Task<BiographyProfile?> ReadNoticeAsync(HttpClient client, BiographyNotice notice,
+    private async Task<(BiographyProfile? Profile, bool Gone)> ReadNoticeAsync(HttpClient client, BiographyNotice notice,
         IReadOnlyDictionary<(string, string), BodaccCorroboration> bodaccEvidence, CancellationToken cancellationToken,
-        Func<BodaccNotice, BodaccCompany, CancellationToken, Task<BodaccAdministrationFact[]>>? read, Action<string>? reportCorrection)
+        Func<BodaccNotice, BodaccCompany, CancellationToken, Task<BodaccAdministrationFact[]>>? read, Action<string>? reportCorrection,
+        string? expectedHash)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
         using var response = await client.GetAsync(notice.Url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         if (response.StatusCode == HttpStatusCode.Gone)
         {
-            return null;
+            return (null, true);
         }
         response.EnsureSuccessStatusCode();
         var (payload, html) = await ReadOfficialHtmlAsync(response, notice.Url, timeout.Token);
+        var hash = Convert.ToHexStringLower(SHA256.HashData(payload));
+        if (expectedHash is not null && hash != expectedHash)
+            return (null, false);
         var page = NonContent().Replace(html, "");
         var identity = NoticeIdentity(notice);
         if (notice.Url.Host == AgricultureHost)
@@ -108,12 +127,12 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
             }
         }
 
-        var hash = Convert.ToHexStringLower(SHA256.HashData(payload));
         var document = new SourceDocument($"{Source}:{notice.Id}:{hash}", notice.Producer, "Notices biographiques institutionnelles",
             notice.Id, notice.Url.AbsoluteUri, notice.Title, clock.GetUtcNow().ToString("O"), notice.PublishedAt,
             notice.Url.Segments[^1], notice.License, hash);
         var positions = notice.Positions.Select(p => new BiographyPosition(p.Id, p.OrganizationId, p.OrganizationName,
-            p.OrganizationType, p.Title, p.Sector, p.StartsAt, p.EndsAt, p.Locator) { Kind = p.Kind }).ToArray();
+            p.OrganizationType, p.Title, p.Sector, p.StartsAt, p.EndsAt, p.Locator)
+        { Kind = p.Kind }).ToArray();
         for (var index = 0; index < positions.Length; index++)
         {
             var position = positions[index];
@@ -124,7 +143,7 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
                     OrganizationAttestation = await ReadBodaccEvidenceAsync(client, evidence, notice, position, cancellationToken, read, reportCorrection)
                 };
         }
-        return new BiographyProfile(notice.Id, notice.GivenName, notice.FamilyName, document, notice.UpdatedAt, positions);
+        return (new BiographyProfile(notice.Id, notice.GivenName, notice.FamilyName, document, notice.UpdatedAt, positions), false);
     }
 
     private async Task<BiographyOrganizationAttestation?> ReadBodaccEvidenceAsync(HttpClient client, BodaccCorroboration evidence,
@@ -158,8 +177,11 @@ internal sealed partial class BiographyConnector(IHttpClientFactory clients, Tim
 
     private static void Validate(BiographyNotice notice)
     {
-        if (notice.Url is not { IsAbsoluteUri: true, Scheme: "https", IsDefaultPort: true, UserInfo.Length: 0,
-            Query.Length: 0, Fragment.Length: 0, Host: "www.ecologie.gouv.fr" or "www.elysee.fr" or BercyHost or AgricultureHost } ||
+        if (notice.Url is not
+            {
+                IsAbsoluteUri: true, Scheme: "https", IsDefaultPort: true, UserInfo.Length: 0,
+                Query.Length: 0, Fragment.Length: 0, Host: "www.ecologie.gouv.fr" or "www.elysee.fr" or BercyHost or AgricultureHost
+            } ||
             (notice.Url.Host == AgricultureHost &&
                 (string.IsNullOrWhiteSpace(notice.AgricultureArticleTitle) || notice.PublishedAt is null || notice.UpdatedAt is not null)) ||
             notice.Id is null || !Slug().IsMatch(notice.Id) ||

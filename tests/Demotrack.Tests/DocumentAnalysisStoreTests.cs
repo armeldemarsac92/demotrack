@@ -50,9 +50,9 @@ public sealed class DocumentAnalysisStoreTests
                 new DocumentAnalysisInput(new string('b', 64), "test", "1", "1", "1")
             };
             var starts = await Task.WhenAll(
-                store.BeginAsync(first, inputs[0], new OpenAiRequest("""{"input":"first"}""", 0.40m, "test"), token),
-                store.BeginAsync(second, inputs[1], new OpenAiRequest("""{"input":"second"}""", 0.40m, "test"), token));
-            var accepted = Assert.Single(starts, start => start.Kind == DocumentAnalysisStartKind.Submit);
+                store.BeginAsync(first, inputs[0], new OpenAiRequest("""{"input":"first"}""", 0.40m, "test", "qualification"), token),
+                store.BeginAsync(second, inputs[1], new OpenAiRequest("""{"input":"second"}""", 0.40m, "test", "qualification"), token));
+            var accepted = Assert.Single(starts, start => start.Kind == DocumentAnalysisStartKind.BatchPending);
             Assert.Single(starts, start => start.Kind == DocumentAnalysisStartKind.BudgetDeferred);
             var attempt = Assert.IsType<DocumentAnalysisAttempt>(accepted.Attempt);
             var index = Array.IndexOf(starts, accepted);
@@ -61,16 +61,16 @@ public sealed class DocumentAnalysisStoreTests
             Assert.Equal(0.40m, await db.QuerySingleAsync<decimal>(
                 "SELECT reserved_usd FROM knowledge.document_analysis_daily_budget"));
 
-            // The sender lost its lease before the outcome was known. No second submission is safe.
+            // No lease is needed during a remote job. Even at the retry limit a paid response can resume.
             await db.ExecuteAsync("""
-                UPDATE knowledge.enrichment_request SET attempts = 6, lease_expires_at = clock_timestamp() - interval '1 second'
+                UPDATE knowledge.enrichment_request SET attempts = 6
                 WHERE request_key = @RequestKey
                 """, new { winner.RequestKey });
             await queue.RecoverExpiredAsync("document", 1, 1, "SELECT 1", token);
             Assert.True(await db.ExecuteScalarAsync<bool>("""
-                SELECT attempts = 6 AND lease_token = @LeaseToken AND continuation IS NOT NULL
+                SELECT attempts = 6 AND lease_token IS NULL AND continuation IS NOT NULL AND outcome = 'openai-batch'
                 FROM knowledge.enrichment_request WHERE request_key = @RequestKey
-                """, new { winner.LeaseToken, winner.RequestKey }));
+                """, new { winner.RequestKey }));
             Assert.Null(await queue.ClaimAsync("document", token));
             const string response = """{"status":"completed","value":"direction"}""";
             await store.RecordResponseAsync(attempt.Id, response, "test", "{}", null, token);
@@ -113,20 +113,20 @@ public sealed class DocumentAnalysisStoreTests
             var queue = new EnrichmentQueue(dataSource);
             var store = new DocumentAnalysisStore(dataSource);
             var input = new DocumentAnalysisInput(new string('a', 64), "test", "1", "1", "1");
-            var request = new OpenAiRequest("{}", 0.40m, "test");
+            var request = new OpenAiRequest("{}", 0.40m, "test", "qualification");
             var first = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync("document", token));
             var submission = await store.BeginAsync(first, input, request, token);
-            Assert.Equal(DocumentAnalysisStartKind.Submit, submission.Kind);
+            Assert.Equal(DocumentAnalysisStartKind.BatchPending, submission.Kind);
             var changed = await store.BeginAsync(first, input with { ReuseKey = new string('b', 64) }, request, token);
             Assert.Equal(DocumentAnalysisStartKind.Superseded, changed.Kind);
 
             var second = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync("document", token));
             var pending = await store.BeginAsync(second, input, request, token);
-            Assert.Equal(DocumentAnalysisStartKind.Unknown, pending.Kind);
-            Assert.False(await queue.FinishAsync(second, "openai-outcome-unknown", token));
+            Assert.Equal(DocumentAnalysisStartKind.BatchPending, pending.Kind);
+            Assert.False(await queue.FinishAsync(second, "openai-batch", token));
             Assert.Null(await queue.ClaimAsync("document", token));
             await store.RecordResponseAsync(submission.Attempt!.Id, "{}", null, null, 0.10m, token);
-            var resumed = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync("document", token));
+            var resumed = Assert.IsType<EnrichmentClaim>(await queue.ClaimAsync("document", token, second.RequestKey));
             Assert.Equal(second.RequestKey, resumed.RequestKey);
             var reuse = await store.BeginAsync(resumed, input, null, token);
             Assert.Equal(DocumentAnalysisStartKind.Reuse, reuse.Kind);
