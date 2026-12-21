@@ -46,7 +46,7 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 
 ## Travaux ponctuels
 
-**Reprise du 21 décembre 2026.** Poursuivre le réexamen des nominations et citations au démarrage et périodiquement (O69), puis les parcours de carrière. Mesurer séparément la qualité des nouveaux jugements de vocabulaire sur un corpus indépendant et autorisé. La [demande de #255](https://github.com/armeldemarsac92/demotrack/pull/255#issuecomment-7885551142) est qualifiée sur trois notices fictives avec réponses Luna réelles. La mesure sur corpus indépendant reste ouverte.
+**Reprise du 21 décembre 2026.** Poursuivre les chronologies de carrière sur les deux fiches, avec les preuves de chaque épisode (18.08-55). Mesurer séparément la qualité des nouveaux jugements de vocabulaire sur un corpus indépendant et autorisé. La [demande de #255](https://github.com/armeldemarsac92/demotrack/pull/255#issuecomment-7885551142) est qualifiée sur trois notices fictives avec réponses Luna réelles. La mesure sur corpus indépendant reste ouverte.
 
 | Parcours | Preuve disponible et limite |
 |---|---|
@@ -85,7 +85,8 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 | 18.08-54, O70 à O73 | Sur V, audit des 90 527 personnes, séparation de trois identités puis rétablissement sur pièces. Deux règles et six preuves visibles. Les 1 143 premières preuves restent inchangées. |
 | 18.08-54, concurrence | Deux répliques sur V, une interruption, une reprise et un seul tour planifié. Les 1 974 décisions et 1 143 premières preuves gardent leurs empreintes. |
 | 18.08-54, familles de preuves | Une échéance et un curseur par famille et périmètre. Sur V, deux workers hors synchronisation traitent une relivraison en un seul passage. Les deux périmètres fictifs couvrent interruption et expiration. |
-| 18.08-54 à 66, 18.09 et 19 | Identités, carrières, recherche, exports, graphe, exploitation, bascule et charge. Les mandats, votes, amendements, collaborations, intérêts, marchés et activités de lobbying restent dans le bilan global. |
+| 18.08-54, O69 | Sur V, 5 170 titulaires réexaminés, 4 741 demandes closes et 429 en attente de preuves. Aucun échec technique. Les deux contrats restituent les 52 liens et leurs 109 pièces. |
+| 18.08-55 à 66, 18.09 et 19 | Carrières, recherche, exports, graphe, exploitation, bascule et charge. Les mandats, votes, amendements, collaborations, intérêts, marchés et activités de lobbying restent dans le bilan global. |
 
 Distinguer contrôles simulés, archives réelles restaurées, accès au fournisseur, code intégré, déploiement et exploitation. Mesurer les parcours utilisables et les croisements de producteurs distincts. Deux flux du même producteur ne démontrent pas ce dernier point.
 

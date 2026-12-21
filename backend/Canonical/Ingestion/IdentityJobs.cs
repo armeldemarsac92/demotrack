@@ -8,8 +8,11 @@ internal static class IdentityJobs
     internal static void Register(IServiceCollection services)
     {
         services.TryAddSingleton<IdentityOperations>();
+        services.TryAddSingleton<IdentityEvidenceRechecks>();
         services.TryAddSingleton<IdentityCandidateAudit>();
         services.TryAddSingleton<IdentityExclusions>();
+        RegisterQueue(services, "appointment-proofs", (work, token) => work.AppointmentsAsync(token));
+        RegisterQueue(services, "citation-proofs", (work, token) => work.CitationsAsync(token));
     }
 
     // Executed by the common job runner even when external synchronisation
@@ -17,11 +20,21 @@ internal static class IdentityJobs
     internal static void RegisterLocal(IServiceCollection services, IdentityReviewFamily family)
     {
         services.AddSingleton(family);
-        services.AddSingleton(new EnrichmentJob($"{family.Kind}/{family.Scope}", null,
-            async (provider, token) =>
-                await provider.GetRequiredService<IdentityOperations>().ReviewNextAsync(family, token) ? "more" : "idle",
-            outcome => outcome is "idle" or "more", IdleInterval: TimeSpan.FromMinutes(1)));
+        services.AddSingleton(LocalJob($"{family.Kind}/{family.Scope}",
+            (provider, token) => provider.GetRequiredService<IdentityOperations>().ReviewNextAsync(family, token),
+            TimeSpan.FromMinutes(1)));
     }
+
+    private static void RegisterQueue(IServiceCollection services, string kind,
+        Func<IdentityEvidenceRechecks, CancellationToken, Task<bool>> run) =>
+        services.AddSingleton(LocalJob(kind,
+            (provider, token) => run(provider.GetRequiredService<IdentityEvidenceRechecks>(), token),
+            TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(1)));
+
+    private static EnrichmentJob LocalJob(string kind, Func<IServiceProvider, CancellationToken, Task<bool>> run,
+        TimeSpan idle, TimeSpan? continuation = null) =>
+        new(kind, null, async (provider, token) => await run(provider, token) ? "more" : "idle",
+            outcome => outcome is "idle" or "more", IdleInterval: idle, ContinuationInterval: continuation);
 
     internal static async Task<string> AuditAsync(IServiceProvider services, CancellationToken token)
     {

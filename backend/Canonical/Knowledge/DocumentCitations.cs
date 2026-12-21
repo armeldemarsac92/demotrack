@@ -42,6 +42,8 @@ internal static class DocumentCitations
         if (affected.Length == 0)
             return;
 
+        if (operation is "withdrawal" or "observation_batch")
+            await new IdentityProofRequests(connection, transaction, token).RegisterCitationsAsync(affected);
         var repository = new CitationRepository(connection, transaction, affected, token);
         var candidates = await repository.CandidatesAsync();
         var confirmed = await repository.ConfirmedAsync();

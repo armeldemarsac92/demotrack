@@ -6,7 +6,7 @@ namespace Demotrack.Canonical.Ingestion;
 
 internal sealed record EnrichmentJob(string Kind, string? Source, Func<IServiceProvider, CancellationToken, Task<string>> Run,
     Func<string, bool> Succeeded, Action<IServiceCollection>? Register = null, Func<IConfiguration, bool>? Scheduled = null,
-    TimeSpan? IdleInterval = null);
+    TimeSpan? IdleInterval = null, TimeSpan? ContinuationInterval = null);
 
 internal static class EnrichmentCatalog
 {

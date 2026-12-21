@@ -127,7 +127,7 @@ internal static class CanonicalWorker
                     if (outcome == "idle" && job.IdleInterval is { } quiet)
                         return quiet;
                     return outcome is "idle" or "waiting" || !job.Succeeded(outcome)
-                        ? RetryInterval : TimeSpan.FromSeconds(15);
+                        ? RetryInterval : job.ContinuationInterval ?? TimeSpan.FromSeconds(15);
                 }, stoppingToken));
             }
             if (FollowBatches(config))

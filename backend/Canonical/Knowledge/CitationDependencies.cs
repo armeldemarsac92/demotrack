@@ -21,9 +21,24 @@ internal sealed class CitationDependencies(NpgsqlConnection connection, NpgsqlTr
         return affected.Select(row => row.Observation).OfType<long>().Distinct().ToArray();
     }
 
+    internal Task<bool> PublicationPendingAsync(ProjectionChange change, Guid[] pending, CancellationToken token) =>
+        connection.ExecuteScalarAsync<bool>(new CommandDefinition(AffectedActs + "\n" + """
+            SELECT EXISTS (
+                SELECT FROM ingestion.named_act a JOIN acts USING (observation_id)
+                WHERE a.batch_id = ANY(@pending)
+                UNION ALL
+                SELECT FROM ingestion.act_registration r JOIN acts a ON r.act_id = a.act_id AND a.needs_registration
+                WHERE r.batch_id = ANY(@pending)
+                UNION ALL
+                SELECT FROM ingestion.batch b JOIN knowledge.identity i ON i.source = b.source
+                WHERE b.id = ANY(@pending) AND i.id = ANY(@AffectedHolders)
+            )
+            """, new { change.Batches, change.Scope, change.Key, change.Source, change.AffectedHolders, pending },
+            transaction, cancellationToken: token));
+
     // Follow exact references and proof owners, including the witnesses of
     // superseded editions. Selection does not confer any publication right.
-    private const string Find = """
+    private const string AffectedActs = """
         WITH RECURSIVE inputs AS NOT MATERIALIZED (
             SELECT observation_id, batch_id FROM ingestion.named_act
             UNION ALL SELECT observation_id, batch_id FROM ingestion.act_registration
@@ -79,6 +94,9 @@ internal sealed class CitationDependencies(NpgsqlConnection connection, NpgsqlTr
                 SELECT * FROM ingestion.named_act WHERE observation_id = entry.id LIMIT 1
             ) a
         )
+        """;
+
+    private const string Find = AffectedActs + "\n" + """
         SELECT DISTINCT a.observation_id AS "Observation",
                hashtextextended(jsonb_build_array(ref, a.role)::text, 513247) AS "Block"
         FROM acts a CROSS JOIN LATERAL unnest(a.cited_acts || a.act_id) ref
