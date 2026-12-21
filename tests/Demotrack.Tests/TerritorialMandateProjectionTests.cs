@@ -41,8 +41,17 @@ public sealed partial class TerritorialMandateProjectionTests
         Assert.Equal("unchanged", (await store.AcceptAsync(await register.ReadAsync(default), default)).Outcome);
         Assert.Equal("unchanged", (await store.AcceptAsync(planned, default)).Outcome);
         Assert.Equal(4, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.batch"));
+        var indexed = await db.ExecuteScalarAsync<bool>("SELECT to_regclass('knowledge.identity_publication_link') IS NOT NULL");
+        if (indexed)
+            Assert.Equal(1, await db.ExecuteAsync("DELETE FROM knowledge.identity_publication_link WHERE method = 'dated_mandate'"));
         await projection.RebuildAsync(planned.Source, default);
         Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.territorial_mandate_identity"));
+        if (indexed)
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM knowledge.identity_publication_link
+                JOIN knowledge.identity_publication_anchor USING (alias_id, canonical_id)
+                WHERE method = 'dated_mandate' AND NOT can_form_cycle
+                """));
     });
 
     [PostgreSqlFact]

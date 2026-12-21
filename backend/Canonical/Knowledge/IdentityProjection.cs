@@ -213,8 +213,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         {
             var batches = editions.Select(edition => edition.ImportId).ToArray();
             if (batches.Length != 0)
-                await connection.ExecuteAsync(new CommandDefinition(
-                    "SELECT knowledge.refresh_dated_mandate_members(@batches)", new { batches }, transaction, cancellationToken: token));
+                await new IdentityPublicationRepair(connection, transaction).RestoreMandatesAsync(batches, token);
             var change = scope is null ? ProjectionChange.Rebuild(source) : new ProjectionChange(batches);
             await new RegisterIdentities(connection, transaction, token).RefreshAsync(change, "rebuild_repair");
             await RecheckDocumentaryLinksAsync(connection, transaction, change, "rebuild_repair", token);
