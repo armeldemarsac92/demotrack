@@ -67,23 +67,13 @@ internal static class CanonicalDeclaredCollaborations
         return Results.Ok(new { criteria, generatedAt, limit, items = matches.Items, next, truncated = matches.More });
     }
 
-    private static bool IsParliamentaryKey(string key)
-    {
-        const string assembly = "assemblee:person:PA";
-        const string senate = "senat:person:";
-        return key.StartsWith(assembly, StringComparison.Ordinal) && key.Length > assembly.Length
-                && key.AsSpan(assembly.Length).IndexOfAnyExceptInRange('0', '9') < 0
-            || key.StartsWith(senate, StringComparison.Ordinal) && key.Length == senate.Length + 6
-                && key[senate.Length..].All(char.IsAsciiLetterOrDigit);
-    }
-
     internal static async Task<IResult> LegacyPageAsync(NpgsqlDataSource dataSource, string? id, string? query,
         int page, int pageSize, CancellationToken token)
     {
         const string prefix = "canonical:person:";
         var key = id is not null && id.StartsWith(prefix, StringComparison.Ordinal) ? id[prefix.Length..] : id;
         var uuid = Guid.TryParseExact(key, "D", out var guid) ? guid : (Guid?)null;
-        if (key is not null && uuid is null && !IsParliamentaryKey(key))
+        if (key is not null && uuid is null && !CanonicalAssemblyCollaborations.ValidPersonId(key))
             return Results.BadRequest(new { message = "Identifiant invalide." });
 
         var term = query is null ? null : ObservationNames.Normalize(query);

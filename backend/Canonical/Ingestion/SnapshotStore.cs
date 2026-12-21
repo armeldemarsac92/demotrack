@@ -636,6 +636,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                     !evidence.References.Contains(registration.Url)))
                 throw new InvalidDataException("La référence de l’acte doit correspondre à sa pièce justificative.");
             var organization = observation as OrganizationObservation;
+            var officialId = person?.OfficialId ?? organization?.OfficialId;
             var position = observation as PositionObservation;
             var classified = position?.PositionTypeLabel is null ? null : types.GetValueOrDefault(evidence.ExternalId);
             var link = observation as RelationshipObservation;
@@ -687,9 +688,10 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                 member_key = evidence.WithdrawalMember,
                 member_aliases = evidence.MemberAliases,
                 source_entity_id = person?.SourceEntityId ?? organization?.SourceEntityId,
-                identifier_authority = person?.OfficialId?.Authority ?? decision?.IdentifierAuthority ?? attestation?.IdentifierAuthority,
-                registration_id = person?.OfficialId?.Identifier,
-                is_primary = person?.OfficialId?.IsPrimary,
+                identifier_authority = officialId?.Authority ?? decision?.IdentifierAuthority ?? attestation?.IdentifierAuthority,
+                registration_id = officialId?.Identifier,
+                is_primary = officialId?.IsPrimary,
+                mention_position_key = person?.MentionPositionKey,
                 profile_locator = person?.OfficialId?.ProfileLocator,
                 profile_url = person?.ProfileUrl,
                 given_name = person?.GivenName,
@@ -869,7 +871,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                 mandate_period jsonb, function_start_locator text, function_end_locator text,
                 proof_id bigint, recusal jsonb, withdrawal_aliases text[], group_key text, member_key text, member_aliases text[],
                 employer_person_key text, employer_position_key text,
-                registration_id text, is_primary boolean, profile_locator text,
+                registration_id text, is_primary boolean, profile_locator text, mention_position_key text,
                 identifier_authority text, profile_url text, given_name text, family_name text, normalized_name_parts text[], display_name text, title text, normalized_label text,
                 institution_key text, organization_kind text, sector text, original_type text, former_names text[],
                 registry_identifiers text[], registry_authority boolean, siren_evidence text, invalid_siret boolean, person_key text, organization_key text,
@@ -939,6 +941,11 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             SELECT observed.id, @BatchId, source_entity_id, given_name, family_name, normalized_label, normalized_name_parts, identifier_authority, profile_url
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'person'
+        ), mentions AS (
+            INSERT INTO ingestion.person_mention (observation_id, position_key)
+            SELECT observed.id, mention_position_key
+            FROM observed JOIN retained USING (external_id)
+            WHERE kind = 'person' AND mention_position_key IS NOT NULL
         ), registrations AS (
             INSERT INTO ingestion.person_registration (observation_id, authority, identifier, is_primary, record_locator, profile_locator)
             SELECT observed.id, identifier_authority, registration_id, is_primary, locator, profile_locator
@@ -954,6 +961,11 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                    mission, website, usage_name, lobbying_sectors, lobbying_categories, lobbying_locators
             FROM observed JOIN retained USING (external_id)
             WHERE kind = 'organization'
+        ), organization_registrations AS (
+            INSERT INTO ingestion.organization_registration (observation_id, authority, identifier, is_primary)
+            SELECT observed.id, identifier_authority, registration_id, is_primary
+            FROM observed JOIN retained USING (external_id)
+            WHERE kind = 'organization' AND registration_id IS NOT NULL
         ), attachments AS (
             INSERT INTO ingestion.institutional_attachment (
                 observation_id, office_key, alternate_key, office_name, parent_key, institution, updated_on)
