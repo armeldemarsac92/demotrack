@@ -117,7 +117,12 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         ProjectionChange change, string operation, CancellationToken token)
     {
         var (_, holders) = await GovernmentIdentityProjection.RefreshAsync(connection, transaction, change, operation, token);
-        await RecheckDependentLinksAsync(connection, transaction, change with { AffectedHolders = holders }, operation, token);
+        await RecheckDependentLinksAsync(connection, transaction, change with
+        {
+            AffectedHolders = change.AffectedHolders.Union(holders).ToArray()
+        }, operation, token);
+        if (change.Batches.Length > 0 || change.Scope is not null)
+            await new IdentityProofRequests(connection, transaction, token).RegisterAppointmentsAsync(change);
     }
 
     internal static async Task RecheckDependentLinksAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,

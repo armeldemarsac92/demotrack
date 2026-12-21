@@ -6,6 +6,7 @@ using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Knowledge;
 using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Xunit;
 using static Demotrack.Tests.PostgreSqlTest;
@@ -130,6 +131,151 @@ public sealed class CitedAppointmentTests
             Assert.Equal((canonical, alias), Assert.Single(await LinksAsync(db, alias)));
             Assert.True(await projection.RebuildAsync(JorfConnector.Source, default));
             Assert.Equal((canonical, alias), Assert.Single(await LinksAsync(db, alias)));
+        });
+
+    [PostgreSqlFact]
+    public Task PendingAppointmentRecheckWaitsOnlyForTheOwnerOfAnUnprojectedEdition() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            var (canonical, _) = await PublishAsync(dataSource, db, store, projection);
+            var other = NamedActTests.Publication("other", 'b', null);
+            var first = await store.AcceptAsync(other, default);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(
+                first.BatchId!.Value, other.Source, first.Revision), default);
+            var waiting = await db.QuerySingleAsync<Guid>("SELECT id FROM knowledge.identity WHERE source = @Source",
+                new { other.Source });
+            await db.ExecuteAsync("""
+                INSERT INTO knowledge.nominal_evidence_recheck (claimant_id) VALUES (@waiting)
+                ON CONFLICT (claimant_id) DO NOTHING
+                """, new { waiting });
+            var newer = NamedActTests.Publication(other.Source, 'c', null);
+            var next = await store.AcceptAsync(newer with
+            {
+                Document = newer.Document with { PublishedOn = other.Document.PublishedOn?.AddDays(1) }
+            }, default);
+            Assert.Equal("accepted", next.Outcome);
+
+            var rechecks = new IdentityEvidenceRechecks(dataSource, NullLogger<IdentityEvidenceRechecks>.Instance);
+            Assert.True(await rechecks.AppointmentsAsync(default));
+            Assert.Equal((true, true), await db.QuerySingleAsync<(bool, bool)>("""
+                SELECT ready.completed_at IS NOT NULL AND ready.attempts = 1,
+                       held.completed_at IS NULL AND held.attempts = 0 AND held.next_attempt_at > now()
+                FROM knowledge.nominal_evidence_recheck ready, knowledge.nominal_evidence_recheck held
+                WHERE ready.claimant_id = @canonical AND held.claimant_id = @waiting
+                """, new { canonical, waiting }));
+            Assert.Equal(canonical, await db.QuerySingleAsync<Guid>(
+                "SELECT DISTINCT claimant_id FROM knowledge.appointment_evidence_review"));
+        });
+
+    [PostgreSqlFact]
+    public Task PendingAppointmentRecheckRestoresAClaimAfterWithdrawalWithoutAnotherImport() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var (canonical, alias) = await PublishAsync(dataSource, db, store, new IdentityProjection(dataSource),
+                includeCessation: true);
+            Assert.Empty(await LinksAsync(db, alias));
+            var rechecks = new IdentityEvidenceRechecks(dataSource, NullLogger<IdentityEvidenceRechecks>.Instance);
+            Assert.True(await rechecks.AppointmentsAsync(default));
+            Assert.Empty(await LinksAsync(db, alias));
+            Assert.Equal((1, true), await db.QuerySingleAsync<(int, bool)>("""
+                SELECT attempts, completed_at IS NOT NULL AND failed_at IS NULL
+                FROM knowledge.nominal_evidence_recheck WHERE claimant_id = @canonical
+                """, new { canonical }));
+            Assert.False(await rechecks.AppointmentsAsync(default));
+
+            await store.WithdrawAsync(JorfConnector.Source, "document", CessationArticle, default);
+            Assert.Equal((canonical, alias), Assert.Single(await LinksAsync(db, alias)));
+
+            // Simulate an older derived decision that was not reopened by the withdrawal.
+            Assert.Equal(1, await db.ExecuteAsync("""
+                UPDATE knowledge.identity_candidate SET state = 'superseded'
+                WHERE method = 'nominal_document' AND rule_version = 3
+                  AND claimant_id = @canonical AND subject_id = @alias AND state = 'confirmed'
+                """, new { canonical, alias }));
+            Assert.Empty(await LinksAsync(db, alias));
+            var imports = await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.batch");
+            Assert.Equal((0, true), await db.QuerySingleAsync<(int, bool)>("""
+                SELECT attempts, completed_at IS NULL AND failed_at IS NULL AND next_attempt_at <= now()
+                FROM knowledge.nominal_evidence_recheck WHERE claimant_id = @canonical
+                """, new { canonical }));
+            var reviews = await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM knowledge.appointment_evidence_review WHERE claimant_id = @canonical
+                """, new { canonical });
+
+            await db.ExecuteAsync("""
+                ALTER TABLE knowledge.appointment_evidence_review
+                ADD CONSTRAINT test_recheck_failure CHECK (false) NOT VALID
+                """);
+            Assert.True(await rechecks.AppointmentsAsync(default));
+            Assert.Empty(await LinksAsync(db, alias));
+            Assert.Equal(reviews, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM knowledge.appointment_evidence_review WHERE claimant_id = @canonical
+                """, new { canonical }));
+            Assert.Equal((1, true), await db.QuerySingleAsync<(int, bool)>("""
+                SELECT attempts, completed_at IS NULL AND failed_at IS NULL AND next_attempt_at > now()
+                FROM knowledge.nominal_evidence_recheck WHERE claimant_id = @canonical
+                """, new { canonical }));
+            Assert.False(await rechecks.AppointmentsAsync(default));
+
+            await db.ExecuteAsync("""
+                ALTER TABLE knowledge.appointment_evidence_review DROP CONSTRAINT test_recheck_failure;
+                UPDATE knowledge.nominal_evidence_recheck SET next_attempt_at = now() WHERE claimant_id = @canonical
+                """, new { canonical });
+            Assert.True(await rechecks.AppointmentsAsync(default));
+            Assert.Equal((canonical, alias), Assert.Single(await LinksAsync(db, alias)));
+            Assert.False(await rechecks.AppointmentsAsync(default));
+            Assert.Equal((2, true), await db.QuerySingleAsync<(int, bool)>("""
+                SELECT attempts, completed_at IS NOT NULL AND failed_at IS NULL
+                FROM knowledge.nominal_evidence_recheck WHERE claimant_id = @canonical
+                """, new { canonical }));
+            Assert.Equal("corroborated", await db.QuerySingleAsync<string>("""
+                SELECT outcome FROM knowledge.appointment_evidence_review WHERE claimant_id = @canonical
+                ORDER BY id DESC LIMIT 1
+                """, new { canonical }));
+            Assert.Equal(imports, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.batch"));
+        });
+
+    [PostgreSqlFact]
+    public Task PendingAppointmentRecheckWaitsForAnUntypedNominationWithAnArticleReference() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var directory = Directory();
+            var position = Assert.Single(directory.Observations.OfType<PositionObservation>());
+            directory = directory with
+            {
+                Observations = [.. directory.Observations.Except([position]), position with
+                {
+                    Evidence = position.Evidence with { References = [OfficialUrl(AppointmentText) + "#" + AppointmentArticle] }
+                }]
+            };
+            var (canonical, alias) = await PublishAsync(dataSource, db, new SnapshotStore(dataSource),
+                new IdentityProjection(dataSource), directory: directory);
+            Assert.Equal((canonical, alias), Assert.Single(await LinksAsync(db, alias)));
+
+            // A published appointment mentioning the holder is still available, but its assignment was not typed.
+            Assert.Equal(1, await db.ExecuteAsync("""
+                DELETE FROM ingestion.assignment_proof proof USING ingestion.nominal_decision_observation decision
+                WHERE proof.observation_id = decision.observation_id AND decision.article_id = @AppointmentArticle
+                """, new { AppointmentArticle }));
+            Assert.Equal("nomination", await db.QuerySingleAsync<string>("""
+                SELECT decision_kind FROM read_model.jorf_decision WHERE article_id = @AppointmentArticle
+                """, new { AppointmentArticle }));
+            Assert.Empty(await LinksAsync(db, alias));
+
+            var rechecks = new IdentityEvidenceRechecks(dataSource, NullLogger<IdentityEvidenceRechecks>.Instance);
+            Assert.True(await rechecks.AppointmentsAsync(default));
+            Assert.Equal("unmapped_assignment", await db.QuerySingleAsync<string>("""
+                SELECT outcome FROM knowledge.appointment_evidence_review WHERE claimant_id = @canonical
+                ORDER BY id DESC LIMIT 1
+                """, new { canonical }));
+            Assert.Equal((0, true), await db.QuerySingleAsync<(int, bool)>("""
+                SELECT attempts, completed_at IS NULL AND failed_at IS NULL AND next_attempt_at > now()
+                FROM knowledge.nominal_evidence_recheck WHERE claimant_id = @canonical
+                """, new { canonical }));
+            Assert.Empty(await LinksAsync(db, alias));
         });
 
     [PostgreSqlFact]
