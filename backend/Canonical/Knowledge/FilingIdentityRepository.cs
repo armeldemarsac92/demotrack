@@ -54,8 +54,10 @@ internal sealed class FilingIdentityRepository(NpgsqlConnection db, NpgsqlTransa
                    i.is_primary AS "IsPrimary", i.has_mandate AS "HasMandate", i.profile_url AS "ProfileUrl",
                    i.dossier_url AS "DossierUrl", i.registered_name AS "RegisteredName", i.declared_name AS "DeclaredName",
                    i.register_authority AS "RegisterAuthority", i.filing_authority AS "FilingAuthority",
-                   actor.sha256 NOT IN (declaration.sha256, directory.sha256, statement.sha256) AS "DistinctDocuments"
+                   actor.sha256 NOT IN (declaration.sha256, directory.sha256, statement.sha256) AS "DistinctDocuments",
+                   registration.profile_authority AS "ProfileAuthority"
             FROM knowledge.filing_inputs i
+            JOIN ingestion.person_registration registration ON registration.observation_id = i.canonical_observation_id
             JOIN ingestion.document actor ON actor.id = i.canonical_document_id
             JOIN ingestion.document declaration ON declaration.id = i.export_document_id
             JOIN ingestion.document directory ON directory.id = i.index_document_id

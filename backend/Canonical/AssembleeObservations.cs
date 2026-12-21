@@ -63,12 +63,13 @@ internal sealed class AssembleeObservations(AssembleeConnector connector, Snapsh
                 && actor.ExternalId.Length > 2 && actor.ExternalId.StartsWith("PA", StringComparison.Ordinal)
                 && actor.ExternalId[2..].All(char.IsAsciiDigit)
                     ? new PersonRegistration(AssembleeConnector.Source, actor.ExternalId, current,
-                        profileUrl is null ? null : actor.Locator.Replace(".etatCivil.ident", ".uri_hatvp", StringComparison.Ordinal))
+                        profileUrl is null ? null : new FilingReference(HatvpConnector.Source, profileUrl,
+                            actor.Locator.Replace(".etatCivil.ident", ".uri_hatvp", StringComparison.Ordinal)))
                     : null;
             observations.Add(new PersonObservation(
                 new ObservationEvidence(key, actor.Locator, "official_record", edition, [], SourceRecordId: actor.ExternalId),
                 key, actor.GivenName, actor.FamilyName, CoverageKind: "parliamentary_actor",
-                OfficialId: registration, ProfileUrl: profileUrl));
+                OfficialId: registration));
 
             if (current && !string.IsNullOrWhiteSpace(actor.DeclaredProfession) && !string.IsNullOrWhiteSpace(actor.ProfessionLocator))
             {

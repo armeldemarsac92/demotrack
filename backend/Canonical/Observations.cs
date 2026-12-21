@@ -113,17 +113,20 @@ internal abstract record Observation(ObservationEvidence Evidence)
     internal ActRegistration? Registration { get; init; }
 }
 
+// The dossier cited by a register can belong to a different authority.
+internal sealed record FilingReference(string Authority, string Url, string Locator);
+
 // A registration is scoped to the issuing authority. Any publication can
 // reproduce the identifier. Only a register can attest the primary record.
 internal record RegisterEntry(string Authority, string Identifier, bool IsPrimary);
-internal sealed record PersonRegistration(string Authority, string Identifier, bool IsPrimary, string? ProfileLocator = null)
+internal sealed record PersonRegistration(string Authority, string Identifier, bool IsPrimary, FilingReference? Dossier = null)
     : RegisterEntry(Authority, Identifier, IsPrimary);
 
 // A name cited in the staff list relies on the referenced position and
 // the holder's mandate. It must not be published as a stand-alone record.
 internal sealed record PersonObservation(
     ObservationEvidence Evidence, string SourceEntityId, string GivenName, string FamilyName,
-    string? CoverageKind = null, PersonRegistration? OfficialId = null, string? ProfileUrl = null,
+    string? CoverageKind = null, PersonRegistration? OfficialId = null,
     NamedAct? NamedAct = null, string? MentionPositionKey = null) : Observation(Evidence);
 
 internal sealed record EthicsOpinionObservation(
