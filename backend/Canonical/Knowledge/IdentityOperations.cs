@@ -1,9 +1,10 @@
+using System.Diagnostics;
 using Dapper;
 using Npgsql;
 
 namespace Demotrack.Canonical.Knowledge;
 
-internal sealed class IdentityOperations(NpgsqlDataSource dataSource)
+internal sealed class IdentityOperations(NpgsqlDataSource dataSource, ILogger<IdentityOperations>? logger = null)
 {
     internal const string ResolutionLock = "SELECT pg_advisory_xact_lock(501794120947239668)";
 
@@ -19,54 +20,66 @@ internal sealed class IdentityOperations(NpgsqlDataSource dataSource)
         await IdentityProjection.RecheckDocumentaryLinksAsync(connection, transaction, ProjectionChange.Anchors, "identity_exclusion", token);
     }
 
-    // All witnesses are already in the accepted and published stock. The
-    // existing rule evaluators retain their own admissibility and scope checks.
-    public async Task<ReconciliationResult> ReconcileAsync(CancellationToken token, bool scheduled = false)
+    internal async Task<ReconciliationResult> ReconcileAsync(CancellationToken token)
+    {
+        var manual = new IdentitySweep();
+        while (await ReconcileUnitAsync(manual, false, token))
+            token.ThrowIfCancellationRequested();
+        return new ReconciliationResult(manual.Changed, manual.ProviderSources, manual.Offices, manual.HolderNames);
+    }
+
+    internal Task<bool> ReconcileNextAsync(CancellationToken token) => ReconcileUnitAsync(null, false, token);
+
+    internal Task<bool> RecheckPublishedProofsAsync(CancellationToken token) => ReconcileUnitAsync(null, true, token);
+
+    private async Task<bool> ReconcileUnitAsync(IdentitySweep? manual, bool localOnly, CancellationToken token)
     {
         using var activity = Telemetry.Activities.StartActivity("canonical.identity.reconcile");
-        await using var connection = await dataSource.OpenConnectionAsync(token);
-        await using var transaction = await connection.BeginTransactionAsync(token);
-        CommandDefinition Command(string sql, object? parameters = null) =>
-            new(sql, parameters, transaction, cancellationToken: token);
-        await connection.ExecuteAsync(Command(ResolutionLock));
-        await connection.ExecuteAsync(Command("SELECT set_config('demotrack.fact_origin','startup_recheck',true)"));
-        var sources = (await connection.QueryAsync<string>(Command("""
-            SELECT DISTINCT batch.source
-            FROM knowledge.maintained_batch batch
-            JOIN ingestion.person_observation p ON p.batch_id = batch.id
-            WHERE p.identifier_authority IS NOT NULL AND batch.scope = ''
-            ORDER BY 1
-            """))).ToArray();
-        foreach (var source in sources)
-            await connection.ExecuteAsync(Command("SELECT knowledge.reconcile_provider_people(@source)", new { source }));
-        await connection.ExecuteAsync(Command("SELECT knowledge.recheck_provider_links('startup_recheck')"));
-        var offices = (await connection.QueryAsync<string>(Command("""
-            SELECT DISTINCT representative FROM knowledge.reconciliation_candidate_evidence
-            WHERE (visibility_scope, target_kind, block_kind) = ('public','assignment','cited-assignment')
-            ORDER BY 1
-            """))).ToArray();
-        foreach (var batch in offices.Chunk(100))
-            await connection.ExecuteAsync(Command("SELECT knowledge.reconcile_assignments(@batch)", new { batch }));
-        var names = (await connection.QueryAsync<string>(Command("""
-            SELECT DISTINCT normalized_name FROM ingestion.official_holder_attestation ORDER BY 1
-            """))).ToArray();
-        foreach (var batch in names.Chunk(100))
-            await connection.ExecuteAsync(Command("SELECT knowledge.reconcile_holders(@batch, 'startup_recheck')", new { batch }));
+        await using var db = await dataSource.OpenConnectionAsync(token);
+        await using var tx = await db.BeginTransactionAsync(token);
+        var repository = new IdentityReconciliationRepository(db, tx, token);
+        var scheduled = manual is null;
+        var sweep = manual ?? await repository.ClaimAsync(localOnly);
+        if (sweep is null)
+            return false;
 
-        await connection.ExecuteAsync(Command("SELECT knowledge.recheck_registry_careers('startup_recheck')"));
-        await IdentityProjection.RecheckDocumentaryLinksAsync(connection, transaction, ProjectionChange.Anchors,
-            "deferred_recheck", token);
-        var changed = await connection.QuerySingleAsync<bool>(Command("""
-            SELECT EXISTS (SELECT FROM knowledge.identity_candidate WHERE changed_in = pg_current_xact_id_if_assigned())
-                OR EXISTS (SELECT FROM knowledge.government_dossier_resolution WHERE changed_in = pg_current_xact_id_if_assigned())
-            """));
-        var result = new ReconciliationResult(changed, sources.Length, offices.Length, names.Length);
-        await connection.ExecuteAsync(Command("""
-            INSERT INTO knowledge.identity_reconciliation_run (scheduled, changed, provider_sources, offices, holder_names)
-            VALUES (@scheduled, @Changed, @ProviderSources, @Offices, @HolderNames)
-            """, new { scheduled, result.Changed, result.ProviderSources, result.Offices, result.HolderNames }));
-        await transaction.CommitAsync(token);
-        activity?.SetTag("demotrack.identity.changed", changed);
-        return result;
+        var phase = sweep.Phase;
+        var started = Stopwatch.GetTimestamp();
+        if (!await repository.LockAsync(scheduled))
+            return true;
+        var acquired = Stopwatch.GetTimestamp();
+        await repository.StartAsync();
+        if (sweep.LocalProofs && sweep.LastKey is null)
+            await repository.BeginProofReviewAsync();
+        var more = await sweep.AdvanceAsync(repository);
+        // Dependents observe changed_in for this transaction only. Finish
+        // them before committing the unit, even if a later page fails.
+        var changed = await repository.ChangedAsync();
+        if (changed || (!more && !sweep.LocalProofs))
+        {
+            if (changed && phase != IdentitySweep.Careers)
+                await repository.RecheckAffectedCareersAsync();
+            await IdentityProjection.RecheckDocumentaryLinksAsync(db, tx, ProjectionChange.Anchors,
+                "deferred_recheck", token);
+            sweep.Changed |= await repository.ChangedAsync();
+        }
+
+        if (!more)
+            await repository.FinishAsync(sweep, scheduled);
+        else if (scheduled)
+            await repository.SaveAsync(sweep);
+        await tx.CommitAsync(token);
+
+        var duration = Stopwatch.GetElapsedTime(acquired);
+        var wait = Stopwatch.GetElapsedTime(started, acquired);
+        activity?.SetTag("demotrack.identity.phase", phase);
+        activity?.SetTag("demotrack.identity.changed", sweep.Changed);
+        activity?.SetTag("demotrack.identity.lock_wait_ms", wait.TotalMilliseconds);
+        activity?.SetTag("demotrack.identity.lock_held_ms", duration.TotalMilliseconds);
+        if (scheduled)
+            logger?.LogInformation(
+            "Réexamen {Phase} planifié {Scheduled}, acquisition {WaitMs} ms, traitement {WorkMs} ms, modification {Changed}, suite {More}",
+            phase, scheduled, wait.TotalMilliseconds, duration.TotalMilliseconds, sweep.Changed, more);
+        return more || (sweep.LocalProofs && !localOnly);
     }
 }

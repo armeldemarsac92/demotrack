@@ -3,6 +3,8 @@ using Demotrack.Canonical;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Knowledge;
 using Demotrack.Canonical.Messaging;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Xunit;
 using static Demotrack.Tests.PostgreSqlTest;
@@ -78,7 +80,9 @@ public sealed class IdentityOperationsTests
             var reconciliation = new IdentityOperations(dataSource);
             Assert.True((await reconciliation.ReconcileAsync(default)).Changed);
             Assert.Equal(1, await Links());
-            Assert.False((await reconciliation.ReconcileAsync(default, scheduled: true)).Changed);
+            await using var services = IdentityServices(dataSource);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await DrainScheduledReconciliation(services, deadline.Token);
             Assert.Equal(first, await FirstProof());
             Assert.Equal(2, await db.ExecuteScalarAsync<int>("""
                 SELECT count(*) FROM knowledge.identity_reconciliation_run WHERE scheduled <> changed
@@ -94,6 +98,113 @@ public sealed class IdentityOperationsTests
                     AND restoration_reason IS NOT NULL
                 """));
         });
+
+    [PostgreSqlFact]
+    public Task ScheduledReconciliationIsSharedAcrossReplicasAndRestartsAndReactsToEvidence() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string authority = "assemblee";
+            const string archive = "assemblee-archives";
+            const string pa = "PA999991";
+            PersonObservation Person() => new(
+                new ObservationEvidence(pa, "fiche", "official_record", new DateOnly(2026, 1, 1), [], SourceRecordId: pa),
+                "assemblee:person:" + pa, "Camille", "Exemple", IdentifierAuthority: authority);
+            Task<int> ScheduledRuns() => db.ExecuteScalarAsync<int>(
+                "SELECT count(*) FROM knowledge.identity_reconciliation_run WHERE scheduled");
+            Task<int> Links() => db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.current_person_link");
+            Task SupersedeProviderLinks() => db.ExecuteAsync(
+                "UPDATE knowledge.identity_candidate SET state = 'superseded' WHERE method = 'exact_provider_id'");
+
+            await Publish(dataSource, authority, [Person()]);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using (var first = IdentityServices(dataSource))
+            await using (var replica = IdentityServices(dataSource))
+            {
+                await Task.WhenAll(DrainScheduledReconciliation(first, deadline.Token),
+                    DrainScheduledReconciliation(replica, deadline.Token));
+                Assert.Equal(1, await ScheduledRuns());
+                Assert.Equal(0, await Links());
+            }
+
+            await using var restarted = IdentityServices(dataSource);
+            await DrainScheduledReconciliation(restarted, deadline.Token);
+            Assert.Equal(1, await ScheduledRuns());
+
+            await Publish(dataSource, archive, [Person()]);
+            await SupersedeProviderLinks();
+            Assert.Equal(0, await Links());
+            await DrainScheduledReconciliation(restarted, deadline.Token);
+            Assert.Equal(2, await ScheduledRuns());
+            Assert.Equal(1, await Links());
+
+            await SupersedeProviderLinks();
+            Assert.Equal(0, await Links());
+            Assert.Equal(0, await CanonicalHost.RunCommandAsync(["identity", "reconcile"], restarted, deadline.Token));
+            Assert.Equal(1, await Links());
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>(
+                "SELECT count(*) FROM knowledge.identity_reconciliation_run WHERE NOT scheduled AND changed"));
+
+            await new SnapshotStore(dataSource).WithdrawAsync(archive, "observation", pa, deadline.Token);
+            await DrainScheduledReconciliation(restarted, deadline.Token);
+            Assert.Equal(3, await ScheduledRuns());
+            Assert.Equal(0, await Links());
+            await DrainScheduledReconciliation(restarted, deadline.Token);
+            Assert.Equal(3, await ScheduledRuns());
+        });
+
+    [PostgreSqlFact]
+    public Task AWithdrawalCanCommitBetweenReferencePagesWithoutLosingOtherDecisions() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var day = new DateOnly(2026, 1, 1);
+            var people = Enumerable.Range(800001, 101).Select(index =>
+            {
+                var id = "PA" + index;
+                return new PersonObservation(
+                    new ObservationEvidence(id, "fiche", "official_record", day, [], SourceRecordId: id),
+                    "assemblee:person:" + id, "Camille", "Exemple", IdentifierAuthority: "assemblee");
+            }).ToArray();
+            await Publish(dataSource, "assemblee", people);
+            await Publish(dataSource, "assemblee-archives", people);
+            Task<int> Links() => db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.current_person_link");
+            Assert.Equal(101, await Links());
+            await db.ExecuteAsync("""
+                UPDATE knowledge.identity_candidate SET state = 'superseded'
+                WHERE method = 'exact_provider_id' AND reference_id IN ('assemblee:person:PA800002','assemblee:person:PA800101')
+                """);
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            Assert.True(await new IdentityOperations(dataSource).ReconcileNextAsync(timeout.Token));
+            Assert.Equal(100, await Links());
+            await new SnapshotStore(dataSource).WithdrawAsync("assemblee-archives", "observation", "PA800001", timeout.Token);
+            Assert.Equal(99, await Links());
+            var restarted = new IdentityOperations(dataSource);
+            while (await restarted.ReconcileNextAsync(timeout.Token))
+                timeout.Token.ThrowIfCancellationRequested();
+            Assert.Equal(100, await Links());
+            Assert.Equal(101, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.identity_first_proof"));
+        });
+
+    private static ServiceProvider IdentityServices(NpgsqlDataSource dataSource)
+    {
+        var services = new ServiceCollection().AddLogging().AddSingleton(dataSource);
+        IdentityJobs.Register(services);
+        return services.BuildServiceProvider();
+    }
+
+    private static async Task DrainScheduledReconciliation(IServiceProvider services, CancellationToken token)
+    {
+        var job = EnrichmentCatalog.Scheduled(new ConfigurationBuilder().Build()).Single(job => job.Kind == "identity");
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            var outcome = await job.Run(services, token);
+            if (outcome == "idle")
+                return;
+            Assert.Equal("more", outcome);
+            await Task.Delay(TimeSpan.FromMilliseconds(20), token);
+        }
+    }
 
     private static async Task Publish(NpgsqlDataSource dataSource, string source, Observation[] observations)
     {
