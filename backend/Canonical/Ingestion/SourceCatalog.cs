@@ -1,4 +1,5 @@
 using System.Globalization;
+using Demotrack.Canonical.Knowledge;
 using Demotrack.Canonical.Messaging;
 using Demotrack.Ingestion;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -27,6 +28,8 @@ internal sealed record SourceAdapter(string Source, string MappingVersion, TimeS
     internal HearingProofAdapter? HearingProof { get; init; }
 
     internal Func<IServiceProvider, DocumentBatchSource>? DocumentBatch { get; init; }
+
+    internal IdentityReviewFamily[] LocalReviews { get; init; } = [];
 
     internal bool RecheckProviderLinks { get; init; }
     internal Func<string, bool>? ValidArchive { get; init; }
@@ -119,6 +122,7 @@ internal static class SourceCatalog
         }, Client: HatvpParliamentReferences.ClientName)
         {
             Enabled = config => HatvpEnabled(config, HatvpParliamentChecks.Source),
+            LocalReviews = [new ParliamentaryDeclarationReview()],
             RecheckProviderLinks = true
         },
         new(HatvpMunicipalChecks.Source, "", TimeSpan.FromMinutes(15), services =>
@@ -205,6 +209,12 @@ internal static class SourceCatalog
     private static readonly Dictionary<string, SourceAdapter> BySource = Adapters.ToDictionary(a => a.Source, StringComparer.Ordinal);
 
     internal static IEnumerable<SourceAdapter> Scheduled => Adapters.Where(a => a.Interval.HasValue);
+
+    internal static void RegisterProofReviews(IServiceCollection services)
+    {
+        foreach (var review in Adapters.SelectMany(adapter => adapter.LocalReviews))
+            IdentityJobs.RegisterLocal(services, review);
+    }
 
     internal static void RegisterDocumentBatches(IServiceCollection services, IConfiguration configuration)
     {

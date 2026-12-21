@@ -3,17 +3,19 @@ namespace Demotrack.Canonical.Knowledge;
 // A manual command uses the same units as the worker with a private cursor.
 internal sealed class IdentitySweep
 {
-    internal const string Declarations = "Declarations";
     internal const string Identifiers = "Identifiers";
     internal const string Assignments = "Assignments";
     internal const string Holders = "Holders";
     internal const string Careers = "Careers";
-    private const int PageSize = 100;
+    internal const int PageSize = 100;
 
     public DateTime StartedAt { get; init; } = DateTime.UtcNow;
-    public long Inputs { get; init; }
-    public bool LocalProofs { get; init; }
-    public string Phase { get; set; } = Declarations;
+    public bool Started { get; set; }
+    public bool Due { get; init; }
+    public long Inputs { get; set; }
+    public string? Pending { get; set; }
+    public DateTime? ExpiresAt { get; set; }
+    public string Phase { get; set; } = Identifiers;
     public string? LastKey { get; set; }
     public bool Changed { get; set; }
     public int ProviderSources { get; set; }
@@ -29,11 +31,6 @@ internal sealed class IdentitySweep
         string? next;
         switch (Phase)
         {
-            case Declarations:
-                if (keys.Length > 0)
-                    await repository.RecheckDeclarationsAsync(keys);
-                next = LocalProofs ? null : Identifiers;
-                break;
             case Identifiers:
                 if (LastKey is null)
                     ProviderSources = await repository.ProviderSourcesAsync();

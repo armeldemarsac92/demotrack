@@ -8,65 +8,64 @@ internal sealed class IdentityReconciliationRepository(NpgsqlConnection db, Npgs
     private CommandDefinition Command(string sql, object? args = null) =>
         new(sql, args, tx, cancellationToken: token);
 
-    internal Task<IdentitySweep?> ClaimAsync(bool localOnly) =>
+    // Registration is an independent, short insert. Two replicas discovering
+    // a new scope never wait for the other replica's first page to commit.
+    internal static Task EnsureAsync(NpgsqlConnection db, IdentityReviewFamily family, CancellationToken token) =>
+        db.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO knowledge.identity_reconciliation_progress (family, scope, phase)
+            SELECT @Kind, @Scope, @InitialPhase
+            WHERE NOT EXISTS (SELECT FROM knowledge.identity_reconciliation_progress WHERE (family, scope) = (@Kind, @Scope))
+            ON CONFLICT DO NOTHING
+            """, new { family.Kind, family.Scope, family.InitialPhase }, cancellationToken: token));
+
+    internal Task<IdentitySweep?> ClaimAsync(IdentityReviewFamily family) =>
         db.QuerySingleOrDefaultAsync<IdentitySweep>(Command("""
             SELECT coalesce(started_at, transaction_timestamp()) AS "StartedAt",
-                   CASE WHEN started_at IS NULL THEN knowledge.identity_review_inputs(@ConsumerName)
-                        ELSE inputs END AS "Inputs",
-                   local_proofs AS "LocalProofs", phase AS "Phase", last_key AS "LastKey", changed AS "Changed",
+                   started_at IS NOT NULL AS "Started",
+                   inputs IS NULL OR next_run_at <= statement_timestamp() AS "Due",
+                   coalesce(inputs, 0) AS "Inputs", expires_at AS "ExpiresAt", pending::text AS "Pending",
+                   phase AS "Phase", last_key AS "LastKey", changed AS "Changed",
                    provider_sources AS "ProviderSources", offices AS "Offices", holder_names AS "HolderNames"
             FROM knowledge.identity_reconciliation_progress
-            WHERE (NOT @localOnly OR local_proofs)
-              AND (NOT local_proofs OR started_at IS NOT NULL OR (SELECT active FROM knowledge.declaration_review_window))
-              AND (started_at IS NOT NULL OR next_run_at <= statement_timestamp()
-                   OR inputs IS DISTINCT FROM knowledge.identity_review_inputs(@ConsumerName)
-                   OR (local_proofs AND knowledge.pending_declaration_checks() IS NOT NULL))
-            ORDER BY next_run_at, local_proofs DESC LIMIT 1 FOR UPDATE SKIP LOCKED
-            """, new { IdentityProjection.ConsumerName, localOnly }));
+            WHERE (family, scope) = (@Kind, @Scope)
+            FOR UPDATE SKIP LOCKED
+            """, new { family.Kind, family.Scope }));
 
-    internal Task BeginProofReviewAsync() => db.ExecuteAsync(Command("""
-        UPDATE knowledge.identity_reconciliation_progress SET pending = knowledge.pending_declaration_checks()
-        WHERE local_proofs AND started_at IS NULL
-        """));
-
-    internal Task SaveAsync(IdentitySweep sweep) => db.ExecuteAsync(Command("""
+    internal Task SaveAsync(IdentityReviewFamily family, IdentitySweep sweep) => db.ExecuteAsync(Command("""
         UPDATE knowledge.identity_reconciliation_progress
         SET inputs = @Inputs, started_at = @StartedAt, phase = @Phase, last_key = @LastKey,
+            pending = @Pending::jsonb, expires_at = @ExpiresAt,
             changed = @Changed, provider_sources = @ProviderSources, offices = @Offices, holder_names = @HolderNames
-        WHERE local_proofs = @LocalProofs
-        """, sweep));
-
-    internal async Task FinishAsync(IdentitySweep sweep, bool scheduled)
+        WHERE (family, scope) = (@Kind, @Scope)
+        """, new
     {
-        if (sweep.LocalProofs)
-        {
-            await db.ExecuteAsync(Command("""
-                SELECT knowledge.complete_declaration_checks(pending)
-                FROM knowledge.identity_reconciliation_progress WHERE local_proofs;
+        family.Kind,
+        family.Scope,
+        sweep.Inputs,
+        sweep.StartedAt,
+        sweep.Phase,
+        sweep.LastKey,
+        sweep.Pending,
+        sweep.ExpiresAt,
+        sweep.Changed,
+        sweep.ProviderSources,
+        sweep.Offices,
+        sweep.HolderNames
+    }));
 
-                UPDATE knowledge.identity_reconciliation_progress
-                SET inputs = @Inputs, next_run_at = least(statement_timestamp() + interval '1 day',
-                        knowledge.next_declaration_expiry(@StartedAt)),
-                    started_at = NULL, last_key = NULL, changed = false, pending = NULL
-                WHERE local_proofs
-                """, sweep));
-            return;
-        }
+    internal Task FinishAsync(IdentityReviewFamily family, IdentitySweep sweep) => db.ExecuteAsync(Command("""
+        UPDATE knowledge.identity_reconciliation_progress
+        SET inputs = @Inputs, next_run_at = least(statement_timestamp() + interval '1 day', @ExpiresAt::timestamptz),
+            started_at = NULL, phase = @InitialPhase, last_key = NULL, changed = false, pending = NULL, expires_at = NULL,
+            provider_sources = 0, offices = 0, holder_names = 0
+        WHERE (family, scope) = (@Kind, @Scope)
+        """, new { family.Kind, family.Scope, family.InitialPhase, sweep.Inputs, sweep.ExpiresAt }));
 
-        await db.ExecuteAsync(Command("""
-            INSERT INTO knowledge.identity_reconciliation_run
-                (started_at, scheduled, changed, provider_sources, offices, holder_names)
-            VALUES (@StartedAt, @scheduled, @Changed, @ProviderSources, @Offices, @HolderNames)
-            """, new { sweep.StartedAt, scheduled, sweep.Changed, sweep.ProviderSources, sweep.Offices, sweep.HolderNames }));
-        if (scheduled)
-            await db.ExecuteAsync(Command("""
-                UPDATE knowledge.identity_reconciliation_progress
-                SET inputs = @Inputs, next_run_at = statement_timestamp() + interval '1 day',
-                    started_at = NULL, phase = 'Identifiers', last_key = NULL, changed = false,
-                    provider_sources = 0, offices = 0, holder_names = 0
-                WHERE NOT local_proofs
-                """, sweep));
-    }
+    internal Task RecordRunAsync(IdentitySweep sweep, bool scheduled) => db.ExecuteAsync(Command("""
+        INSERT INTO knowledge.identity_reconciliation_run
+            (started_at, scheduled, changed, provider_sources, offices, holder_names)
+        VALUES (@StartedAt, @scheduled, @Changed, @ProviderSources, @Offices, @HolderNames)
+        """, new { sweep.StartedAt, scheduled, sweep.Changed, sweep.ProviderSources, sweep.Offices, sweep.HolderNames }));
 
     internal async Task<bool> LockAsync(bool scheduled)
     {
@@ -92,11 +91,6 @@ internal sealed class IdentityReconciliationRepository(NpgsqlConnection db, Npgs
                 SELECT reference_id COLLATE "C" FROM knowledge.provider_reference_key
                 WHERE @LastKey::text IS NULL OR reference_id COLLATE "C" > @LastKey
                 ORDER BY 1 LIMIT @size
-                """,
-            IdentitySweep.Declarations => """
-                SELECT alias_id::text FROM knowledge.declaration_review_key
-                WHERE @LastKey::uuid IS NULL OR alias_id > @LastKey::uuid
-                ORDER BY alias_id LIMIT @size
                 """,
             IdentitySweep.Careers => """
                 SELECT anchor::text FROM knowledge.registry_career_review_key
@@ -127,9 +121,6 @@ internal sealed class IdentityReconciliationRepository(NpgsqlConnection db, Npgs
 
     internal Task ReconcileReferencesAsync(string[] keys) =>
         db.ExecuteAsync(Command("SELECT knowledge.reconcile_provider_references(@keys)", new { keys }));
-
-    internal Task RecheckDeclarationsAsync(string[] keys) =>
-        db.ExecuteAsync(Command("SELECT knowledge.recheck_declaration_links('startup_recheck', @keys::uuid[])", new { keys }));
 
     internal Task RecheckAssignmentsAsync(string[] keys) =>
         db.ExecuteAsync(Command("SELECT knowledge.reconcile_assignments(@keys)", new { keys }));
