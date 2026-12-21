@@ -458,10 +458,10 @@ internal static class CanonicalHost
 
     internal static async Task<int> RunCommandAsync(string[] args, IServiceProvider services, CancellationToken token)
     {
-        var dataSource = services.GetRequiredService<NpgsqlDataSource>();
         if (args is ["identity", ..])
-            return await IdentityCommands.ExecuteAsync(args, dataSource, token);
+            return await IdentityCommands.ExecuteAsync(args, services, token);
 
+        var dataSource = services.GetRequiredService<NpgsqlDataSource>();
         if (args is ["retry-registry-followup", var kind])
         {
             if (await RegistryFollowup.RetryAsync(dataSource, kind, token))
@@ -521,6 +521,7 @@ internal static class CanonicalHost
     internal static void Configure(IHostApplicationBuilder builder, string service, int maxPoolSize, bool prepareReads = false)
     {
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(ConnectionString(builder.Configuration, maxPoolSize, prepareReads)));
+        IdentityJobs.Register(builder.Services);
         builder.Services.AddSingleton<PostgreSqlMigrator>();
         builder.Services.AddSingleton<JournalRecovery>();
         builder.Services.AddSingleton(JorfStock.Journal);

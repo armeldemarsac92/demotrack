@@ -75,23 +75,20 @@ internal static class CanonicalWorker
         var enabled = syncEnabled ? EnabledSchedules(worker.Configuration) : [];
         SourceCatalog.RegisterDocumentBatches(worker.Services, worker.Configuration);
         var jobs = EnrichmentCatalog.Scheduled(worker.Configuration);
-        if (enabled.Length > 0 || jobs.Length > 0 || FollowBatches(worker.Configuration))
+        if (!jobs.Any(job => job.Kind == "identity"))
+            jobs = [.. jobs, IdentityJobs.PublishedProofs];
+        var sources = enabled.Select(s => s.Source).Concat(jobs.Select(j => j.Source).OfType<string>());
+        CanonicalHost.RegisterImports(worker.Services, sources.Distinct(StringComparer.Ordinal));
+        foreach (var job in jobs)
         {
-            var sources = enabled.Select(s => s.Source).Concat(jobs.Select(j => j.Source).OfType<string>());
-            CanonicalHost.RegisterImports(worker.Services, sources.Distinct(StringComparer.Ordinal));
-            foreach (var job in jobs)
-            {
-                job.Register?.Invoke(worker.Services);
-                worker.Services.AddSingleton(job);
-            }
-            worker.Services.AddSingleton(enabled);
-            worker.Services.AddHostedService<SnapshotCollection>();
+            job.Register?.Invoke(worker.Services);
+            worker.Services.AddSingleton(job);
         }
+        worker.Services.AddSingleton(enabled);
+        worker.Services.AddHostedService<SnapshotCollection>();
 
         using var host = worker.Build();
         await CanonicalHost.InitializeDatabaseAsync(host.Services, CancellationToken.None);
-        await HatvpParliamentChecks.RecheckAsync(host.Services.GetRequiredService<NpgsqlDataSource>(),
-            "startup_recheck", CancellationToken.None);
         var recovery = host.Services.GetRequiredService<JournalRecovery>();
         await host.RunAsync();
         return recovery.ExecuteTask is { IsFaulted: true } ? 1 : 0;

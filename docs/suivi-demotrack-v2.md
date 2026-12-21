@@ -83,6 +83,7 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 | 18.08-53, vocabulaire privé | 25 jugements historiques, 50 reprises de clé, aucun renvoi. Six types connus et dix observés sur V. Contrat Batch distinct vérifié en simulation, qualité réelle à mesurer. |
 | Reprise de 18.08-52 | Après un refus ou un JSON tronqué simulé, conserver les captures admises et ne planifier que la sélection échue. Deux collectes réelles inchangées, 17 déclarations privées et cinq reçus conservés. |
 | 18.08-54, O70 à O73 | Sur V, audit des 90 527 personnes, séparation de trois identités puis rétablissement sur pièces. Deux règles et six preuves visibles. Les 1 143 premières preuves restent inchangées. |
+| 18.08-54, concurrence | Deux répliques sur V, une interruption, une reprise et un seul tour planifié. Les 1 974 décisions et 1 143 premières preuves gardent leurs empreintes. |
 | 18.08-54 à 66, 18.09 et 19 | Identités, carrières, recherche, exports, graphe, exploitation, bascule et charge. Les mandats, votes, amendements, collaborations, intérêts, marchés et activités de lobbying restent dans le bilan global. |
 
 Distinguer contrôles simulés, archives réelles restaurées, accès au fournisseur, code intégré, déploiement et exploitation. Mesurer les parcours utilisables et les croisements de producteurs distincts. Deux flux du même producteur ne démontrent pas ce dernier point.
