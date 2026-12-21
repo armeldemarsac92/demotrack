@@ -38,13 +38,4 @@ internal static class DirectoryVisibility
         FROM read_model.projected_identity AS entry
         WHERE entry.kind = 'person' AND {{PublicDirectoryEntry}} AND {{CanonicalDirectoryEntry}}
         """;
-
-    // Resolve only the requested ids. Both the audit and the reader must
-    // count the same directly visible people before applying a size limit.
-    internal const string VisiblePersonById = $$"""
-        CROSS JOIN LATERAL (
-            SELECT entry.entity_id, entry.observation_id, entry.display_name, entry.source
-            {{VisiblePeople}} AND entry.entity_id = target.id LIMIT 1
-        ) AS person
-        """;
 }

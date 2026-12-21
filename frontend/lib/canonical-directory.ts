@@ -2,12 +2,20 @@ import { getApi, isCanonicalEntityId, MAX_PAGE, readApi, readPage, readParam, wi
 
 export type DirectoryView = "roots" | "all";
 
+export type NameWitness = {
+  name: string;
+  source: string;
+  sourceReference: string;
+};
+
 export type NameMatch = {
   id: string;
   name: string;
   source: string;
   sourceReference: string | null;
   matchKind: "normalized" | "inverted" | "joined" | "additional" | "edit";
+  targetWitness?: NameWitness | null;
+  ownerWitness?: NameWitness | null;
 };
 
 export type NameMatches = { items: NameMatch[]; overflow: boolean };

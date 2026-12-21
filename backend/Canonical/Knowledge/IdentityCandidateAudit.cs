@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Npgsql;
 
 namespace Demotrack.Canonical.Knowledge;
@@ -5,8 +6,10 @@ namespace Demotrack.Canonical.Knowledge;
 internal sealed class IdentityCandidateAudit(NpgsqlDataSource dataSource)
 {
     internal sealed record AuditResult(int Reviewed, int Candidates, int Overflow, bool HasMore);
-    internal const int RuleVersion = 3;
-    internal sealed record Candidate(Guid MemberId, long MemberObservationId, Guid RepresentativeId, string MatchKind);
+    internal const int RuleVersion = 4;
+    internal sealed record OwnerProof(Guid RepresentativeId, Guid MemberId, long ObservationId);
+    internal sealed record Candidate(Guid MemberId, long MemberObservationId, Guid RepresentativeId, string MatchKind,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OwnerProof? OwnerWitness);
     internal sealed record Review(Guid Id, long? ObservationId, long Bucket, string Outcome, Candidate[] Candidates, bool PublicOverflow = false);
 
     // Review public source identities even when a person has no attested office.
@@ -44,45 +47,49 @@ internal sealed class IdentityCandidateAudit(NpgsqlDataSource dataSource)
 
     private static async Task<Review[]> CompareAsync(IdentityAuditRepository repository, IdentityAuditRepository.Subject[] subjects)
     {
-        var names = subjects.Select(person => person.Name).OfType<string>().Distinct().ToArray();
-        var spellings = await repository.SpellingsAsync(names);
+        var names = await repository.People.NamesAsync(subjects.Select(person => person.Id).ToArray());
+        var spellings = await repository.SpellingsAsync(names.ToArray());
         var comparisons = spellings.SelectMany(entry => entry.Alternatives.Cast<string>()
                 .Select(label => (entry.Name, Label: label, Kind: PersonNameComparison.Compare(entry.Name, label))))
             .Where(pair => pair.Kind is not null).ToArray();
 
-        var members = (await repository.MembersAsync(comparisons.Select(pair => pair.Label).Distinct().ToArray())).ToArray();
-        var byId = members.ToDictionary(member => member.Id);
-        var byName = members.ToLookup(member => member.Name);
+        var groups = await repository.People.ForNamesAsync(comparisons.Select(pair => pair.Label).Distinct().ToArray());
+        var byName = groups.Values.Distinct().SelectMany(group => group.Spellings).ToLookup(member => member.Name);
         var targets = comparisons.SelectMany(pair => byName[pair.Label].Select(member =>
-            (pair.Name, Match: new Candidate(member.Id, member.ObservationId, member.RepresentativeId, pair.Kind!))))
-            .ToLookup(pair => pair.Name, pair => pair.Match);
+            (pair.Name, Member: member, Kind: pair.Kind!))).ToLookup(pair => pair.Name);
 
         var reviews = subjects.Select(subject =>
         {
-            if (!byId.TryGetValue(subject.Id, out var self))
+            if (!groups.TryGetValue(subject.Id, out var self))
                 return new Review(subject.Id, null, subject.Bucket, "inactive", []);
 
-            var candidates = targets[self.Name]
-                .Where(hit => hit.RepresentativeId != self.RepresentativeId && self.CanMatch(byId[hit.MemberId]))
-                .OrderByDescending(hit => hit.MemberId == hit.RepresentativeId)
+            var record = self.Members.Single(member => member.Id == subject.Id);
+            var candidates = (from owner in self.Spellings
+                              from hit in targets[owner.Name]
+                              where self.CanCompare(groups[hit.Member.Id])
+                              select new Candidate(hit.Member.Id, hit.Member.ObservationId, hit.Member.RepresentativeId,
+                                  hit.Kind, owner.Id == subject.Id && subject.Id == self.Root.Id
+                                      ? null : new OwnerProof(self.Root.Id, owner.Id, owner.ObservationId)))
+                .OrderByDescending(hit => (hit.OwnerWitness?.MemberId ?? subject.Id) == self.Root.Id)
+                .ThenByDescending(hit => hit.MemberId == hit.RepresentativeId)
                 .ThenByDescending(hit => hit.MatchKind == "normalized")
-                .ThenBy(hit => hit.RepresentativeId).ThenBy(hit => hit.MemberId)
+                .ThenBy(hit => hit.RepresentativeId).ThenBy(hit => hit.MemberId).ThenBy(hit => hit.OwnerWitness?.MemberId)
                 .DistinctBy(hit => hit.RepresentativeId)
                 .ToArray();
             var outcome = candidates.Length switch { 0 => "waiting", > 20 => "overflow", _ => "candidate" };
-            return new Review(subject.Id, self.ObservationId, subject.Bucket, outcome, candidates);
+            return new Review(subject.Id, record.ObservationId, subject.Bucket, outcome, candidates);
         }).ToArray();
 
-        // Keep the internal sample, including operator exclusions. Count
-        // direct public witnesses first so a hidden match never consumes
-        // a place in a complete list of at most twenty people.
-        var visible = await repository.VisiblePairsAsync(reviews);
+        // Count public people after exclusions. Retain the internal outcome and
+        // a bounded sample, even when the complete public list fits in 20 rows.
+        var excluded = await repository.People.ExcludedAsync(reviews.Where(r => r.Outcome == "overflow")
+            .SelectMany(r => r.Candidates.Select(c => (groups[r.Id].Root.Id, c.RepresentativeId))), groups);
         for (var index = 0; index < reviews.Length; index++)
         {
             var review = reviews[index];
             if (review.Outcome != "overflow")
                 continue;
-            bool IsVisible(Candidate hit) => visible.Contains((review.Id, hit.MemberId));
+            bool IsVisible(Candidate hit) => !excluded.Contains((groups[review.Id].Root.Id, hit.RepresentativeId));
             var sample = review.Candidates.OrderByDescending(IsVisible).Take(21).ToArray();
             reviews[index] = review with { Candidates = sample, PublicOverflow = sample.All(IsVisible) };
         }
