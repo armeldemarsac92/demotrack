@@ -94,7 +94,9 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
         {
             var previous = await connection.QueryAsync<StoredPosition>(new CommandDefinition("""
                 SELECT d.sha256, d.producer, d.license, o.external_id AS "Key", o.source_record_id AS "Anchor", o.locator, o.visibility = 'public' AS "Visible",
-                       p.title, p.position_kind AS "Kind", p.temporal_status AS "Status", p.effective_from::timestamp AS "Start",
+                       p.title, p.position_kind AS "Kind", p.position_type_label AS "ProposedType",
+                       coalesce(p.position_type_label, type.label, replace(p.position_kind, '_', ' ')) AS "TypeLabel",
+                       p.temporal_status AS "Status", p.effective_from::timestamp AS "Start",
                        p.effective_to::timestamp AS "End", p.mandate_basis IS NOT NULL AS "Mandate",
                        p.effective_from_precision AS "StartPrecision", p.effective_to_precision AS "EndPrecision",
                        to_json(o.document_references)::text AS "ReferencesJson",
@@ -111,6 +113,7 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
                         WHERE proof.observation_id = o.id) AS "ProofLocatorsJson"
                 FROM ingestion.batch b JOIN ingestion.document d ON d.id = b.document_id
                 JOIN ingestion.position_observation p ON p.batch_id = b.id
+                LEFT JOIN ingestion.position_type type ON type.code = p.position_kind
                 JOIN ingestion.observation o ON o.id = p.observation_id
                 JOIN ingestion.organization_observation org ON org.batch_id = b.id AND org.source_entity_id = p.organization_key
                 JOIN ingestion.observation company ON company.id = org.observation_id
@@ -123,7 +126,8 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
                     (old.Start is not null && !permission.Allows("start") || old.End is not null && !permission.Allows("end") ||
                         old.HasAppointment && !permission.Allows("appointment") || old.HasPriorOpinion && !permission.Allows("prior_opinions"))))
                 return null;
-            if (Retain(permission is null ? previous : previous.Where(old => old.Visible), observations, approval, current, replacements, verified) is not { } combined)
+            if (await RetainAsync(connection, transaction, permission is null ? previous : previous.Where(old => old.Visible),
+                    observations, approval, current, replacements, verified, token) is not { } combined)
                 return null;
             observations = combined;
         }
@@ -257,7 +261,7 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
     }
 
     private sealed record StoredPosition(string Sha256, string Producer, string License, string Key, string Anchor,
-        string Locator, bool Visible, string Title, string Kind, string Status, DateTime? Start, DateTime? End, bool Mandate,
+        string Locator, bool Visible, string Title, string Kind, string? ProposedType, string TypeLabel, string Status, DateTime? Start, DateTime? End, bool Mandate,
         string? StartPrecision, string? EndPrecision, string ReferencesJson,
         string OrganizationKey, string Organization, string OrganizationLocator, string Given, string Family, string HolderLocator,
         bool HasAppointment, bool HasPriorOpinion, string? ProofLocatorsJson)
@@ -266,9 +270,10 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
     }
 
     // Only the accepted snapshot can supply an omitted exercise. Never copy a citation to different bytes.
-    private static IReadOnlyList<Observation>? Retain(IEnumerable<StoredPosition> previous,
+    private static async Task<IReadOnlyList<Observation>?> RetainAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        IEnumerable<StoredPosition> previous,
         IReadOnlyList<Observation> incoming, MobilityApproval approval, Capture current, HashSet<string> replacements,
-        Dictionary<string, PositionObservation> verified)
+        Dictionary<string, PositionObservation> verified, CancellationToken token)
     {
         var retained = incoming.ToDictionary(o => o.Evidence.ExternalId);
         var person = incoming.OfType<PersonObservation>().Single();
@@ -293,8 +298,17 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
                 (p.Evidence.ExternalId == old.Key || p.Evidence.SourceRecordId == old.Anchor ||
                  samePdf && p.Evidence.Locator == old.Locator &&
                  p.OrganizationKey == old.OrganizationKey && p.Title == old.Title)).ToArray();
-            if (matches.Length > 1 || samePdf && matches.Any(p => p.PositionKind != old.Kind || p.TemporalStatus != old.Status))
+            if (matches.Length > 1 || samePdf && matches is [var candidate] && (candidate.TemporalStatus != old.Status ||
+                    !await PositionTypeCatalog.MatchesAdmittedTypeAsync(connection, transaction, candidate, old.Kind, old.TypeLabel, token)))
                 return null;
+
+            if (samePdf && matches is [var classified] && classified.PositionTypeLabel is not null && old.Kind != "documented_position")
+            {
+                // Preserve the admitted code when the new reading supplies its label again.
+                classified = classified with { PositionKind = old.Kind };
+                matches[0] = classified;
+                retained[classified.Evidence.ExternalId] = classified;
+            }
 
             if (retained.TryGetValue(old.Key, out var same) && same is PositionObservation position &&
                 (!old.Visible || (old.Start is null || position.EffectiveFrom is not null) &&
@@ -338,7 +352,7 @@ internal sealed class HatvpMobilityOpinionEnrichment(NpgsqlDataSource dataSource
             retained.Add(old.Key, new PositionObservation(Evidence(old.Key, old.Locator) with
             { SourceRecordId = old.Anchor, References = JsonSerializer.Deserialize<string[]>(old.ReferencesJson)! },
                 person.SourceEntityId, old.OrganizationKey, old.Title, kind, old.Status, start, end, mandate,
-                startPrecision, endPrecision));
+                startPrecision, endPrecision, PositionTypeLabel: old.ProposedType));
         }
         return retained.Values.ToArray();
 

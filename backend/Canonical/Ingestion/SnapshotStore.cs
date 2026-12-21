@@ -438,7 +438,9 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                 : [snapshot.Observations];
             foreach (var group in groups)
             {
-                var rows = new { BatchId = batchId, snapshot.Source, Rows = SerializeObservations(group) };
+                var types = await PositionTypeCatalog.ResolveAsync(connection, transaction,
+                    group.OfType<PositionObservation>().Where(IsPublic), cancellationToken);
+                var rows = new { BatchId = batchId, snapshot.Source, Rows = SerializeObservations(group, types) };
                 if (group.Any(item => item.Evidence.WithdrawalGroup is not null))
                     await connection.ExecuteAsync(Command("""
                         SELECT ingestion.restrict_members(@Source, NULL, CAST(@Rows AS jsonb))
@@ -616,7 +618,11 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             || observation.Registration is not null) &&
         observation.Evidence.SourceRecordId is { Length: > 0 } key && key != observation.Evidence.ExternalId;
 
-    private static string SerializeObservations(IReadOnlyList<Observation> observations) =>
+    private static bool IsPublic(Observation observation) =>
+        observation.Evidence.IsPublic && observation is not PositionObservation { TemporalStatus: "planned" } &&
+        (observation is not PositionObservation { TemporalConflict: true } || observation.Evidence.AssertionKind == "declaration");
+
+    private static string SerializeObservations(IReadOnlyList<Observation> observations, IReadOnlyDictionary<string, string> types) =>
         JsonSerializer.Serialize(observations.Select(observation =>
         {
             var evidence = observation.Evidence;
@@ -630,6 +636,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                 throw new InvalidDataException("La référence de l’acte doit correspondre à sa pièce justificative.");
             var organization = observation as OrganizationObservation;
             var position = observation as PositionObservation;
+            var classified = position?.PositionTypeLabel is null ? null : types.GetValueOrDefault(evidence.ExternalId);
             var link = observation as RelationshipObservation;
             var attachment = observation as InstitutionalAttachmentObservation;
             var declaration = observation as DeclarationObservation;
@@ -660,9 +667,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                 kind = Kind(observation),
                 locator = evidence.Locator,
                 assertion_kind = evidence.AssertionKind,
-                visibility = evidence.IsPublic && position is not { TemporalStatus: "planned" }
-                    && (position is not { TemporalConflict: true } || evidence.AssertionKind == "declaration")
-                    ? "public" : "restricted",
+                visibility = IsPublic(observation) ? "public" : "restricted",
                 observed_on = evidence.ObservedOn,
                 document_references = evidence.References,
                 act_id = (named?.Act ?? registration?.Act)?.Key,
@@ -751,7 +756,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                 employer_person_key = position?.EmployerPersonKey,
                 employer_position_key = position?.EmployerPositionKey,
                 organization_key = position?.OrganizationKey ?? exercise?.OrganizationKey ?? lobbyingActivity?.OrganizationKey ?? client?.OrganizationKey,
-                position_kind = position?.PositionKind,
+                position_kind = position?.PositionTypeLabel is null ? position?.PositionKind : classified ?? "documented_position",
+                position_type_label = classified is null ? null : position!.PositionTypeLabel!.Trim(),
                 affiliation_role = position?.AffiliationReference == true ? "reference" : null,
                 temporal_status = position?.TemporalStatus,
                 effective_from = position?.EffectiveFrom ?? exercise?.StartsOn ?? decision?.EffectiveOn,
@@ -864,7 +870,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                 lobbying_sectors text[], lobbying_categories text[], lobbying_locators text[],
                 subject_key text, object_key text, relationship_type text,
                 alternate_key text, institution text, updated_on date,
-                position_kind text, affiliation_role text, temporal_status text, effective_from date, effective_to date,
+                position_kind text, position_type_label text, affiliation_role text, temporal_status text, effective_from date, effective_to date,
                 effective_from_precision text, effective_to_precision text, source_published_on date,
                 temporal_conflict boolean, elected_at date, source_status text, mandate_basis text, mandate_role text, mandate_authorities text[],
                 lobbying_exercise_id bigint, lobbying_activity_id text, lobbying_subject text, lobbying_domains text[],
@@ -991,12 +997,12 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             WHERE kind = 'relationship'
         ), positions AS (
             INSERT INTO ingestion.position_observation (
-                observation_id, batch_id, person_key, organization_key, title, normalized_title, position_kind,
+                observation_id, batch_id, person_key, organization_key, title, normalized_title, position_kind, position_type_label,
                 temporal_status, effective_from, effective_to, effective_from_precision, effective_to_precision, source_published_on,
                 effective_from_raw, effective_to_raw, declared_retained, municipality_code, municipality_code_locator,
                 temporal_conflict, elected_at, source_status, mandate_basis, mandate_role, mandate_authorities,
                 affiliation_identity_role, employer_person_key, employer_position_key)
-            SELECT observed.id, @BatchId, person_key, organization_key, title, normalized_label, position_kind,
+            SELECT observed.id, @BatchId, person_key, organization_key, title, normalized_label, position_kind, position_type_label,
                    temporal_status, effective_from, effective_to, effective_from_precision, effective_to_precision, source_published_on,
                    effective_from_raw, effective_to_raw, declared_retained, municipality_code, municipality_code_locator,
                    temporal_conflict, elected_at, source_status, mandate_basis, mandate_role, mandate_authorities,

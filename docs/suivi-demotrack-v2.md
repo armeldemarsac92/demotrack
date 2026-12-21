@@ -46,7 +46,7 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 
 ## Travaux ponctuels
 
-**Reprise du 21 décembre 2026.** Poursuivre les décisions de vocabulaire et les types de fonctions, puis les opérations sur les identités. Réutiliser les 25 réponses historiques compatibles uniquement dans le cadre de leurs autorisations. La [demande de #255](https://github.com/armeldemarsac92/demotrack/pull/255#issuecomment-7885551142) est qualifiée sur trois notices fictives avec réponses Luna réelles. La mesure sur corpus indépendant reste ouverte.
+**Reprise du 21 décembre 2026.** Poursuivre les opérations sur les identités et les réexamens, puis les parcours de carrière. Mesurer séparément la qualité des nouveaux jugements de vocabulaire sur un corpus indépendant et autorisé. La [demande de #255](https://github.com/armeldemarsac92/demotrack/pull/255#issuecomment-7885551142) est qualifiée sur trois notices fictives avec réponses Luna réelles. La mesure sur corpus indépendant reste ouverte.
 
 | Parcours | Preuve disponible et limite |
 |---|---|
@@ -80,7 +80,8 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 | 18.08, lectures documentaires | Batch OpenAI exclusif sur les familles du catalogue et les qualifications. Reprises et retraits vérifiés sur PostgreSQL. Premier lot réel sur texte fictif reçu, chaîne complète à confirmer. |
 | 18.08-41 à 43, corrections indépendantes | Deux corrections disjointes et une fonction conservée sur scénarios. Après réouverture de la capture antérieure, une ou deux réponses ciblées complètent la deuxième correction. Un numéro hors lot ne clôt aucune autre question. |
 | 18.08-51 à 52, pièces privées | Deux PDF et deux sélections Wikidata réels, 21 observations restreintes, zéro publication, aucun envoi à Luna. Après retraits et reconstruction, dix pistes et aucune transcription administrative. |
-| 18.08-53 à 66, 18.09 et 19 | Concepts, identités, carrières, recherche, exports, graphe, exploitation, bascule et charge. Les mandats, votes, amendements, collaborations, intérêts, marchés et activités de lobbying restent dans le bilan global. |
+| 18.08-53, vocabulaire privé | 25 jugements historiques, 50 reprises de clé, aucun renvoi. Six types connus et dix observés sur V. Contrat Batch distinct vérifié en simulation, qualité réelle à mesurer. |
+| 18.08-54 à 66, 18.09 et 19 | Identités, carrières, recherche, exports, graphe, exploitation, bascule et charge. Les mandats, votes, amendements, collaborations, intérêts, marchés et activités de lobbying restent dans le bilan global. |
 
 Distinguer contrôles simulés, archives réelles restaurées, accès au fournisseur, code intégré, déploiement et exploitation. Mesurer les parcours utilisables et les croisements de producteurs distincts. Deux flux du même producteur ne démontrent pas ce dernier point.
 
