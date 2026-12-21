@@ -5,13 +5,20 @@ namespace Demotrack.Canonical.Ingestion;
 
 internal static class IdentityJobs
 {
-    internal static void Register(IServiceCollection services)
+    internal static readonly EnrichmentJob Candidates = new("identity-candidates", null, AuditAsync,
+        outcome => outcome is "idle" or "more", IdleInterval: TimeSpan.FromMinutes(1),
+        ContinuationInterval: TimeSpan.FromSeconds(1));
+
+    internal static void Register(IServiceCollection services, IConfiguration? config = null)
     {
         services.TryAddSingleton<IdentityOperations>();
         services.TryAddSingleton<IdentityEvidenceRechecks>();
         services.TryAddSingleton<IdentityCandidateAudit>();
         services.TryAddSingleton<IdentityExclusions>();
         RegisterLocal(services, new FilingIdentityReview());
+        // Project accepted events and manual imports even on an offline worker.
+        if (config?.GetValue<bool?>($"Sync:Sources:{Candidates.Kind}") != false)
+            services.AddSingleton(Candidates);
         RegisterQueue(services, "appointment-proofs", (work, token) => work.AppointmentsAsync(token));
         RegisterQueue(services, "citation-proofs", (work, token) => work.CitationsAsync(token));
     }

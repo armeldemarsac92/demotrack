@@ -2,7 +2,23 @@ import { getApi, isCanonicalEntityId, MAX_PAGE, readApi, readPage, readParam, wi
 
 export type DirectoryView = "roots" | "all";
 
-type DirectoryPage = { items: Entity[]; next: string | null };
+export type NameMatch = {
+  id: string;
+  name: string;
+  source: string;
+  sourceReference: string | null;
+  matchKind: "normalized" | "inverted" | "joined" | "additional" | "edit";
+};
+
+export type NameMatches = { items: NameMatch[]; overflow: boolean };
+
+export type DirectoryEntity = Entity & {
+  source?: string;
+  nameKey?: string;
+  nameMatches?: NameMatches | null;
+};
+
+type DirectoryPage = { items: DirectoryEntity[]; next: string | null };
 type DirectoryPagination = { after?: string; page?: never } | { after?: never; page?: number };
 
 export function directoryCursor(value: string, scope: DirectoryView | "person") {
@@ -13,6 +29,10 @@ export function directoryCursor(value: string, scope: DirectoryView | "person") 
 
 export function readCanonicalDirectory(kind: Kind, view?: DirectoryView, limit = 24, pagination: DirectoryPagination = {}) {
   return getApi<DirectoryPage>(withQuery("/api/canonical/directory", { kind, view, limit, ...pagination }));
+}
+
+export function readCanonicalNameMatches(id: string) {
+  return getApi<NameMatches>(`/api/canonical/entities/${encodeURIComponent(id)}/name-matches`);
 }
 
 export function readDirectoryPagination(query: Query, scope: DirectoryView | "person") {

@@ -37,7 +37,7 @@ internal static class CanonicalOutputCache
         app.UseWhen(context => context.GetEndpoint() is RouteEndpoint endpoint &&
             (context.Request.Path.StartsWithSegments("/api/canonical/entities") ||
              context.Request.Path.StartsWithSegments("/api/canonical/graph") ||
-             endpoint.RoutePattern.RawText is "/api/canonical/search" or "/api/search") &&
+             endpoint.RoutePattern.RawText is "/api/canonical/directory" or "/api/canonical/search" or "/api/search") &&
             !context.Request.Path.Value!.TrimEnd('/').EndsWith("/declared-collaborations", StringComparison.OrdinalIgnoreCase) &&
             HttpMethods.IsGet(context.Request.Method) && context.Request.Query.All(entry => entry.Value.Count <= 1), branch =>
         {

@@ -11,7 +11,7 @@ internal sealed class SenatObservations(SenatConnector connector, SnapshotStore 
         ["parliamentary_mandate"] = 1_000
     };
 
-    internal const string MappingVersion = SenatConnector.SenatorsFile + ":mandates-v4";
+    internal const string MappingVersion = SenatConnector.SenatorsFile + ":mandates-v5";
 
     internal async Task<SnapshotResult> ImportAsync(CancellationToken token) =>
         await store.AcceptAsync(Map(await connector.ReadAsync(token, includeProfessions: true)), token);
@@ -32,7 +32,8 @@ internal sealed class SenatObservations(SenatConnector connector, SnapshotStore 
             observations.Add(new PersonObservation(Evidence(key, actor.Locator) with { WithdrawalAliases = [actor.ExternalId] },
                 key, actor.GivenName, actor.FamilyName, OfficialId:
                 document.Url == SenatConnector.ExportUrl && IsRosterRecord(actor)
-                    ? new PersonRegistration(SenatConnector.Source, actor.ExternalId, IsPrimary: true) : null));
+                    ? new PersonRegistration(SenatConnector.Source, actor.ExternalId, IsPrimary: true) : null,
+                BirthDate: actor.BirthDate));
 
             if (!string.IsNullOrWhiteSpace(actor.DeclaredProfession) && !string.IsNullOrWhiteSpace(actor.ProfessionLocator))
             {

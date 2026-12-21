@@ -46,6 +46,8 @@ public sealed class IdentityReviewFamiliesTests
             }).Build();
             Assert.Empty(EnrichmentCatalog.Scheduled(config));
             await using var first = Services(dataSource, config);
+            var audit = Assert.Single(first.GetServices<EnrichmentJob>(), job => job.Kind == "identity-candidates");
+            Assert.Equal("idle", await audit.Run(first, default));
             await using var replica = Services(dataSource, config);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             var token = timeout.Token;

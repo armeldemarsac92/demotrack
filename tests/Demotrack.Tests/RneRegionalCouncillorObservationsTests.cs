@@ -8,9 +8,10 @@ namespace Demotrack.Tests;
 
 public sealed class RneRegionalCouncillorObservationsTests
 {
-    private const string Header =
+    private const string ProfessionalColumns =
         "Code de la région;Libellé de la région;Code de la section départementale;Nom de l'élu;Prénom de l'élu;" +
-        "Date de début du mandat;Libellé de la fonction;Date de début de la fonction;Date de naissance\n";
+        "Date de début du mandat;Libellé de la fonction;Date de début de la fonction";
+    private const string Header = ProfessionalColumns + ";Date de naissance\n";
 
     [Fact]
     public async Task MapsRegionalMandatesAndExecutiveFunctionWithoutCollapsingHomonyms()
@@ -27,7 +28,7 @@ public sealed class RneRegionalCouncillorObservationsTests
         var snapshot = await source.ReadAsync(CancellationToken.None);
 
         Assert.Equal(4, snapshot.Received);
-        Assert.Equal("csv-export-v2", snapshot.Document.Version);
+        Assert.Equal("csv-export-v3", snapshot.Document.Version);
         Assert.Equal($"{snapshot.Source}:{snapshot.Document.Sha256}", snapshot.Document.PublicKey);
         Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(export)), snapshot.Document.Sha256);
         Assert.Equal(ExportResponse.LastModified, snapshot.Document.ProviderUpdatedAt);
@@ -37,6 +38,11 @@ public sealed class RneRegionalCouncillorObservationsTests
         Assert.Equal(2, homonyms.Length);
         Assert.NotEqual(homonyms[0].SourceEntityId, homonyms[1].SourceEntityId);
         Assert.Equal("csv:row:2", homonyms[0].Evidence.Locator);
+        Assert.Equal(new PersonBirthDate(new DateOnly(1981, 12, 1), "day", "csv:row:2:Date de naissance"),
+            homonyms[0].BirthDate);
+        Assert.Equal(new PersonBirthDate(new DateOnly(1985, 1, 2), "day", "csv:row:3:Date de naissance"),
+            homonyms[1].BirthDate);
+        Assert.Null(Assert.Single(snapshot.Observations.OfType<PersonObservation>(), person => person.GivenName == "Lou").BirthDate);
         Assert.Equal(DateOnly.FromDateTime(snapshot.Document.CollectedAt.UtcDateTime), homonyms[0].Evidence.ObservedOn);
 
         var positions = snapshot.Observations.OfType<PositionObservation>()
@@ -58,6 +64,54 @@ public sealed class RneRegionalCouncillorObservationsTests
             position.PositionKind == "elected_mandate" && position.EffectiveFrom is null);
         Assert.Null(undatedMandate.Mandate);
         Assert.Null(undatedMandate.EffectiveFromPrecision);
+    }
+
+    [Fact]
+    public async Task KeepsIdentityAndMandateWhenBirthDateIsAddedOrCorrected()
+    {
+        const string row = "53;Bretagne;22;Exemple;Lou;2021-07-01;;";
+        using var oldEdition = new ExportResponse(Encoding.UTF8.GetBytes(ProfessionalColumns + "\n" + row));
+        using var datedEdition = new ExportResponse(Encoding.UTF8.GetBytes(Header + row + ";1980-04-04"));
+        using var correctedEdition = new ExportResponse(Encoding.UTF8.GetBytes(Header + row + ";1980-04-05"));
+        var old = await new RneRegionalCouncillorObservations(oldEdition, TimeProvider.System).ReadAsync(default);
+        var dated = await new RneRegionalCouncillorObservations(datedEdition, TimeProvider.System).ReadAsync(default);
+        var corrected = await new RneRegionalCouncillorObservations(correctedEdition, TimeProvider.System).ReadAsync(default);
+
+        var oldPerson = Assert.Single(old.Observations.OfType<PersonObservation>());
+        var datedPerson = Assert.Single(dated.Observations.OfType<PersonObservation>());
+        var correctedPerson = Assert.Single(corrected.Observations.OfType<PersonObservation>());
+        Assert.Null(oldPerson.BirthDate);
+        Assert.Equal(new DateOnly(1980, 4, 4), datedPerson.BirthDate?.Value);
+        Assert.Equal(new DateOnly(1980, 4, 5), correctedPerson.BirthDate?.Value);
+        Assert.Equal(oldPerson.SourceEntityId, datedPerson.SourceEntityId);
+        Assert.Equal(oldPerson.SourceEntityId, correctedPerson.SourceEntityId);
+        Assert.Equal(oldPerson.Evidence.CarryWithdrawal, correctedPerson.Evidence.CarryWithdrawal);
+        Assert.Equal(Assert.Single(old.Observations.OfType<PositionObservation>()).Evidence.ExternalId,
+            Assert.Single(corrected.Observations.OfType<PositionObservation>()).Evidence.ExternalId);
+    }
+
+    [Theory]
+    [InlineData("1980")]
+    [InlineData("1980-02-30")]
+    [InlineData("04/05/1980")]
+    public async Task OmitsAnUnrecognizedBirthDateWhileKeepingTheMandate(string birthDate)
+    {
+        using var provider = new ExportResponse(Encoding.UTF8.GetBytes(Header +
+            "53;Bretagne;22;Exemple;Lou;2021-07-01;;;" + birthDate));
+        var snapshot = await new RneRegionalCouncillorObservations(provider, TimeProvider.System).ReadAsync(default);
+
+        Assert.Null(Assert.Single(snapshot.Observations.OfType<PersonObservation>()).BirthDate);
+        Assert.Single(snapshot.Observations.OfType<PositionObservation>());
+    }
+
+    [Fact]
+    public async Task RejectsAmbiguousBirthDateColumns()
+    {
+        using var provider = new ExportResponse(Encoding.UTF8.GetBytes(ProfessionalColumns +
+            ";Date de naissance;Date de naissance\n53;Bretagne;22;Exemple;Lou;2021-07-01;;;1980-04-04;1980-04-05"));
+        var source = new RneRegionalCouncillorObservations(provider, TimeProvider.System);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => source.ReadAsync(default));
     }
 
     [Fact]

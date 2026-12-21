@@ -9,7 +9,7 @@ namespace Demotrack.Canonical;
 
 internal sealed class AssembleeObservations(AssembleeConnector connector, SnapshotStore store)
 {
-    internal const string MappingVersion = "mandates-v6:";
+    internal const string MappingVersion = "mandates-v7:";
 
     private static readonly IReadOnlyDictionary<string, int> MinimumCoverage = new Dictionary<string, int>
     {
@@ -26,7 +26,7 @@ internal sealed class AssembleeObservations(AssembleeConnector connector, Snapsh
         ["position"] = 2_500
     };
 
-    internal static string ArchiveVersion(string filename) => $"{filename}:mandates-v2";
+    internal static string ArchiveVersion(string filename) => $"{filename}:mandates-v3";
 
     internal async Task<SnapshotResult> ImportAsync(string source, CancellationToken token)
     {
@@ -69,7 +69,7 @@ internal sealed class AssembleeObservations(AssembleeConnector connector, Snapsh
             observations.Add(new PersonObservation(
                 new ObservationEvidence(key, actor.Locator, "official_record", edition, [], SourceRecordId: actor.ExternalId),
                 key, actor.GivenName, actor.FamilyName, CoverageKind: "parliamentary_actor",
-                OfficialId: registration));
+                OfficialId: registration, BirthDate: actor.BirthDate));
 
             if (current && !string.IsNullOrWhiteSpace(actor.DeclaredProfession) && !string.IsNullOrWhiteSpace(actor.ProfessionLocator))
             {

@@ -113,6 +113,28 @@ internal abstract record Observation(ObservationEvidence Evidence)
     internal ActRegistration? Registration { get; init; }
 }
 
+// A structured source attribute for internal disambiguation only. The public
+// evidence locator and the identity key never contain the date.
+internal sealed record PersonBirthDate(DateOnly Value, string Precision, string Locator)
+{
+    internal static PersonBirthDate? ParseIso(string? raw, string locator)
+    {
+        if (raw is null)
+            return null;
+        var (format, precision) = raw.Length switch
+        {
+            4 => ("yyyy", "year"),
+            7 => ("yyyy-MM", "month"),
+            _ => ("yyyy-MM-dd", "day")
+        };
+        return DateOnly.TryParseExact(raw, format, CultureInfo.InvariantCulture, DateTimeStyles.None, out var value)
+            ? new PersonBirthDate(value, precision, locator)
+            : null;
+    }
+
+    public override string ToString() => nameof(PersonBirthDate);
+}
+
 // The dossier cited by a register can belong to a different authority.
 internal sealed record FilingReference(string Authority, string Url, string Locator);
 
@@ -127,7 +149,8 @@ internal sealed record PersonRegistration(string Authority, string Identifier, b
 internal sealed record PersonObservation(
     ObservationEvidence Evidence, string SourceEntityId, string GivenName, string FamilyName,
     string? CoverageKind = null, PersonRegistration? OfficialId = null,
-    NamedAct? NamedAct = null, string? MentionPositionKey = null) : Observation(Evidence);
+    NamedAct? NamedAct = null, string? MentionPositionKey = null,
+    [property: System.Text.Json.Serialization.JsonIgnore] PersonBirthDate? BirthDate = null) : Observation(Evidence);
 
 internal sealed record EthicsOpinionObservation(
     ObservationEvidence Evidence, string Number, DateOnly OpinionOn, string Category,

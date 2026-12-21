@@ -1,10 +1,11 @@
 using System.Globalization;
 using Dapper;
 using Npgsql;
+using static Demotrack.Canonical.Knowledge.DirectoryVisibility;
 
 namespace Demotrack.Canonical;
 
-internal static class CanonicalDirectoryReads
+internal static partial class CanonicalDirectoryReads
 {
     public static async Task<IResult> ReadAsync(NpgsqlDataSource dataSource, string? kind, string? view,
         string? source, string? after, string? limit, string? page, CancellationToken token)
@@ -71,10 +72,16 @@ internal static class CanonicalDirectoryReads
         var rows = (await connection.QueryAsync<DirectoryRow>(new CommandDefinition(sql,
             new { source, afterName = cursor?.Name, afterId = cursor?.Id, limit = size + 1, skip },
             transaction, commandTimeout: 2, cancellationToken: token))).AsList();
+        var pageRows = rows.Take(size).ToArray();
+        var names = directoryView == "person"
+            ? await ReadNameMatchesAsync(connection, transaction, pageRows.Select(row => row.Id).ToArray(), token)
+            : null;
         await transaction.CommitAsync(token);
         return Results.Ok(new
         {
-            items = rows.Take(size).Select(row => new { row.Id, row.Kind, row.Name, row.Subtitle }),
+            items = pageRows.Select(row => names is not null && names.TryGetValue(row.Id, out var name)
+                ? (object)new { row.Id, row.Kind, row.Name, row.Subtitle, name.Source, nameKey = row.SortName, name.NameMatches }
+                : new { row.Id, row.Kind, row.Name, row.Subtitle }),
             next = rows.Count > size ? $"{scope}/{rows[size - 1].Id:D}/{rows[size - 1].SortName}" : null
         });
     }
@@ -198,14 +205,6 @@ internal static class CanonicalDirectoryReads
         {{OrganizationRows}}
         """;
 
-    private const string LinkedDocumentIsPublic = """
-        NOT EXISTS (
-            SELECT FROM ingestion.observation_document AS linked
-            JOIN ingestion.withdrawn_document AS withdrawn ON withdrawn.id = linked.document_id
-            WHERE linked.observation_id = proof.id OFFSET 0
-        )
-        """;
-
     internal const string OrganizationSubtitle = """
         CASE organization.organization_kind
             WHEN 'directory_group' THEN 'Rubrique de l’annuaire'
@@ -220,35 +219,6 @@ internal static class CanonicalDirectoryReads
         FROM page AS entry
         JOIN ingestion.organization_observation AS organization ON organization.observation_id = entry.observation_id
         ORDER BY entry.normalized_name COLLATE "C", entry.entity_id
-        """;
-
-    private const string CurrentDirectoryRevisions = """
-        WITH current_revision AS MATERIALIZED (
-            SELECT source, revision FROM read_model.directory_current_revision
-        )
-        """;
-
-    private const string PublicDirectoryEntry = $$"""
-        CASE WHEN (entry.source, entry.revision) IN (SELECT source, revision FROM current_revision) THEN
-            EXISTS (
-                SELECT FROM ingestion.public_observation AS proof
-                WHERE proof.id = entry.observation_id AND {{LinkedDocumentIsPublic}}
-                OFFSET 0
-            ) AND read_model.directory_source_proof_is_public(entry)
-        ELSE false END
-        """;
-
-    private const string CanonicalDirectoryEntry = """
-        NOT EXISTS (
-            SELECT FROM read_model.directory_alias_candidate AS alias
-            WHERE alias.alias_id = entry.entity_id AND read_model.directory_visible_anchor(alias.alias_id) <> alias.alias_id
-            OFFSET 0
-        )
-        """;
-
-    private const string VisiblePeople = $$"""
-        FROM read_model.projected_identity AS entry
-        WHERE entry.kind = 'person' AND {{PublicDirectoryEntry}} AND {{CanonicalDirectoryEntry}}
         """;
 
     private static string People(bool hasCursor) => $$"""

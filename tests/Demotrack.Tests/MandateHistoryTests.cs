@@ -230,6 +230,47 @@ public sealed partial class TerritorialMandateProjectionTests
     });
 
     [PostgreSqlFact]
+    public Task RestoredPeopleUseTheOriginalBirthEvidenceAndDocumentRevision() => WithDatabase(async (data, db) =>
+    {
+        var clock = new TestClock(new DateTimeOffset(2028, 7, 3, 12, 0, 0, TimeSpan.Zero));
+        var store = new SnapshotStore(data);
+        var projection = new IdentityProjection(data);
+        var first = await ReadRegisterAsync(clock, FormerCouncillor +
+            "11;Île-de-France;77;Exemple;Lou;2021-07-02;;\n11;Île-de-France;78;Exemple;Lou;2021-07-02;;\n");
+        var years = new Queue<string?>(["1970", "1971", null]);
+        first = first with
+        {
+            Observations = first.Observations.Select(item => item is PersonObservation person
+                ? person with { BirthDate = PersonBirthDate.ParseIso(years.Dequeue(), person.Evidence.Locator) }
+                : item).ToArray()
+        };
+        await PublishCouncilEditionAsync(store, projection, first);
+        var id = await db.QuerySingleAsync<Guid>("""
+            SELECT entity_id FROM read_model.projected_identity
+            JOIN ingestion.person_birth_date USING (observation_id) WHERE value = '1970-01-01'
+            """);
+        var audit = new IdentityCandidateAudit(data);
+        await using var api = await StartApiAsync(data);
+        using var http = new HttpClient { BaseAddress = new Uri(api.Urls.Single()) };
+        async Task CheckAsync()
+        {
+            await audit.AuditAsync(default);
+            var peer = Assert.Single(await ItemsAsync(http, $"/api/canonical/entities/{id}/name-matches"));
+            var evidence = await http.GetFromJsonAsync<JsonElement>(ProofPath(peer));
+            Assert.Equal(first.Document.Sha256, evidence.GetProperty("sha256").GetString());
+        }
+
+        await CheckAsync();
+        clock.Now = clock.Now.AddDays(1);
+        var second = await ReadRegisterAsync(clock, NewCouncillor +
+            "11;Île-de-France;77;Exemple;Claude;2028-07-02;;\n11;Île-de-France;78;Exemple;Dominique;2028-07-02;;\n");
+        await PublishCouncilEditionAsync(store, projection, second);
+        await CheckAsync();
+        await store.WithdrawAsync(second.Source, "document", second.Document.PublicKey!, default);
+        await CheckAsync();
+    });
+
+    [PostgreSqlFact]
     public Task WithdrawingTheNewRosterDoesNotWithdrawTheFormerCouncil() => WithDatabase(async (data, db) =>
     {
         var clock = new TestClock(new DateTimeOffset(2028, 7, 3, 12, 0, 0, TimeSpan.Zero));
