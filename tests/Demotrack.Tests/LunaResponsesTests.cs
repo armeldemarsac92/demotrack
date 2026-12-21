@@ -21,13 +21,13 @@ public sealed class LunaResponsesTests
         Assert.Equal(instructions, payload.GetProperty("instructions").GetString());
         Assert.Equal(input, payload.GetProperty("input").GetString());
         Assert.False(payload.GetProperty("store").GetBoolean());
-        Assert.Equal("default", payload.GetProperty("service_tier").GetString());
+        Assert.False(payload.TryGetProperty("service_tier", out _));
         Assert.Equal("disabled", payload.GetProperty("truncation").GetString());
         Assert.Equal("explicit", payload.GetProperty("prompt_cache_options").GetProperty("mode").GetString());
-        Assert.Equal(7, payload.EnumerateObject().Count());
+        Assert.Equal(6, payload.EnumerateObject().Count());
         Assert.Single(payload.GetProperty("prompt_cache_options").EnumerateObject());
-        Assert.Equal(0.3265m, global.MaximumCostUsd);
-        Assert.Equal(0.35915m, europe.MaximumCostUsd);
+        Assert.Equal(0.16325m, global.MaximumCostUsd);
+        Assert.Equal(0.179575m, europe.MaximumCostUsd);
         Assert.NotEqual(global.PricingVersion, europe.PricingVersion);
         Assert.Equal(global.Json, europe.Json);
     }
@@ -64,8 +64,8 @@ public sealed class LunaResponsesTests
             }
             """);
 
-        Assert.Equal(0.02866m, global.Cost(shortContext.RootElement));
-        Assert.Equal(0.06222722m, europe.Cost(longContext.RootElement));
+        Assert.Equal(0.01433m, global.Cost(shortContext.RootElement));
+        Assert.Equal(0.03111361m, europe.Cost(longContext.RootElement));
     }
 
     [Theory]

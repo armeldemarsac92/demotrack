@@ -48,6 +48,9 @@ internal sealed class BiographyReading(NpgsqlDataSource database, IConfiguration
             var result = await ResumeEditionAsync(db, today, archive, work, true, token);
             if (result?.Outcome is "accepted" or "superseded")
                 return result;
+            // A completed deferred reading can retire its queue entry without publishing a new revision.
+            if (result?.Outcome == "unchanged")
+                work = await BiographyReadingQueue.ReadAsync(db, null, configuration, adapter.Publication, token);
         }
         return current.NeedsReading(today)
             ? await ResumeEditionAsync(db, today, current, work, false, token)
@@ -74,8 +77,9 @@ internal sealed class BiographyReading(NpgsqlDataSource database, IConfiguration
             }
             if (input.Sha256 != notice.Sha256 || input.ArchiveSha256 != current.Fingerprint || !Allowed())
                 continue;
+            var reader = extraction.ForTransfer(BiographyCapture.Permitted(configuration, source, input, upload: true));
             var facts = await PositionAdmission.ReadIndependentAsync(
-                () => ReadNoticeAsync(db, adapter, extraction, notice, input, Allowed, token), token);
+                () => ReadNoticeAsync(db, adapter, reader, notice, input, Allowed, token), token);
             if (facts is not null)
                 resolved.Add(new(notice, input, facts));
         }

@@ -88,11 +88,22 @@ public sealed class ProfessionalPublicationRevisionTests
             target.number, next is FollowUp.Compete or FollowUp.Object or FollowUp.InvalidProof);
         if (next == FollowUp.Unanswered)
             supplement = Judgment(Revised, Original, target.number == 1 ? 2 : 1, true);
-        var reply = new ProfessionalPublicationTests.Reply([
-            .. Reading(both ? Original : Revised), .. Reading(both ? Revised : Original), .. ComparisonAnswers([Original, Revised]),
-            .. WithIndependentHolder(), .. ComparisonAnswers(editions, omitted, both),
-            .. Enumerable.Repeat(supplement, next == FollowUp.Withdraw ? 0 : both ? 2 : 1)
-        ]);
+        var reply = new BatchReplies(body =>
+        {
+            var input = JsonElement.Parse(body.GetProperty("input").GetString()!);
+            if (input.ValueKind == JsonValueKind.Array || !input.TryGetProperty("candidats", out _))
+                return ReadingAnswer(input);
+            var comparison = input.Deserialize<PositionRelationContext>(JsonSerializerOptions.Web)!;
+            if (comparison.ACompleter is not null)
+            {
+                Assert.NotEqual(FollowUp.Withdraw, next);
+                return supplement;
+            }
+            var first = body.GetProperty("instructions").GetString() == PositionRelation.Question(false, true).Text;
+            var skip = comparison.Passages[0] == Revised && comparison.Candidats.Length == 2 && (both || first)
+                ? omitted : null;
+            return ComparisonAnswer(comparison, skip, originalOnly: true);
+        });
         using var http = new HttpClient(reply);
         var luna = new LunaResponses(http, "test", "qualification", false);
         await using var services = new ServiceCollection().AddSingleton(dataSource)
@@ -102,7 +113,7 @@ public sealed class ProfessionalPublicationRevisionTests
         async Task Admit(string edition)
         {
             await CaptureEditionAsync(services, config, luna, edition, Array.IndexOf(editions, edition), edition == Disputed);
-            var admitted = await ProfessionalPublication.ResumeAsync(services, Source, default);
+            var admitted = await ProfessionalPublicationTests.ResumeBatchesAsync(services, Source, luna);
             Assert.Equal("accepted", admitted?.Outcome);
             foreach (var batch in await db.QueryAsync<(Guid Id, long Revision)>("""
                 SELECT id, revision FROM ingestion.batch WHERE source = @Source ORDER BY revision
@@ -142,7 +153,7 @@ public sealed class ProfessionalPublicationRevisionTests
                 UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp()
                 WHERE kind = 'document-admission' AND next_attempt_at IS NOT NULL
                 """);
-            await ProfessionalPublication.ResumeAsync(services, Source, default);
+            await ProfessionalPublicationTests.ResumeBatchesAsync(services, Source, luna);
             await projection.RebuildAsync(Source, default);
             calls += both ? 2 : 1;
             Assert.Equal(calls, reply.Calls);
@@ -166,7 +177,7 @@ public sealed class ProfessionalPublicationRevisionTests
         }
 
         await new SnapshotStore(dataSource).WithdrawAsync(Source, "document", DocumentExtraction.Digest(Disputed), default);
-        await ProfessionalPublication.ResumeAsync(services, Source, default);
+        await ProfessionalPublicationTests.ResumeBatchesAsync(services, Source, luna);
         await projection.RebuildAsync(Source, default);
         Assert.Equal(former.RelationId, await db.QuerySingleAsync<long>("SELECT relation_id FROM ingestion.active_position_revision"));
         Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.graph_edge WHERE fact_kind = 'position'"));
@@ -194,27 +205,15 @@ public sealed class ProfessionalPublicationRevisionTests
             Array.Reverse(editions);
         if (pending == PendingTarget.LateCompetition)
             editions = [.. editions, Disputed];
-        List<string?> answers = [];
-        foreach (var edition in editions)
+        var available = false;
+        var reply = new BatchReplies(body =>
         {
-            if (edition == Disputed && (competing || unread))
-                continue;
-            answers.AddRange(Reading(edition));
-            if (edition == Disputed)
-                answers[^1] = null;
-        }
-        if (pending == PendingTarget.LateCompetition)
-            answers.AddRange(ComparisonAnswers([Original, Revised]));
-        if (competing)
-            answers.AddRange(Reading(Disputed));
-        if (pending == PendingTarget.UnreadAbstention)
-            answers.AddRange(Reading(Disputed).Take(2));
-        if (pending is PendingTarget.Abstention or PendingTarget.UnreadAbstention)
-            answers.Add(JsonSerializer.Serialize(new DecisionReview(Holder, "unknown", [], 1), JsonSerializerOptions.Web));
-        answers.AddRange(ComparisonAnswers(competing ? editions : [Original, Revised]));
-        if (pending == PendingTarget.Competition)
-            answers.AddRange(ComparisonAnswers([Original, Revised]));
-        var reply = new ProfessionalPublicationTests.Reply([.. answers]);
+            var input = JsonElement.Parse(body.GetProperty("input").GetString()!);
+            if (input.ValueKind == JsonValueKind.Object && input.TryGetProperty("candidats", out _))
+                return ComparisonAnswer(input.Deserialize<PositionRelationContext>(JsonSerializerOptions.Web)!);
+            return ReadingAnswer(input, unavailable: delayedTarget && !available && !unread,
+                abstain: pending is PendingTarget.Abstention or PendingTarget.UnreadAbstention);
+        });
         using var http = new HttpClient(reply);
         var luna = new LunaResponses(http, "test", "qualification", false);
         await using var services = new ServiceCollection().AddSingleton(dataSource)
@@ -234,7 +233,7 @@ public sealed class ProfessionalPublicationRevisionTests
                     """, new { digest }));
                 continue;
             }
-            var admitted = await ProfessionalPublication.ResumeAsync(services, Source, default);
+            var admitted = await ProfessionalPublicationTests.ResumeBatchesAsync(services, Source, luna);
             if (text == Disputed && delayedTarget)
             {
                 Assert.Equal("evidence-pending", admitted?.Outcome);
@@ -258,7 +257,8 @@ public sealed class ProfessionalPublicationRevisionTests
                 UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp()
                 WHERE kind IN ('document-admission', 'document-facts') AND next_attempt_at IS NOT NULL
                 """);
-            var resumed = await ProfessionalPublication.ResumeAsync(services, Source, default);
+            available = true;
+            var resumed = await ProfessionalPublicationTests.ResumeBatchesAsync(services, Source, luna);
             if (competing)
             {
                 Assert.Equal("accepted", resumed?.Outcome);
@@ -278,7 +278,7 @@ public sealed class ProfessionalPublicationRevisionTests
                 SELECT count(*) FROM knowledge.position_relation WHERE reason = 'cible concurrente'
                 """));
             await new SnapshotStore(dataSource).WithdrawAsync(Source, "document", DocumentExtraction.Digest(Disputed), default);
-            await ProfessionalPublication.ResumeAsync(services, Source, default);
+            await ProfessionalPublicationTests.ResumeBatchesAsync(services, Source, luna);
             Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.position_revision"));
             await projection.RebuildAsync(Source, default);
             Assert.Equal(1, await db.ExecuteScalarAsync<int>(visible, new { Source }));
@@ -306,6 +306,7 @@ public sealed class ProfessionalPublicationRevisionTests
         config[grant + "Sha256"] = digest;
         config[grant + "Reference"] = "fixture-rights";
         config[grant + "MayPublish"] = "true";
+        config[grant + "MayUpload"] = "true";
         config[grant + "Destination"] = luna.Destination;
         var document = new SourceDocument("edition", "France Invest", "Études", "etude",
             "https://www.franceinvest.eu/etude.pdf#page=1", "Étude", "2026-03-20T00:00:00Z", "2026-03-18", "étude.pdf", "Test", digest);
@@ -315,17 +316,29 @@ public sealed class ProfessionalPublicationRevisionTests
         Assert.Equal("captured", await ProfessionalPublication.CaptureAsync(services, Source, capture, default));
     }
 
-    private static IEnumerable<string> ComparisonAnswers(string[] editions, string? omitted = null, bool both = true)
+    private static string ComparisonAnswer(PositionRelationContext context, string? skip = null, bool originalOnly = false) =>
+        string.Join('\n', context.Candidats.Where(candidate => candidate.Passages[0] != skip).Select(candidate =>
+            Judgment(context.Passages[0], candidate.Passages[0], candidate.N, !originalOnly || candidate.Passages[0] == Original)));
+
+    private static string? ReadingAnswer(JsonElement input, bool unavailable = false, bool abstain = false)
     {
-        var ordered = editions.OrderBy(DocumentExtraction.Digest, StringComparer.Ordinal).ToArray();
-        foreach (var edition in ordered)
+        if (input.ValueKind == JsonValueKind.Array)
         {
-            var candidates = ordered.Where(other => other != edition).Select((prior, index) => (Prior: prior, Number: index + 1)).ToArray();
-            string Answer(string? skip) => string.Join('\n', candidates.Where(candidate => candidate.Prior != skip).Select(candidate =>
-                Judgment(edition, candidate.Prior, candidate.Number, omitted is null || candidate.Prior == Original)));
-            yield return Answer(edition == Revised ? omitted : null);
-            yield return Answer(edition == Revised && both ? omitted : null);
+            var normalized = input[0].TryGetProperty("citations", out var citations);
+            var quote = normalized ? citations[0].GetString()! : input[0].GetProperty("texte").GetString()!;
+            var answers = quote == Disputed && input.GetArrayLength() > 1 ? WithIndependentHolder() : Reading(quote);
+            return answers[normalized ? 1 : 0];
         }
+        var passages = input.GetProperty("passages");
+        var question = input.GetProperty("proposition");
+        var edition = passages[0].GetString()!;
+        if (edition == Disputed && unavailable)
+            return null;
+        if (edition == Disputed && abstain)
+            return JsonSerializer.Serialize(new DecisionReview(Holder, "unknown", [], 1), JsonSerializerOptions.Web);
+        if (edition == Disputed && passages.GetArrayLength() > 1)
+            return WithIndependentHolder()[question.GetProperty("titulaire").GetString() == Holder ? 2 : 3];
+        return Reading(edition)[2];
     }
 
     private static string Judgment(string edition, string prior, int number, bool corrects) =>

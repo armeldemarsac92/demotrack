@@ -5,7 +5,7 @@ using Npgsql;
 
 namespace Demotrack.Canonical.Ingestion;
 
-internal sealed record OpenAiRequest(string Json, decimal MaximumCostUsd, string PricingVersion, string? BatchDestination = null)
+internal sealed record OpenAiRequest(string Json, decimal MaximumCostUsd, string PricingVersion, string BatchDestination)
 {
     public override string ToString() => $"{nameof(OpenAiRequest)} {{ MaximumCostUsd = {MaximumCostUsd} }}";
     public string ComputeSha256() => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Json)));

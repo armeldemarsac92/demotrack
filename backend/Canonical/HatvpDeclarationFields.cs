@@ -184,7 +184,8 @@ internal static class HatvpDeclarationFields
             return null;
         var approval = matches[0];
         if (approval["Reference"] is not { } reference || string.IsNullOrWhiteSpace(reference) ||
-            !HasOnly(approval, "Sha256", "AllEditions", "Reference", "Destination", "Rows", "Sections", "MayPublish") ||
+            !HasOnly(approval, "Sha256", "AllEditions", "Reference", "Destination", "Rows", "Sections", "MayPublish", "MayUpload") ||
+            !bool.TryParse(approval["MayUpload"] ?? "false", out var mayUpload) ||
             !bool.TryParse(approval["MayPublish"] ?? "false", out var mayPublish) ||
             !bool.TryParse(approval["AllEditions"] ?? "false", out var allEditions) ||
             (allEditions && approval["Sha256"] is not null))
@@ -219,7 +220,7 @@ internal static class HatvpDeclarationFields
                 ReadRights(item) is not { } rights || !sections.TryAdd(section, rights))
                 return null;
         }
-        return new Transfer(sha, reference, destination, rows, sections, mayPublish);
+        return new Transfer(sha, reference, destination, rows, sections, mayPublish, mayUpload);
 
         static bool HasOnly(IConfiguration item, params string[] keys) =>
             item.GetChildren().All(child => keys.Contains(child.Key, StringComparer.OrdinalIgnoreCase));
@@ -233,7 +234,7 @@ internal static class HatvpDeclarationFields
     {
         return Find(configuration, transfer.Sha256) is { } current &&
             current.Reference == transfer.Reference && current.Destination == transfer.Destination &&
-            current.MayPublish == transfer.MayPublish &&
+            current.MayPublish == transfer.MayPublish && current.MayUpload == transfer.MayUpload &&
             SameRights(current.Rows, transfer.Rows) && SameRights(current.Sections, transfer.Sections);
 
         static bool SameRights(Dictionary<string, Row> current, Dictionary<string, Row> captured) =>
@@ -306,6 +307,16 @@ internal static class HatvpDeclarationFields
         static CitedDate? Date(HatvpDate? date) => date is null ? null : new CitedDate(date.SourceText, date.Value);
     }
 
+    internal static DocumentBatchSource BatchSource(IConfiguration configuration) =>
+        new(HatvpConnector.Source, configuration, (db, ids, token) =>
+            BatchDocument.AllowedAsync(db, HatvpConnector.Source, ids, document =>
+            {
+                var transfer = Find(configuration, document.Sha256);
+                return transfer is { MayUpload: true } && JsonSerializer.Deserialize<Input>(document.Input) is { } input &&
+                    transfer.Reference == input.Authorization && transfer.Destination == input.Destination &&
+                    transfer.Match(input.Locator) is { } row && row.IncludeOrganization == input.IncludeOrganization;
+            }, token, currentEdition: true));
+
     internal static async Task<string> EnrichAsync(IServiceProvider services, CancellationToken token)
     {
         var configuration = services.GetRequiredService<IConfiguration>();
@@ -339,7 +350,7 @@ internal static class HatvpDeclarationFields
             ORDER BY d.id
             """, new { sha, transfer.Reference, transfer.Destination }, cancellationToken: token));
 
-        var extraction = services.GetRequiredService<DocumentExtraction>();
+        var extraction = services.GetRequiredService<DocumentExtraction>().ForTransfer(transfer.MayUpload);
         var admission = new DocumentAdmission(dataSource);
         var outcomes = new List<string>();
         foreach (var pending in captures)
@@ -426,7 +437,7 @@ internal static class HatvpDeclarationFields
     private sealed record Pending(long DocumentId, string InputSha256, string Input, string GivenName, string FamilyName);
     internal sealed record Row(bool IncludeOrganization, bool AllowEmpty);
     internal sealed record Transfer(string Sha256, string Reference, string Destination,
-        Dictionary<string, Row> Rows, Dictionary<string, Row> Sections, bool MayPublish = false)
+        Dictionary<string, Row> Rows, Dictionary<string, Row> Sections, bool MayPublish = false, bool MayUpload = false)
     {
         internal Row? Match(string locator)
         {

@@ -155,16 +155,16 @@ internal static class BiographyCapture
         Digest(PositionCorrections.Read(configuration, source).Select(c => JsonSerializer.Serialize(c)).Order(StringComparer.Ordinal));
 
     internal static async Task<HashSet<long>> AllowedAsync(NpgsqlConnection db, IConfiguration configuration, string source, long[] ids,
-        CancellationToken token, NpgsqlTransaction? tx = null)
+        CancellationToken token, NpgsqlTransaction? tx = null, bool upload = false)
     {
         var captures = await BiographyCaptureRepository.ReadAllowedInputsAsync(db, tx, source, ids, token);
-        return captures.Where(c => Permitted(configuration, source, JsonSerializer.Deserialize<BiographyNoticeInput>(c.Json)!))
+        return captures.Where(c => Permitted(configuration, source, JsonSerializer.Deserialize<BiographyNoticeInput>(c.Json)!, upload))
             .Select(c => c.Id).ToHashSet();
     }
 
-    internal static bool Permitted(IConfiguration configuration, string source, BiographyNoticeInput input) =>
+    internal static bool Permitted(IConfiguration configuration, string source, BiographyNoticeInput input, bool upload = false) =>
         Grant(configuration, source, input.BiographyId, input.Sha256) is { Right.MayPublish: true } grant &&
-        grant.Right.Reference == input.Authorization && grant.Right.Destination == input.Destination &&
+        (!upload || grant.Right.Online) && grant.Right.Reference == input.Authorization && grant.Right.Destination == input.Destination &&
         grant.Passages.SequenceEqual(input.Numbers.Skip(1).Order());
 
     private sealed record NoticeAliases(string[] Documents, string[] Observations);

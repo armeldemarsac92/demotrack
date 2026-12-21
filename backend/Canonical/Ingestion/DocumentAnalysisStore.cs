@@ -5,7 +5,7 @@ namespace Demotrack.Canonical.Ingestion;
 
 internal enum DocumentAnalysisStartKind
 {
-    Submit, Reuse, BatchPending, Unknown, NoProviderAccess, BudgetDeferred, TooExpensive, Withdrawn, Superseded
+    Reuse, BatchPending, Unknown, NoProviderAccess, BudgetDeferred, TooExpensive, Withdrawn, Superseded
 }
 
 internal sealed record DocumentAnalysisInput(
@@ -26,7 +26,7 @@ internal interface IAnalysisBinding
 }
 
 internal sealed record DocumentAnalysisAttempt(Guid Id, string Status, string? RequestJson, string? ResponseJson,
-    string? FailureOutcome, string ContractVersion)
+    string? FailureOutcome, string ContractVersion, bool PendingBatch)
 {
     public override string ToString() => $"{nameof(DocumentAnalysisAttempt)} {{ Id = {Id} }}";
 }
@@ -84,7 +84,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         var attempt = await connection.QuerySingleOrDefaultAsync<DocumentAnalysisAttempt>(Command("""
             SELECT id, status, request_json AS "RequestJson", response_json AS "ResponseJson",
                    CASE WHEN status = 'permanent_failure' THEN validation_outcome END AS "FailureOutcome",
-                   contract_version AS "ContractVersion"
+                   contract_version AS "ContractVersion", status = 'submission_started' AND batch_project_id IS NOT NULL AS "PendingBatch"
             FROM knowledge.document_analysis_attempt
             WHERE reuse_key = @ReuseKey
               AND (status IN ('submission_started', 'outcome_unknown')
@@ -104,7 +104,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                     ? DocumentAnalysisStartKind.Unknown : DocumentAnalysisStartKind.Withdrawn);
 
             kind = attempt.Status is "response_received" or "permanent_failure"
-                ? DocumentAnalysisStartKind.Reuse : DocumentAnalysisStartKind.Unknown;
+                ? DocumentAnalysisStartKind.Reuse
+                : attempt.PendingBatch ? DocumentAnalysisStartKind.BatchPending : DocumentAnalysisStartKind.Unknown;
         }
         else
         {
@@ -116,7 +117,7 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
 
             var (budgetDay, reservedAt, reserved) =
                 await OpenAiBudget.ReserveAsync(connection, transaction, request.MaximumCostUsd, token,
-                    request.BatchDestination is null ? null : claim, preferredRequests);
+                    preferredRequests is null ? null : claim, preferredRequests);
             if (!await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token))
                 return new(DocumentAnalysisStartKind.Superseded);
             if (!reserved)
@@ -172,8 +173,8 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                 reservedAt,
                 request.MaximumCostUsd
             }));
-            kind = request.BatchDestination is null ? DocumentAnalysisStartKind.Submit : DocumentAnalysisStartKind.BatchPending;
-            attempt = new(attemptId, "submission_started", request.Json, null, null, input.ContractVersion);
+            kind = DocumentAnalysisStartKind.BatchPending;
+            attempt = new(attemptId, "submission_started", request.Json, null, null, input.ContractVersion, true);
         }
 
         if (input.Approval is { } document && !await connection.ExecuteScalarAsync<bool>(Command("""
@@ -209,40 +210,24 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         return new(kind, attempt);
     }
 
-    // Only for a refusal known to precede execution. Ambiguous submissions keep their entire reservation.
-    public async Task RejectAsync(EnrichmentClaim claim, Guid id, string outcome, DateTimeOffset? retryAt, CancellationToken token)
-    {
-        await using var db = await dataSource.OpenConnectionAsync(token);
-        await using var transaction = await db.BeginTransactionAsync(token);
-        await ReleaseAsync(db, [id], outcome, retryAt.HasValue, token, transaction, claim.LeaseToken);
-        await EnrichmentQueue.FinishAsync(db, transaction, claim, outcome, retryAt, retryAt.HasValue, token);
-        await transaction.CommitAsync(token);
-    }
-
+    // Only a confirmed non-execution releases a provision. A missing line remains reserved.
     internal static async Task ReleaseAsync(NpgsqlConnection db, Guid[] ids, string outcome, bool retry, CancellationToken token,
-        NpgsqlTransaction? transaction = null, Guid? lease = null, DateTimeOffset? retryAt = null)
+        DateTimeOffset? retryAt = null)
     {
-        var batch = lease is null;
-        await using var batchTransaction = batch && transaction is null
-            ? await db.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, token) : null;
-        var currentTransaction = transaction ?? batchTransaction;
-        if (batch)
-        {
-            // BeginAsync holds the attempt lock until its continuation is visible. Take the lock before looking for linked requests.
-            await db.ExecuteAsync(new CommandDefinition("""
-                SELECT id FROM knowledge.document_analysis_attempt
-                WHERE id = ANY(@ids) AND status IN ('submission_started', 'outcome_unknown') AND batch_project_id IS NOT NULL
-                ORDER BY id FOR NO KEY UPDATE
-                """, new { ids }, currentTransaction, cancellationToken: token));
-        }
+        await using var tx = await db.BeginTransactionAsync(token);
+        // Wait for BeginAsync to make all linked continuations visible before releasing them.
+        await db.ExecuteAsync(new CommandDefinition("""
+            SELECT id FROM knowledge.document_analysis_attempt
+            WHERE id = ANY(@ids) AND status IN ('submission_started', 'outcome_unknown') AND batch_project_id IS NOT NULL
+            ORDER BY id FOR NO KEY UPDATE
+            """, new { ids }, tx, cancellationToken: token));
 
         await db.ExecuteAsync(new CommandDefinition($"""
             WITH {EnrichmentQueue.Cooldown}, failed AS (
                 UPDATE knowledge.document_analysis_attempt
                 SET status = @status, settled_cost_usd = 0, validation_outcome = @outcome,
                     validated_at = clock_timestamp(), updated_at = clock_timestamp()
-                WHERE id = ANY(@ids) AND (status = 'submission_started' AND origin_lease_token = @lease::uuid
-                    OR @batch AND batch_project_id IS NOT NULL AND status IN ('submission_started', 'outcome_unknown'))
+                WHERE id = ANY(@ids) AND batch_project_id IS NOT NULL AND status IN ('submission_started', 'outcome_unknown')
                 RETURNING id, budget_day, reserved_cost_usd, payload_redacted_at
             ), released_requests AS (
                 UPDATE knowledge.enrichment_request AS request
@@ -254,14 +239,16 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
                         CASE WHEN NOT @refundAttempt AND request.attempts >= @MaxAttempts
                              THEN (failed.budget_day + 1)::timestamp AT TIME ZONE 'Europe/Paris' END) END
                 FROM failed
-                WHERE @batch
-                  AND failed.payload_redacted_at IS NULL AND request.kind = @Kind
+                WHERE failed.payload_redacted_at IS NULL
                   AND request.lease_token IS NULL AND request.continuation = failed.id::text
                   AND EXISTS (
                       SELECT FROM knowledge.document_analysis_binding AS binding
-                      JOIN ingestion.available_document_reading AS reading ON reading.id = binding.input_document_id
-                      WHERE binding.attempt_id = failed.id AND binding.input_document_id = request.input_revision
-                        AND binding.request_key = 'reading:' || request.request_key AND binding.withdrawn_at IS NULL
+                      WHERE binding.attempt_id = failed.id AND binding.withdrawn_at IS NULL
+                        AND (request.kind = @Kind AND binding.input_document_id = request.input_revision
+                             AND binding.request_key = 'reading:' || request.request_key
+                             AND EXISTS (SELECT FROM ingestion.available_document_reading r WHERE r.id = binding.input_document_id)
+                          OR (binding.kind, binding.request_key, binding.input_revision, binding.documentary_generation)
+                             = (request.kind, request.request_key, request.input_revision, request.documentary_generation))
                   )
             ), totals AS (
                 SELECT budget_day, sum(reserved_cost_usd) AS cost FROM failed GROUP BY budget_day
@@ -273,19 +260,16 @@ internal sealed class DocumentAnalysisStore(NpgsqlDataSource dataSource)
         {
             ids,
             outcome,
-            lease,
-            batch,
             retry,
             DocumentExtraction.Kind,
-            BlockedUntil = batch && outcome == "rate-limited" ? retryAt?.ToUniversalTime() : null,
+            BlockedUntil = outcome == "rate-limited" ? retryAt?.ToUniversalTime() : null,
             EnrichmentQueue.MaxAttempts,
             // A timed provider refusal counts toward the queue's ordinary retry limit.
             refundAttempt = retry && retryAt is null,
             retryAt = retryAt?.ToUniversalTime(),
             status = retry ? "retryable_failure" : "permanent_failure"
-        }, currentTransaction, cancellationToken: token));
-        if (batchTransaction is not null)
-            await batchTransaction.CommitAsync(token);
+        }, tx, cancellationToken: token));
+        await tx.CommitAsync(token);
     }
 
     public async Task RecordResponseAsync(Guid attemptId, string responseJson, string? remoteId, string? usageJson,

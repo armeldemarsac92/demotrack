@@ -12,10 +12,19 @@ internal static class EnrichmentCatalog
     private static readonly EnrichmentJob[] Jobs =
     [
         new(HatvpConnector.Source, HatvpConnector.Source, HatvpDeclarationFields.EnrichAsync,
-            outcome => outcome is "accepted" or "unchanged" or "read-only"),
+            outcome => outcome is "accepted" or "unchanged" or "read-only" || DocumentExtraction.AwaitingBatch(outcome)),
         new(BodaccMandates.Source, BodaccMandates.Source,
             (services, token) => services.GetRequiredService<BodaccMandates>().RunAsync(1, token),
             outcome => outcome is not ("retry" or "rate-limited" or "history-incomplete" or "rejected" or "refused")),
+        // Resume only previously admitted manual selections. Enabling this
+        // continuation does not opt the installation into a monthly collection.
+        new("biography-manifest", null, async (services, token) =>
+            (await BiographyNotices.ResumeManifestAsync(services, token))?.Outcome ?? "idle",
+            outcome => outcome is "idle" or "unchanged" or "accepted" or "analysis-queued" or "superseded",
+            services => CanonicalHost.RegisterImports(services, [BiographyConnector.Source]),
+            config => config[$"Sync:Sources:{BiographyConnector.Source}"] is null &&
+                SourceCatalog.Get(BodaccMandates.Source).IsEnabled(config) &&
+                config.GetSection(BodaccAdministration.Authorizations).Exists()),
         Biography(BiographyNotices.Ecologie),
         Biography(BiographyNotices.Bercy),
         .. HearingSource.BuiltIn.Select(Hearing),
@@ -23,7 +32,7 @@ internal static class EnrichmentCatalog
         .. ProfessionalPublisher.BuiltIn.Select(Publication),
         new(HatvpMobilityOpinionEnrichment.Kind, EthicsConnector.Source,
             (services, token) => services.GetRequiredService<MobilityOpinionReading>().RunAsync(token),
-            outcome => outcome is "accepted" or "unchanged" or "read-only" or "idle" or "unverified",
+            outcome => outcome is "accepted" or "unchanged" or "read-only" or "idle" or "unverified" or "openai-batch",
             services => services.TryAddSingleton<MobilityOpinionReading>(),
             config => config.GetSection(MobilityOpinionReading.Readings).Exists())
     ];
@@ -36,7 +45,8 @@ internal static class EnrichmentCatalog
 
     private static bool PublicationSearchSucceeded(string outcome) => outcome is "accepted" or "unchanged" or "waiting" or
         "documented" or "publication-pending" or "evidence-pending" or "lead-unavailable" or "publisher-unverified" or "search-partial" or
-        "no-documentary-claim" or "search-window-pending" or "transfer-pending" or "superseded" or "unverified" or "lead-ambiguous" or "no-anchored-fact";
+        "no-documentary-claim" or "search-window-pending" or "transfer-pending" or "superseded" or "unverified" or "lead-ambiguous" or "no-anchored-fact" ||
+        DocumentExtraction.AwaitingBatch(outcome);
 
     private static EnrichmentJob Biography(BiographyNotices.ReadingAdapter adapter) => new(adapter.Source, adapter.Source,
         async (services, token) => (await BiographyNotices.ResumeAsync(services.GetRequiredService<NpgsqlDataSource>(),

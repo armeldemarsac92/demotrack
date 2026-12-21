@@ -187,7 +187,7 @@ public sealed class DocumentExtractionTests
                 new(reuseKey, LunaResponses.Model, contract, "3", "1", approval),
                 luna.Prepare(PositionReview.CompatibleDocumentInstructions,
                     JsonSerializer.Serialize(new { passages, fonctions = JsonElement.Parse(question) })), token);
-            Assert.Equal(DocumentAnalysisStartKind.Submit, payment.Kind);
+            Assert.Equal(DocumentAnalysisStartKind.BatchPending, payment.Kind);
             var attempt = payment.Attempt!;
             if (unknown)
             {
@@ -201,7 +201,8 @@ public sealed class DocumentExtractionTests
                 Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
                 return;
             }
-            Assert.Null(await luna.SubmitAsync(claim, attempt, store, token));
+            Assert.True(await BatchReplies.DrainAsync(source, luna, Minutes));
+            claim = (await queue.ClaimAsync(DocumentExtraction.Kind, token, key, archivedOnly: false))!;
             Assert.True(await queue.FinishAsync(claim, "no-anchored-fact", token));
             await db.ExecuteAsync("""
                 UPDATE knowledge.document_analysis_attempt
@@ -220,7 +221,8 @@ public sealed class DocumentExtractionTests
 
             var next = await Capture(db, luna, "new-position", [.. passages, "Autre texte."]);
             reply.Text = Row(date);
-            var fresh = await new DocumentExtraction(source, luna).VerifyAsync(next, question, PositionReviewKind.Document, () => true, token);
+            var fresh = await BatchReplies.CompleteAsync(source, luna, Minutes,
+                () => new DocumentExtraction(source, luna).VerifyAsync(next, question, PositionReviewKind.Document, () => true, token));
             Assert.Equal("verified", fresh.Outcome);
             Assert.Equal(date, Assert.Single(fresh.Witnesses).Debut);
             Assert.Equal(2, reply.Calls);
@@ -252,8 +254,10 @@ public sealed class DocumentExtractionTests
             var historical = await Capture(db, luna, "historical", oldPassages);
             var binding = new RelationBinding();
             var extraction = new DocumentExtraction(source, luna);
-            var first = await extraction.ComparePositionsAsync(approval, context, [historical], false, () => true, binding, default);
-            var second = await extraction.ComparePositionsAsync(approval, context, [historical], true, () => true, binding, default);
+            var first = await BatchReplies.CompleteAsync(source, luna, Minutes,
+                () => extraction.ComparePositionsAsync(approval, context, [historical], false, () => true, binding, default));
+            var second = await BatchReplies.CompleteAsync(source, luna, Minutes,
+                () => extraction.ComparePositionsAsync(approval, context, [historical], true, () => true, binding, default));
             Assert.Equal("verified", first.Outcome);
             Assert.Equal("verified", second.Outcome);
             Assert.False(first.Complete);
@@ -262,7 +266,7 @@ public sealed class DocumentExtractionTests
             Assert.NotNull(second.Attempt);
             Assert.NotEqual(first.Attempt, second.Attempt);
             Assert.Equal(2, reply.Calls);
-            Assert.Equal(2, binding.Bound);
+            Assert.Equal(4, binding.Bound);
             Assert.Equal(["incertitude", "incertitude"], first.Judgments.Select(j => j.Verdict));
             Assert.Equal(invalid.Preuves, first.Judgments[1].Preuves);
 
@@ -285,7 +289,7 @@ public sealed class DocumentExtractionTests
             var anotherHistory = await Capture(db, luna, "historical-copy", oldPassages);
             var reused = await offline.ComparePositionsAsync(anotherApproval, context, [anotherHistory], false, () => true, binding, default);
             Assert.Equal(first.Attempt, reused.Attempt);
-            Assert.Equal(3, binding.Bound);
+            Assert.Equal(5, binding.Bound);
             Assert.Equal(2, reply.Calls);
 
             var denied = await extraction.ComparePositionsAsync(approval, context with { Passages = [holder, "Passage interdit."] },
@@ -316,7 +320,8 @@ public sealed class DocumentExtractionTests
             var binding = new RelationBinding { RevokeOnBind = true };
             var result = await new DocumentExtraction(source, luna).ComparePositionsAsync(approval, context, [historical],
                 false, () => true, binding, default);
-            Assert.Equal("transfer-pending", result.Outcome);
+            Assert.Equal("BatchPending", result.Outcome);
+            Assert.True(await BatchReplies.DrainAsync(source, luna, Minutes with { CanSubmit = () => binding.Available }));
             Assert.Equal(1, binding.Bound);
             Assert.Equal(0, reply.Calls);
             Assert.Equal(0m, await db.ExecuteScalarAsync<decimal>("SELECT sum(reserved_usd) FROM knowledge.document_analysis_daily_budget"));
@@ -363,8 +368,9 @@ public sealed class DocumentExtractionTests
             var secondProof = await JointObservation(db, historical, "second-proof");
             var binding = new JointDocumentBinding("minutes", current, [historical, historical], [firstProof, secondProof]);
             var extraction = new DocumentExtraction(source, luna);
-            var first = await extraction.ComparePositionsAsync(current, context, [historical, historical], false, () => true,
-                binding, default);
+            var first = await BatchReplies.CompleteAsync(source, luna, Minutes,
+                () => extraction.ComparePositionsAsync(current, context, [historical, historical], false, () => true,
+                binding, default));
             Assert.Equal("verified", first.Outcome);
 
             var currentCopy = await Capture(db, luna, "current-copy", newPassages);
@@ -376,8 +382,9 @@ public sealed class DocumentExtractionTests
             Assert.Equal(first.Attempt, replay.Attempt);
             Assert.Equal(1, reply.Calls);
             Assert.Equal(5, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_dependency"));
-            var separate = await extraction.ComparePositionsAsync(currentCopy, context, [historyCopy, historyCopy], true,
-                () => true, copy, default);
+            var separate = await BatchReplies.CompleteAsync(source, luna, Minutes,
+                () => extraction.ComparePositionsAsync(currentCopy, context, [historyCopy, historyCopy], true,
+                () => true, copy, default));
             Assert.Equal("verified", separate.Outcome);
             Assert.NotEqual(first.Attempt, separate.Attempt);
 
@@ -387,7 +394,8 @@ public sealed class DocumentExtractionTests
                 Assert.False(await invalid.IsAvailableAsync(db, tx, default));
             }
             reply.Text = JsonSerializer.Serialize(new { fait = "Rectification", preuves = new[] { new RawCitation(2, newPassages[1]) } }, JsonSerializerOptions.Web);
-            Assert.Equal("documented", await extraction.RunAsync(current, default));
+            Assert.Equal("documented", await BatchReplies.CompleteAsync(source, luna, Minutes,
+                () => extraction.RunAsync(current, default)));
 
             await new SnapshotStore(source).WithdrawAsync("minutes", "observation", "second-proof-alias", default);
             Assert.True(await db.ExecuteScalarAsync<bool>("""
@@ -434,8 +442,12 @@ public sealed class DocumentExtractionTests
             var proof = await JointObservation(db, historical, "proof");
             var extraction = new DocumentExtraction(source, luna);
             var binding = new JointDocumentBinding("minutes", current, [historical], [proof]);
-            await Assert.ThrowsAsync<HttpRequestException>(() => extraction.ComparePositionsAsync(current, context, [historical],
-                false, () => true, binding, default));
+            var pending = await extraction.ComparePositionsAsync(current, context, [historical], false, () => true, binding, default);
+            Assert.Equal("BatchPending", pending.Outcome);
+            var batches = new DocumentBatches(source, luna, new[] { Minutes }.ToDictionary(s => s.Source), null);
+            await batches.ProcessAsync(default);
+            await batches.ProcessAsync(default);
+            Assert.Equal("creating", await db.ExecuteScalarAsync<string>("SELECT phase FROM knowledge.document_analysis_remote_batch"));
             await new SnapshotStore(source).WithdrawAsync("minutes", "document", "historical", default);
             Assert.True(await db.ExecuteScalarAsync<bool>("""
                 SELECT status = 'submission_started' AND payload_redacted_at IS NOT NULL AND request_json IS NULL
@@ -716,7 +728,7 @@ public sealed class DocumentExtractionTests
             var act = Assert.Single(snapshot.Acts);
             var articles = Assert.IsAssignableFrom<IReadOnlyList<JorfArticleScope>>(act.Readings);
             Assert.Equal(2, articles.Count);
-            var reply = new Reply();
+            var reply = new Reply { Refusal = HttpStatusCode.BadRequest };
             using var provider = new HttpClient(reply);
             var luna = new LunaResponses(provider, "test", "qualification", false);
             var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
@@ -730,6 +742,7 @@ public sealed class DocumentExtractionTests
                 config[grant + "Destination"] = luna.Destination;
                 config[grant + "Reference"] = "qualification";
                 config[grant + "MayPublish"] = "true";
+                config[grant + "MayUpload"] = "true";
                 if (i == 1 && scenario == ActCase.Rejection)
                 {
                     reply.RejectAt = 4;
@@ -760,6 +773,17 @@ public sealed class DocumentExtractionTests
             Assert.Equal("accepted", native.Outcome);
             var projection = new IdentityProjection(source);
             await projection.ProjectAsync(ObservationBatchAccepted.Create(native.BatchId!.Value, "jorf", native.Revision), default);
+            var batches = JorfReading.BatchSource(source, config);
+            var extraction = new DocumentExtraction(source, luna);
+            async Task CompleteReadings()
+            {
+                do
+                {
+                    if (await batches.Resume(extraction, default) is { Outcome: "accepted", BatchId: { } id } update)
+                        await projection.ProjectAsync(ObservationBatchAccepted.Create(id, "jorf", update.Revision), default);
+                } while (await BatchReplies.DrainAsync(source, luna, batches));
+            }
+            await CompleteReadings();
             var observation = await db.QuerySingleAsync<long>("SELECT observation_id FROM read_model.jorf_decision");
             Task<string[]?> Silence() => db.ExecuteScalarAsync<string[]?>("SELECT ingestion.silent_act_articles(@observation)", new { observation });
             Assert.Null(await Silence());
@@ -774,6 +798,7 @@ public sealed class DocumentExtractionTests
             var selection = (native.BatchId!.Value, new[] { articles[1].ArticleId });
             var sibling = snapshot with { Acts = [act with { Readings = [articles[1]] }] };
             Assert.Equal("unchanged", (await stock.ImportSnapshotAsync(sibling, default, selection)).Outcome);
+            await CompleteReadings();
             if (scenario is ActCase.Abstention or ActCase.Rejection or ActCase.TimingRejection or ActCase.GrantRevoked)
             {
                 Assert.Equal(0, await db.ExecuteScalarAsync<int>("""
@@ -842,15 +867,21 @@ public sealed class DocumentExtractionTests
                 {
                     config[$"{JorfStock.Authorizations}:{i}:Reference"] = "qualification-nouvelle";
                     config[$"{JorfStock.Authorizations}:{i}:Sha256"] = next.Document.Sha256;
-                    reply.Answers.Enqueue("{}");
-                    var answer = JsonSerializer.Serialize(new TimingReview(i == 1 && scenario == ActCase.NewReview ? "mention" : "sans_mention",
-                        articles[i].Segments!.Select((line, at) => new RawCitation(at + 2, line)).ToArray()), JsonSerializerOptions.Web);
-                    reply.Answers.Enqueue(answer);
-                    reply.Answers.Enqueue(answer);
                 }
+                reply.AnswerFromInput = question =>
+                {
+                    if (question.ValueKind == JsonValueKind.Array)
+                        return "{}";
+                    var lines = question.GetProperty("passages").EnumerateArray().Skip(1).Select(p => p.GetString());
+                    var article = articles.Single(a => a.Segments!.SequenceEqual(lines));
+                    var mentionInReview = article == articles[1] && scenario == ActCase.NewReview;
+                    return JsonSerializer.Serialize(new TimingReview(mentionInReview ? "mention" : "sans_mention",
+                        article.Segments!.Select((line, at) => new RawCitation(at + 2, line)).ToArray()), JsonSerializerOptions.Web);
+                };
                 var change = await stock.ImportSnapshotAsync(next, default);
                 Assert.Equal("accepted", change.Outcome);
                 await projection.ProjectAsync(ObservationBatchAccepted.Create(change.BatchId!.Value, "jorf", change.Revision), default);
+                await CompleteReadings();
                 Assert.Equal(12, reply.Calls);
                 if (scenario == ActCase.OlderEdition)
                 {
@@ -918,6 +949,7 @@ public sealed class DocumentExtractionTests
             builder.Configuration["Canonical:DocumentAnalysis:Region"] = "Global";
             builder.Configuration["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
             builder.Configuration[grant + "Reference"] = "qualification";
+            builder.Configuration[grant + "MayUpload"] = "true";
             builder.Configuration[grant + "Id"] = notice.Id;
             builder.Configuration[grant + "Sha256"] = BodaccAdministration.Fingerprint(notice);
             builder.Configuration[grant + "Destination"] = luna.Destination;
@@ -957,7 +989,23 @@ public sealed class DocumentExtractionTests
 
             Assert.Empty(await Read(notice with { PublishedAt = new DateOnly(2024, 4, 3) }));
             Assert.Equal(0, reply.Calls);
-            var facts = await Read(notice);
+            builder.Configuration[grant + "MayUpload"] = "false";
+            var offlineImport = new BodaccAdministration.Readings(app.Services);
+            Assert.Empty(await offlineImport.ReadAsync(notice, company, token));
+            Assert.True(offlineImport.Pending);
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+            builder.Configuration[grant + "MayUpload"] = "true";
+            var assessments = new BodaccAdministration.Readings(app.Services);
+            Assert.Empty(await assessments.ReadAsync(notice, company, token));
+            Assert.True(assessments.Pending);
+            var batches = BodaccAdministration.BatchSource(source, app.Configuration);
+            var worker = app.Services.GetRequiredService<DocumentExtraction>();
+            while (await BatchReplies.DrainAsync(source, luna, batches))
+                await batches.Resume(worker, token);
+            Assert.Equal(3, reply.Calls);
+            var followUp = new BodaccAdministration.Readings(app.Services);
+            var facts = await followUp.ReadAsync(notice, company, token);
+            Assert.False(followUp.Pending);
             Assert.Equal(3, reply.Calls);
             Assert.Equal(3, facts.Length);
             var fact = Assert.Single(facts, f => f.Status == "appointment");
@@ -1026,6 +1074,7 @@ public sealed class DocumentExtractionTests
             builder.Configuration["Canonical:DocumentAnalysis:Region"] = "Global";
             builder.Configuration["Canonical:DocumentAnalysis:ProjectId"] = "qualification";
             builder.Configuration[grant + "Reference"] = "qualification";
+            builder.Configuration[grant + "MayUpload"] = "true";
             builder.Configuration[grant + "Id"] = notice.Id;
             builder.Configuration[grant + "Destination"] = luna.Destination;
             await using var app = builder.Build();
@@ -1063,7 +1112,8 @@ public sealed class DocumentExtractionTests
                 seule = true,
                 preuves = new[] { new RawCitation(1, representation) }
             }, JsonSerializerOptions.Web))));
-            var attestation = await Observe();
+            var attestation = await BatchReplies.CompleteAsync(source, luna, BodaccAdministration.BatchSource(source, app.Configuration),
+                () => Observe());
             Assert.Equal(3, reply.Calls);
             Assert.NotNull(attestation);
             Assert.True(attestation.IsEligible());
@@ -1160,7 +1210,8 @@ public sealed class DocumentExtractionTests
             var store = new SnapshotStore(source);
             var approval = await Capture(db, luna, "original");
             Assert.Equal("withdrawn", await extractor.RunAsync(approval with { InputSha256 = new string('b', 64) }, token));
-            Assert.Equal("documented", await extractor.RunAsync(approval, token));
+            Assert.Equal("documented", await BatchReplies.CompleteAsync(source, luna, Minutes,
+                () => extractor.RunAsync(approval, token)));
             Assert.Equal("documented", await new DocumentExtraction(source, null).RunAsync(approval, token));
             var copy = await Capture(db, luna, "copy");
             Assert.Equal("documented", await extractor.RunAsync(copy, token));
@@ -1175,10 +1226,13 @@ public sealed class DocumentExtractionTests
                 "SELECT count(*) FROM knowledge.document_analysis_binding WHERE withdrawn_at IS NULL"));
             await store.WithdrawAsync("minutes", "document", "copy", token);
             // The former charge is no longer reusable, but its erasure is not a ban on a different document.
-            Assert.Equal("documented", await extractor.RunAsync(await Capture(db, luna, "independent"), token));
+            var independent = await Capture(db, luna, "independent");
+            Assert.Equal("documented", await BatchReplies.CompleteAsync(source, luna, Minutes,
+                () => extractor.RunAsync(independent, token)));
             var next = await Capture(db, luna, "corrected");
             handler.BeforeReply = () => store.WithdrawAsync("minutes", "document", "corrected", token);
-            Assert.Equal("withdrawn", await extractor.RunAsync(next, token));
+            Assert.Equal("withdrawn", await BatchReplies.CompleteAsync(source, luna, Minutes,
+                () => extractor.RunAsync(next, token)));
             Assert.Equal(3, handler.Calls);
             Assert.Equal(2, await db.ExecuteScalarAsync<int>("""
                 SELECT count(*) FROM knowledge.document_analysis_attempt
@@ -1196,7 +1250,8 @@ public sealed class DocumentExtractionTests
             var luna = new LunaResponses(http, "test", "qualification", false);
             var reader = new DocumentExtraction(source, luna);
             var job = await Capture(db, luna, "first");
-            Assert.Equal("documented", await reader.RunAsync(job, token));
+            Assert.Equal("documented", await BatchReplies.CompleteAsync(source, luna, Minutes,
+                () => reader.RunAsync(job, token)));
             var id = await db.ExecuteScalarAsync<Guid>("SELECT id FROM knowledge.document_raw_facts");
 
             var other = await Capture(db, luna, "another");
@@ -1216,7 +1271,8 @@ public sealed class DocumentExtractionTests
                 WHERE outcome = 'transfer-pending'
                 """);
             reply.Text = """{"n":1,"nature":"nomination","fonction":"présidente","titulaire":"Inconnue","date":{"texte":"2024","valeur":null}}""";
-            Assert.Equal("normalized", await reader.RunAsync(job, token, id));
+            Assert.Equal("normalized", await BatchReplies.CompleteAsync(source, luna, Minutes,
+                () => reader.RunAsync(job, token, id)));
             Assert.Equal("présidente", await db.ExecuteScalarAsync<string>("""
                 SELECT anchored_facts -> 0 ->> 'fonction' FROM knowledge.document_analysis_attempt
                 WHERE raw_attempt_id = @id AND anchored_facts -> 0 ->> 'titulaire' IS NULL
@@ -1262,7 +1318,8 @@ public sealed class DocumentExtractionTests
             using var http = new HttpClient(new Reply { Limited = true });
             var luna = new LunaResponses(http, "test", "qualification", false);
             var job = await Capture(db, luna, "first");
-            var result = await new DocumentExtraction(source, luna).RunAsync(job, CancellationToken.None);
+            var result = await BatchReplies.CompleteAsync(source, luna, Minutes,
+                () => new DocumentExtraction(source, luna).RunAsync(job, CancellationToken.None));
             Assert.Equal("rate-limited", result);
             Assert.True(await db.ExecuteScalarAsync<bool>("""
                 SELECT budget.reserved_usd = 0 AND attempt.settled_cost_usd = 0 AND attempt.status = 'retryable_failure'
@@ -1292,7 +1349,8 @@ public sealed class DocumentExtractionTests
                 var doc = await Capture(db, luna, key, lines);
                 reply.Text = string.Join('\n', lines.Select((line, i) =>
                     JsonSerializer.Serialize(new { fait = line, preuves = new[] { new { passage = i + 1, citation = line } } })));
-                Assert.Equal("documented", await reader.RunAsync(doc, token));
+                Assert.Equal("documented", await BatchReplies.CompleteAsync(source, luna, Minutes,
+                    () => reader.RunAsync(doc, token)));
                 var raw = await db.ExecuteScalarAsync<Guid>(
                     "SELECT id FROM knowledge.document_raw_facts WHERE input_document_id = @DocumentId", doc);
                 reply.Text = string.Join('\n', roles.Select((role, i) => JsonSerializer.Serialize(new
@@ -1304,7 +1362,8 @@ public sealed class DocumentExtractionTests
                     fonction = role,
                     organisme = "Conseil fictif"
                 })));
-                Assert.Equal("normalized", await reader.RunAsync(doc, token, raw));
+                Assert.Equal("normalized", await BatchReplies.CompleteAsync(source, luna, Minutes,
+                    () => reader.RunAsync(doc, token, raw)));
                 var (id, hash) = await db.QuerySingleAsync<(Guid, string)>("""
                     SELECT attempt_id, encode(sha256(convert_to(facts::text,'UTF8')), 'hex')
                     FROM knowledge.document_normalized_facts WHERE document_id = @DocumentId
@@ -1371,11 +1430,13 @@ public sealed class DocumentExtractionTests
             {
                 var field = await Capture(db, luna, row + "/role", [text], ["observation:" + row, "observation:person"]);
                 reply.Text = JsonSerializer.Serialize(new { fait = text, preuves = new[] { new { passage = 1, citation = text } } });
-                Assert.Equal("documented", await reader.RunAsync(field, token));
+                Assert.Equal("documented", await BatchReplies.CompleteAsync(source, luna, Minutes,
+                    () => reader.RunAsync(field, token)));
                 var raw = await db.ExecuteScalarAsync<Guid>(
                     "SELECT id FROM knowledge.document_raw_facts WHERE input_document_id = @DocumentId", field);
                 reply.Text = normalized;
-                Assert.Equal("normalized", await reader.RunAsync(field, token, raw));
+                Assert.Equal("normalized", await BatchReplies.CompleteAsync(source, luna, Minutes,
+                    () => reader.RunAsync(field, token, raw)));
                 var (id, hash) = await db.QuerySingleAsync<(Guid, string)>("""
                     SELECT attempt_id, encode(sha256(convert_to(facts::text,'UTF8')), 'hex')
                     FROM knowledge.document_normalized_facts WHERE document_id = @DocumentId
@@ -1474,7 +1535,8 @@ public sealed class DocumentExtractionTests
             await projection.ProjectAsync(original, token);
             var (person, nativeKey) = await db.QuerySingleAsync<(Guid, string)>(
                 "SELECT person_id, external_id FROM read_model.position");
-            Assert.Equal("accepted", await HatvpDeclarationFields.EnrichAsync(app.Services, token));
+            Assert.Equal("accepted", await BatchReplies.CompleteAsync(dataSource, app.Services.GetRequiredService<LunaResponses>(),
+                HatvpDeclarationFields.BatchSource(app.Configuration), () => HatvpDeclarationFields.EnrichAsync(app.Services, token)));
             Assert.Equal(3, reply.Calls);
             var (id, version) = await db.QuerySingleAsync<(Guid, long)>(
                 "SELECT id, revision FROM ingestion.batch ORDER BY revision DESC LIMIT 1");
@@ -1629,7 +1691,8 @@ public sealed class DocumentExtractionTests
             Assert.Equal(0, reply.Calls);
             await db.ExecuteAsync("UPDATE knowledge.document_analysis_daily_budget SET reserved_usd = 0");
             clock.Now = clock.Now.AddMinutes(15);
-            Assert.Equal(TimeSpan.FromMinutes(15), await PollAsync());
+            Assert.Equal(TimeSpan.FromMinutes(15), await BatchReplies.CompleteAsync(dataSource, app.Services.GetRequiredService<LunaResponses>(),
+                HatvpDeclarationFields.BatchSource(app.Configuration), PollAsync));
             Assert.Equal(3, reply.Calls);
             Assert.Equal(2, reply.Downloads);
 
@@ -1685,16 +1748,142 @@ public sealed class DocumentExtractionTests
         builder.Services.AddHttpClient(HatvpConnector.Source).ConfigurePrimaryHttpMessageHandler(() => reply);
         builder.Services.AddSingleton(clock);
         builder.Services.AddSingleton<HatvpConnector>();
+        builder.Services.AddSingleton(luna);
         builder.Services.AddSingleton(new DocumentExtraction(dataSource, luna));
         const string grant = HatvpDeclarationFields.Authorizations + ":0:";
         builder.Configuration[grant + "AllEditions"] = "true";
         builder.Configuration[grant + "Reference"] = "qualification";
         builder.Configuration[grant + "Destination"] = luna.Destination;
         builder.Configuration[grant + "MayPublish"] = "true";
+        builder.Configuration[grant + "MayUpload"] = "true";
         builder.Configuration[grant + "Sections:0:Section"] = section;
         builder.Configuration[grant + "Sections:0:IncludeOrganization"] = "true";
         return builder.Build();
     }
+
+    [PostgreSqlFact]
+    public Task QualificationBindsTheExactInputAndReusesAnAnswerAfterUploadPermissionEnds() =>
+        WithDatabase(async (database, db) =>
+        {
+            var reply = new Reply();
+            using var provider = new HttpClient(reply);
+            var luna = new LunaResponses(provider, "test", "qualification", false);
+            var approval = await Capture(db, luna, "session");
+            const string grant = DocumentQualification.Grants + ":0:";
+            var settings = new ConfigurationManager
+            {
+                ["Canonical:DocumentAnalysis:Region"] = "Global",
+                ["Canonical:DocumentAnalysis:ProjectId"] = "qualification",
+                [grant + "Database"] = db.Database,
+                [grant + "Source"] = "minutes",
+                [grant + "Id"] = approval.DocumentId.ToString(),
+                [grant + "Sha256"] = approval.Sha256,
+                [grant + "InputSha256"] = approval.InputSha256,
+                [grant + "Reference"] = "qualification",
+                [grant + "Destination"] = luna.Destination
+            };
+            var registrations = new ServiceCollection();
+            registrations.AddSingleton(database);
+            registrations.AddSingleton<IConfiguration>(settings);
+            registrations.AddSingleton(TimeProvider.System);
+            registrations.AddSingleton(new DocumentExtraction(database, luna));
+            registrations.AddHttpClient();
+            SourceCatalog.RegisterDocumentBatches(registrations, settings);
+            await using var services = registrations.BuildServiceProvider();
+            var policy = services.GetServices<DocumentBatchSource>().Single(p => p.Source == "minutes");
+            Task<string> Read() => DocumentQualification.ReadAsync(services, approval, null, default);
+            Assert.Equal("transfer-pending", await Read());
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+            settings[grant + "MayUpload"] = "true";
+            Assert.Equal("BatchPending", await Read());
+            settings[grant + "InputSha256"] = new string('b', 64);
+            Assert.True(await BatchReplies.DrainAsync(database, luna, policy));
+            Assert.Equal(0, reply.Calls);
+            settings[grant + "InputSha256"] = approval.InputSha256;
+            Assert.Equal("documented", await BatchReplies.CompleteAsync(database, luna, policy, Read));
+            settings[grant + "MayUpload"] = "false";
+            Assert.Equal("documented", await Read());
+            Assert.Equal(1, reply.Calls);
+        });
+
+    [PostgreSqlFact]
+    public Task AValidationErrorIsolatesOnlyTheIdentifiedLine() => CheckFileRefusalAsync(validation: true);
+
+    [PostgreSqlFact]
+    public Task ARejectedBatchCreationIsRetriedAsSeparateRequests() => CheckFileRefusalAsync(validation: false);
+
+    private static Task CheckFileRefusalAsync(bool validation) =>
+        WithDatabase(async (database, db) =>
+        {
+            var reply = new Reply { RejectCreation = !validation, InvalidLine = validation ? 2 : null };
+            using var provider = new HttpClient(reply);
+            var luna = new LunaResponses(provider, "test", "qualification", false);
+            var extraction = new DocumentExtraction(database, luna);
+            var first = await Capture(db, luna, "first");
+            var second = await Capture(db, luna, "second", [.. Passages, "Rectificatif."]);
+            Assert.Equal("BatchPending", await extraction.RunAsync(first, default));
+            Assert.Equal("BatchPending", await extraction.RunAsync(second, default));
+            await BatchReplies.DrainAsync(database, luna, Minutes);
+            Assert.Equal(0, reply.Calls);
+            Assert.Equal(0, reply.RemainingFiles);
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM knowledge.document_analysis_attempt
+                WHERE status = 'retryable_failure' AND settled_cost_usd = 0
+                """));
+            Assert.Equal(validation ? 1 : 2, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM knowledge.enrichment_request
+                WHERE outcome = 'openai-batch-rejected' AND next_attempt_at > statement_timestamp()
+                """));
+            reply.RejectCreation = false;
+            reply.InvalidLine = null;
+            await db.ExecuteAsync("UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp()");
+            Assert.Equal("BatchPending", await extraction.RunAsync(first, default));
+            Assert.Equal("BatchPending", await extraction.RunAsync(second, default));
+            await BatchReplies.DrainAsync(database, luna, Minutes);
+            Assert.Equal("documented", await extraction.RunAsync(first, default));
+            Assert.Equal("documented", await extraction.RunAsync(second, default));
+            Assert.Equal(2, reply.Calls);
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>("""
+                SELECT count(DISTINCT remote_batch_id) FROM knowledge.document_analysis_attempt
+                WHERE status = 'response_received'
+                """));
+            Assert.Equal(0, reply.RemainingFiles);
+        });
+
+    [PostgreSqlFact]
+    public Task LosingTheWorkerWhileWaitingForWithdrawalLocksLeavesTheFileReady() =>
+        WithDatabase(async (database, db) =>
+        {
+            var reply = new Reply();
+            using var provider = new HttpClient(reply);
+            var luna = new LunaResponses(provider, "test", "qualification", false);
+            var extraction = new DocumentExtraction(database, luna);
+            var approval = await Capture(db, luna, "first");
+            var batches = new DocumentBatches(database, luna, new[] { Minutes }.ToDictionary(p => p.Source), null);
+            Assert.Equal("BatchPending", await extraction.RunAsync(approval, default));
+            await batches.ProcessAsync(default);
+            await using (var tx = await db.BeginTransactionAsync())
+            {
+                await SnapshotStore.LockSourceAsync(db, tx, "minutes", default);
+                using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                await using var observer = await database.OpenConnectionAsync(stop.Token);
+                var blocked = batches.ProcessAsync(stop.Token);
+                while (!blocked.IsCompleted && !await observer.ExecuteScalarAsync<bool>("""
+                    SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database()
+                        AND @blocker = ANY(pg_blocking_pids(pid)))
+                    """, new { blocker = db.ProcessID }))
+                    await Task.Delay(20, stop.Token);
+                await stop.CancelAsync();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => blocked);
+                Assert.Equal("uploaded", await db.ExecuteScalarAsync<string>(
+                    "SELECT phase FROM knowledge.document_analysis_remote_batch", transaction: tx));
+            }
+            Assert.Equal(0, reply.Calls);
+            await BatchReplies.DrainAsync(database, luna, Minutes);
+            Assert.Equal("documented", await extraction.RunAsync(approval, default));
+            Assert.Equal(1, reply.Calls);
+            Assert.Equal(0, reply.RemainingFiles);
+        });
 
     private static async Task<DocumentApproval> Capture(Npgsql.NpgsqlConnection db, LunaResponses luna, string key,
         string[]? passages = null, string[]? aliases = null)
@@ -1729,7 +1918,10 @@ public sealed class DocumentExtractionTests
         usage = new { input_tokens = 20, input_tokens_details = new { cached_tokens = 0, cache_write_tokens = 0 }, output_tokens = 32 }
     });
 
-    private sealed class Reply : HttpMessageHandler
+    private static readonly DocumentBatchSource Minutes = new("minutes", () => true,
+        (_, ids, _) => Task.FromResult(ids.ToHashSet()), (_, _) => Task.FromResult<SnapshotResult?>(null));
+
+    private sealed class Reply : BatchReplies
     {
         public string Text { get; set; } = """{"fait":"élection","preuves":[{"passage":1,"citation":"élit sa présidente"}]}""";
         public string? Xml { get; set; }
@@ -1737,27 +1929,26 @@ public sealed class DocumentExtractionTests
         public Queue<string> Answers { get; } = new();
         public int? RejectAt { get; set; }
         public bool Limited { get; init; }
-        public int Calls { get; private set; }
         public int Downloads { get; private set; }
         public Func<Task>? BeforeReply { get; set; }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            if (Xml is not null && request.Method == HttpMethod.Get)
+            if (Xml is not null && request.Method == HttpMethod.Get && !request.RequestUri!.Host.EndsWith("openai.com", StringComparison.Ordinal))
             {
                 Downloads++;
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Xml) { Headers = { LastModified = Modified } } };
             }
-            Calls++;
-            if (Calls == RejectAt)
-                return new HttpResponseMessage(HttpStatusCode.BadRequest);
-            if (Limited)
+            if (Limited && request.RequestUri!.AbsolutePath == "/v1/files")
                 return new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromMinutes(5)) } };
-            if (BeforeReply is not null)
+            var result = await base.SendAsync(request, token);
+            if (BeforeReply is not null && request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath == "/v1/batches")
                 await BeforeReply();
-            return new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(Response(Answers.TryDequeue(out var answer) ? answer : Text))
-            };
+            return result;
         }
+
+        public Func<JsonElement, string>? AnswerFromInput { get; set; }
+        protected override string? Answer(JsonElement body) =>
+            Calls == RejectAt ? null : AnswerFromInput is not null ? AnswerFromInput(JsonElement.Parse(body.GetProperty("input").GetString()!))
+                : Answers.TryDequeue(out var answer) ? answer : Text;
     }
 }

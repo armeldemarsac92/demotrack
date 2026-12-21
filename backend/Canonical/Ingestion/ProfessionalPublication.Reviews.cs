@@ -8,7 +8,7 @@ internal static partial class ProfessionalPublication
 {
     private static async Task<Review?> ReadIndependentReviewAsync(NpgsqlDataSource dataSource, IConfiguration configuration,
         DocumentExtraction extraction, string source, Attribution attribution, DocumentApproval approval, Stored capture,
-        string request, Func<bool> permitted, CancellationToken token)
+        string request, Func<bool> permitted, bool mayUpload, CancellationToken token)
     {
         await using var db = await dataSource.OpenConnectionAsync(token);
         var answer = await ReadAnswerAsync(db, approval, request, token);
@@ -31,10 +31,11 @@ internal static partial class ProfessionalPublication
             await new ProfessionalPublicationRepository(db, tx).ClassifyAsync(approval.DocumentId, holders, token, initial: true);
             await tx.CommitAsync(token);
         }
+        var reader = extraction.ForTransfer(mayUpload);
         foreach (var (holder, passage) in questions)
         {
             var independent = await PositionAdmission.ReadIndependentAsync(() =>
-                ReadDecisionAsync(db, extraction, approval, "affiliation-professionnelle", holder, passage, capture, permitted, token), token);
+                ReadDecisionAsync(db, reader, approval, "affiliation-professionnelle", holder, passage, capture, permitted, token), token);
             if (independent is null)
                 continue;
             verifications.Add(independent.Verification);
@@ -97,7 +98,8 @@ internal static partial class ProfessionalPublication
         if (!input.PublisherIdentity || !Permitted())
             return null;
         var approval = new DocumentApproval(legal.DocumentId, legal.Sha256, legal.InputSha256);
-        var reading = await extraction.ReadAsync(approval, Permitted, token, requireCurrentEdition: false);
+        var publisherReader = extraction.ForTransfer(grant.Online);
+        var reading = await publisherReader.ReadAsync(approval, Permitted, token, requireCurrentEdition: false);
         if (reading is not { Outcome: "normalized", Request: { } request } ||
             await DocumentExtraction.ReconcileAsync(db, approval, request, token) != "normalized")
             return null;
@@ -113,7 +115,7 @@ internal static partial class ProfessionalPublication
         var disputed = false;
         foreach (var passage in candidates.GroupBy(item => item.Citation.Passage))
         {
-            var independent = await ReadDecisionAsync(db, extraction, approval, "editeur-juridique", lead.EmployerName,
+            var independent = await ReadDecisionAsync(db, publisherReader, approval, "editeur-juridique", lead.EmployerName,
                 passage.Key, input, Permitted, token);
             if (independent is null)
                 return null;

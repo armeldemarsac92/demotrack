@@ -39,6 +39,11 @@ internal static partial class ProfessionalPublication
     }
     internal sealed record Verification(long DocumentId, string Request, Guid Attempt, string FactsSha256, int Generation);
 
+    internal static DocumentBatchSource BatchSource(IConfiguration configuration, string source) =>
+        new(source, configuration, (db, ids, token) => BatchDocument.AllowedAsync(db, source, ids, doc =>
+            JsonSerializer.Deserialize<Stored>(doc.Input) is { } input && input.ArchiveSha256 == doc.Sha256 &&
+            doc.Permits(DocumentTransfer.Find(configuration, Authorizations, input.GrantId, input.ArchiveSha256, publication: true)), token));
+
     internal static async Task<string> CaptureAsync(IServiceProvider services, string source, Piece piece, CancellationToken token)
     {
         var configuration = services.GetRequiredService<IConfiguration>();
@@ -119,7 +124,8 @@ internal static partial class ProfessionalPublication
                 await DocumentAdmission.FinishAsync(db, null, [item.Id], "withdrawn", token);
                 continue;
             }
-            var reading = await extraction.ReadAsync(approval, Permitted, token, requireCurrentEdition: false);
+            var reader = extraction.ForTransfer(grant!.Online);
+            var reading = await reader.ReadAsync(approval, Permitted, token, requireCurrentEdition: false);
             if (reading is not { Outcome: "normalized", Request: { } request })
             {
                 if (reading.Outcome is "no-anchored-fact" or "withdrawn" or "openai-rejected")
@@ -145,7 +151,7 @@ internal static partial class ProfessionalPublication
             }
             var publisher = services.GetServices<ProfessionalPublisher>().Single(p => p.Source == source);
             var admission = await AdmitAsync(dataSource, configuration, extraction, source, publisher.Attribution, approval, capture,
-                item, request, Permitted, grant!.MayPublish, token);
+                item, request, Permitted, grant!, token);
             result = admission?.Receipt ?? new SnapshotResult(null, 0, grant.MayPublish ? "evidence-pending" : "publication-pending", 0);
             var outcome = result.Outcome;
             if (outcome == "superseded")
@@ -172,12 +178,12 @@ internal static partial class ProfessionalPublication
     private static async Task<Admission?> AdmitAsync(NpgsqlDataSource dataSource, IConfiguration configuration,
         DocumentExtraction extraction, string source, Attribution attribution,
         DocumentApproval approval, Stored capture, ProfessionalPublicationRepository.Work work, string request,
-        Func<bool> permitted, bool mayPublish, CancellationToken token)
+        Func<bool> permitted, DocumentTransfer grant, CancellationToken token)
     {
-        if (!mayPublish || !permitted())
+        if (!grant.MayPublish || !permitted())
             return null;
         var review = await ReadIndependentReviewAsync(dataSource, configuration, extraction, source, attribution,
-            approval, capture, request, permitted, token);
+            approval, capture, request, permitted, grant.Online, token);
         if (review is not { People: not null })
             return null;
         await using var db = await dataSource.OpenConnectionAsync(token);

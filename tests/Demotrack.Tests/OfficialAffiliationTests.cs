@@ -147,8 +147,17 @@ public sealed class OfficialAffiliationTests
                     passageAudition = dated ? (int?)1 : null, preuves = proofs })];
         }
         bool[] readings = undatedFirst is { } firstUndated ? [!firstUndated, firstUndated] : [true];
-        var answers = new Queue<string>(readings.SelectMany(Answers));
-        using var responses = new HttpClient(new Replies(answers));
+        var responsesByReading = readings.ToDictionary(dated => dated, Answers);
+        using var replies = new BatchReplies(request =>
+        {
+            var input = request.GetProperty("input").GetString()!;
+            var question = JsonElement.Parse(input);
+            var answers = responsesByReading[input.Contains(hearingDate, StringComparison.Ordinal)];
+            if (question.ValueKind == JsonValueKind.Object)
+                return answers[2];
+            return question[0].TryGetProperty("texte", out _) ? answers[0] : answers[1];
+        });
+        using var responses = new HttpClient(replies);
         var luna = new LunaResponses(responses, "test", "qualification", false);
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -165,10 +174,12 @@ public sealed class OfficialAffiliationTests
             config[grant + "Reference"] = "qualification";
             config[grant + "Destination"] = luna.Destination;
             config[grant + "MayPublish"] = "true";
+            config[grant + "MayUpload"] = "true";
             config[grant + "PublishFields"] = readings[index] ? HearingRelease.DatedAffiliation : HearingRelease.Affiliation;
         }
         Assert.True(await service.CaptureAsync(source, asset, "manual_import", default));
-        Assert.Equal("accepted", await service.EnrichAsync(source, default));
+        Assert.Equal("accepted", await HearingReaderTests.DrainEnrichmentAsync(database, config, luna, service, source));
+        Assert.Equal(3 * readings.Length, replies.Calls);
         var (batch, revision) = await db.QuerySingleAsync<(Guid, long)>("SELECT id, revision FROM ingestion.batch WHERE source = @source ORDER BY revision DESC LIMIT 1", new { source });
         if (!concurrent && undatedFirst is null)
         {
@@ -416,20 +427,5 @@ public sealed class OfficialAffiliationTests
         public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = request, Content = new StringContent(request.RequestUri!.AbsoluteUri == coverUrl ? cover : annex, Encoding.UTF8, "text/html") });
-    }
-
-    private sealed class Replies(Queue<string> answers) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(JsonSerializer.Serialize(new
-                {
-                    model = LunaResponses.Model,
-                    status = "completed",
-                    output = new[] { new { type = "message", role = "assistant", status = "completed", content = new[] { new { type = "output_text", text = answers.Dequeue() } } } },
-                    usage = new { input_tokens = 20, input_tokens_details = new { cached_tokens = 0, cache_write_tokens = 0 }, output_tokens = 32 }
-                }))
-            });
     }
 }

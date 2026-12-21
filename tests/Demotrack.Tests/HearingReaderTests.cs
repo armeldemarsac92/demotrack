@@ -1,4 +1,3 @@
-using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -34,6 +33,26 @@ public sealed class HearingReaderTests
         if (otherProducer)
             readers = readers.Select(reader => new OtherProducer(reader)).ToArray();
         return new(database, config, readers, windows, extraction, clock);
+    }
+
+    internal static Task<string> DrainEnrichmentAsync(NpgsqlDataSource database, IConfiguration config, LunaResponses luna,
+        ParliamentaryHearingImport service, string source)
+    {
+        var adapter = HearingSource.BuiltIn.Single(candidate => source == candidate.Source || source == "other-" + candidate.Source);
+        return DrainEnrichmentAsync(database, luna, ParliamentaryHearingImport.BatchSource(config, adapter with { Source = source }),
+            () => service.EnrichAsync(source, default));
+    }
+
+    internal static async Task<string> DrainEnrichmentAsync(NpgsqlDataSource database, LunaResponses luna,
+        DocumentBatchSource source, Func<Task<string>> enrich)
+    {
+        for (var pass = 0; pass < 10; pass++)
+        {
+            var outcome = await enrich();
+            if (!await BatchReplies.DrainAsync(database, luna, source))
+                return outcome;
+        }
+        throw new InvalidOperationException("Reprise des lots sans convergence.");
     }
 
     // Reuse a supported format under a different producer key. The proof and
@@ -78,7 +97,28 @@ public sealed class HearingReaderTests
         var other = FixtureHearingReader.Registration("other-qualification-hearings");
         var source = producer.Source;
         var kind = producer.SearchKind;
-        using var replies = new Replies();
+        var proofs = new[] { new { passage = 1, citation = Date }, new { passage = 2, citation = Label } };
+        using var replies = new BatchReplies(
+            JsonSerializer.Serialize(new { fait = Label, preuves = proofs }),
+            JsonSerializer.Serialize(new { n = 1, nature = "exercice", modalite = "affirme", titulaire = "Alix Personnefictive", fonction = Role, organisme = Organization }),
+            JsonSerializer.Serialize(new
+            {
+                n = 1,
+                nature = "exercice",
+                titulaire = "Alix Personnefictive",
+                prenom = "Alix",
+                nom = "Personnefictive",
+                fonction = Role,
+                organisme = Organization,
+                debut = (string?)null,
+                fin = (string?)null,
+                affirmee = true,
+                seule = true,
+                passageTitulaire = 2,
+                audition = new { texte = Date, valeur = "2025-03-26" },
+                passageAudition = 1,
+                preuves = proofs
+            }));
         using var ai = new HttpClient(replies);
         var luna = new LunaResponses(ai, "test", "qualification", false);
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -144,6 +184,7 @@ public sealed class HearingReaderTests
         config[grant + "Reference"] = "qualification";
         config[grant + "Destination"] = new string('0', 64);
         config[grant + "MayPublish"] = "true";
+        config[grant + "MayUpload"] = "true";
         config[grant + "PublishFields"] = HearingRelease.DatedAffiliation;
         Assert.Equal("unchanged", await enrichment.Run(provider, default));
         Assert.Equal(0, replies.Calls);
@@ -165,7 +206,8 @@ public sealed class HearingReaderTests
         await projection.ProjectAsync(ObservationBatchAccepted.Create(accepted.BatchId!.Value, reference.Source, accepted.Revision), default);
 
         reader.FailEvidence = true;
-        Assert.Equal("unchanged", await enrichment.Run(provider, default));
+        Assert.Equal("unchanged", await DrainEnrichmentAsync(database, luna, ParliamentaryHearingImport.BatchSource(config, reader.Adapter),
+            () => enrichment.Run(provider, default)));
         Assert.Equal(3, replies.Calls);
         Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_support"));
         Assert.Equal("evidence-pending", await db.ExecuteScalarAsync<string>("SELECT outcome FROM knowledge.enrichment_request WHERE kind = 'document-admission'"));
@@ -258,49 +300,6 @@ public sealed class HearingReaderTests
                 return null;
             using var document = new HtmlParser().ParseDocument(Encoding.UTF8.GetString(bytes));
             return document.QuerySelectorAll("p").Select((p, index) => new HearingPassage($"toc1@p{index + 1}", p.TextContent)).ToArray();
-        }
-    }
-
-    private sealed class Replies : HttpMessageHandler
-    {
-        public int Calls { get; private set; }
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
-        {
-            var proofs = new[] { new { passage = 1, citation = Date }, new { passage = 2, citation = Label } };
-            var text = Calls++ switch
-            {
-                0 => JsonSerializer.Serialize(new { fait = Label, preuves = proofs }),
-                1 => JsonSerializer.Serialize(new { n = 1, nature = "exercice", modalite = "affirme", titulaire = "Alix Personnefictive", fonction = Role, organisme = Organization }),
-                2 => JsonSerializer.Serialize(new
-                {
-                    n = 1,
-                    nature = "exercice",
-                    titulaire = "Alix Personnefictive",
-                    prenom = "Alix",
-                    nom = "Personnefictive",
-                    fonction = Role,
-                    organisme = Organization,
-                    debut = (string?)null,
-                    fin = (string?)null,
-                    affirmee = true,
-                    seule = true,
-                    passageTitulaire = 2,
-                    audition = new { texte = Date, valeur = "2025-03-26" },
-                    passageAudition = 1,
-                    preuves = proofs
-                }),
-                _ => throw new InvalidOperationException("Rejeu inattendu de l’analyse.")
-            };
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(JsonSerializer.Serialize(new
-                {
-                    model = LunaResponses.Model,
-                    status = "completed",
-                    output = new[] { new { type = "message", role = "assistant", status = "completed", content = new[] { new { type = "output_text", text } } } },
-                    usage = new { input_tokens = 20, input_tokens_details = new { cached_tokens = 0, cache_write_tokens = 0 }, output_tokens = 32 }
-                }))
-            });
         }
     }
 }

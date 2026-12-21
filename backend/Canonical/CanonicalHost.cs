@@ -112,6 +112,11 @@ internal static class CanonicalHost
                 RegisterImports(builder.Services, [source]);
             enrichment.Register?.Invoke(builder.Services);
         }
+        if (args is ["qualify-document"])
+        {
+            builder.Services.TryAddSingleton(TimeProvider.System);
+            SourceCatalog.RegisterDocumentBatches(builder.Services, builder.Configuration);
+        }
         if (collectLegalUnit)
             RegisterLegalUnits(builder.Services);
         if (args is ["import", InpiConnector.Source, _])
@@ -380,9 +385,9 @@ internal static class CanonicalHost
                     Console.WriteLine($"Demotrack canonical {admission.Outcome}, revision {admission.Revision}");
                     return 0;
                 }
-                var outcome = await services.GetRequiredService<DocumentExtraction>().RunAsync(job.Approval, token, job.RawAttemptId);
+                var outcome = await DocumentQualification.ReadAsync(services, job.Approval, job.RawAttemptId, token);
                 Console.WriteLine($"Demotrack canonical {outcome}");
-                return outcome is "documented" or "normalized" ? 0 : 1;
+                return outcome is "documented" or "normalized" || DocumentExtraction.AwaitingBatch(outcome) ? 0 : 1;
             }
 
             var pilot = await JsonSerializer.DeserializeAsync<MobilityPilot>(Console.OpenStandardInput(), options, token);

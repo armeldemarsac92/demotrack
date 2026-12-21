@@ -552,30 +552,20 @@ public sealed class ArchivedMobilityTests
         {
             var token = CancellationToken.None;
             var (key, _, _, pdf, approval) = await ArchiveAsync(db, 1, "Directrice", seedResponse: false);
-            await db.ExecuteAsync("""
-                INSERT INTO knowledge.enrichment_request (kind, request_key, input_revision, priority, documentary_generation)
-                VALUES (@Kind, @key, 1, 1, 1)
-                """, new { Kind, key });
-            var claim = Assert.IsType<EnrichmentClaim>(await new EnrichmentQueue(dataSource)
-                .ClaimAsync(Kind, token, key, archivedOnly: false));
-            var proof = await db.QuerySingleAsync<long>("SELECT id FROM read_model.prevention_proof");
-            var binding = new MobilityAnalysisBinding(proof, approval.DocumentSha256, "responses:2:3:2024-01-15");
-            var store = new DocumentAnalysisStore(dataSource);
-            using var provider = new OpinionDocument(pdf, simulateLuna: true);
-            using var http = provider.CreateClient(nameof(LunaResponses));
-            var luna = new LunaResponses(http, "fixture", "qualification-project", true);
-            var reserved = await store.BeginAsync(claim, new DocumentAnalysisInput(DocumentExtraction.Digest(Input),
-                LunaResponses.Model, HatvpMobilityOpinionEnrichment.LunaContract, "12", "10", Binding: binding),
-                luna.Prepare(MobilityReadingInstructions.Instructions, Input), token);
-            var attempt = Assert.IsType<DocumentAnalysisAttempt>(reserved.Attempt);
+            var config = OnlineSettings(key, approval, WithHeader(Input));
+            using var replies = new BatchReplies(WithHeader(JsonNode.Parse(Output)!).ToJsonString());
+            using var provider = new OpinionDocument(pdf, replies);
+            var worker = new MobilityOpinionReading(dataSource, provider, config);
+            Assert.Equal("openai-batch", await worker.RunAsync(token));
+            Assert.Equal(0, replies.Calls);
 
             await new SnapshotStore(dataSource).WithdrawAsync(Kind, "document", approval.DocumentSha256, token);
             Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.prevention_proof"));
-            Assert.Equal("transfer-pending", await binding.SubmitAsync(dataSource,
-                claim with { Continuation = attempt.Id.ToString() }, attempt, store, luna, () => true, token));
-            Assert.Equal(0, provider.AnalysisRequests);
+            await DrainAsync(dataSource, provider, config);
+            Assert.Equal(0, replies.Calls);
             Assert.True(await db.QuerySingleAsync<bool>("""
-                SELECT settled_cost_usd = 0 AND request_json IS NULL FROM knowledge.document_analysis_attempt
+                SELECT settled_cost_usd = 0 AND request_json IS NULL AND remote_batch_id IS NULL
+                FROM knowledge.document_analysis_attempt
                 """));
         });
 
@@ -597,15 +587,21 @@ public sealed class ArchivedMobilityTests
         WithDatabase(async (dataSource, db) =>
         {
             var (key, _, _, pdf, approval) = await ArchiveAsync(db, 1, "Directrice", seedResponse: false);
-            var settings = RuntimeSettings(key, approval, DocumentExtraction.Digest("Europe:qualification-project"));
-            settings["Canonical:DocumentAnalysis:Region"] = "Europe";
-            settings["Canonical:DocumentAnalysis:ProjectId"] = "qualification-project";
-            settings["OPENAI_API_KEY"] = "fixture";
-            settings[MobilityOpinionReading.Readings + ":0:Input"] = WithHeader(Input);
-            using var provider = new OpinionDocument(pdf, simulateLuna: true);
-            var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+            var config = OnlineSettings(key, approval, WithHeader(Input));
+            var transfer = MobilityOpinionReading.Transfers + ":0:";
+            config[transfer + "MayUpload"] = "false";
+            using var replies = new BatchReplies(WithHeader(JsonNode.Parse(Output)!).ToJsonString());
+            using var provider = new OpinionDocument(pdf, replies);
             var worker = new MobilityOpinionReading(dataSource, provider, config);
-            Assert.Equal("accepted", await worker.RunAsync(CancellationToken.None));
+            Assert.Equal("transfer-pending", await worker.RunAsync(default));
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+            config[transfer + "MayUpload"] = "true";
+            await db.ExecuteAsync("UPDATE knowledge.enrichment_request SET next_attempt_at = now() WHERE kind = @Kind", new { Kind });
+            Assert.Equal("openai-batch", await worker.RunAsync(default));
+            Assert.Equal(0, replies.Calls);
+            Assert.True(await db.QuerySingleAsync<bool>("SELECT sum(reserved_usd) > 0 AND sum(settled_usd) = 0 FROM knowledge.document_analysis_daily_budget"));
+            await DrainAsync(dataSource, provider, config);
+            Assert.Equal("accepted", await worker.RunAsync(default));
             var (batch, revision) = await db.QuerySingleAsync<(Guid, long)>("""
                 SELECT id, revision FROM ingestion.batch b JOIN knowledge.document_analysis_binding d ON d.admitted_batch_id = b.id
                 WHERE d.mobility_release
@@ -613,8 +609,9 @@ public sealed class ArchivedMobilityTests
             await new IdentityProjection(dataSource).ProjectAsync(ObservationBatchAccepted.Create(batch, Kind, revision), CancellationToken.None);
             Assert.Equal("Directrice", await db.QuerySingleAsync<string>("SELECT title FROM read_model.position"));
             Assert.Equal("idle", await worker.RunAsync(CancellationToken.None));
-            Assert.Equal(1, provider.Requests);
-            Assert.Equal(1, provider.AnalysisRequests);
+            Assert.Equal(3, provider.Requests);
+            Assert.Equal(1, replies.Calls);
+            Assert.True(await db.QuerySingleAsync<bool>("SELECT sum(reserved_usd) = 0 AND sum(settled_usd) > 0 FROM knowledge.document_analysis_daily_budget"));
             Assert.True(await db.QuerySingleAsync<bool>("""
                 SELECT model = 'gpt-6-luna' AND settled_cost_usd IS NOT NULL AND status = 'response_received'
                 FROM knowledge.document_analysis_attempt
@@ -628,40 +625,52 @@ public sealed class ArchivedMobilityTests
             var token = CancellationToken.None;
             var (key, _, _, pdf, approval) = await ArchiveAsync(db, 1, "Directrice", twoJobs: true, seedResponse: false);
             var input = WithHeader(Input).Replace("envisage de devenir", "a exerce le poste de", StringComparison.Ordinal);
-            var settings = RuntimeSettings(key, approval, DocumentExtraction.Digest("Europe:qualification-project"));
+            var config = OnlineSettings(key, approval, input);
             var reading = MobilityOpinionReading.Readings + ":0:";
             var transfer = MobilityOpinionReading.Transfers + ":0:";
-            settings.Remove(reading + "Approval");
+            config[reading + "Approval"] = null;
             var permission = new MobilityAttestationPermission([1, 2, 3], ["holder", "role", "organization", "modality", "classification"]);
-            settings[reading + "Attestation"] = JsonSerializer.Serialize(permission);
-            settings[reading + "Input"] = input;
-            settings["Canonical:DocumentAnalysis:Region"] = "Europe";
-            settings["Canonical:DocumentAnalysis:ProjectId"] = "qualification-project";
-            settings["OPENAI_API_KEY"] = "fixture";
-            using var provider = new OpinionDocument(pdf, simulateLuna: true, responses: read =>
+            config[reading + "Attestation"] = JsonSerializer.Serialize(permission);
+            List<JsonElement> bodies = [];
+            using var replies = new BatchReplies(body =>
             {
+                bodies.Add(body.Clone());
                 var result = WithHeader(JsonNode.Parse(Output)!);
                 var second = result["observations"]!.AsArray().Single(item => item!["id"]!.GetValue<string>() == "plan")!;
                 second["state"] = "exercised";
-                second["exercise_period"] = read == 1 ? "ended" : "current";
-                return result;
+                second["exercise_period"] = bodies.Count == 1 ? "ended" : "current";
+                return result.ToJsonString();
             });
-            var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+            using var provider = new OpinionDocument(pdf, replies);
             var worker = new MobilityOpinionReading(dataSource, provider, config);
             config[transfer + "Reference"] = null;
             Assert.Equal("idle", await worker.RunAsync(token));
-            Assert.Empty(provider.AnalysisBodies);
+            Assert.Empty(bodies);
             Assert.Equal(0, provider.Requests);
             Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.event_journal"));
             config[transfer + "Reference"] = "qualification";
             config[transfer + "MayPublish"] = "false";
             Assert.Equal("read-only", await worker.RunAsync(token));
-            Assert.Empty(provider.AnalysisBodies);
+            Assert.Empty(bodies);
             config[transfer + "MayPublish"] = "true";
+            Assert.Equal("openai-batch", await worker.RunAsync(token));
+            await DrainAsync(dataSource, provider, config);
+            Assert.Equal("openai-batch", await worker.RunAsync(token));
+            Assert.Single(bodies);
+
+            // Revoke the upload authorization after reserving the independent reading.
+            config[transfer + "MayUpload"] = "false";
+            await DrainAsync(dataSource, provider, config);
+            Assert.Single(bodies);
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_remote_batch"));
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.event_journal"));
+            config[transfer + "MayUpload"] = "true";
+            Assert.Equal("openai-batch", await worker.RunAsync(token));
+            await DrainAsync(dataSource, provider, config);
             Assert.Equal("accepted", await worker.RunAsync(token));
-            Assert.Equal(2, provider.AnalysisRequests);
-            Assert.All(provider.AnalysisBodies, body => Assert.Equal(input, body["input"]!.GetValue<string>()));
-            Assert.Equal(2, provider.AnalysisBodies.Select(body => body["instructions"]!.GetValue<string>()).Distinct().Count());
+            Assert.Equal(2, replies.Calls);
+            Assert.All(bodies, body => Assert.Equal(input, body.GetProperty("input").GetString()));
+            Assert.Equal(2, bodies.Select(body => body.GetProperty("instructions").GetString()).Distinct().Count());
             Assert.Equal(2, await db.ExecuteScalarAsync<int>("""
                 SELECT count(*) FROM knowledge.document_analysis_attempt
                 WHERE model = 'gpt-6-luna' AND settled_cost_usd IS NOT NULL AND status = 'response_received'
@@ -674,9 +683,10 @@ public sealed class ArchivedMobilityTests
             config["Canonical:DocumentAnalysis:Region"] = null;
             config["Canonical:DocumentAnalysis:ProjectId"] = null;
             config["OPENAI_API_KEY"] = null;
+            config[transfer + "MayUpload"] = "false";
             Assert.Equal("accepted", await worker.RunAsync(token));
             await Project();
-            Assert.Equal(2, provider.AnalysisRequests);
+            Assert.Equal(2, replies.Calls);
             Assert.Equal("Directrice", await db.QuerySingleAsync<string>("SELECT title FROM read_model.position"));
 
             var first = await db.QuerySingleAsync<Guid>("""
@@ -736,51 +746,46 @@ public sealed class ArchivedMobilityTests
         [MobilityOpinionReading.Transfers + ":0:MayPublish"] = "true"
     };
 
-    private sealed class OpinionDocument(byte[] bytes, bool simulateLuna = false, Func<int, JsonNode>? responses = null) : HttpMessageHandler, IHttpClientFactory
+    private static IConfiguration OnlineSettings(string key, MobilityApproval approval, string input)
+    {
+        var settings = RuntimeSettings(key, approval, DocumentExtraction.Digest("Europe:qualification-project"));
+        settings["Canonical:DocumentAnalysis:Region"] = "Europe";
+        settings["Canonical:DocumentAnalysis:ProjectId"] = "qualification-project";
+        settings["OPENAI_API_KEY"] = "fixture";
+        settings[MobilityOpinionReading.Readings + ":0:Input"] = input;
+        settings[MobilityOpinionReading.Transfers + ":0:MayUpload"] = "true";
+        return new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+    }
+
+    private static async Task DrainAsync(Npgsql.NpgsqlDataSource dataSource, OpinionDocument provider, IConfiguration config)
+    {
+        using var http = provider.CreateClient(nameof(LunaResponses));
+        var luna = LunaResponses.Create(http, config)!;
+        await BatchReplies.DrainAsync(dataSource, luna, MobilityAnalysisBinding.BatchSource(config));
+    }
+
+    private sealed class OpinionDocument(byte[] bytes, BatchReplies? replies = null) : HttpMessageHandler, IHttpClientFactory
     {
         public int Requests { get; private set; }
-        public int AnalysisRequests { get; private set; }
-        public List<JsonNode> AnalysisBodies { get; } = [];
         public bool Available { get; set; } = true;
         public HttpClient CreateClient(string name)
         {
-            Assert.True(name == EthicsConnector.Source || simulateLuna && name == nameof(LunaResponses));
-            return new HttpClient(this, disposeHandler: false);
+            Assert.True(name == EthicsConnector.Source || replies is not null && name == nameof(LunaResponses));
+            return new HttpClient(name == EthicsConnector.Source ? this : replies!, disposeHandler: false);
         }
 
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            if (request.RequestUri!.Host == "eu.api.openai.com")
-            {
-                Assert.True(simulateLuna);
-                AnalysisRequests++;
-                AnalysisBodies.Add(JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancellationToken))!);
-                var result = JsonSerializer.Serialize(new
-                {
-                    status = "completed",
-                    output = new[] { new
-                    {
-                        type = "message", role = "assistant", status = "completed",
-                        content = new[] { new { type = "output_text", text = (responses?.Invoke(AnalysisRequests) ?? WithHeader(JsonNode.Parse(Output)!)).ToJsonString() } }
-                    } },
-                    usage = new { input_tokens = 200, output_tokens = 300, input_tokens_details = new { cached_tokens = 0 } }
-                });
-                return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
-                {
-                    RequestMessage = request,
-                    Content = new StringContent(result, Encoding.UTF8, "application/json")
-                };
-            }
             Requests++;
             if (!Available)
-                return new HttpResponseMessage(System.Net.HttpStatusCode.NotFound) { RequestMessage = request };
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound) { RequestMessage = request });
             var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
             {
                 RequestMessage = request,
                 Content = new ByteArrayContent(bytes)
             };
             response.Content.Headers.ContentType = new("application/pdf");
-            return response;
+            return Task.FromResult(response);
         }
     }
 

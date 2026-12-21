@@ -18,7 +18,7 @@ public sealed class ProfessionalPublicationRecoveryTests
 {
     private const string Source = FranceInvestStudiesConnector.Source;
     private const string Url = "https://www.franceinvest.eu/etude.pdf";
-    private const decimal ReadingCost = 0.000018m;
+    private const decimal ReadingCost = 0.000009m;
 
     [PostgreSqlFact]
     public Task ATemporarilyUnavailableFirstHolderDoesNotBlockTheSecond() => CheckRecoveryAsync(unavailable: 0);
@@ -49,7 +49,25 @@ public sealed class ProfessionalPublicationRecoveryTests
         config[grant + "Sha256"] = digest;
         config[grant + "Reference"] = "fixture-rights";
         config[grant + "MayPublish"] = "true";
-        var reply = new Reply(roles, remaining, crash);
+        config[grant + "MayUpload"] = "true";
+        var available = false;
+        var reply = new BatchReplies(body =>
+        {
+            var input = JsonElement.Parse(body.GetProperty("input").GetString()!);
+            if (input.ValueKind == JsonValueKind.Array)
+                return input[0].TryGetProperty("n", out _)
+                    ? string.Join('\n', roles.Select(role => JsonSerializer.Serialize(new NormalizedFact(role.Passage, "exercice", "affirme",
+                        role.Holder, role.Title, role.Organization), JsonSerializerOptions.Web)))
+                    : string.Join('\n', roles.Select(role => JsonSerializer.Serialize(new RawFact("attribution", [new(role.Passage, role.Text)]))));
+            var question = input.GetProperty("proposition");
+            var requested = roles.Single(role => role.Holder == question.GetProperty("titulaire").GetString());
+            Assert.Equal(requested.Passage, question.GetProperty("passage").GetInt32());
+            if (requested == remaining && !available)
+                return null;
+            return JsonSerializer.Serialize(new DecisionReview(requested.Holder, "confirmed", [new(requested.Passage, requested.Text)], requested.Passage,
+                Objet: requested.Title, Portee: requested.Organization, Prenom: requested.GivenName, Nom: requested.FamilyName), JsonSerializerOptions.Web);
+        })
+        { Refusal = crash ? HttpStatusCode.InternalServerError : HttpStatusCode.Forbidden };
         using var provider = new HttpClient(reply);
         var luna = new LunaResponses(provider, "test", "qualification", false);
         config[grant + "Destination"] = luna.Destination;
@@ -66,7 +84,7 @@ public sealed class ProfessionalPublicationRecoveryTests
 
         async Task PublishPendingAsync()
         {
-            await ProfessionalPublication.ResumeAsync(services, Source, default);
+            await ProfessionalPublicationTests.ResumeBatchesAsync(services, Source, luna);
             foreach (var batch in await db.QueryAsync<(Guid Id, long Revision)>("""
                 SELECT id, revision FROM ingestion.batch WHERE source = @Source ORDER BY revision
                 """, new { Source }))
@@ -103,21 +121,35 @@ public sealed class ProfessionalPublicationRecoveryTests
 
         if (crash)
         {
-            // Stop between the independent submissions and the first publication transaction.
+            // Stop between the independent batch submissions and the first publication transaction.
             var extraction = services.GetRequiredService<DocumentExtraction>();
             var id = await db.QuerySingleAsync<long>("SELECT id FROM ingestion.available_document_reading");
             var approval = (await ProfessionalPublicationRepository.ApprovalAsync(db, id, default))!;
+            var policy = ProfessionalPublication.BatchSource(config, Source);
+            for (var stage = 0; stage < 2; stage++)
+            {
+                Assert.Equal("BatchPending", (await extraction.ReadAsync(approval, () => true, default,
+                    requireCurrentEdition: false)).Outcome);
+                Assert.True(await BatchReplies.DrainAsync(dataSource, luna, policy));
+            }
             var normalization = await extraction.ReadAsync(approval, () => true, default, requireCurrentEdition: false);
             Assert.Equal("normalized", await DocumentExtraction.ReconcileAsync(db, approval, normalization.Request!, default));
             const string purpose = "affiliation-professionnelle";
+            Assert.Equal("BatchPending", (await extraction.ReviewAsync(approval, purpose,
+                firstPublished.Holder, firstPublished.Passage, () => true, default)).Outcome);
+            Assert.True(await BatchReplies.DrainAsync(dataSource, luna, policy));
             Assert.Equal("verified", (await extraction.ReviewAsync(approval, purpose,
                 firstPublished.Holder, firstPublished.Passage, () => true, default)).Outcome);
-            await Assert.ThrowsAsync<HttpRequestException>(() => extraction.ReviewAsync(approval, purpose,
-                remaining.Holder, remaining.Passage, () => true, default));
+            Assert.Equal("BatchPending", (await extraction.ReviewAsync(approval, purpose,
+                remaining.Holder, remaining.Passage, () => true, default)).Outcome);
+            var worker = new DocumentBatches(dataSource, luna, new Dictionary<string, DocumentBatchSource> { [Source] = policy }, null);
+            await worker.ProcessAsync(default); // Upload the second reading.
+            await worker.ProcessAsync(default); // Submit it, then interrupt the worker before settlement.
             Assert.Equal(1, await db.ExecuteAsync("""
-                UPDATE knowledge.enrichment_request SET lease_expires_at = statement_timestamp()
-                WHERE kind = 'document-facts' AND lease_token IS NOT NULL
+                UPDATE knowledge.document_analysis_remote_batch SET created_at = statement_timestamp() - interval '5 days'
+                WHERE phase = 'submitted'
                 """));
+            Assert.True(await BatchReplies.DrainAsync(dataSource, luna, policy));
         }
         await PublishPendingAsync();
         var initialKey = Assert.Single(await AssertVisibleRolesAsync(firstPublished));
@@ -126,7 +158,7 @@ public sealed class ProfessionalPublicationRecoveryTests
         Assert.True(await db.ExecuteScalarAsync<bool>("""
             SELECT EXISTS (SELECT FROM knowledge.enrichment_request WHERE kind = 'document-admission' AND next_attempt_at IS NOT NULL)
             """));
-        reply.Available = true;
+        available = true;
         await MakeDueAsync();
         var stale = Assert.Single(await ProfessionalPublicationRepository.ResumeDueAsync(db, Source,
             config.GetSection(ProfessionalPublication.Authorizations).GetChildren().ToArray(), default));
@@ -171,47 +203,5 @@ public sealed class ProfessionalPublicationRecoveryTests
         public string Holder => $"{GivenName} {FamilyName}";
         public string Text => $"{Holder}, {Title} de {Organization}.";
         public string Locator => $"Paragraphe {Passage}";
-    }
-
-    private sealed class Reply(Role[] roles, Role unavailable, bool crash) : HttpMessageHandler
-    {
-        public int Calls { get; private set; }
-        public bool Available { get; set; }
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
-        {
-            Calls++;
-            var body = JsonElement.Parse(await request.Content!.ReadAsStringAsync(token));
-            var input = JsonElement.Parse(body.GetProperty("input").GetString()!);
-            string text;
-            if (input.ValueKind == JsonValueKind.Array)
-            {
-                text = input[0].TryGetProperty("n", out _)
-                    ? string.Join('\n', roles.Select(role => JsonSerializer.Serialize(new NormalizedFact(role.Passage, "exercice", "affirme",
-                        role.Holder, role.Title, role.Organization), JsonSerializerOptions.Web)))
-                    : string.Join('\n', roles.Select(role => JsonSerializer.Serialize(new RawFact("attribution", [new(role.Passage, role.Text)]))));
-            }
-            else
-            {
-                var question = input.GetProperty("proposition");
-                var role = roles.Single(role => role.Holder == question.GetProperty("titulaire").GetString());
-                Assert.Equal(role.Passage, question.GetProperty("passage").GetInt32());
-                if (role == unavailable && !Available)
-                    // This request alone is refused. A 429 defers the entire provider.
-                    return new HttpResponseMessage(crash ? HttpStatusCode.InternalServerError : HttpStatusCode.Forbidden);
-                text = JsonSerializer.Serialize(new DecisionReview(role.Holder, "confirmed", [new(role.Passage, role.Text)], role.Passage,
-                    Objet: role.Title, Portee: role.Organization, Prenom: role.GivenName, Nom: role.FamilyName), JsonSerializerOptions.Web);
-            }
-            return new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = JsonContent.Create(new
-                {
-                    model = LunaResponses.Model,
-                    status = "completed",
-                    output = new[] { new { type = "message", role = "assistant", status = "completed", content = new[] { new { type = "output_text", text } } } },
-                    usage = new { input_tokens = 20, input_tokens_details = new { cached_tokens = 0, cache_write_tokens = 0 }, output_tokens = 32 }
-                })
-            };
-        }
     }
 }

@@ -148,6 +148,86 @@ public sealed class ParliamentaryHearingImportTests
     }
 
     [PostgreSqlFact]
+    public Task OfflineHearingsDoNotStarveReadingOrIndependentReview() => WithDatabase(async (dataSource, db) =>
+    {
+        var proofs = new[] { new { passage = 2, citation = Label } };
+        using var replies = new BatchReplies(
+            JsonSerializer.Serialize(new { fait = Label, preuves = proofs }),
+            JsonSerializer.Serialize(new { n = 1, nature = "exercice", modalite = "affirme", titulaire = "Alix Personnefictive", fonction = Role, organisme = Firm }),
+            JsonSerializer.Serialize(new
+            {
+                n = 1,
+                nature = "exercice",
+                titulaire = "Alix Personnefictive",
+                prenom = "Alix",
+                nom = "Personnefictive",
+                fonction = Role,
+                organisme = Firm,
+                debut = (string?)null,
+                fin = (string?)null,
+                affirmee = true,
+                seule = true,
+                passageTitulaire = 2,
+                preuves = proofs
+            }));
+        using var responses = new HttpClient(replies);
+        var luna = new LunaResponses(responses, "test", "qualification", false);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Canonical:DocumentAnalysis:Region"] = "Global",
+            ["Canonical:DocumentAnalysis:ProjectId"] = "qualification"
+        }).Build();
+        using var factory = new DelegatePage(_ => new StringContent(HTML, Encoding.UTF8, "text/html"));
+        var senate = new SenatHearingObservations(factory, TimeProvider.System);
+        var service = HearingReaderTests.Service(dataSource, config, new AssembleeHearingConnector(factory, TimeProvider.System),
+            senate, new DocumentExtraction(dataSource, luna), TimeProvider.System);
+        var batchSource = ParliamentaryHearingImport.BatchSource(config, SenateHearingReader.Definition);
+        var grants = Enumerable.Range(0, 21).Select(i => SenateHearingReader.Definition.Authorizations + $":{i}:").ToArray();
+        for (var i = 0; i < grants.Length; i++)
+        {
+            var url = Url.Replace("cult.html", $"cult{i}.html");
+            var asset = Assert.IsType<HearingAsset>((await senate.ReadCommissionMinutesAsync(new Uri(url), default)).Asset);
+            config[grants[i] + "Id"] = url + "|toc1,par8";
+            config[grants[i] + "Sha256"] = asset.Document.Sha256;
+            config[grants[i] + "Reference"] = "qualification";
+            config[grants[i] + "Destination"] = luna.Destination;
+            config[grants[i] + "MayUpload"] = (i == 20).ToString();
+            Assert.True(await service.CaptureAsync(Source, asset, "manual_import", default));
+        }
+        async Task PollTwiceAsync()
+        {
+            await service.EnrichAsync(Source, default);
+            await service.EnrichAsync(Source, default);
+        }
+        await PollTwiceAsync();
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+        Assert.True(await BatchReplies.DrainAsync(dataSource, luna, batchSource));
+        await PollTwiceAsync();
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+        Assert.True(await BatchReplies.DrainAsync(dataSource, luna, batchSource));
+        await PollTwiceAsync();
+        Assert.Equal(21, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.enrichment_request WHERE kind = 'document-admission' AND outcome = 'review-pending'"));
+
+        foreach (var grant in grants)
+        {
+            config[grant + "MayPublish"] = "true";
+            config[grant + "PublishFields"] = HearingRelease.DatedAffiliation;
+        }
+        config[grants[20] + "MayUpload"] = "false";
+        await service.EnrichAsync(Source, default);
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+        config[grants[20] + "MayUpload"] = "true";
+        await PollTwiceAsync();
+        Assert.Equal(3, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+        Assert.True(await BatchReplies.DrainAsync(dataSource, luna, batchSource));
+        // Local reuse must still work when new paid submissions cannot be admitted.
+        await db.ExecuteAsync("UPDATE knowledge.document_analysis_daily_budget SET settled_usd = @limit", new { limit = OpenAiBudget.DailyLimitUsd });
+        await PollTwiceAsync();
+        Assert.Equal(21, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.enrichment_request WHERE kind = 'document-admission' AND outcome = 'admitted'"));
+        Assert.Equal(3, replies.Calls);
+    }, qualification: false);
+
+    [PostgreSqlFact]
     public Task AuthorizedMinutesUseCommonReadingAndWithdrawal() => Minutes(Source);
 
     [PostgreSqlFact]
@@ -155,7 +235,8 @@ public sealed class ParliamentaryHearingImportTests
 
     private static Task Minutes(string source) => WithDatabase(async (dataSource, db) =>
     {
-        var replies = new Replies();
+        var answers = new Queue<string>();
+        var replies = new BatchReplies(_ => answers.Dequeue());
         using var responses = new HttpClient(replies);
         var luna = new LunaResponses(responses, "test", "qualification", false);
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -185,14 +266,18 @@ public sealed class ParliamentaryHearingImportTests
         configuration[grant + "Reference"] = "qualification";
         configuration[grant + "Destination"] = luna.Destination;
         configuration[grant + "MayPublish"] = "true";
+        await service.EnrichAsync(source, default);
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+        Assert.Equal(0, replies.Calls);
+        configuration[grant + "MayUpload"] = "true";
         Assert.False(await service.CaptureAsync(source, asset, "manual_import", default));
         Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.available_document_reading"));
-        replies.Answers.Enqueue(JsonSerializer.Serialize(new
+        answers.Enqueue(JsonSerializer.Serialize(new
         {
             fait = Label,
             preuves = new[] { new { passage = 2, citation = Label } }
         }));
-        replies.Answers.Enqueue(JsonSerializer.Serialize(new
+        answers.Enqueue(JsonSerializer.Serialize(new
         {
             n = 1,
             nature = "exercice",
@@ -201,7 +286,7 @@ public sealed class ParliamentaryHearingImportTests
             fonction = Role,
             organisme = Firm
         }));
-        Assert.Equal("review-pending", await service.EnrichAsync(source, default));
+        Assert.Equal("review-pending", await HearingReaderTests.DrainEnrichmentAsync(dataSource, configuration, luna, service, source));
         Assert.Equal(2, replies.Calls);
         var approval = await db.QuerySingleAsync<DocumentApproval>("""
             SELECT id AS "DocumentId", sha256 AS "Sha256", input_sha256 AS "InputSha256" FROM ingestion.available_document_reading
@@ -218,7 +303,7 @@ public sealed class ParliamentaryHearingImportTests
         Assert.Null(await admission.AcceptAsync(approval, publication with { GivenName = "Autre" }, default));
         Assert.Null(await admission.AcceptAsync(approval, publication, default));
         configuration[grant + "PublishFields"] = HearingRelease.DatedAffiliation;
-        replies.Answers.Enqueue(JsonSerializer.Serialize(new
+        answers.Enqueue(JsonSerializer.Serialize(new
         {
             n = 1,
             nature = "exercice",
@@ -234,7 +319,7 @@ public sealed class ParliamentaryHearingImportTests
             passageTitulaire = 2,
             preuves = new[] { new { passage = 2, citation = Label } }
         }));
-        Assert.Equal("accepted", await service.EnrichAsync(source, default));
+        Assert.Equal("accepted", await HearingReaderTests.DrainEnrichmentAsync(dataSource, configuration, luna, service, source));
         Assert.Equal(3, replies.Calls);
         Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_support WHERE withdrawn_at IS NULL"));
         Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_support WHERE hearing_review_id IS NOT NULL AND withdrawn_at IS NULL"));
@@ -316,7 +401,8 @@ public sealed class ParliamentaryHearingImportTests
             ["Canonical:DocumentAnalysis:Region"] = "Global",
             ["Canonical:DocumentAnalysis:ProjectId"] = "qualification"
         }).Build();
-        var replies = new Replies();
+        var answers = new Queue<string>();
+        var replies = new BatchReplies(_ => answers.Dequeue());
         using var responses = new HttpClient(replies);
         var luna = new LunaResponses(responses, "test", "qualification", false);
         var service = HearingReaderTests.Service(dataSource, config, assembly,
@@ -336,11 +422,12 @@ public sealed class ParliamentaryHearingImportTests
         config[grant + "Reference"] = "qualification";
         config[grant + "Destination"] = luna.Destination;
         config[grant + "MayPublish"] = "true";
+        config[grant + "MayUpload"] = "true";
         if (publish)
             config[grant + "PublishFields"] = HearingRelease.Affiliation;
         Assert.Equal("unchanged", (await service.ImportAsync(assemblySource, selector, default))!.Outcome);
-        replies.Answers.Enqueue(JsonSerializer.Serialize(new { fait = Label, preuves = new[] { new { passage = 1, citation = Label } } }));
-        replies.Answers.Enqueue(JsonSerializer.Serialize(new
+        answers.Enqueue(JsonSerializer.Serialize(new { fait = Label, preuves = new[] { new { passage = 1, citation = Label } } }));
+        answers.Enqueue(JsonSerializer.Serialize(new
         {
             n = 1,
             nature = "exercice",
@@ -350,7 +437,7 @@ public sealed class ParliamentaryHearingImportTests
             organisme = Firm
         }));
         if (publish)
-            replies.Answers.Enqueue(JsonSerializer.Serialize(new
+            answers.Enqueue(JsonSerializer.Serialize(new
             {
                 n = 1,
                 nature = "exercice",
@@ -366,7 +453,8 @@ public sealed class ParliamentaryHearingImportTests
                 passageTitulaire = 1,
                 preuves = new[] { new { passage = 1, citation = Label } }
             }));
-        Assert.Equal(publish ? "accepted" : "review-pending", await service.EnrichAsync(assemblySource, default));
+        Assert.Equal(publish ? "accepted" : "review-pending",
+            await HearingReaderTests.DrainEnrichmentAsync(dataSource, config, luna, service, assemblySource));
         Assert.Equal(publish ? 3 : 2, replies.Calls);
         var approval = await db.QuerySingleAsync<DocumentApproval>("""
             SELECT id AS "DocumentId", sha256 AS "Sha256", input_sha256 AS "InputSha256" FROM ingestion.available_document_reading
@@ -424,7 +512,13 @@ public sealed class ParliamentaryHearingImportTests
             Encoding.UTF8, "text/html"));
         var collector = new SenatHearingObservations(handler, TimeProvider.System);
         var asset = Assert.IsType<HearingAsset>((await collector.ReadManualReportAsync(path, default)).Asset);
-        var replies = new Replies();
+        var answers = new Queue<string>();
+        Action? onAnswer = null;
+        var replies = new BatchReplies(_ =>
+        {
+            onAnswer?.Invoke();
+            return answers.Dequeue();
+        });
         using var responses = new HttpClient(replies);
         var luna = new LunaResponses(responses, "test", "qualification", false);
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -440,14 +534,15 @@ public sealed class ParliamentaryHearingImportTests
         config[grant + "Reference"] = "qualification";
         config[grant + "Destination"] = luna.Destination;
         config[grant + "MayPublish"] = "true";
+        config[grant + "MayUpload"] = "true";
         Assert.True(await service.CaptureAsync(Source, asset, "manual_import", default));
-        replies.Answers.Enqueue(string.Join('\n',
+        answers.Enqueue(string.Join('\n',
             JsonSerializer.Serialize(new { fait = Label, preuves = new[] { new { passage = 1, citation = Date }, new { passage = 2, citation = Label } } }),
             JsonSerializer.Serialize(new { fait = disputed, preuves = new[] { new { passage = 3, citation = disputed } } })));
-        replies.Answers.Enqueue(string.Join('\n',
+        answers.Enqueue(string.Join('\n',
             JsonSerializer.Serialize(new { n = 1, nature = "exercice", modalite = "affirme", titulaire = "Alix Personnefictive", fonction = Role, organisme = Firm }),
             JsonSerializer.Serialize(new { n = 2, nature = "exercice", modalite = "affirme", titulaire = "Émile Exemple", fonction = "directeur", organisme = "Organisme fictif" })));
-        Assert.Equal("review-pending", await service.EnrichAsync(Source, default));
+        Assert.Equal("review-pending", await HearingReaderTests.DrainEnrichmentAsync(dataSource, config, luna, service, Source));
         Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_support"));
         var approval = await db.QuerySingleAsync<DocumentApproval>("""
             SELECT id AS "DocumentId", sha256 AS "Sha256", input_sha256 AS "InputSha256" FROM ingestion.available_document_reading
@@ -460,7 +555,7 @@ public sealed class ParliamentaryHearingImportTests
             [new PositionVerification(1, [1, 2], "exercice", Role, Firm, PositionKind: "professional_affiliation")], true, Encoding.UTF8.GetBytes(appendix));
         Assert.Null(await new DocumentAdmission(dataSource).AcceptAsync(approval, manualReview, default));
         config[grant + "PublishFields"] = HearingRelease.DatedAffiliation;
-        replies.Answers.Enqueue(string.Join('\n',
+        answers.Enqueue(string.Join('\n',
             JsonSerializer.Serialize(new
             {
                 n = 1,
@@ -492,8 +587,8 @@ public sealed class ParliamentaryHearingImportTests
                 seule = false,
                 preuves = Array.Empty<object>()
             })));
-        replies.OnAnswer = call => { if (call == 3) config[grant + "PublishFields"] = null; };
-        Assert.Equal("unchanged", await service.EnrichAsync(Source, default));
+        onAnswer = () => config[grant + "PublishFields"] = null;
+        Assert.Equal("review-pending", await HearingReaderTests.DrainEnrichmentAsync(dataSource, config, luna, service, Source));
         Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_support"));
         config[grant + "PublishFields"] = HearingRelease.DatedAffiliation;
         Assert.Equal("accepted", await service.EnrichAsync(Source, default));
@@ -535,7 +630,8 @@ public sealed class ParliamentaryHearingImportTests
         Assert.Equal(paragraph, passage.Text);
         Assert.Equal("toc1@p1", passage.Locator);
 
-        var replies = new Replies();
+        var answers = new Queue<string>();
+        var replies = new BatchReplies(_ => answers.Dequeue());
         using var responses = new HttpClient(replies);
         var luna = new LunaResponses(responses, "test", "qualification", false);
         var grant = SenateHearingReader.Definition.Authorizations + ":0:";
@@ -548,6 +644,7 @@ public sealed class ParliamentaryHearingImportTests
             [grant + "Reference"] = "qualification",
             [grant + "Destination"] = luna.Destination,
             [grant + "MayPublish"] = "true",
+            [grant + "MayUpload"] = "true",
             [grant + "PublishFields"] = HearingRelease.Affiliation
         }).Build();
         var service = HearingReaderTests.Service(dataSource, config, new AssembleeHearingConnector(handler, TimeProvider.System),
@@ -566,10 +663,10 @@ public sealed class ParliamentaryHearingImportTests
             new(secondRole, Firm, null, null, true, true, citations, N: 2, Titulaire: "Émile Exemple", Nature: "exercice",
                 Prenom: "Émile", Nom: "Exemple", PassageTitulaire: 1)
         ];
-        replies.Answers.Enqueue(JsonSerializer.Serialize(new RawFact(paragraph, citations)));
-        replies.Answers.Enqueue(string.Join('\n', facts.Select(f => JsonSerializer.Serialize(f, JsonSerializerOptions.Web))));
-        replies.Answers.Enqueue(string.Join('\n', witnesses.Select(w => JsonSerializer.Serialize(w, JsonSerializerOptions.Web))));
-        Assert.Equal("accepted", await service.EnrichAsync(Source, default));
+        answers.Enqueue(JsonSerializer.Serialize(new RawFact(paragraph, citations)));
+        answers.Enqueue(string.Join('\n', facts.Select(f => JsonSerializer.Serialize(f, JsonSerializerOptions.Web))));
+        answers.Enqueue(string.Join('\n', witnesses.Select(w => JsonSerializer.Serialize(w, JsonSerializerOptions.Web))));
+        Assert.Equal("accepted", await HearingReaderTests.DrainEnrichmentAsync(dataSource, config, luna, service, Source));
         Assert.Equal(3, replies.Calls);
         var supports = (await db.QueryAsync<(string Key, string Person, string Title, string Organization)>("""
             SELECT external_id, person_key, approved->>'Title', approved->>'Organization' FROM knowledge.document_support
@@ -601,6 +698,7 @@ public sealed class ParliamentaryHearingImportTests
             UPDATE knowledge.enrichment_request SET outcome = 'unverified', admission_fingerprint = @previous
             WHERE kind = 'document-admission' AND outcome = 'admitted'
             """, new { previous }));
+        config[grant + "MayUpload"] = "false";
         Assert.Equal("accepted", await service.EnrichAsync(Source, default));
         Assert.Equal("unchanged", await service.EnrichAsync(Source, default));
         Assert.Equal(3, replies.Calls);
@@ -644,7 +742,8 @@ public sealed class ParliamentaryHearingImportTests
         var line = Assert.Single(asset.Passages);
         Assert.Equal("page=4&line=3", line.Locator);
         Assert.Equal(Label, line.Text);
-        var replies = new Replies();
+        var answers = new Queue<string>();
+        var replies = new BatchReplies(_ => answers.Dequeue());
         using var responses = new HttpClient(replies);
         var luna = new LunaResponses(responses, "test", "qualification", false);
         var grant = SenateHearingReader.Definition.Authorizations + ":0:";
@@ -657,14 +756,15 @@ public sealed class ParliamentaryHearingImportTests
             [grant + "Reference"] = "qualification",
             [grant + "Destination"] = luna.Destination,
             [grant + "MayPublish"] = "true",
+            [grant + "MayUpload"] = "true",
             [grant + "PublishFields"] = HearingRelease.Affiliation
         }).Build();
         var service = HearingReaderTests.Service(dataSource, config, new AssembleeHearingConnector(factory, TimeProvider.System),
             collector, new DocumentExtraction(dataSource, luna), TimeProvider.System);
         Assert.True(await service.CaptureAsync(Source, asset, "manual_import", default));
-        replies.Answers.Enqueue(JsonSerializer.Serialize(new { fait = Label, preuves = new[] { new { passage = 1, citation = Label } } }));
-        replies.Answers.Enqueue(JsonSerializer.Serialize(new { n = 1, nature = "exercice", modalite = "affirme", titulaire = "Alix Personnefictive", fonction = Role, organisme = Firm }));
-        replies.Answers.Enqueue(JsonSerializer.Serialize(new
+        answers.Enqueue(JsonSerializer.Serialize(new { fait = Label, preuves = new[] { new { passage = 1, citation = Label } } }));
+        answers.Enqueue(JsonSerializer.Serialize(new { n = 1, nature = "exercice", modalite = "affirme", titulaire = "Alix Personnefictive", fonction = Role, organisme = Firm }));
+        answers.Enqueue(JsonSerializer.Serialize(new
         {
             n = 1,
             nature = "exercice",
@@ -680,7 +780,7 @@ public sealed class ParliamentaryHearingImportTests
             passageTitulaire = 1,
             preuves = new[] { new { passage = 1, citation = Label } }
         }));
-        Assert.Equal("accepted", await service.EnrichAsync(Source, default));
+        Assert.Equal("accepted", await HearingReaderTests.DrainEnrichmentAsync(dataSource, config, luna, service, Source));
         Assert.Equal(3, replies.Calls);
         Assert.Equal(1, await db.ExecuteScalarAsync<int>("""
             SELECT count(*) FROM knowledge.document_support s JOIN ingestion.document d ON d.id = s.document_id
@@ -702,27 +802,5 @@ public sealed class ParliamentaryHearingImportTests
         public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = request, Content = reply(request) });
-    }
-
-    private sealed class Replies : HttpMessageHandler
-    {
-        public Queue<string> Answers { get; } = new();
-        public Action<int>? OnAnswer { get; set; }
-        public int Calls { get; private set; }
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
-        {
-            Calls++;
-            OnAnswer?.Invoke(Calls);
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(JsonSerializer.Serialize(new
-                {
-                    model = LunaResponses.Model,
-                    status = "completed",
-                    output = new[] { new { type = "message", role = "assistant", status = "completed", content = new[] { new { type = "output_text", text = Answers.Dequeue() } } } },
-                    usage = new { input_tokens = 20, input_tokens_details = new { cached_tokens = 0, cache_write_tokens = 0 }, output_tokens = 32 }
-                }))
-            });
-        }
     }
 }

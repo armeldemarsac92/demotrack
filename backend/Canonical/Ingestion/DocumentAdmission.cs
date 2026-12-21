@@ -27,7 +27,7 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
     // The analysis queue owns retries, active leases and unresolved submissions.
     internal static Task<IEnumerable<(long Id, string? Json, bool Deferred)>> DueAsync(NpgsqlConnection db, string source,
         string subject, string fingerprint, IConfigurationSection[] grants, CancellationToken token,
-        bool independentQuestions = false) =>
+        bool independentQuestions = false, bool oldestFirst = false) =>
         db.QueryAsync<(long, string?, bool)>(new CommandDefinition("""
             SELECT d.id, d.analysis_input::text, stage.deferred
             FROM knowledge.enrichment_request work
@@ -57,19 +57,32 @@ internal sealed class DocumentAdmission(NpgsqlDataSource dataSource)
                 AND (stage.busy IS NOT TRUE OR @independentQuestions AND stage.normalized)
                 AND (work.next_attempt_at <= statement_timestamp()
                      OR work.outcome = 'publication-pending' AND g.publish))
-            ORDER BY d.id
+            ORDER BY CASE WHEN @oldestFirst THEN work.priority END DESC,
+                     CASE WHEN @oldestFirst THEN work.next_attempt_at END, d.id
             """, new
         {
             source,
             subject,
             fingerprint,
             independentQuestions,
+            oldestFirst,
             ids = grants.Select(g => g["Id"]).ToArray(),
             hashes = grants.Select(g => g["Sha256"]).ToArray(),
             approvals = grants.Select(g => g["Reference"]).ToArray(),
             destinations = grants.Select(g => g["Destination"]).ToArray(),
             publication = grants.Select(g => bool.TryParse(g["MayPublish"], out var publish) && publish).ToArray()
         }, cancellationToken: token));
+
+    // A bounded pass must give another due capture its turn even if a reading
+    // needs a grant or cache entry that could become available immediately.
+    internal static Task RotateDueAsync(NpgsqlConnection db, long[] ids, CancellationToken token) =>
+        db.ExecuteAsync(new CommandDefinition("""
+            UPDATE knowledge.enrichment_request AS work
+            SET next_attempt_at = statement_timestamp()
+            FROM unnest(@ids) AS selected(id)
+            WHERE (work.kind, work.request_key, work.input_revision) = ('document-admission', selected.id::text, selected.id)
+              AND work.next_attempt_at <= statement_timestamp()
+            """, new { ids }, cancellationToken: token));
 
     internal static Task FinishAsync(NpgsqlConnection db, NpgsqlTransaction? tx, long[] ids, string outcome,
         CancellationToken token, Guid? eventId = null, long[]? pending = null) =>

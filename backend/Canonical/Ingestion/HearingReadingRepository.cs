@@ -129,7 +129,7 @@ internal static class HearingReadingRepository
                                THEN NULL ELSE q.outcome END
             FROM ingestion.available_document_reading d
             WHERE q.kind = 'document-admission' AND q.input_revision = d.id AND d.source = @source
-              AND q.admission_fingerprint IS DISTINCT FROM @fingerprint
+              AND (q.admission_fingerprint IS DISTINCT FROM @fingerprint OR q.outcome = 'review-pending')
               AND (d.analysis_input ? 'HearingAnnex' OR d.analysis_input ? 'ReportPage'
                    OR (d.analysis_input ? 'Hearing' AND @fields = @dated))
               AND (d.analysis_input->>'HearingGrantId', d.analysis_input->>'HearingGrantSha256',

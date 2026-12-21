@@ -215,44 +215,4 @@ internal sealed partial class DocumentExtraction
             return index == selected.Length;
         }
     }
-
-    private async Task<string?> SubmitRelationAsync(IAnalysisBinding binding, Func<bool> permitted, EnrichmentClaim claim,
-        DocumentAnalysisAttempt attempt, DocumentAnalysisStore store, DocumentApproval approval, CancellationToken token)
-    {
-        Task<string?>? submission = null;
-        await using (var db = await dataSource.OpenConnectionAsync(token))
-        await using (var tx = await db.BeginTransactionAsync(token))
-        {
-            // Hold the source and binding locks until dispatch starts, as a withdrawal
-            // between reservation and transfer must prevent sending historical passages.
-            if (await binding.IsAvailableAsync(db, tx, claim, token) &&
-                await EnrichmentQueue.LockCurrentAsync(db, tx, claim with { Continuation = attempt.Id.ToString() }, token) &&
-                await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
-                    SELECT true FROM knowledge.document_analysis_binding b
-                    JOIN knowledge.document_analysis_attempt a ON a.id = b.attempt_id
-                    JOIN ingestion.available_document_reading d ON d.id = b.input_document_id
-                    WHERE (d.id, d.sha256, d.input_sha256) = (@DocumentId, @Sha256, @InputSha256)
-                      AND b.request_key = 'reading:' || @RequestKey AND b.withdrawn_at IS NULL
-                      AND a.id = @Id AND a.payload_redacted_at IS NULL AND a.request_json = @RequestJson
-                      AND a.status = 'submission_started' AND a.origin_lease_token = @LeaseToken
-                    FOR SHARE OF b, a
-                    """, new
-                {
-                    approval.DocumentId,
-                    approval.Sha256,
-                    approval.InputSha256,
-                    claim.RequestKey,
-                    claim.LeaseToken,
-                    attempt.Id,
-                    attempt.RequestJson
-                }, tx, cancellationToken: token)) && permitted())
-            {
-                submission = luna!.SubmitAsync(claim, attempt, store, token);
-            }
-        }
-        if (submission is not null)
-            return await submission;
-        await store.RejectAsync(claim, attempt.Id, "transfer-pending", DateTimeOffset.UtcNow, token);
-        return "transfer-pending";
-    }
 }

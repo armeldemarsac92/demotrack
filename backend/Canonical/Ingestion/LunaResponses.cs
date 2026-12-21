@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -39,7 +38,7 @@ internal sealed partial class LunaResponses(HttpClient client, string key, strin
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
-    internal OpenAiRequest Prepare(string instructions, string input, DocumentNotice? notice = null, bool batch = false)
+    internal OpenAiRequest Prepare(string instructions, string input, DocumentNotice? notice = null)
     {
         var json = JsonSerializer.Serialize(new
         {
@@ -47,7 +46,6 @@ internal sealed partial class LunaResponses(HttpClient client, string key, strin
             instructions,
             input,
             store = false,
-            service_tier = batch ? null : "default",
             truncation = "disabled",
             prompt_cache_options = new { mode = "explicit" },
             metadata = notice
@@ -55,9 +53,7 @@ internal sealed partial class LunaResponses(HttpClient client, string key, strin
 
         // Reserve the provider's full context and output allowance at the highest applicable rates.
         var maximum = Price(MaximumInputTokens, MaximumOutputTokens, cached: 0, written: MaximumInputTokens);
-        if (batch)
-            return new OpenAiRequest(json, maximum * BatchRate, BatchPricingVersion, Destination);
-        return new OpenAiRequest(json, maximum, europe ? "luna-standard-eu-2026-12-14" : "luna-standard-2026-12-14");
+        return new OpenAiRequest(json, maximum, BatchPricingVersion, Destination);
     }
 
     internal static (string Outcome, DateTimeOffset? RetryAt)? Refusal(HttpStatusCode? code, DateTimeOffset? retryAt = null)
@@ -72,38 +68,6 @@ internal sealed partial class LunaResponses(HttpClient client, string key, strin
         };
     }
 
-    internal async Task<string?> SubmitAsync(EnrichmentClaim claim, DocumentAnalysisAttempt attempt,
-        DocumentAnalysisStore store, CancellationToken token)
-    {
-        if (attempt.Status != "submission_started" || attempt.RequestJson is not { } json)
-            throw new InvalidOperationException("The OpenAI Responses attempt must be reserved before submission.");
-
-        using var request = Request(HttpMethod.Post, "/v1/responses", attempt.Id);
-        request.Content = new StringContent(json, Encoding.UTF8, "application/json");
-
-        string body;
-        try
-        {
-            using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
-            var retry = response.Headers.RetryAfter;
-            if (Refusal(response.StatusCode, retry?.Date ?? DateTimeOffset.UtcNow + retry?.Delta) is { } refusal)
-            {
-                await store.RejectAsync(claim, attempt.Id, refusal.Outcome, refusal.RetryAt, token);
-                return refusal.Outcome;
-            }
-            response.EnsureSuccessStatusCode();
-            body = await response.Content.ReadAsStringAsync(token);
-        }
-        catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException)
-        {
-            throw new HttpRequestException("The OpenAI Responses outcome is unknown.", null,
-                (error as HttpRequestException)?.StatusCode);
-        }
-
-        await RecordAsync(store, attempt.Id, body, false, token);
-        return null;
-    }
-
     private HttpRequestMessage Request(HttpMethod method, string path, Guid requestId)
     {
         var host = europe ? "eu.api.openai.com" : "api.openai.com";
@@ -114,7 +78,7 @@ internal sealed partial class LunaResponses(HttpClient client, string key, strin
         return request;
     }
 
-    internal Task RecordAsync(DocumentAnalysisStore store, Guid attemptId, string body, bool batch, CancellationToken token)
+    internal Task RecordAsync(DocumentAnalysisStore store, Guid attemptId, string body, CancellationToken token)
     {
         string? remoteId = null;
         string? usageJson = null;
@@ -128,7 +92,7 @@ internal sealed partial class LunaResponses(HttpClient client, string key, strin
                 if (root.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
                 {
                     usageJson = usage.GetRawText();
-                    cost = Cost(usage) * (batch ? BatchRate : 1m);
+                    cost = Cost(usage);
                 }
                 if (root.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String)
                     remoteId = id.GetString();
@@ -166,7 +130,7 @@ internal sealed partial class LunaResponses(HttpClient client, string key, strin
             outputCost *= 1.5m;
         }
 
-        return (inputCost + outputCost) * (europe ? 1.10m : 1m) / 1_000_000;
+        return (inputCost + outputCost) * BatchRate * (europe ? 1.10m : 1m) / 1_000_000;
     }
 
     private static bool TryCount(JsonElement element, string property, out int value, bool optional = false)

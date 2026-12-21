@@ -52,7 +52,7 @@ internal sealed class BodaccMandates(NpgsqlDataSource dataSource, IHttpClientFac
             WHERE (e.event_id, e.revision) = (r.admission_event_id, r.input_revision)
             """, token);
         using var client = clients.CreateClient(Source);
-        var cache = new Dictionary<Mandate, (BiographyOrganizationAttestation? Attestation, string? EndedSiren)>();
+        var cache = new Dictionary<Mandate, (BiographyOrganizationAttestation? Attestation, string? EndedSiren, bool Pending)>();
         var outcome = "idle";
         for (var index = 0; index < size; index++)
         {
@@ -79,11 +79,13 @@ internal sealed class BodaccMandates(NpgsqlDataSource dataSource, IHttpClientFac
                         token, requireComplete: true, reportCorrection: id => corrections.Add(id));
 
                 if (!cache.ContainsKey(key))
-                    cache[key] = await BiographyBodaccEvidence.CheckMandateAsync(client, clock, mandate.GivenName,
+                {
+                    var readings = new BodaccAdministration.Readings(services);
+                    var check = await BiographyBodaccEvidence.CheckMandateAsync(client, clock, mandate.GivenName,
                         mandate.FamilyName, mandate.OrganizationName, mandate.Title, mandate.FromDay, mandate.ThroughDay,
-                        mandate.DeclaredStart, mandate.DeclaredEnd,
-                        (notice, company, ct) => BodaccAdministration.ReadAsync(services, notice, company, ct),
-                        id => corrections.Add(id), token);
+                        mandate.DeclaredStart, mandate.DeclaredEnd, readings.ReadAsync, id => corrections.Add(id), token);
+                    cache[key] = (check.Attestation, check.EndedSiren, readings.Pending);
+                }
             }
             catch (Exception error) when (!token.IsCancellationRequested &&
                 error is BodaccHistoryIncompleteException or HttpRequestException or OperationCanceledException or IOException)
@@ -119,7 +121,14 @@ internal sealed class BodaccMandates(NpgsqlDataSource dataSource, IHttpClientFac
                     await new SnapshotStore(dataSource).WithdrawAsync(Source, "document", id, CancellationToken.None);
             }
 
-            var (attestation, endedSiren) = cache[key];
+            var (attestation, endedSiren, pending) = cache[key];
+            if (pending)
+            {
+                // A missing independent reading is neither a negative check nor a revocation.
+                await EnrichmentQueue.FinishAsync(db, null, claim, "analysis-queued", clock.GetUtcNow().AddHours(1), false, token);
+                outcome = "analysis-queued";
+                continue;
+            }
             outcome = await PublishAsync(db, claim, mandate, attestation, endedSiren, token);
         }
         return outcome;

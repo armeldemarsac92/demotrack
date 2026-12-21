@@ -57,13 +57,16 @@ public sealed partial class BiographyNoticesTests
         if (ambiguous)
             answer = answer with { Verdict = "incertitude", Portee = [], Fin = null, Lien = null, Renvoi = null };
         var independent = ambiguous ? answer : answer with { Lien = text, Renvoi = "Pour le premier exercice" };
+        var otherJudgment = new PositionRelationJudgment(2, null, Holder, true, "incertitude", [],
+            null, null, null, null, null, null, null, null, [new(1, Holder), new(2, text)],
+            [new(1, Holder), new(2, $"{Holder} a exercé comme directrice au Conseil fictif de 2020 à 2022.")]);
+        string Both(PositionRelationJudgment firstReading) =>
+            JsonSerializer.Serialize(firstReading, JsonSerializerOptions.Web) + "\n" + JsonSerializer.Serialize(otherJudgment, JsonSerializerOptions.Web);
         Assert.Empty(settings.GetSection("Canonical:PositionCorrections").GetChildren());
         await BiographyCapture.StageAsync(database, settings, BiographyNotices.Ecologie, [current], [], 1, sha,
             Acquired.AddMinutes(2), default);
-        using var provider = new HttpClient(new Replies(["", JsonSerializer.Serialize(answer, JsonSerializerOptions.Web),
-            JsonSerializer.Serialize(independent, JsonSerializerOptions.Web)]));
-        var result = await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Ecologie,
-            new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false)), default);
+        var result = await ResumeWithRepliesAsync(database, settings, BiographyNotices.Ecologie,
+            ["", Both(answer), Both(independent)]);
         Assert.Equal("accepted", result?.Outcome);
         await projection.ProjectAsync(ObservationBatchAccepted.Create(result!.BatchId!.Value, Source, result.Revision), default);
         if (delayed)
@@ -86,7 +89,7 @@ public sealed partial class BiographyNoticesTests
             """, new { sha }));
         Assert.Equal(ambiguous ? "incertitude" : "rectification", await db.QuerySingleAsync<string>("""
             SELECT verdict FROM knowledge.position_relation r JOIN ingestion.document d ON d.id = r.document_id
-            WHERE d.sha256 = @sha AND verdict IS NOT NULL
+            WHERE d.sha256 = @sha AND candidate = 1 AND verdict IS NOT NULL
             """, new { sha }));
         await using var api = await StartApiAsync(database);
         using var http = new HttpClient { BaseAddress = new Uri(api.Urls.Single()) };

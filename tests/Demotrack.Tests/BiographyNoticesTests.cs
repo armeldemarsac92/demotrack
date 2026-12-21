@@ -35,12 +35,13 @@ public sealed partial class BiographyNoticesTests
         registrations.AddSingleton(config);
         registrations.AddSingleton(TimeProvider.System);
         registrations.AddHttpClient();
-        SourceCatalog.RegisterDocumentBatches(registrations);
+        SourceCatalog.RegisterDocumentBatches(registrations, config);
         using var services = registrations.BuildServiceProvider();
         var documents = services.GetServices<DocumentBatchSource>().Select(adapter => adapter.Source).ToArray();
-        Assert.Contains(JorfConnector.Source, documents);
-        Assert.Contains(Source, documents);
-        Assert.Contains(BercyBiographyConnector.Source, documents);
+        string[] expected = [JorfConnector.Source, HatvpConnector.Source, EthicsConnector.Source, BodaccMandates.Source,
+            Source, BercyBiographyConnector.Source, .. HearingSource.BuiltIn.Select(s => s.Source),
+            .. ProfessionalPublisher.BuiltIn.Select(p => p.Source)];
+        Assert.Equal(expected.Order(), documents.Order());
         Assert.True(SourceCatalog.Get(BiographyConnector.Source).AcceptsArchive);
         Assert.True(SourceCatalog.SupportsImport(BiographyConnector.Source));
         Assert.NotNull(EnrichmentCatalog.Find(Source));
@@ -48,7 +49,10 @@ public sealed partial class BiographyNoticesTests
         Assert.Equal(TimeSpan.FromDays(7), CanonicalWorker.EnabledSchedules(config).Single(s => s.Source == Source).Interval);
         Assert.Equal(TimeSpan.FromDays(1), CanonicalWorker.EnabledSchedules(config).Single(s => s.Source == BercyBiographyConnector.Source).Interval);
         Assert.DoesNotContain(CanonicalWorker.EnabledSchedules(config), s => s.Source == BiographyConnector.Source);
+        config[BodaccAdministration.Authorizations + ":0:MayUpload"] = "true";
+        Assert.Contains(EnrichmentCatalog.Scheduled(config), job => job.Kind == "biography-manifest");
         config["Sync:Sources:biographies"] = "true";
+        Assert.DoesNotContain(EnrichmentCatalog.Scheduled(config), job => job.Kind == "biography-manifest");
         Assert.Equal(TimeSpan.FromDays(30), CanonicalWorker.EnabledSchedules(config).Single(s => s.Source == BiographyConnector.Source).Interval);
     }
 
@@ -96,18 +100,19 @@ public sealed partial class BiographyNoticesTests
         settings[chapter + "Destination"] = DocumentExtraction.Digest("Global:qualification");
         settings[chapter + "Reference"] = "synthetic-grant";
         settings[chapter + "MayPublish"] = "true";
+        settings[chapter + "MayUpload"] = "true";
         settings[chapter + "Passages:0"] = "1";
         Assert.Equal("analysis-queued", (await BiographyCapture.StageAsync(database, settings, BiographyNotices.Ecologie,
             [capture], [], 1, Hash, Acquired.AddMinutes(1), default)).Outcome);
-        using var provider = new HttpClient(new Replies([
+        var replies = new string[]
+        {
             JsonSerializer.Serialize(new { fait = Passage, preuves = new[] { new { passage = 2, citation = Passage } } }),
             """{"n":1,"nature":"exercice","modalite":"affirme","titulaire":"Camille Exemple","fonction":"directrice","organisme":"Conseil fictif","debut":{"texte":"juin 2021","valeur":"2021-06"},"fin":{"texte":"août 2022","valeur":"2022-08"}}""",
             JsonSerializer.Serialize(new { n = 1, titulaire = Holder, nature = "exercice", fonction = "directrice", organisme = "Conseil fictif",
                 debut = new { texte = "juin 2021", valeur = "2021-06" }, fin = new { texte = "août 2022", valeur = "2022-08" },
                 affirmee = true, seule = true, preuves = new[] { new { passage = 2, citation = Passage } } })
-        ]));
-        var reader = new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false));
-        var result = await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Ecologie, reader, default);
+        };
+        var result = await ResumeWithRepliesAsync(database, settings, BiographyNotices.Ecologie, replies);
         Assert.Equal("accepted", result?.Outcome);
         var projection = new IdentityProjection(database);
         await projection.ProjectAsync(ObservationBatchAccepted.Create(result!.BatchId!.Value, Source, result.Revision), default);
@@ -160,14 +165,13 @@ public sealed partial class BiographyNoticesTests
         Assert.False(await db.ExecuteScalarAsync<bool>("SELECT EXISTS (SELECT FROM ingestion.document WHERE url = @Url)", later.Document));
         Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT jsonb_array_length(analysis_input->'Passages') FROM ingestion.document WHERE url = @Url", authorized.Document));
 
-        // The first request becomes indeterminate; the second notice still has three independent answers.
-        using var provider = new HttpClient(new Replies([null, .. ExerciseReplies(authorized)]));
-        var reader = new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false));
+        // The first line is refused; the second notice still has three independent answers.
         var projection = new IdentityProjection(database);
-        await Publish(reader, "accepted", 1);
+        await Publish(await ResumeWithNoticeRepliesAsync(database, settings, BiographyNotices.Ecologie,
+            [(unknown, [null]), (authorized, ExerciseReplies(authorized))]), "accepted", 1);
         Assert.False(await db.ExecuteScalarAsync<bool>("SELECT completed FROM ingestion.biography_capture WHERE source = @source", new { source = Source }));
         Assert.Equal(4, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
-        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt WHERE status IN ('submission_started', 'outcome_unknown')"));
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt WHERE status = 'retryable_failure'"));
         Assert.False(await db.ExecuteScalarAsync<bool>("""
             SELECT EXISTS (SELECT FROM knowledge.document_analysis_attempt WHERE request_json LIKE '%' || @holder || '%'
                 OR request_json LIKE '%' || @unapproved || '%')
@@ -177,15 +181,17 @@ public sealed partial class BiographyNoticesTests
         await BiographyCapture.StageAsync(database, settings, BiographyNotices.Ecologie, notices, [], notices.Length, Hash,
             Acquired.AddMinutes(1), default);
         Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.document WHERE analysis_input IS NOT NULL"));
-        await Publish(new DocumentExtraction(database, null), "unchanged", 1);
+        await Publish(await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Ecologie,
+            new DocumentExtraction(database, null), default), "unchanged", 1);
         Assert.Equal(4, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
 
-        // An explicitly granted notice can be collected later, with compatible prior answers reused.
+        // The rejected notice keeps its publication rights but loses upload permission.
+        // A newly granted notice can progress while compatible prior answers are reused.
+        settings[BiographyCapture.Authorizations + ":0:MayUpload"] = "false";
         Authorize(later, 2);
         Assert.Equal("analysis-queued", (await BiographyCapture.StageAsync(database, settings, BiographyNotices.Ecologie,
             notices, [], notices.Length, Hash, Acquired.AddMinutes(2), default)).Outcome);
-        using var secondProvider = new HttpClient(new Replies(ExerciseReplies(later)));
-        await Publish(new DocumentExtraction(database, new LunaResponses(secondProvider, "test", "qualification", false)), "accepted", 2);
+        await Publish(await ResumeWithRepliesAsync(database, settings, BiographyNotices.Ecologie, ExerciseReplies(later)), "accepted", 2);
         Assert.Equal(7, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
         Assert.False(await db.ExecuteScalarAsync<bool>("SELECT completed FROM ingestion.biography_capture WHERE source = @source", new { source = Source }));
 
@@ -201,12 +207,12 @@ public sealed partial class BiographyNoticesTests
             settings[chapter + "Destination"] = DocumentExtraction.Digest("Global:qualification");
             settings[chapter + "Reference"] = "synthetic-grant-" + ordinal;
             settings[chapter + "MayPublish"] = "true";
+            settings[chapter + "MayUpload"] = "true";
             settings[chapter + "Passages:0"] = "1";
         }
 
-        async Task Publish(DocumentExtraction extraction, string outcome, int count)
+        async Task Publish(SnapshotResult? result, string outcome, int count)
         {
-            var result = await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Ecologie, extraction, default);
             Assert.Equal(outcome, result?.Outcome);
             if (result?.BatchId is { } batch && result.Outcome == "accepted")
                 await projection.ProjectAsync(ObservationBatchAccepted.Create(batch, Source, result.Revision), default);
@@ -373,7 +379,7 @@ public sealed partial class BiographyNoticesTests
             Permit(settings, notice.Id, notice.Document.Sha256, i, source);
         }
         settings[BiographyCapture.Authorizations + ":1:Passages:1"] = "2";
-        var first = await Publish([original], ExerciseReplies(original, "2010", "2010", "2012", "2012"), 0);
+        var first = await Publish([original], [(original, ExerciseReplies(original, "2010", "2010", "2012", "2012"))], 0);
         await AssertEpisodes(("2010", "2012", Hash));
         var firstProof = CanonicalReads.Reference("position", source, first.Revision, ExerciseKey("2010", "2012"));
 
@@ -384,7 +390,7 @@ public sealed partial class BiographyNoticesTests
             replacementReplies[1] + "\n" + independentReplies[1], independentReplies[2] };
         var otherReplies = ExerciseReplies(other, "2015", "2015", "2018", "2018");
         var notices = reverse ? new[] { other, challenged } : [challenged, other];
-        var next = await Publish(notices, reverse ? [.. otherReplies, .. challengedReplies] : [.. challengedReplies, .. otherReplies], 1);
+        var next = await Publish(notices, [(challenged, challengedReplies), (other, otherReplies)], 1);
         var pending = await db.QuerySingleAsync<(string Reason, string Reference, string ObsoleteKey, string ReplacementKey, long Previous, int Answers)>("""
             SELECT reason, correction->>'Reference', correction->>'ObsoleteKey', correction->>'ReplacementKey',
                 obsolete_observation_id, cardinality(attempts)
@@ -422,7 +428,7 @@ public sealed partial class BiographyNoticesTests
         await AssertApiEpisodes("2015", [("2015", "2018")]);
 
         CorrectFirstExercise(settings, confirmed.Document.Sha256, source);
-        var replacement = await Publish([confirmed], ExerciseReplies(confirmed, "2010", "2010", "2013", "2013"), 2);
+        var replacement = await Publish([confirmed], [(confirmed, ExerciseReplies(confirmed, "2010", "2010", "2013", "2013"))], 2);
         var replacementProof = CanonicalReads.Reference("position", source, replacement.Revision, ExerciseKey("2010", "2013"));
         await AssertEpisodes(("2010", "2013", confirmed.Document.Sha256), ("2015", "2018", other.Document.Sha256), ("2020", "2022", challenged.Document.Sha256));
         Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/api/canonical/sources/" + firstProof)).StatusCode);
@@ -469,13 +475,12 @@ public sealed partial class BiographyNoticesTests
             [holder, .. episodes.Select(e => $"{holder} a exercé comme directrice au Conseil fictif de {e.Start} à {e.End}.")],
             Enumerable.Range(0, episodes.Length + 1).ToArray());
 
-        async Task<SnapshotResult> Publish(BiographyCaptureNotice[] notices, string[] replies, int edition)
+        async Task<SnapshotResult> Publish(BiographyCaptureNotice[] notices,
+            (BiographyCaptureNotice Notice, string?[] Answers)[] replies, int edition)
         {
             Assert.Equal("analysis-queued", (await BiographyCapture.StageAsync(database, settings, adapter, notices, [], notices.Length,
                 new string((char)('a' + edition), 64), Acquired.AddMinutes(edition), default)).Outcome);
-            using var provider = new HttpClient(new Replies(replies));
-            var result = await BiographyNotices.ResumeAsync(database, settings, adapter,
-                new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false)), default);
+            var result = await ResumeWithNoticeRepliesAsync(database, settings, adapter, replies);
             Assert.Equal("accepted", result?.Outcome);
             await projection.ProjectAsync(ObservationBatchAccepted.Create(result!.BatchId!.Value, source, result.Revision), default);
             return result;
@@ -515,10 +520,8 @@ public sealed partial class BiographyNoticesTests
         var third = ExerciseReplies(independent, "2015", "2015", "2018", "2018");
         Assert.Equal("analysis-queued", (await BiographyCapture.StageAsync(database, settings, BiographyNotices.Ecologie,
             [challenged, independent], [], 2, sha, Acquired.AddMinutes(1), default)).Outcome);
-        using var provider = new HttpClient(new Replies([first[0] + "\n" + second[0], first[1] + "\n" + second[1],
-            first[2] + "\n" + second[2], .. third, "", ""]));
-        var result = await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Ecologie,
-            new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false)), default);
+        var result = await ResumeWithNoticeRepliesAsync(database, settings, BiographyNotices.Ecologie,
+            [(challenged, first.Zip(second, (a, b) => a + "\n" + b).ToArray()), (independent, [.. third, "", ""])]);
         Assert.Equal("accepted", result?.Outcome);
         await projection.ProjectAsync(ObservationBatchAccepted.Create(result!.BatchId!.Value, Source, result.Revision), default);
         Assert.Equal("incompatible-exercise", await db.QuerySingleAsync<string>("SELECT reason FROM knowledge.position_correction_review"));
@@ -546,9 +549,8 @@ public sealed partial class BiographyNoticesTests
         var variant = ExerciseReplies(notice, "2010", "2010", "2012", "2012", index: 2, title: "Directrice");
         Assert.Equal("analysis-queued", (await BiographyCapture.StageAsync(database, settings, BiographyNotices.Ecologie,
             [notice], [], 1, sha, Acquired.AddMinutes(1), default)).Outcome);
-        using var provider = new HttpClient(new Replies(replacement.Zip(variant, (a, b) => a + "\n" + b)));
-        var result = await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Ecologie,
-            new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false)), default);
+        var result = await ResumeWithRepliesAsync(database, settings, BiographyNotices.Ecologie,
+            replacement.Zip(variant, (a, b) => a + "\n" + b).ToArray());
         Assert.Equal("accepted", result?.Outcome);
         await projection.ProjectAsync(ObservationBatchAccepted.Create(result!.BatchId!.Value, Source, result.Revision), default);
         Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM read_model.position"));
@@ -602,9 +604,17 @@ public sealed partial class BiographyNoticesTests
             "Parcours professionnel", [Holder, $"{Holder} a exercé comme {title} au Conseil fictif de {episode.Start} à {episode.End}."], [0, 1]);
         Assert.Equal("analysis-queued", (await BiographyCapture.StageAsync(database, settings, BiographyNotices.Ecologie,
             [capture], [], 1, episode.Sha, Acquired.AddMinutes(ordinal), default)).Outcome);
-        using var provider = new HttpClient(new Replies([.. ExerciseReplies(capture, episode.Start, episode.Start, episode.End, episode.End, title: title), "", ""]));
-        var result = await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Ecologie,
-            new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false)), default);
+        // An explicit abstention covers each earlier exercise. A blank answer would
+        // instead leave a supplemental question queued for the next edition.
+        var previous = new[] { (Start: "2010", End: "2012"), (Start: "2020", End: "2022") };
+        var comparison = string.Join('\n', previous.Take(ordinal).Select((prior, index) =>
+            JsonSerializer.Serialize(new PositionRelationJudgment(index + 1, null, Holder, true, "incertitude", [],
+                null, null, null, null, null, null, null, null,
+                [new(1, Holder), new(2, capture.Passages[1])],
+                [new(1, Holder), new(2, $"{Holder} a exercé comme directrice au Conseil fictif de {prior.Start} à {prior.End}.")]),
+                JsonSerializerOptions.Web)));
+        var result = await ResumeWithRepliesAsync(database, settings, BiographyNotices.Ecologie,
+            [.. ExerciseReplies(capture, episode.Start, episode.Start, episode.End, episode.End, title: title), comparison, comparison]);
         Assert.Equal("accepted", result?.Outcome);
         return ObservationBatchAccepted.Create(result!.BatchId!.Value, Source, result.Revision);
     }
@@ -832,15 +842,15 @@ public sealed partial class BiographyNoticesTests
                 hash, Acquired.AddMinutes(ordinal), default)).Outcome);
             var evidence = new[] { new { passage = 2, citation = paragraph } };
             var date = new { texte = dayText, valeur = day };
-            using var provider = new HttpClient(new Replies([
+            var replies = new string[]
+            {
                 JsonSerializer.Serialize(new { fait = paragraph, preuves = evidence }),
                 JsonSerializer.Serialize(new { n = 1, nature = "nomination", modalite = "affirme", titulaire = holder,
                     fonction = "directrice", organisme = "Conseil fictif", date }),
                 JsonSerializer.Serialize(new { n = 1, titulaire = holder, nature = "nomination", fonction = "directrice",
                     organisme = "Conseil fictif", debut = date, fin = (object?)null, affirmee = true, seule = true, preuves = evidence })
-            ]));
-            var result = await BiographyNotices.ResumeAsync(database, settings, BiographyNotices.Bercy,
-                new DocumentExtraction(database, new LunaResponses(provider, "test", "qualification", false)), default);
+            };
+            var result = await ResumeWithRepliesAsync(database, settings, BiographyNotices.Bercy, replies);
             Assert.Equal("accepted", result?.Outcome);
             await projection.ProjectAsync(ObservationBatchAccepted.Create(result!.BatchId!.Value, source, result.Revision), default);
             return result;
@@ -999,6 +1009,7 @@ public sealed partial class BiographyNoticesTests
         settings[chapter + "Destination"] = DocumentExtraction.Digest("Global:qualification");
         settings[chapter + "Reference"] = "synthetic-grant";
         settings[chapter + "MayPublish"] = "true";
+        settings[chapter + "MayUpload"] = "true";
         settings[chapter + "Passages:0"] = "1";
     }
 
@@ -1008,24 +1019,48 @@ public sealed partial class BiographyNoticesTests
     private static SourceDocument Document(string id, string url) => new(id + ":" + Hash, "Institution fictive", "Notices", id, url,
         Holder, Acquired.ToString("O"), "2026-09-11", "", "Licence ouverte Etalab 2.0", Hash);
 
-    private sealed class Replies(IEnumerable<string?> answers) : HttpMessageHandler
+    private static Task<SnapshotResult?> ResumeWithRepliesAsync(NpgsqlDataSource database, IConfiguration settings,
+        BiographyNotices.ReadingAdapter adapter, string?[] replies, IHttpClientFactory? clients = null, TimeProvider? clock = null) =>
+        ResumeWithBatchAsync(database, settings, adapter, new BatchReplies(replies), replies.Length, clients, clock);
+
+    internal static Task<SnapshotResult?> ResumeWithNoticeRepliesAsync(NpgsqlDataSource database, IConfiguration settings,
+        BiographyNotices.ReadingAdapter adapter, (BiographyCaptureNotice Notice, string?[] Answers)[] replies,
+        TimeProvider? clock = null)
     {
-        private readonly Queue<string?> replies = new(answers);
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        var queues = replies.Select(r => (r.Notice, Answers: new Queue<string?>(r.Answers))).ToArray();
+        var provider = new BatchReplies(body =>
         {
-            var text = replies.Dequeue();
-            if (text is null)
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(JsonSerializer.Serialize(new
-                {
-                    model = LunaResponses.Model,
-                    status = "completed",
-                    output = new[] { new { type = "message", role = "assistant", status = "completed", content = new[] { new { type = "output_text", text } } } },
-                    usage = new { input_tokens = 20, input_tokens_details = new { cached_tokens = 0, cache_write_tokens = 0 }, output_tokens = 32 }
-                }))
-            });
+            using var input = JsonDocument.Parse(body.GetProperty("input").GetString()!);
+            var question = input.RootElement;
+            // A batch can contain different reading stages for several notices.
+            // Choose each answer using only the current notice's passages.
+            var passages = question.ValueKind == JsonValueKind.Object
+                ? question.GetProperty("passages").EnumerateArray().Select(p => p.GetString())
+                : question.EnumerateArray().SelectMany(p => p.TryGetProperty("texte", out var text)
+                    ? new[] { text.GetString() } : p.GetProperty("citations").EnumerateArray().Select(c => c.GetString()));
+            return queues.Single(q => q.Notice.Passages.Skip(1).Intersect(passages).Any()).Answers.Dequeue();
+        });
+        return ResumeWithBatchAsync(database, settings, adapter, provider, replies.Sum(r => r.Answers.Length), clock: clock);
+    }
+
+    private static async Task<SnapshotResult?> ResumeWithBatchAsync(NpgsqlDataSource database, IConfiguration settings,
+        BiographyNotices.ReadingAdapter adapter, BatchReplies replies, int limit,
+        IHttpClientFactory? clients = null, TimeProvider? clock = null)
+    {
+        using var provider = new HttpClient(replies);
+        var luna = new LunaResponses(provider, "test", "qualification", false);
+        var extraction = new DocumentExtraction(database, limit == 0 ? null : luna);
+        var source = BiographyNotices.BatchSource(database, settings, adapter, clients, clock);
+        SnapshotResult? result = null;
+        while (true)
+        {
+            var current = await source.Resume(extraction, default);
+            if (current?.Outcome == "accepted" || result?.Outcome != "accepted" && current is not null)
+                result = current;
+            if (replies.Calls >= limit)
+                return result;
+            if (!await BatchReplies.DrainAsync(database, luna, source) && current?.Outcome != "accepted")
+                return result;
         }
     }
 }

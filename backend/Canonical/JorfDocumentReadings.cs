@@ -20,8 +20,6 @@ internal sealed partial record JorfReading
     private sealed record Capture(Guid BatchId, JorfSnapshot Archive, string[] Passages, string ArticleId,
         string TextId, DateOnly PublishedOn, string Path, JorfConnector.StockCabinetEvidence? Issuer);
 
-    internal const string BatchStock = "Canonical:JorfResponses:BatchStock";
-
     private const string NewerStock = """
         SELECT b.source, b.revision
         FROM ingestion.batch b
@@ -33,35 +31,44 @@ internal sealed partial record JorfReading
 
     internal static DocumentBatchSource BatchSource(NpgsqlDataSource dataSource, IConfiguration configuration)
     {
-        return new(JorfConnector.Source, () => BatchOptions(configuration).Enabled, Allowed,
+        return new(JorfConnector.Source, () => Options(configuration).Enabled, Allowed,
             (reader, token) => ResumeAsync(dataSource, configuration, reader, null, token));
 
         async Task<HashSet<long>> Allowed(NpgsqlConnection db, long[] documents, CancellationToken token)
         {
-            var active = await db.QueryAsync<(long Id, string Article, string Sha256, string Reference, string Destination)>(new CommandDefinition($"""
+            var active = await db.QueryAsync<(long Id, string Article, string Sha256, string Reference, string Destination, bool Daily)>(new CommandDefinition($"""
                 SELECT article.id, article.analysis_input ->> 'ArticleId', source.sha256, article.analysis_input ->> 'Authorization',
-                       article.analysis_input ->> 'Destination'
+                       article.analysis_input ->> 'Destination', origin.coverage_start IS NULL
                 FROM ingestion.document article
                 JOIN ingestion.batch origin ON origin.id = (article.analysis_input ->> 'BatchId')::uuid
                 JOIN ingestion.document source ON source.id = origin.document_id
                 WHERE article.id = ANY(@documents) AND article.source = 'jorf'
-                  AND origin.source = article.source AND origin.coverage_start IS NOT NULL
-                  AND article.analysis_input -> 'Archive' ->> 'Stock' IS NOT NULL
+                  AND origin.source = article.source
+                  AND (origin.coverage_start IS NOT NULL AND article.analysis_input -> 'Archive' ->> 'Stock' IS NOT NULL
+                       OR origin.coverage_start IS NULL AND article.analysis_input -> 'Archive' ->> 'Stock' IS NULL
+                           AND EXISTS (SELECT FROM ingestion.nominal_article_scope s
+                               WHERE s.batch_id = origin.id AND s.article_id = article.analysis_input ->> 'ArticleId'
+                                 AND s.text_id = article.analysis_input ->> 'TextId'))
                   AND source.sha256 = article.analysis_input ->> 'ArchiveSha256'
                   AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document w WHERE w.id = source.id)
+                  AND NOT EXISTS (SELECT FROM ingestion.jorf_removed_nominal_object r JOIN ingestion.batch newer ON newer.id = r.batch_id
+                      WHERE r.object_id IN (article.analysis_input ->> 'ArticleId', article.analysis_input ->> 'TextId')
+                        AND newer.edition_order >= origin.edition_order)
                   AND NOT EXISTS ({NewerStock})
-                  AND (origin.coverage_start <> DATE '1990-01-01' OR origin.coverage_end <> source.published_on
+                  AND (origin.coverage_start IS NULL OR origin.coverage_start <> DATE '1990-01-01' OR origin.coverage_end <> source.published_on
                        OR origin.id = (SELECT latest.id {JorfStock.PublishedStock}))
                 """, new { documents }, cancellationToken: token));
+            var options = Options(configuration);
             return active.Where(item =>
             {
                 var right = DocumentTransfer.Find(configuration, JorfStock.Authorizations, item.Article, item.Sha256, publication: true);
-                return right is { Online: true } && right.Reference == item.Reference && right.Destination == item.Destination;
+                return options.Enabled && (!item.Daily || options.Daily) && right is { Online: true } &&
+                    right.Reference == item.Reference && right.Destination == item.Destination;
             }).Select(item => item.Id).ToHashSet();
         }
     }
 
-    private static (bool Enabled, bool Daily) BatchOptions(IConfiguration configuration)
+    private static (bool Enabled, bool Daily) Options(IConfiguration configuration)
     {
         bool Read(string key, bool fallback)
         {
@@ -70,10 +77,10 @@ internal sealed partial record JorfReading
             return bool.TryParse(value, out var enabled) ? enabled : throw new InvalidDataException(key);
         }
 
-        if (!Read(BatchStock, false))
-            return (false, false);
+        var sync = Read("Sync:Enabled", true);
         var jorf = Read("Sync:Sources:jorf", true);
-        return (true, Read("Sync:Enabled", true) && jorf);
+        var history = Read("Sync:Sources:jorf-history", false);
+        return (sync && (jorf || history), sync && jorf);
     }
 
     internal static async Task<SnapshotResult?> ResumeAsync(NpgsqlDataSource dataSource, IConfiguration configuration,
@@ -81,7 +88,7 @@ internal sealed partial record JorfReading
     {
         await using var db = dataSource.CreateConnection();
         var follow = articles is null;
-        var (enabled, daily) = BatchOptions(configuration);
+        var (enabled, daily) = Options(configuration);
         var grants = configuration.GetSection(JorfStock.Authorizations).GetChildren()
             .Where(item => item["Id"] is { } id && (articles is null || articles.Contains(id))).ToArray();
         if (follow && (grants.Length == 0 || daily && await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
@@ -154,13 +161,13 @@ internal sealed partial record JorfReading
         if (article is not { Path: { }, Segments: { Length: > 0 } segments } || Find(article.ArticleId) is not { } authorization)
             return null;
 
-        var options = BatchOptions(configuration);
+        var options = Options(configuration);
         bool Permitted()
         {
             // A reload between the raw response and normalization must not strand a reservation.
             try
             {
-                return BatchOptions(configuration) == options && Find(article.ArticleId) == authorization;
+                return Options(configuration) == options && Find(article.ArticleId) == authorization;
             }
             catch (InvalidDataException)
             {
@@ -172,6 +179,7 @@ internal sealed partial record JorfReading
         await using var db = await dataSource.OpenConnectionAsync(token);
         DocumentApproval? approval;
         var historical = false;
+        var awaitingProjection = false;
         await using (var tx = await db.BeginTransactionAsync(token))
         {
             await SnapshotStore.LockSourceAsync(db, tx, JorfConnector.Source, token);
@@ -192,7 +200,7 @@ internal sealed partial record JorfReading
                                || d.withdrawal_aliases, NULL), d.collected_at,
                            EXISTS (SELECT FROM ingestion.jorf_removed_nominal_object r JOIN ingestion.batch newer ON newer.id = r.batch_id
                                WHERE r.object_id IN (@ArticleId, @TextId) AND newer.edition_order >= b.edition_order),
-                           @follow AND b.coverage_start = DATE '1990-01-01' AND b.coverage_end = d.published_on
+                           b.coverage_start IS NOT NULL AND b.coverage_start = DATE '1990-01-01' AND b.coverage_end = d.published_on
                                AND b.id IS DISTINCT FROM (SELECT latest.id {JorfStock.PublishedStock})
                     FROM ingestion.batch b JOIN ingestion.document d ON d.id = b.document_id
                     WHERE b.id = @batchId AND b.source = 'jorf'
@@ -202,7 +210,7 @@ internal sealed partial record JorfReading
                           WHERE (s.batch_id, s.text_id, s.article_id) = (b.id, @TextId, @ArticleId)))
                       AND (d.external_id, d.url, d.sha256) = (@ExternalId, @Url, @Sha256)
                       AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document w WHERE w.id = d.id)
-                    """, new { batchId, document.ExternalId, document.Url, document.Sha256, article.ArticleId, article.TextId, follow },
+                    """, new { batchId, document.ExternalId, document.Url, document.Sha256, article.ArticleId, article.TextId },
                     tx, cancellationToken: token));
             if (!Permitted())
                 return null;
@@ -271,138 +279,128 @@ internal sealed partial record JorfReading
             if (accountedSelection is null)
             {
                 var newer = (await CoveringStocksAsync(db, tx, batchId, [approval.DocumentId], token)).AsList();
-                if (newer is [{ Pending: true }] || pending && newer.Count == 0)
+                if (newer is [{ Pending: true }] || follow && pending && newer.Count == 0)
                     return await StopAsync(approval.DocumentId, "projection-pending");
                 historical = newer.Count != 0;
+                awaitingProjection = pending;
             }
             await tx.CommitAsync(token);
         }
 
         await db.CloseAsync();
-        try
+        // A live client can outlast its configuration. Offline approvals
+        // can bind archived answers but can never prepare a submission.
+        var stock = snapshot.Stock is not null;
+        var dailyPending = stock && options.Daily && await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT EXISTS (SELECT FROM ingestion.pending_jorf_daily_issues(@MappingRevision) WHERE first_check)
+            """, new { JorfStock.MappingRevision }, cancellationToken: token));
+        var online = authorization.Online && !historical && !awaitingProjection && !dailyPending &&
+            (stock ? options.Enabled : options.Daily);
+        var reader = online
+            ? extraction : new DocumentExtraction(dataSource, null);
+        var priority = stock ? 0 : 1;
+        var preferredRequests = stock ? preferred?.ToArray() : null;
+        async Task<bool> WaitingAsync((string Outcome, string? Request) stage)
         {
-            // A live client can outlast its configuration. Offline approvals
-            // can bind archived answers but can never prepare a submission.
-            var enabled = options.Enabled;
-            var batch = !historical && snapshot.Stock is not null && (enabled || follow);
-            var reader = authorization.Online && !historical && (follow ? enabled : !batch)
-                ? extraction : new DocumentExtraction(dataSource, null);
-            var priority = batch ? preferred?.ToArray() : null;
-            async Task<bool> WaitingAsync((string Outcome, string? Request) stage)
+            if (stage.Outcome is "documented" or "normalized" or "verified" or "no-anchored-fact" or "withdrawn")
+                return false;
+            if (stage is ("openai-rejected", { } requestKey) &&
+                await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+                    SELECT EXISTS (SELECT FROM knowledge.enrichment_request
+                        WHERE kind = 'document-facts'
+                          AND (request_key, input_revision) = (substring(@requestKey FROM 9), @DocumentId)
+                          AND outcome = 'openai-rejected' AND next_attempt_at IS NULL)
+                    """, new { requestKey, approval.DocumentId }, cancellationToken: token)))
+                return false;
+            if (Permitted())
             {
-                if (stage.Outcome is "documented" or "normalized" or "verified" or "no-anchored-fact" or "withdrawn")
-                    return false;
-                if (stage is ("openai-rejected", { } requestKey) &&
-                    await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
-                        SELECT EXISTS (SELECT FROM knowledge.enrichment_request
-                            WHERE kind = 'document-facts'
-                              AND (request_key, input_revision) = (substring(@requestKey FROM 9), @DocumentId)
-                              AND outcome = 'openai-rejected' AND next_attempt_at IS NULL)
-                        """, new { requestKey, approval.DocumentId }, cancellationToken: token)))
-                    return false;
-                if (authorization.Online && Permitted())
-                {
-                    if (batch)
-                        accountedSelection?.Add(article.ArticleId);
-                    if (snapshot.Stock is null && stage is ("BudgetDeferred" or OpenAiBudget.DeferredOutcome, { } waiting))
-                        preferred?.Add(waiting);
-                }
-                return true;
+                accountedSelection?.Add(article.ArticleId);
+                if (snapshot.Stock is null && stage is ("BudgetDeferred" or OpenAiBudget.DeferredOutcome, { } waiting))
+                    preferred?.Add(waiting);
             }
-
-            var reading = await reader.ReadAsync(approval, Permitted, token, requireCurrentEdition: false, batch: batch,
-                preferredRequests: priority);
-            var readingPending = await WaitingAsync(reading);
-            if (readingPending && historical && reading.Outcome == "transfer-pending")
-                await DocumentAdmission.FinishAsync(db, null, [approval.DocumentId], "evidence-pending", token);
-
-            var partial = false;
-            async Task<string?> ReviewAsync(string kind, string? holder = null, int? passage = null, bool personal = false)
-            {
-                (string Outcome, string? Request) answer;
-                try
-                {
-                    answer = await reader.ReviewAsync(approval, kind, holder, passage, Permitted, token, batch, priority, personal);
-                }
-                catch (HttpRequestException) when (!token.IsCancellationRequested)
-                {
-                    // The attempt keeps its reservation. Archived answers for other questions can still be used.
-                    partial = true;
-                    reader = new DocumentExtraction(dataSource, null);
-                    return null;
-                }
-                var waiting = await WaitingAsync(answer);
-                partial |= waiting;
-                // A terminal refusal or abstention completes the selected article
-                // without providing any evidence of silence.
-                if (DecisionReview.IsTiming(kind) && !waiting && answer.Outcome is ("no-anchored-fact" or "openai-rejected") && Permitted())
-                    accountedSelection?.Add(article.ArticleId);
-                return answer.Outcome == "verified" ? answer.Request : null;
-            }
-
-            var request = reading.Request;
-            if (reading.Outcome == "normalized" && request is not null && Permitted())
-            {
-                if (await DocumentExtraction.ReconcileAsync(db, approval, request, token) != "normalized")
-                    return null;
-                if (JorfConnector.ReviewKind(act) is { } kind)
-                {
-                    var response = await db.QuerySingleOrDefaultAsync<(string Facts, string Raw, string? Proposal)>(new CommandDefinition("""
-                        SELECT n.facts::text, raw.anchored_facts::text, CASE WHEN @appointment THEN a.response_json END
-                        FROM knowledge.document_normalized_facts n
-                        JOIN knowledge.document_analysis_attempt a ON a.id = n.attempt_id
-                        JOIN knowledge.document_analysis_attempt raw ON raw.id = n.raw_attempt_id
-                        WHERE (n.document_id, n.request_key) = (@DocumentId, @request)
-                        """, new { approval.DocumentId, request, appointment = kind == "nomination" }, cancellationToken: token));
-                    if (response.Raw is null)
-                        return null;
-                    await db.CloseAsync();
-                    var raw = JsonSerializer.Deserialize<RawFact[]>(response.Raw)!;
-                    var proposals = response.Proposal is null ? [] : DocumentExtraction.Proposals(response.Proposal, raw);
-                    foreach (var (holder, passage, personal) in Mentions(response.Facts, raw, segments, proposals))
-                        await ReviewAsync(kind, holder, passage, personal);
-                }
-            }
-            else
-                request = null;
-
-            // An execution article can prove timing without naming anyone. Never
-            // infer silence from an omission or send a sibling with this article.
-            string? timing = null, check = null;
-            if (Permitted() &&
-                act.CompleteArticleIds is { Length: > 0 } articles && articles.Contains(article.ArticleId) &&
-                !act.Facts.Any(f => f.EffectiveAt is not null) && articles.All(id => Find(id) is { MayPublish: true }))
-            {
-                partial |= readingPending;
-                if (reading.Outcome is "no-anchored-fact" or "normalized")
-                {
-                    timing = await ReviewAsync("temporalite");
-                    if (timing is not null && Permitted() && articles.All(id => Find(id) is { MayPublish: true }))
-                        check = await ReviewAsync("controle-temporalite");
-                }
-                else if (reading.Outcome == "openai-rejected" && !readingPending)
-                    accountedSelection?.Add(article.ArticleId);
-            }
-            if (partial && historical)
-                await DocumentAdmission.FinishAsync(db, null, [approval.DocumentId], "evidence-pending", token);
-            if (request is null && timing is null)
-            {
-                if (!partial && reading.Outcome is "no-anchored-fact" or "openai-rejected" or "withdrawn" && Permitted())
-                    await DocumentAdmission.FinishAsync(db, null, [approval.DocumentId], reading.Outcome, token);
-                return null;
-            }
-            if (!authorization.MayPublish)
-            {
-                if (!partial)
-                    await DocumentAdmission.FinishAsync(db, null, [approval.DocumentId], "publication-pending", token);
-                return null;
-            }
-            return Permitted() ? new(batchId, act, article, approval, request ?? "", Permitted, Find, partial, timing, check) : null;
+            return true;
         }
-        catch (HttpRequestException) when (!token.IsCancellationRequested)
+
+        var reading = await reader.ReadAsync(approval, Permitted, token, requireCurrentEdition: false,
+            preferredRequests: preferredRequests, priority: priority);
+        var readingPending = await WaitingAsync(reading);
+        if (readingPending && historical)
+            await DocumentAdmission.FinishAsync(db, null, [approval.DocumentId], "evidence-pending", token);
+
+        var partial = false;
+        async Task<string?> ReviewAsync(string kind, string? holder = null, int? passage = null, bool personal = false)
         {
+            var answer = await reader.ReviewAsync(approval, kind, holder, passage, Permitted, token,
+                preferredRequests, personal, priority: priority);
+            var waiting = await WaitingAsync(answer);
+            partial |= waiting;
+            // A terminal refusal or abstention completes the selected article
+            // without providing any evidence of silence.
+            if (DecisionReview.IsTiming(kind) && !waiting && answer.Outcome is ("no-anchored-fact" or "openai-rejected") && Permitted())
+                accountedSelection?.Add(article.ArticleId);
+            return answer.Outcome == "verified" ? answer.Request : null;
+        }
+
+        var request = reading.Request;
+        if (reading.Outcome == "normalized" && request is not null && Permitted())
+        {
+            if (await DocumentExtraction.ReconcileAsync(db, approval, request, token) != "normalized")
+                return null;
+            if (JorfConnector.ReviewKind(act) is { } kind)
+            {
+                var response = await db.QuerySingleOrDefaultAsync<(string Facts, string Raw, string? Proposal)>(new CommandDefinition("""
+                    SELECT n.facts::text, raw.anchored_facts::text, CASE WHEN @appointment THEN a.response_json END
+                    FROM knowledge.document_normalized_facts n
+                    JOIN knowledge.document_analysis_attempt a ON a.id = n.attempt_id
+                    JOIN knowledge.document_analysis_attempt raw ON raw.id = n.raw_attempt_id
+                    WHERE (n.document_id, n.request_key) = (@DocumentId, @request)
+                    """, new { approval.DocumentId, request, appointment = kind == "nomination" }, cancellationToken: token));
+                if (response.Raw is null)
+                    return null;
+                await db.CloseAsync();
+                var raw = JsonSerializer.Deserialize<RawFact[]>(response.Raw)!;
+                var proposals = response.Proposal is null ? [] : DocumentExtraction.Proposals(response.Proposal, raw);
+                foreach (var (holder, passage, personal) in Mentions(response.Facts, raw, segments, proposals))
+                    await ReviewAsync(kind, holder, passage, personal);
+            }
+        }
+        else
+            request = null;
+
+        // An execution article can prove timing without naming anyone. Never
+        // infer silence from an omission or send a sibling with this article.
+        string? timing = null, check = null;
+        if (Permitted() &&
+            act.CompleteArticleIds is { Length: > 0 } articles && articles.Contains(article.ArticleId) &&
+            !act.Facts.Any(f => f.EffectiveAt is not null) && articles.All(id => Find(id) is { MayPublish: true }))
+        {
+            partial |= readingPending;
+            if (reading.Outcome is "no-anchored-fact" or "normalized")
+            {
+                timing = await ReviewAsync("temporalite");
+                if (timing is not null && Permitted() && articles.All(id => Find(id) is { MayPublish: true }))
+                    check = await ReviewAsync("controle-temporalite");
+            }
+            else if (reading.Outcome == "openai-rejected" && !readingPending)
+                accountedSelection?.Add(article.ArticleId);
+        }
+        if (partial && historical)
+            await DocumentAdmission.FinishAsync(db, null, [approval.DocumentId], "evidence-pending", token);
+        if (request is null && timing is null)
+        {
+            if (!partial && reading.Outcome is "no-anchored-fact" or "openai-rejected" or "withdrawn" && Permitted())
+                await DocumentAdmission.FinishAsync(db, null, [approval.DocumentId], reading.Outcome, token);
             return null;
         }
+        if (!authorization.MayPublish)
+        {
+            if (Permitted())
+                accountedSelection?.Add(article.ArticleId);
+            if (!partial)
+                await DocumentAdmission.FinishAsync(db, null, [approval.DocumentId], "publication-pending", token);
+            return null;
+        }
+        return Permitted() ? new(batchId, act, article, approval, request ?? "", Permitted, Find, partial, timing, check) : null;
     }
 
     // Each named occurrence is a separate question.
