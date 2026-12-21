@@ -17,11 +17,14 @@ internal static class CanonicalOutputCache
             options.ConfigurationOptions.AbortOnConnectFail = false;
             options.InstanceName = $"demotrack:{Application}:";
         });
-        services.AddOutputCache(options => options.AddBasePolicy(builder => builder
+        services.AddOutputCache(Policy);
+    }
+
+    internal static void Policy(OutputCacheOptions options) =>
+        options.AddBasePolicy(builder => builder
             .With(context => context.HttpContext.Items.ContainsKey(typeof(CanonicalOutputCache)))
             .VaryByValue(context => new("publication", (string)context.Items[typeof(CanonicalOutputCache)]!))
-            .Expire(TimeSpan.FromSeconds(30))));
-    }
+            .Expire(TimeSpan.FromSeconds(30)));
 
     internal static void Use(WebApplication app)
     {
@@ -50,7 +53,7 @@ internal static class CanonicalOutputCache
                 }
 
                 // Recheck even a hit before sending the first byte. A withdrawal
-                // can commit while Redis or the underlying query is in flight.
+                // can commit or a proof can expire while the request is in flight.
                 context.Items[typeof(CanonicalOutputCache)] = snapshot;
                 var client = response.Body;
                 using var buffer = new MemoryStream();
@@ -64,7 +67,8 @@ internal static class CanonicalOutputCache
                     response.Body = client;
                 }
 
-                if (response.StatusCode == StatusCodes.Status200OK && snapshot != await SnapshotAsync(dataSource, token))
+                if (response.StatusCode is StatusCodes.Status200OK or StatusCodes.Status304NotModified &&
+                    snapshot != await SnapshotAsync(dataSource, token))
                 {
                     response.Clear();
                     context.Items.Remove(typeof(CanonicalOutputCache));
@@ -82,7 +86,8 @@ internal static class CanonicalOutputCache
     {
         await using var query = dataSource.CreateCommand("""
             SELECT concat_ws('|', current_database(), extract(epoch FROM pg_postmaster_start_time()),
-                current_date, pg_current_snapshot())
+                current_date, pg_current_snapshot(), extract(epoch FROM valid_until))
+            FROM read_model.publication_window
             WHERE NOT pg_is_in_recovery()
             """);
         query.CommandTimeout = 1;

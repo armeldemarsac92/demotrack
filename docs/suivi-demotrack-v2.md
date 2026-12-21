@@ -15,6 +15,8 @@ Connecteurs → extraction → normalisation → observations canoniques typées
 - À connaissances et droits identiques, retrouver les mêmes faits, décisions et preuves après livraison immédiate, tardive, inversée, répétée ou reconstruction. L’historique suit les éditions acceptées. Conserver les valeurs brutes, les périodes et leurs précisions. Une omission ne date aucune fin. Réexaminer seulement les dépendances touchées, même entre producteurs et lors de la première preuve. Propager restrictions et retraits jusqu’au cache et aux exports sans résurrection.
 - Préserver transactions, outbox, reçus, reprise idempotente et isolation des pannes. Vérifier la progression des autres sources. Instrumenter avec OpenTelemetry et des journaux structurés. Maintenir les hôtes et endpoints légers, les décisions métier en C#, les requêtes SQL localisées et les responsabilités faciles à retrouver. Une seule voie publie une conclusion.
 
+Une piste n’attribue jamais de faits, même indirectement dans le graphe. Le nom seul peut motiver une piste. La confirmation exige des preuves distinctes. Conserver les formes d’origine et distinguer identité, rattachement, changement de nom et succession juridique. Deux services ou établissements peuvent partager un identifiant parent sans être interchangeables. Appliquer les stratégies par type à l’arrivée des observations et au réexamen du stock. Toute échéance qui modifie la publication entre dans le contrôle du cache de sortie partagé, y compris sans écriture.
+
 ### Contrôle des changements
 
 Avant chaque étape, identifier la capacité partagée, le type d’entité et les candidats compatibles. Vérifier la séparation du transport, de l’adaptation, de l’orchestration, des décisions, de la persistance et des requêtes SQL. Quand une famille de sources est créée ou étendue, démontrer avec un producteur supplémentaire sur les mêmes types que son adaptateur, son mapping et sa configuration suffisent. Couvrir les droits, la panne isolée, la reprise, la réconciliation par type, les preuves révisables et le retrait. Corriger immédiatement les dérives confirmées dans le périmètre, avant toute extension qui en dépend, sans attendre 18.09. La lisibilité se vérifie sur le chemin complet, sans cible de lignes.
@@ -37,6 +39,15 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 
 ## Roadmap
 
+Priorités transversales issues de la revue de #288, avant la reprise de 18.08-58.
+
+| Type | Contrôles supplémentaires |
+|---|---|
+| [Personnes](https://github.com/armeldemarsac92/demotrack/pull/288#issuecomment-7910556873) | Mesurer depuis l’import les répétitions d’affichage, les paires jamais comparées, le manque de preuves et les homonymes. Rendre les pistes nominatives expliquées accessibles dans l’annuaire. Tester les variantes, les fautes et la fréquence du couple prénom et nom sans compter les copies comme des personnes distinctes. |
+| [Organisations](https://github.com/armeldemarsac92/demotrack/pull/288#issuecomment-7910674281) | Entreprises, associations, administrations et collectivités, avec ou sans identifiant. Évaluer dénominations, sigles, erreurs et anciens noms. Retrouver fonctions, mandats, marchés et représentation sur les fiches documentées. Prouver l’extension à un producteur supplémentaire. |
+
+Comparer aux lectures existantes sur un échantillon vérifié indépendamment. Documenter les sources méthodologiques, la précision, le rappel, les abstentions, les faux rapprochements et fusions, le coût et les fiches effectivement réunies. Inclure des exemples anonymisés et distinguer une note de similarité d’une probabilité calibrée. Vérifier annuaire, recherche, graphe, justificatifs et retour en arrière après correction ou retrait.
+
 | Étapes | Résultat requis |
 |---|---|
 | 00 à 18.07 | Conserver les preuves acquises, leurs périmètres et les critères de remplacement. Une expérience refusée laisse entière l’obligation fonctionnelle. |
@@ -46,7 +57,7 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 
 ## Travaux ponctuels
 
-**Reprise du 21 décembre 2026.** Poursuivre les employeurs communs et les téléchargements de recherche (18.08-58 et 59). Garder ouverts les parcours sans exemple réel et la latence des lectures à froid. Mesurer séparément la qualité des nouveaux jugements de vocabulaire sur un corpus indépendant et autorisé. La [demande de #255](https://github.com/armeldemarsac92/demotrack/pull/255#issuecomment-7885551142) est qualifiée sur trois notices fictives avec réponses Luna réelles. La mesure sur corpus indépendant reste ouverte.
+**Reprise du 21 décembre 2026.** Traiter les priorités de [#288](https://github.com/armeldemarsac92/demotrack/pull/288) sur les personnes puis les organisations dans des PR dédiées. Reprendre ensuite les employeurs communs et les téléchargements de recherche (18.08-58 et 59). Garder ouverts les parcours sans exemple réel et la latence des lectures à froid. Mesurer séparément la qualité des nouveaux jugements de vocabulaire sur un corpus indépendant et autorisé. La [demande de #255](https://github.com/armeldemarsac92/demotrack/pull/255#issuecomment-7885551142) est qualifiée sur trois notices fictives avec réponses Luna réelles. La mesure sur corpus indépendant reste ouverte.
 
 | Parcours | Preuve disponible et limite |
 |---|---|
@@ -91,6 +102,7 @@ Avant chaque PR, vérifier l’apport à la parité, les frontières du pipeline
 | 18.08-55, revue des épisodes | Les deux contrats et le graphe distinguent titulaire, employeur vérifié et organisme cité. Sur V, 9 groupes ont un employeur commun, 68 restent séparés et un groupe ne conserve qu’une pièce publique. Une fiche régionale expose 476 observations pour 294 faits. |
 | O10, garde du cache | Une instance aux lectures désactivées reste en 404 après réchauffement par ses voisines. Les deux instances publiques partagent les fiches et le graphe avec contrôle PostgreSQL. |
 | 18.08-56 et 57 | Les deux contrats et le site proposent les six recherches de parcours. Sur V, 4 parcours mixtes, 1 passage du privé au public, 7 transitions corroborées vers la représentation d’intérêts et deux pages de 24 titulaires de fonctions institutionnelles distinctes. Les sens public vers privé et collaboration vers lobbying restent sans exemple réel confirmé. |
+| O10, validité temporelle | Une preuve parlementaire arrivée à échéance restait présente sur une lecture réchauffée. Désormais, deux répliques écartent le lien sur la copie de V, y compris si l’échéance survient pendant une lecture conditionnelle. |
 | 18.08-58 à 66, 18.09 et 19 | Employeurs communs, exports, graphe, exploitation, bascule et charge. Les mandats, votes, amendements, collaborations, intérêts, marchés et activités de lobbying restent dans le bilan global. |
 
 Distinguer contrôles simulés, archives réelles restaurées, accès au fournisseur, code intégré, déploiement et exploitation. Mesurer les parcours utilisables et les croisements de producteurs distincts. Deux flux du même producteur ne démontrent pas ce dernier point.
