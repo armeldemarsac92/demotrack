@@ -37,7 +37,7 @@ internal sealed partial class CanonicalReads
     private static async Task AttachBodaccMandatesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         List<PositionDetail> positions, CancellationToken token)
     {
-        var ids = positions.Where(row => row is { Source: "hatvp", PositionKind: "management", DeclaredRetained: not false })
+        var ids = positions.Where(row => row is { PositionKind: "management", DeclaredRetained: not false })
             .Select(row => row.EvidenceId).ToArray();
         if (ids.Length == 0)
             return;

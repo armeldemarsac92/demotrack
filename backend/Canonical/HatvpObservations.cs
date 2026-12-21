@@ -80,7 +80,7 @@ internal static class HatvpObservations
                 EffectiveFromPrecision: start?.Precision, EffectiveToPrecision: end?.Precision,
                 TemporalConflict: position.DateConflict, EffectiveFromRaw: ParsedText(start), EffectiveToRaw: ParsedText(end),
                 DeclaredRetained: position.DeclaredRetained, MunicipalityCode: position.MunicipalityCode,
-                MunicipalityCodeLocator: position.MunicipalityCodeLocator));
+                MunicipalityCodeLocator: position.MunicipalityCodeLocator, TitleIsPlaceholder: position.TitleIsPlaceholder));
 
             if (position.OrganizationId is { } id && position.OrganizationName is { } name && organizations.Add(id))
             {

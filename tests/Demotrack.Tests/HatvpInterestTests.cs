@@ -13,6 +13,30 @@ public sealed class HatvpInterestTests
     private const string ManagementRows = "/declarations/declaration[1]/participationDirigeantDto/items[1]";
 
     [Fact]
+    public async Task DistinguishesDeclaredTitlesFromGeneratedFallbacks()
+    {
+        var export = await ReadAsync(Declaration(1, "DI", "<neant>true</neant>", """
+            <participationDirigeantDto><items>
+              <items><nomSociete>Atelier A</nomSociete><activite>Fonction dirigeante déclarée</activite></items>
+              <items><nomSociete>Atelier B</nomSociete></items>
+            </items></participationDirigeantDto>
+            """));
+        var positions = HatvpObservations.BuildSnapshot(export, default).Observations.OfType<PositionObservation>();
+
+        Assert.Collection(positions,
+            declared =>
+            {
+                Assert.Equal("Fonction dirigeante déclarée", declared.Title);
+                Assert.False(declared.TitleIsPlaceholder);
+            },
+            generated =>
+            {
+                Assert.Equal("Fonction dirigeante déclarée", generated.Title);
+                Assert.True(generated.TitleIsPlaceholder);
+            });
+    }
+
+    [Fact]
     public async Task ReadsPublishedDirectHoldingsAndKeepsTheFilingDate()
     {
         const string rows = """

@@ -222,7 +222,7 @@ internal sealed record PositionObservation(
     string? EffectiveFromRaw = null, string? EffectiveToRaw = null, bool? DeclaredRetained = null,
     string? MunicipalityCode = null, string? MunicipalityCodeLocator = null,
     AttestedPeriod? MandatePeriod = null, string? FunctionStartLocator = null, string? FunctionEndLocator = null,
-    string? PositionTypeLabel = null)
+    string? PositionTypeLabel = null, bool TitleIsPlaceholder = false)
     : Observation(Evidence);
 
 internal static class ObservationNames

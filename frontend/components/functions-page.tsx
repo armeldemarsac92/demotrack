@@ -32,7 +32,7 @@ export async function FunctionsPage({ params, searchParams, kind }: FunctionsPag
       <header className="page-heading"><h1>{title}</h1></header>
       {career ? (
         <>
-          <Timeline positions={career.items} entity={entity} />
+          <Timeline positions={career.items} entity={entity} preserveOrder />
           <Pagination result={career} path={path} query={{}} />
         </>
       ) : <CanonicalFunctions entity={entity} path={path} chronology={previousCursor === undefined}

@@ -10,7 +10,8 @@ internal sealed record DeclaredPosition(
     string Id, string Kind, string Title, string? OrganizationId, string? OrganizationName, string? Sector,
     HatvpDate? StartsAt, HatvpDate? EndsAt, bool DateConflict, string Locator,
     string? LegacyId, string? PreviousId, string? MandateGroupId, bool? DeclaredRetained,
-    string? MunicipalityCode = null, string? MunicipalityCodeLocator = null, string? MunicipalRoleLocator = null);
+    string? MunicipalityCode = null, string? MunicipalityCodeLocator = null, string? MunicipalRoleLocator = null,
+    bool TitleIsPlaceholder = false);
 
 internal sealed class HatvpImport(
     HatvpConnector connector, GraphStore graph, ImportRunner runner, TimeProvider clock, ILogger<HatvpImport> logger)
@@ -129,14 +130,18 @@ internal sealed partial record MappedDeclaration(
                 continue;
             }
 
-            var title = ProfessionalLabel(activity.Title) ?? activity.Kind switch
+            var specificTitle = ProfessionalLabel(activity.Title);
+            var title = specificTitle ?? activity.Kind switch
             {
                 "consulting" => "Activité de conseil déclarée",
                 "management" => "Fonction dirigeante déclarée",
                 _ => "Activité professionnelle déclarée"
             };
             positions.Add(Position(declarationKey, activity.Kind, title, organization, null, activity.StartsAt,
-                activity.EndsAt, activity.Locator, declaredRetained: declaredRetained));
+                activity.EndsAt, activity.Locator, declaredRetained: declaredRetained) with
+            {
+                TitleIsPlaceholder = specificTitle is null
+            });
         }
 
         return new MappedDeclaration($"hatvp:declaration:{declarationKey}", $"hatvp:person:{declarationKey}", uuid, version,

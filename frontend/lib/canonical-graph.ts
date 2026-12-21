@@ -181,6 +181,7 @@ export function bodaccEvidence(notice: BodaccNotice): Evidence {
     externalId: notice.documentKey,
     locator: notice.locator,
     url: notice.documentUrl,
+    sha256: notice.documentSha256,
     recordUrl: notice.recordUrl,
     license: notice.license,
     nature: notice.nature,

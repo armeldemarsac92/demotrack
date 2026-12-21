@@ -88,6 +88,25 @@ export type Evidence = PositionPeriods & {
   originalSourceReference?: string | null;
   electedAt?: string | null;
   sourceStatus?: string | null;
+  effectiveOn?: string | null;
+  positionEvidenceKind?: string | null;
+  positionSector?: string | null;
+  positionSiren?: string | null;
+  positionTitle?: string | null;
+  positionOrganization?: string | null;
+  positionOrganizationId?: string | null;
+  positionStartDate?: string | null;
+  positionStartPrecision?: DatePrecision | null;
+  positionStartRaw?: string | null;
+  positionEndDate?: string | null;
+  positionEndPrecision?: DatePrecision | null;
+  positionEndRaw?: string | null;
+  positionDateConflict?: boolean;
+  positionStatus?: string | null;
+  isHearing?: boolean;
+  hearingAt?: string | null;
+  positionSignedAt?: string | null;
+  positionEffectiveOn?: string | null;
 };
 
 export type Position = PositionPeriods & {
@@ -97,11 +116,22 @@ export type Position = PositionPeriods & {
   id: string;
   title: string;
   status: string;
+  temporalStatus?: string;
   sector?: string | null;
+  kind?: string;
   startDate?: string | null;
+  startPrecision?: DatePrecision | null;
+  startDateRaw?: string | null;
   endDate?: string | null;
+  endPrecision?: DatePrecision | null;
+  endDateRaw?: string | null;
   dateConflict?: boolean | null;
   observedAt?: string | null;
+  publishedAt?: string | null;
+  filedAt?: string | null;
+  filedPrecision?: DatePrecision | null;
+  factId?: number | null;
+  declaredRetained?: boolean | null;
   person?: Entity | null;
   employer?: Entity | null;
   organization?: Entity | null;
@@ -194,6 +224,7 @@ export type Hearing = { on: string | null };
 
 export type BodaccNotice = {
   evidenceId: string;
+  documentSha256: string;
   document: string;
   documentKey: string;
   documentUrl: string;
@@ -208,7 +239,62 @@ export type BodaccNotice = {
   effectiveOn?: string | null;
 };
 
-type CanonicalPosition = PositionPeriods & {
+type CorporateProof = {
+  corporateMandateOrganization?: { legalUnitId: string; name: string; siren: string; sourceReference: string } | null;
+  corporateMandate?: { siren: string; notices: BodaccNotice[] } | null;
+};
+
+type CareerEvidence = PositionPeriods & CorporateProof & {
+  sector?: string | null;
+  evidenceId: number;
+  kind?: string;
+  sourceReference?: string | null;
+  source: string;
+  revision: number;
+  assertionKind: string;
+  observationKey: string;
+  title: string;
+  locator: string;
+  producer: string;
+  document: string;
+  documentUrl: string;
+  documentKey: string;
+  documentVersion: string;
+  documentSha256?: string | null;
+  license: string;
+  otherReferences: string[];
+  effectiveFrom?: string | null;
+  effectiveFromPrecision?: DatePrecision | null;
+  effectiveFromRaw?: string | null;
+  effectiveTo?: string | null;
+  effectiveToPrecision?: DatePrecision | null;
+  effectiveToRaw?: string | null;
+  temporalConflict: boolean;
+  temporalStatus: string;
+  observedOn?: string | null;
+  publishedOn?: string | null;
+  collectedAt: string;
+  hearing?: Hearing | null;
+  signedOn?: string | null;
+  effectiveOn?: string | null;
+  organizationName?: string | null;
+  organizationId?: string | null;
+  filedOn?: string | null;
+  filedPrecision?: DatePrecision | null;
+  declaredRetained?: boolean | null;
+  isDeclarationReading?: boolean;
+  declarationReference?: string | null;
+  originalSourceReference?: string | null;
+  declarationId?: string | null;
+  declarationVersion?: string | null;
+  correctionHistory?: Evidence["correctionHistory"];
+};
+
+type EmployerProof = Omit<CareerEvidence, "title" | "temporalConflict" | "temporalStatus"> & {
+  title?: string | null;
+};
+
+type CanonicalPosition = PositionPeriods & CorporateProof & {
   positionKind: string;
   evidenceId: number;
   personId?: string | null;
@@ -239,10 +325,18 @@ type CanonicalPosition = PositionPeriods & {
   observedOn: string | null;
   document: string;
   documentUrl: string;
+  documentVersion?: string | null;
   sourceReference: string | null;
   supportingSourceReference: string | null;
-  corporateMandateOrganization?: { legalUnitId: string; name: string; siren: string; sourceReference: string } | null;
-  corporateMandate?: { siren: string; notices: BodaccNotice[] } | null;
+  factId?: number | null;
+  factEvidence?: CareerEvidence[];
+  parliamentaryEmployer?: {
+    id: string;
+    name: string;
+    chamber: string;
+    actor: EmployerProof;
+    mandate: EmployerProof;
+  } | null;
   municipalMandate?: {
     municipalityCode: string;
     municipalityCodeLocator: string;

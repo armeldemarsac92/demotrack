@@ -238,6 +238,22 @@ public sealed class GovernmentIdentityTests
                         }
                     }
                 }
+
+            var chronology = await client.GetFromJsonAsync<JsonElement>($"/api/canonical/entities/{canonical}/chronology");
+            var roles = chronology.GetProperty("items").EnumerateArray().ToArray();
+            foreach (var episode in expected.GroupBy(d => d.Assignment))
+            {
+                var role = Assert.Single(roles, r => r.GetProperty("evidenceId").GetInt64() == episode.Key);
+                Assert.DoesNotContain(roles, r => episode.Any(d => d.Mandate == r.GetProperty("evidenceId").GetInt64()));
+                var proofs = role.GetProperty("factEvidence").EnumerateArray().ToArray();
+                Assert.Equal(episode.Select(d => d.Mandate).Distinct().Order(),
+                    proofs.Where(p => p.GetProperty("kind").GetString() == "corroborating_position")
+                        .Select(p => p.GetProperty("evidenceId").GetInt64()).Order());
+                var decision = Assert.Single(proofs, p => p.GetProperty("kind").GetString() == "appointment");
+                Assert.Equal(episode.First().Appointment, decision.GetProperty("evidenceId").GetInt64());
+                Assert.Equal(episode.First().Day, decision.GetProperty("effectiveOn").Deserialize<DateOnly>());
+                Assert.Equal(episode.First().Day, decision.GetProperty("signedOn").Deserialize<DateOnly>());
+            }
         }
 
         async Task Publish(string source, char digest, Observation[] rows, bool scoped = false, DateOnly? publishedOn = null)
