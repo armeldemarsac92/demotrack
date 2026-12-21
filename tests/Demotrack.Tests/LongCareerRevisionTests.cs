@@ -56,7 +56,11 @@ public sealed partial class BiographyNoticesTests
         var answer = Serialize(judgment);
         var rest = string.Join("\n", Enumerable.Range(2, 18).Select(Undecided));
         // The first reading of each historical group is reserved before its independent reading.
-        await fixture.Resume([answer, rest, answer, string.Join("\n", rest, Undecided(20), Undecided(21))]);
+        // A stray number in the first group cannot answer a question only asked in the second.
+        await fixture.Resume([answer + "\n" + Undecided(21), rest, answer, string.Join("\n", rest, Undecided(20), Undecided(21))]);
+        Assert.Equal([20, 21], await db.QueryAsync<int>("""
+            SELECT DISTINCT candidate FROM knowledge.position_relation WHERE reason = 'candidate-omitted' ORDER BY candidate
+            """));
         await fixture.AssertEpisodes([.. history, ("2020", "2022")]);
         Assert.False(await db.ExecuteScalarAsync<bool>("SELECT completed FROM ingestion.biography_capture"));
         Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.active_position_revision"));
@@ -217,6 +221,145 @@ public sealed partial class BiographyNoticesTests
             Assert.Equal(expected, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.position_revision"));
             Assert.Equal(expected, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.position_correction_review WHERE state = 'confirmed'"));
         }
+    });
+
+    [PostgreSqlFact]
+    public Task TwoEllipticalCorrectionsRecoverOneOmittedReading() => CheckOmittedEllipticalCorrectionAsync(false);
+
+    [PostgreSqlFact]
+    public Task TwoEllipticalCorrectionsRecoverTwoOmittedReadings() => CheckOmittedEllipticalCorrectionAsync(true);
+
+    private static Task CheckOmittedEllipticalCorrectionAsync(bool both) => WithDatabase(async (database, db) =>
+    {
+        var fixture = new LongCareerFixture(database, db);
+        (string Start, string End)[] history = [("2010", "2012"), ("2020", "2022")];
+        var original = Notice(Hash, history.Select(e => $"{Holder} a exercé comme directrice au Conseil fictif de {e.Start} à {e.End}.").ToArray());
+        await fixture.Publish(original, CareerReplies(original, history), 0);
+        await fixture.AssertEpisodes(history);
+
+        string[] changes =
+        [
+            "Pour l’exercice commencé en 2010, lire 2013 au lieu de 2012.",
+            "Pour l’exercice commencé en 2020, lire 2023 au lieu de 2022."
+        ];
+        var revised = Notice(new string('b', 64), [.. changes, $"{Holder} a exercé comme trésorière au Conseil fictif de 2025 à 2026."]);
+        var replies = ExerciseReplies(revised, "2025", "2025", "2026", "2026", index: 3, title: "trésorière");
+        // The only proposal is the independent exercise, from passage 4.
+        for (var i = 1; i < replies.Length; i++)
+        {
+            var reading = JsonNode.Parse(replies[i])!.AsObject();
+            reading["n"] = 1;
+            replies[i] = reading.ToJsonString();
+        }
+        var first = Correction(1, "2013");
+        var second = Correction(2, "2023");
+        await fixture.Publish(revised, [.. replies, first, both ? first : first + "\n" + second], 1);
+        await fixture.AssertEpisodes([("2010", "2013"), ("2020", "2022"), ("2025", "2026")]);
+        Assert.Equal("trésorière", await db.QuerySingleAsync<string>("SELECT title FROM read_model.position WHERE effective_from = '2025-01-01'"));
+        var initial = await RelationAttemptsAsync();
+        Assert.Equal([1, 2], initial.Select(a => a.Generation));
+        Assert.Equal([1], initial[0].Candidates);
+        Assert.Equal(both ? [1] : new[] { 1, 2 }, initial[1].Candidates);
+        var accepted = Assert.Single(await ActiveRevisionsAsync());
+        Assert.Equal(("2010", "2013", initial[0].Id, initial[1].Id), accepted);
+
+        if (both)
+        {
+            // Recreate the closed capture left by the former coverage rule.
+            await db.ExecuteAsync("""
+                DELETE FROM knowledge.position_relation WHERE reason = 'candidate-omitted';
+                UPDATE ingestion.biography_capture SET completed = true, correction_fingerprint = repeat('0', 64);
+                UPDATE knowledge.enrichment_request SET next_attempt_at = NULL WHERE kind = 'document-admission';
+                """);
+            Assert.Equal("analysis-queued", (await BiographyCapture.StageAsync(database, fixture.Settings, fixture.Adapter,
+                [revised], [], 1, revised.Document.Sha256, Acquired.AddMinutes(2), default)).Outcome);
+            await fixture.Resume([]);
+        }
+        var pending = await db.QuerySingleAsync<(bool Omitted, bool Completed, bool Resumable)>("""
+            SELECT EXISTS (
+                SELECT FROM knowledge.position_relation r
+                JOIN ingestion.position_observation p ON p.observation_id = r.previous_id
+                WHERE r.document_id = request.input_revision AND r.candidate = 2 AND p.effective_to = '2022-01-01'
+                  AND r.reason = 'candidate-omitted' AND r.first_attempt = @First AND r.second_attempt = @Second),
+                (SELECT completed FROM ingestion.biography_capture),
+                request.next_attempt_at IS NOT NULL
+            FROM knowledge.enrichment_request request JOIN ingestion.document d ON d.id = request.input_revision
+            WHERE request.kind = 'document-admission' AND d.sha256 = @sha
+            """, new { sha = revised.Document.Sha256, First = initial[0].Id, Second = initial[1].Id });
+        Assert.Equal((Omitted: true, Completed: false, Resumable: true), pending);
+
+        Assert.Equal("accepted", (await fixture.Resume(both ? [second, second] : [second])).Outcome);
+        await fixture.AssertEpisodes([("2010", "2013"), ("2020", "2023"), ("2025", "2026")]);
+        var completed = await RelationAttemptsAsync();
+        Assert.Equal(both ? [1, 2, 5, 6] : new[] { 1, 2, 5 }, completed.Select(a => a.Generation));
+        Assert.Equal(initial.Select(a => a.Id), completed.Take(2).Select(a => a.Id));
+        foreach (var supplement in completed.Skip(2))
+        {
+            Assert.Equal([2], supplement.Candidates);
+            Assert.Equal("[2]", supplement.Supplement);
+        }
+        Assert.Equal(new[]
+        {
+            accepted,
+            ("2020", "2023", completed[2].Id, both ? completed[3].Id : initial[1].Id)
+        }, await ActiveRevisionsAsync());
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.position_correction_review WHERE state = 'confirmed'"));
+        Assert.True(await db.ExecuteScalarAsync<bool>("SELECT completed FROM ingestion.biography_capture"));
+        Assert.False(await db.ExecuteScalarAsync<bool>("""
+            SELECT EXISTS (SELECT FROM knowledge.enrichment_request WHERE kind = 'document-admission' AND next_attempt_at IS NOT NULL)
+            """));
+        await AssertEvidenceAsync("2010", 1);
+        await AssertEvidenceAsync("2020", 2);
+
+        var count = await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt");
+        await db.ExecuteAsync("UPDATE ingestion.biography_capture SET completed = false");
+        Assert.Equal("unchanged", (await fixture.Resume([])).Outcome);
+        Assert.Equal(count, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+        await new SnapshotStore(database).WithdrawAsync(fixture.Adapter.Source, "observation", ExerciseKey("2020", "2022"), default);
+        Assert.True(await fixture.Projection.RebuildAsync(fixture.Adapter.Source, default));
+        await fixture.AssertEpisodes([("2010", "2013"), ("2025", "2026")]);
+        await AssertEvidenceAsync("2010", 1);
+
+        string Correction(int candidate, string end)
+        {
+            var period = history[candidate - 1];
+            return Serialize(new(candidate, null, Holder, true, "rectification", ["fin"],
+                $"lire {end} au lieu de {period.End}", $"l’exercice commencé en {period.Start}", null, null, null,
+                new(end, end), new(period.Start, period.Start), new(period.End, period.End),
+                [new(1, Holder), new(candidate + 1, changes[candidate - 1])], [new(1, Holder), new(2, original.Passages[candidate])]));
+        }
+
+        async Task<(Guid Id, int Generation, int[] Candidates, string? Supplement)[]> RelationAttemptsAsync() =>
+            (await db.QueryAsync<(Guid, int, int[], string?)>("""
+                SELECT DISTINCT a.id, a.conversion_generation,
+                    ARRAY(SELECT (j->>'candidat')::int FROM jsonb_array_elements(a.anchored_facts) j ORDER BY (j->>'candidat')::int),
+                    ((a.request_json::jsonb->>'input')::jsonb->'aCompleter')::text
+                FROM knowledge.document_analysis_attempt a
+                JOIN knowledge.document_analysis_binding b ON b.attempt_id = a.id
+                JOIN ingestion.document d ON d.id = b.input_document_id
+                WHERE d.sha256 = @sha AND a.contract_version = 'position-relations-v1' AND a.status = 'response_received'
+                ORDER BY a.conversion_generation
+                """, new { sha = revised.Document.Sha256 })).ToArray();
+
+        Task<IEnumerable<(string Start, string End, Guid First, Guid Second)>> ActiveRevisionsAsync() =>
+            db.QueryAsync<(string, string, Guid, Guid)>("""
+                SELECT p.effective_from_raw, p.effective_to_raw, r.first_attempt, r.second_attempt
+                FROM ingestion.active_position_revision v
+                JOIN read_model.position visible ON visible.observation_id = v.observation_id
+                JOIN knowledge.position_relation r ON r.id = v.relation_id
+                JOIN ingestion.position_observation p ON p.observation_id = v.observation_id
+                ORDER BY p.effective_from
+                """);
+
+        async Task AssertEvidenceAsync(string start, int passage) => Assert.Equal(
+            (revised.Document.Sha256, Hash, $"Parcours professionnel, {fixture.Adapter.PassageLabel}{passage}", "fin"),
+            await db.QuerySingleAsync<(string CurrentSha, string HistoricalSha, string HistoricalLocator, string Field)>("""
+                SELECT d.sha256, proof #>> '{0,sha256}', proof #>> '{0,locator}', proof #>> '{0,correctedFields,0}'
+                FROM read_model.position p JOIN ingestion.observation_document l USING(observation_id)
+                JOIN ingestion.document d ON d.id = l.document_id
+                CROSS JOIN LATERAL read_model.position_revision_evidence(p.observation_id) proof
+                WHERE to_char(p.effective_from, 'YYYY') = @start
+                """, new { start }));
     });
 
     private static string Serialize(PositionRelationJudgment judgment) => JsonSerializer.Serialize(judgment, JsonSerializerOptions.Web);

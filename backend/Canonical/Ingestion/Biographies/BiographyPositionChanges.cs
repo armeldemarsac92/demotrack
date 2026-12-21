@@ -81,14 +81,13 @@ internal sealed record BiographyPositionChanges(NoticeReading Notice, BiographyF
             checkedBatches.Add(await batch.RecheckAsync(db, tx, configuration, adapter.Source, Notice.DocumentId, token));
 
         var resolved = Resolve(checkedBatches.ToArray());
-        var readings = checkedBatches.Where(b => b.Reason is null).SelectMany(b => b.Assessments).ToArray();
         var omitted = false;
         var held = new HashSet<string>(StringComparer.Ordinal);
         foreach (var batch in resolved)
         {
             if (batch.Reason is null)
                 omitted |= await PositionRelationRepository.RecordMissingAsync(db, tx, Notice.DocumentId, batch.History, batch.Offset,
-                    readings, Offered, batch.First, batch.Second, token);
+                    batch.Assessments, batch.First, batch.Second, token);
             await HoldProposalsAsync(db, tx, batch, held, token);
         }
 

@@ -29,7 +29,10 @@ internal static class PositionRelationRepository
             )
             SELECT string_agg(key || value, ',' ORDER BY key) FROM evidence
             """, new { members }, tx, cancellationToken: token));
-        return inputs is null ? configurationFingerprint : DocumentExtraction.Digest(configurationFingerprint + ":" + inputs);
+        // Re-evaluate captures closed under the previous omission policy on
+        // their next collection. The keys of the underlying readings are unchanged.
+        return inputs is null ? configurationFingerprint
+            : DocumentExtraction.Digest("relation-coverage-v2:" + configurationFingerprint + ":" + inputs);
     }
 
     internal static async Task<int[]> PendingCandidatesAsync(NpgsqlDataSource dataSource, long documentId, Guid first,
@@ -44,10 +47,10 @@ internal static class PositionRelationRepository
     }
 
     internal static async Task<bool> RecordMissingAsync(NpgsqlConnection db, NpgsqlTransaction tx, long documentId,
-        PriorPosition[] history, int offset, PositionRelationAssessment[] assessments, PositionRelationProposal[] proposals,
+        PriorPosition[] history, int offset, PositionRelationAssessment[] assessments,
         Guid? first, Guid? second, CancellationToken token)
     {
-        var omitted = PositionAdmission.Omitted(history, offset, assessments, proposals).ToArray();
+        var omitted = PositionAdmission.Omitted(history, offset, assessments).ToArray();
         foreach (var missing in omitted)
             await RecordAsync(db, tx, new(documentId, missing.ObservationId, offset + Array.IndexOf(history, missing) + 1,
                 null, first, second, null, "candidate-omitted", []), token);

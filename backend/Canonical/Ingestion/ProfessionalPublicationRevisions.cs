@@ -9,7 +9,7 @@ namespace Demotrack.Canonical.Ingestion;
 // which edition corrects the other. Compare both directions before changing a role.
 internal static class ProfessionalPublicationRevisions
 {
-    private sealed record Comparison(Statement[] Current, Statement[] History, JointDocumentBinding Binding,
+    private sealed record Comparison(Statement[] Current, Statement[] History, int Offset, JointDocumentBinding Binding,
         DocumentExtraction.PositionComparison Result);
 
     private sealed record Correction(Statement Prior, Statement Replacement, long RelationId);
@@ -186,7 +186,7 @@ internal static class ProfessionalPublicationRevisions
                     bool Allowed() => permitted(current, false) && previous.All(p => permitted(p, false));
                     var reader = extraction.ForTransfer(permitted(current, true) && previous.All(p => permitted(p, true)));
                     var result = await reader.ReviewPositionsAsync(current.Approval, context, approvals, Allowed, binding, token);
-                    comparisons.Add(new(piece.ToArray(), previous, binding, result));
+                    comparisons.Add(new(piece.ToArray(), previous, offset, binding, result));
                     offset += batch.Length;
                 }
             }
@@ -206,12 +206,18 @@ internal static class ProfessionalPublicationRevisions
                 continue;
             var history = group.SelectMany(c => c.History).ToArray();
             var assessments = group.SelectMany(c => c.Result.Assessments).ToArray();
-            var roles = history.Select(s => s.Role).ToArray();
-            var unavailable = PositionAdmission.Unreviewed(roles, 0, assessments).ToArray();
-            var proposals = Proposals(group.First().Current);
-            if (unavailable.Length > 0)
+            var unavailable = new List<PriorPosition>();
+            var retry = false;
+            foreach (var pair in group)
             {
-                var retry = PositionAdmission.Omitted(roles, 0, assessments, proposals).Any();
+                var roles = pair.History.Select(s => s.Role).ToArray();
+                var answers = pair.Result.Assessments;
+                unavailable.AddRange(PositionAdmission.Unreviewed(roles, pair.Offset, answers));
+                retry |= await PositionRelationRepository.RecordMissingAsync(db, tx, pair.Current[0].DocumentId,
+                    roles, pair.Offset, answers, pair.Result.First, pair.Result.Second, token);
+            }
+            if (unavailable.Count > 0)
+            {
                 foreach (var pair in group)
                     review.Hold(pair, retry);
             }
@@ -227,18 +233,16 @@ internal static class ProfessionalPublicationRevisions
                         review.Held.Add(replacement.ObservationId);
                 }
             }
-            var offset = 0;
+            var proposals = Proposals(group.First().Current);
+            var missing = unavailable.ToArray();
             foreach (var pair in group)
             {
                 var current = pair.Current;
-                await PositionRelationRepository.RecordMissingAsync(db, tx, current[0].DocumentId,
-                    pair.History.Select(s => s.Role).ToArray(), offset, assessments, proposals,
-                    pair.Result.First, pair.Result.Second, token);
-                offset += pair.History.Length;
                 foreach (var assessment in pair.Result.Assessments)
                 {
-                    var item = PositionAdmission.Resolve(assessment, assessments, unavailable, proposals);
-                    var previous = item.Candidat > 0 && item.Candidat <= history.Length ? history[item.Candidat - 1] : null;
+                    var item = PositionAdmission.Resolve(assessment, assessments, missing, proposals);
+                    var previous = item.Candidat > pair.Offset && item.Candidat <= pair.Offset + pair.History.Length
+                        ? pair.History[item.Candidat - pair.Offset - 1] : null;
                     var changed = item.Rectification is null ? [] : item.Premiere.Single().Jugement.Portee.Order(StringComparer.Ordinal).ToArray();
                     var id = await PositionRelationRepository.RecordAsync(db, tx, new(current[0].DocumentId, previous?.ObservationId,
                         item.Candidat, item.Proposition, item.FirstSupplement ?? pair.Result.First,
