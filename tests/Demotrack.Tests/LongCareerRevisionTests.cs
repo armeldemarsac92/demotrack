@@ -15,7 +15,12 @@ namespace Demotrack.Tests;
 public sealed partial class BiographyNoticesTests
 {
     [PostgreSqlFact]
-    public Task LongCareerUncorroboratedCorrectionRetainsTheOriginalAndAdmitsTheIndependentExercise() => WithDatabase(async (database, db) =>
+    public Task LongCareerUncorroboratedCorrectionRetainsTheOriginalAndAdmitsTheIndependentExercise() => CheckMissingAnswerAsync(false);
+
+    [PostgreSqlFact]
+    public Task AnUnansweredSupplementKeepsTheOriginalAndStopsAutomaticRetries() => CheckMissingAnswerAsync(true);
+
+    private static Task CheckMissingAnswerAsync(bool unanswered) => WithDatabase(async (database, db) =>
     {
         var fixture = new LongCareerFixture(database, db);
         var settings = fixture.Settings;
@@ -54,6 +59,23 @@ public sealed partial class BiographyNoticesTests
         await fixture.AssertEpisodes([.. history, ("2020", "2022")]);
         Assert.False(await db.ExecuteScalarAsync<bool>("SELECT completed FROM ingestion.biography_capture"));
         Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.active_position_revision"));
+        if (unanswered)
+        {
+            await fixture.Resume([Undecided(20), Undecided(20)]);
+            await fixture.AssertEpisodes([.. history, ("2020", "2022")]);
+            Assert.True(await db.ExecuteScalarAsync<bool>("SELECT completed FROM ingestion.biography_capture"));
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.active_position_revision"));
+            Assert.Equal(21, await db.QuerySingleAsync<int>("""
+                SELECT candidate FROM knowledge.position_relation r
+                JOIN knowledge.document_analysis_attempt a ON a.id = r.first_attempt
+                WHERE r.reason = 'supplement-inconclusive' AND a.status = 'response_received'
+                """));
+            await db.ExecuteAsync("UPDATE ingestion.biography_capture SET completed = false");
+            await fixture.Resume([]);
+            Assert.True(await db.ExecuteScalarAsync<bool>("SELECT completed FROM ingestion.biography_capture"));
+            Assert.Equal(12, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.document_analysis_attempt"));
+            return;
+        }
         Assert.Equal("accepted", (await fixture.Resume([Undecided(20), Undecided(21)])).Outcome);
         await fixture.AssertEpisodes([.. history.Skip(1), ("2010", "2013"), ("2020", "2022")]);
         Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.position_revision"));

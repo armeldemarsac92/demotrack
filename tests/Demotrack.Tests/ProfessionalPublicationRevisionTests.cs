@@ -69,7 +69,10 @@ public sealed class ProfessionalPublicationRevisionTests
     [PostgreSqlFact]
     public Task AnInvalidCitationIsNotAnotherMissingAnswer() => CheckOmittedCandidateAsync(FollowUp.InvalidProof);
 
-    private enum FollowUp { Withdraw, Abstain, Compete, Exclude, Object, InvalidProof }
+    [PostgreSqlFact]
+    public Task ASupplementOnAnotherCandidateStopsAutomaticRetries() => CheckOmittedCandidateAsync(FollowUp.Unanswered);
+
+    private enum FollowUp { Withdraw, Abstain, Compete, Exclude, Object, InvalidProof, Unanswered }
 
     private static Task CheckOmittedCandidateAsync(FollowUp next) => WithDatabase(async (dataSource, db) =>
     {
@@ -83,6 +86,8 @@ public sealed class ProfessionalPublicationRevisionTests
             .Select((prior, index) => (prior, number: index + 1)).Single(e => e.prior == omitted);
         var supplement = Judgment(Revised, next == FollowUp.InvalidProof ? "Citation absente du texte" : omitted,
             target.number, next is FollowUp.Compete or FollowUp.Object or FollowUp.InvalidProof);
+        if (next == FollowUp.Unanswered)
+            supplement = Judgment(Revised, Original, target.number == 1 ? 2 : 1, true);
         var reply = new ProfessionalPublicationTests.Reply([
             .. Reading(both ? Original : Revised), .. Reading(both ? Revised : Original), .. ComparisonAnswers([Original, Revised]),
             .. WithIndependentHolder(), .. ComparisonAnswers(editions, omitted, both),
@@ -141,7 +146,7 @@ public sealed class ProfessionalPublicationRevisionTests
             await projection.RebuildAsync(Source, default);
             calls += both ? 2 : 1;
             Assert.Equal(calls, reply.Calls);
-            var suspended = next is FollowUp.Abstain or FollowUp.Object or FollowUp.InvalidProof;
+            var suspended = next is FollowUp.Abstain or FollowUp.Object or FollowUp.InvalidProof or FollowUp.Unanswered;
             var confirmed = next == FollowUp.Exclude;
             Assert.Equal(confirmed ? 1 : 0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.active_position_revision"));
             // Only the completed, three-edition review can replace the earlier pair of proofs.

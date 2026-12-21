@@ -91,8 +91,12 @@ internal static class PositionAdmission
         PositionRelationAssessment[] assessments, bool requireValid)
     {
         bool Counts(PositionRelationReading reading) => !requireValid || reading.Motif is null;
-        var first = assessments.Where(a => a.Premiere.Any(Counts)).Select(a => a.Candidat).ToHashSet();
-        var second = assessments.Where(a => a.Seconde.Any(Counts)).Select(a => a.Candidat).ToHashSet();
+        // A stored supplement ends automatic retries for its own reading.
+        // Only a valid judgment can remove the objection to publication.
+        var first = assessments.Where(a => a.Premiere.Any(Counts) || !requireValid && a.FirstSupplement.HasValue)
+            .Select(a => a.Candidat).ToHashSet();
+        var second = assessments.Where(a => a.Seconde.Any(Counts) || !requireValid && a.SecondSupplement.HasValue)
+            .Select(a => a.Candidat).ToHashSet();
         return history.Where((_, i) => !first.Contains(offset + i + 1) || !second.Contains(offset + i + 1));
     }
 
