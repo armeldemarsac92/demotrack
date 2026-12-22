@@ -123,35 +123,96 @@ public sealed class AssociationAccountObservationsTests
 
         await FilingResponses.DeliverAsync(projection, db, source);
         Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.consumer_receipts"));
-        // An older receipt cannot be claimed by a different key in a later selection.
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.current_filing"));
+
+        // A later correction can also contest a notice held by an older receipt.
         var conflict = SecondResponse.Replace(new string('b', 40), FirstRecord.ToUpperInvariant(), StringComparison.Ordinal)
             .Replace("version\":1", "version\":2", StringComparison.Ordinal);
-        await Assert.ThrowsAsync<InvalidDataException>(() => HistoricalFilings.AcceptAsync(dataSource, source,
-            [Read(conflict, Second, clock.Now)], default));
+        await HistoricalFilings.AcceptAsync(dataSource, source, [Read(conflict, Second, clock.Now)], default);
+        await FilingResponses.DeliverAsync(projection, db, source);
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.current_filing"));
         Assert.True(await projection.RebuildAsync(source, default));
-        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.current_filing"));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.current_filing"));
     });
 
     [PostgreSqlFact]
-    public Task ANoticeWithheldBeforeCollectionCannotBeAssignedToAnotherKey() => WithDatabase(async (dataSource, db) =>
+    public Task CompetingDepositsLoseTheirAttributionsWhenFirstArrivesFirst() =>
+        CompetingDeposits(secondFirst: false, withdrawFirst: false);
+
+    [PostgreSqlFact]
+    public Task CompetingDepositsLoseTheirAttributionsWhenSecondArrivesFirst() =>
+        CompetingDeposits(secondFirst: true, withdrawFirst: false);
+
+    [PostgreSqlFact]
+    public Task AWithheldDepositCannotTransferItsNoticeWhenItArrivesFirst() =>
+        CompetingDeposits(secondFirst: false, withdrawFirst: true);
+
+    [PostgreSqlFact]
+    public Task AWithheldDepositCannotTransferItsNoticeWhenItArrivesSecond() =>
+        CompetingDeposits(secondFirst: true, withdrawFirst: true);
+
+    private static Task CompetingDeposits(bool secondFirst, bool withdrawFirst) => WithDatabase(async (dataSource, db) =>
     {
         const string source = AssociationAccountObservations.Source;
-        await new SnapshotStore(dataSource).WithdrawAsync(source, "document", First, default);
+        const string third = "000000034_31122024";
+        var time = DateTimeOffset.UtcNow;
         var duplicate = SecondResponse.Replace(new string('b', 40), FirstRecord.ToUpperInvariant(), StringComparison.Ordinal);
+        var first = Read(FirstResponse, First, time);
+        var second = Read(duplicate, Second, time);
+        var independent = Read(FirstResponse.Replace("000000018", "000000034", StringComparison.Ordinal)
+            .Replace(FirstRecord, new string('c', 40), StringComparison.Ordinal)
+            .Replace("Nuages", "Lunes", StringComparison.Ordinal), third, time);
+        Assert.Equal(first.UniqueNotice, second.UniqueNotice, ignoreCase: true);
 
-        using var initial = new FilingResponses(FirstResponse, duplicate);
-        await Assert.ThrowsAsync<InvalidDataException>(() => initial.ImportAsync(dataSource, Config(), source));
-        Assert.Equal(First, await db.QuerySingleAsync<string>("""
-            SELECT record_key FROM ingestion.filing_edition
-            WHERE batch_id IS NULL AND document_id IS NULL AND closing_date IS NULL AND notice_fingerprint IS NOT NULL
-            """));
+        var projection = new IdentityProjection(dataSource);
+        if (withdrawFirst)
+            await new SnapshotStore(dataSource).WithdrawAsync(source, "document", First, default);
 
-        using var retry = new FilingResponses(duplicate);
-        await Assert.ThrowsAsync<InvalidDataException>(() => retry.ImportAsync(dataSource, Config(), source));
-        Assert.Contains(Second, Assert.Single(retry.Requests));
-        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.outbox"));
-        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.document"));
-        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.current_filing"));
+        Task<SnapshotResult> Accept(params OrganizationFiling[] readings) =>
+            HistoricalFilings.AcceptAsync(dataSource, source, readings, default);
+        Task Deliver() => FilingResponses.DeliverAsync(projection, db, source);
+        static string? Proof(OrganizationFiling filing, SnapshotResult result) =>
+            CanonicalReads.Reference("organization", source, result.Revision, filing.Observation.Evidence.ExternalId);
+
+        var independentProof = Proof(independent, await Accept(independent));
+        var earlier = secondFirst ? second : first;
+        var later = secondFirst ? first : second;
+        var earlierProof = Proof(earlier, await Accept(earlier));
+        await Deliver();
+
+        await using var app = await StartApiAsync(dataSource);
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        if (!withdrawFirst || secondFirst)
+            await AssertPublishedProofAsync(http, earlierProof, earlier.Document.Sha256, earlier.Observation.Evidence.Locator);
+
+        var laterProof = Proof(later, await Accept(later));
+        async Task AssertCompetition()
+        {
+            Assert.Equal([First, Second, third], await db.QueryAsync<string>("""
+                SELECT record_key FROM ingestion.filing_edition WHERE source = @source ORDER BY record_key
+                """, new { source }));
+            Assert.Equal(third, await db.QuerySingleAsync<string>("""
+                SELECT record_key FROM knowledge.current_filing WHERE source = @source
+                """, new { source }));
+            Assert.Equal("000000034", await db.QuerySingleAsync<string>("""
+                SELECT siren FROM knowledge.direct_organization_siren WHERE source = @source
+                """, new { source }));
+            foreach (var proof in new[] { earlierProof, laterProof })
+                Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/api/canonical/sources/" + proof)).StatusCode);
+            await AssertPublishedProofAsync(http, independentProof, independent.Document.Sha256, independent.Observation.Evidence.Locator);
+        }
+
+        await AssertCompetition();
+        await Deliver();
+        await AssertCompetition();
+        await Accept(later, earlier, independent);
+        await Deliver();
+        Assert.True(await projection.RebuildAsync(source, default));
+        await AssertCompetition();
+        if (withdrawFirst)
+            Assert.Equal(0, await db.ExecuteScalarAsync<int>("""
+                SELECT count(*) FROM ingestion.document WHERE source = @source AND external_id = @First
+                """, new { source, First }));
     });
 
     private sealed class CollectionClock : TimeProvider
