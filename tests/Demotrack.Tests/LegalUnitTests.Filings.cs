@@ -51,12 +51,17 @@ public sealed partial class LegalUnitTests
                 "declarant:" + siren, name, "legal_unit", "unknown", null, [], [$"siren:{siren}"],
                 SirenEvidence: SirenEvidence.Attestation)
             { IdentifierOrigin = new("declarant:siren:" + siren, key, true) };
-            return new(document, observation, revision);
+            var closing = new DateOnly(year, 12, revision == 0 ? 31 : 30);
+            return new(document, observation, revision)
+            {
+                Closure = new(closing, "day", FormattableString.Invariant($"{closing:yyyy-MM-dd}"), "$.dateCloture"),
+                DepositType = "Comptes annuels"
+            };
         }
 
         var first = Filing(2024, 0, 1, "Atelier déclaré");
         var second = Filing(2023, 0, 2, "Atelier ancien");
-        var corrected = Filing(2024, 1, 3, "Atelier corrigé");
+        var corrected = Filing(2024, 1, 3, "Atelier déclaré");
         long projected = 0;
         async Task<SnapshotResult> Accept(params OrganizationFiling[] readings)
         {
@@ -95,7 +100,12 @@ public sealed partial class LegalUnitTests
                 WHERE f.source = @source AND f.record_key = @key AND f.native_revision = @nativeRevision
                 """, new { source, key = filing.Document.ExternalId, nativeRevision = filing.Revision });
             var reference = CanonicalReads.Reference("organization", source, revision, filing.Observation.Evidence.ExternalId)!;
-            await AssertPublishedProofAsync(http, reference, filing.Document.Sha256, filing.Observation.Evidence.Locator);
+            var proof = await http.GetFromJsonAsync<JsonElement>("/api/canonical/sources/" + reference);
+            Assert.Equal(filing.Document.Sha256, proof.GetProperty("sha256").GetString());
+            Assert.Equal(filing.Observation.Evidence.Locator, proof.GetProperty("locator").GetString());
+            Assert.Equal(filing.Document.PublishedOn, DateOnly.Parse(proof.GetProperty("publishedAt").GetString()!));
+            Assert.Equal(filing.Closure, proof.GetProperty("closure").Deserialize<FilingClosure>(JsonSerializerOptions.Web));
+            Assert.Equal(filing.DepositType, proof.GetProperty("depositType").GetString());
             return reference;
         }
 
@@ -149,6 +159,18 @@ public sealed partial class LegalUnitTests
         Assert.Equal(second.Document.Sha256, secondary.GetProperty("sha256").GetString());
         var originalProof = await AssertProof(first);
         var secondProof = await AssertProof(second);
+
+        // Historical receipts have no typed closure until a lawful, identical reading.
+        await db.ExecuteAsync("""
+            UPDATE ingestion.filing_edition
+            SET closing_date = NULL, closing_precision = NULL, closing_raw = NULL, closing_locator = NULL, deposit_type = NULL
+            WHERE source = @source AND record_key = @key
+            """, new { source, key = first.Document.ExternalId });
+        var historical = await http.GetFromJsonAsync<JsonElement>("/api/canonical/sources/" + originalProof);
+        Assert.Equal(JsonValueKind.Null, historical.GetProperty("closure").ValueKind);
+        Assert.Equal("unchanged", (await HistoricalFilings.AcceptAsync(dataSource, source, [first], default)).Outcome);
+        Assert.Equal(originalProof, await AssertProof(first));
+
         var current = await Accept(corrected);
         // Admission removes the superseded exercise's current support immediately.
         Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/api/canonical/sources/" + originalProof)).StatusCode);
@@ -156,6 +178,11 @@ public sealed partial class LegalUnitTests
         await Project(current);
         await AssertSupports(corrected, second);
         var correctedProof = await AssertProof(corrected);
+        var closingDates = (await db.QueryAsync<(long Revision, DateOnly Date)>("""
+            SELECT native_revision, closing_date FROM ingestion.filing_edition
+            WHERE source = @source AND record_key = @key ORDER BY native_revision
+            """, new { source, key = first.Document.ExternalId })).ToArray();
+        Assert.Equal([(0L, first.Closure!.Date), (1L, corrected.Closure!.Date)], closingDates);
         var replay = await HistoricalFilings.AcceptAsync(dataSource, source,
             [first with { Document = first.Document with { CollectedAt = DateTimeOffset.UtcNow } }], default);
         Assert.Equal("preserved-current-edition", replay.Outcome);
@@ -168,6 +195,10 @@ public sealed partial class LegalUnitTests
         await AssertSupports(second);
         var revoked = Filing(2023, 1, 4, "Atelier ancien") with { Revoked = true };
         var cancellation = await Accept(revoked);
+        Assert.Null(await db.QuerySingleAsync<DateOnly?>("""
+            SELECT closing_date FROM ingestion.filing_edition
+            WHERE source = @source AND record_key = @key AND active
+            """, new { source, key = revoked.Document.ExternalId }));
         await AssertSupports();
         Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/api/canonical/sources/" + registerProof)).StatusCode);
         await Project(cancellation);

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using Dapper;
@@ -62,6 +63,12 @@ public sealed class AssociationAccountObservationsTests
         Assert.DoesNotContain(First, secondReading.Document.Url);
         Assert.Equal(0, firstReading.Revision);
         Assert.Equal(1, secondReading.Revision);
+        Assert.Equal(new FilingClosure(new DateOnly(2024, 12, 31), "day", "2024-12-31T00:00:00+00:00",
+            "$.records[0].record.fields.dca_datecloture"), firstReading.Closure);
+        Assert.Equal(new FilingClosure(new DateOnly(2023, 12, 31), "day", "2023-12-31",
+            "$.records[0].record.fields.dca_datecloture"), secondReading.Closure);
+        Assert.Null(firstReading.DepositType);
+        Assert.Null(secondReading.DepositType);
 
         var first = firstReading.Observation;
         Assert.Equal("Association fictive des Nuages", first.DisplayName);
@@ -90,6 +97,67 @@ public sealed class AssociationAccountObservationsTests
 
         var incomplete = FirstResponse.Replace("\"total_count\":1", "\"total_count\":2", StringComparison.Ordinal);
         Assert.Throws<InvalidDataException>(() => Read(incomplete, First, DateTimeOffset.UtcNow));
+    }
+
+    [PostgreSqlFact]
+    public Task AnIndependentReceiptAndTheRetryDeadlineSurviveRestart() => WithDatabase(async (dataSource, db) =>
+    {
+        const string source = AssociationAccountObservations.Source;
+        var clock = new CollectionClock();
+        var config = Config();
+        var projection = new IdentityProjection(dataSource);
+        using var first = new FilingResponses(FirstResponse, HttpStatusCode.TooManyRequests);
+        var error = await Assert.ThrowsAsync<PublicationRateLimitedException>(() => first.ImportAsync(dataSource, config, source, clock));
+        Assert.Equal(clock.Now.AddHours(1), error.BlockedUntil);
+        Assert.Equal(First, await db.QuerySingleAsync<string>("SELECT record_key FROM ingestion.filing_edition"));
+        await FilingResponses.DeliverAsync(projection, db, source);
+        Assert.Equal(First, await db.QuerySingleAsync<string>("SELECT record_key FROM knowledge.current_filing"));
+
+        using var retry = new FilingResponses(SecondResponse);
+        await Assert.ThrowsAsync<PublicationRateLimitedException>(() => retry.ImportAsync(dataSource, config, source, clock));
+        Assert.Empty(retry.Requests);
+        clock.Now = error.BlockedUntil;
+        Assert.Equal("accepted", (await retry.ImportAsync(dataSource, config, source, clock))?.Outcome);
+        Assert.Contains(Second, Assert.Single(retry.Requests));
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.outbox"));
+
+        await FilingResponses.DeliverAsync(projection, db, source);
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.consumer_receipts"));
+        // An older receipt cannot be claimed by a different key in a later selection.
+        var conflict = SecondResponse.Replace(new string('b', 40), FirstRecord.ToUpperInvariant(), StringComparison.Ordinal)
+            .Replace("version\":1", "version\":2", StringComparison.Ordinal);
+        await Assert.ThrowsAsync<InvalidDataException>(() => HistoricalFilings.AcceptAsync(dataSource, source,
+            [Read(conflict, Second, clock.Now)], default));
+        Assert.True(await projection.RebuildAsync(source, default));
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.current_filing"));
+    });
+
+    [PostgreSqlFact]
+    public Task ANoticeWithheldBeforeCollectionCannotBeAssignedToAnotherKey() => WithDatabase(async (dataSource, db) =>
+    {
+        const string source = AssociationAccountObservations.Source;
+        await new SnapshotStore(dataSource).WithdrawAsync(source, "document", First, default);
+        var duplicate = SecondResponse.Replace(new string('b', 40), FirstRecord.ToUpperInvariant(), StringComparison.Ordinal);
+
+        using var initial = new FilingResponses(FirstResponse, duplicate);
+        await Assert.ThrowsAsync<InvalidDataException>(() => initial.ImportAsync(dataSource, Config(), source));
+        Assert.Equal(First, await db.QuerySingleAsync<string>("""
+            SELECT record_key FROM ingestion.filing_edition
+            WHERE batch_id IS NULL AND document_id IS NULL AND closing_date IS NULL AND notice_fingerprint IS NOT NULL
+            """));
+
+        using var retry = new FilingResponses(duplicate);
+        await Assert.ThrowsAsync<InvalidDataException>(() => retry.ImportAsync(dataSource, Config(), source));
+        Assert.Contains(Second, Assert.Single(retry.Requests));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.outbox"));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.document"));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.current_filing"));
+    });
+
+    private sealed class CollectionClock : TimeProvider
+    {
+        internal DateTimeOffset Now { get; set; } = new(2026, 12, 22, 8, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 
     [PostgreSqlFact]
@@ -148,11 +216,21 @@ public sealed class AssociationAccountObservationsTests
         Assert.Equal([("000000018", corrected.Document.Url, corrected.Document.Sha256),
             ("000000026", second.Document.Url, second.Document.Sha256)], attachments);
 
+        // A legacy receipt whose source is withdrawn cannot acquire a typed closure on replay.
+        await db.ExecuteAsync("""
+            UPDATE ingestion.filing_edition
+            SET closing_date = NULL, closing_precision = NULL, closing_raw = NULL, closing_locator = NULL
+            WHERE source = @source AND record_key = @First AND active
+            """, new { source, First });
         await new SnapshotStore(dataSource).WithdrawAsync(source, "document", First, default);
         Assert.Equal("000000026", await db.QuerySingleAsync<string>("""
             SELECT siren FROM knowledge.direct_organization_siren WHERE source = @source
             """, new { source }));
         Assert.Equal("unchanged", (await HistoricalFilings.AcceptAsync(dataSource, source, [corrected, second], default)).Outcome);
+        Assert.Null(await db.QuerySingleAsync<DateOnly?>("""
+            SELECT closing_date FROM ingestion.filing_edition
+            WHERE source = @source AND record_key = @First AND active
+            """, new { source, First }));
         Assert.Equal(0, await db.ExecuteScalarAsync<int>("""
             SELECT count(*) FROM knowledge.direct_organization_siren
             WHERE source = @source AND siren = '000000018'

@@ -118,6 +118,67 @@ sont vérifiés par simulation. Les épreuves n’impliquent aucune nouvelle
 analyse payante. Restent notamment les organisations sans numéro partagé,
 le parcours complet S52 et les campagnes de charge.
 
+## Reprise par dépôt et clôtures attestées
+
+Le [second contrôle du 22 décembre sur #301](https://github.com/armeldemarsac92/demotrack/pull/301#issuecomment-7951904503)
+a identifié deux pertes possibles. Une panne sur B pouvait empêcher
+l’admission de A. La clôture de l’exercice restait enfouie dans le repère.
+
+Les lecteurs livrent une chaîne complète par référence initiale.
+Le planificateur garde les références engagées dans `ingestion.pending_filing`.
+L’admission enregistre la chaîne, l’événement et sa confirmation dans la
+même transaction. Une panne locale laisse les autres références progresser.
+Si le producteur impose un délai, le client cesse de l’interroger, y compris
+depuis un autre flux utilisant la même API. Après interruption, les références
+inachevées ou arrivées à échéance sont de nouveau éligibles.
+
+Chaque édition porte la clôture attestée, sa précision, la valeur et le
+repère d’origine avec le type de dépôt lorsqu’il est fourni. Le lecteur les
+retrouve sur la pièce ouverte depuis la fiche. Une annulation sans date,
+un document interdit ou une ancienne clôture non vérifiable restent sans
+date déduite. La réimportation vérifie le document et l’observation avant
+de compléter les champs inconnus. Aucun repère textuel n’est interprété.
+
+### Vérifications avec les pièces publiques
+
+- Sur une base neuve, une expiration HTTP réelle pour `C20260047883`
+  a laissé huit éditions acquittées, cinq publications actives et cette
+  seule référence en attente. Après une autre expiration puis une réussite
+  sur la même sélection, les huit éditions ont gardé leurs identifiants,
+  empreintes, états et heures de confirmation. Une seule édition s’est ajoutée.
+- Sur base neuve et schéma historique restauré, neuf éditions, six preuves
+  courantes, quatre vérifications ciblées du registre et treize reçus.
+  Les 24 lectures HTTP par base ont rendu les mêmes six références, pièces,
+  dates, types et rattachements. Les fiches, pièces et graphes incluent des
+  lectures répétées avec le cache de sortie Redis. Sur les quatre fiches,
+  les six preuves s’ouvrent à 390 et 1 280 pixels sans débordement.
+- Après migration d’une base de la version précédente, trois clôtures
+  inconnues avant rejeu ont été récupérées sur les mêmes empreintes,
+  sans quatrième événement. L’initial BODACC conserve le 31 décembre 2025
+  et reste inactif. Son rectificatif retient le 31 décembre 2024, publié
+  le 2 avril 2026. Pour `341062404_31122024`, le JO indique le 31 décembre
+  2024 et une publication le 16 septembre 2025.
+- Retrait local de `C20250054524` sur base neuve et de
+  `341062404_31122025` sur le schéma historique. Avant et après
+  reconstruction, pour chaque base avec cache déjà alimenté, la preuve
+  retirée répond 404. Les cinq autres rendent toujours leurs dates et
+  les deux lectures de la fiche écartent la preuve retirée.
+- Deux migrations sur copie intégrale de V, de 602 à 605 puis 605.
+  Les empreintes des reçus, tentatives d’analyse, budget, retraits,
+  clients, suivis, mentions, candidats et contributions cités plus haut
+  sont inchangées. Les trois fiches, leurs six pièces et trois secondes
+  lectures ont répondu 200.
+
+### Vérifications contrôlées
+
+Les 23 tests ciblés passent sur les deux schémas. Ils couvrent notamment
+l’annulation de A puis la panne de B pour les deux lecteurs, une chaîne
+incomplète, des conflits en ordre inverse avec un troisième lecteur, le
+respect des délais après redémarrage, la réutilisation ambiguë d’un avis
+déjà retiré, les corrections, les retraits et la reconstruction. Les erreurs
+HTTP provoquées dans ces tests et les retraits locaux sont simulés. Ces
+contrôles ne mesurent ni la couverture nationale ni la tenue en charge.
+
 ## Reproduire sur une base de qualification
 
 1. Renseigner les tableaux de configuration `AssociationAccounts:Deposits`
