@@ -67,13 +67,13 @@ internal static class DecisionQueries
 
     internal const string Page = """
         WITH entity_scope AS MATERIALIZED (
-            SELECT entity_id, kind FROM read_model.resolve_public_graph_node(@id)
+            SELECT entity_id, kind FROM read_model.resolve_public_graph_node((SELECT id FROM knowledge.identity WHERE id = @id AND kind = 'person'))
         ), members AS (
             SELECT @id::uuid AS subject_id, EXISTS (SELECT FROM entity_scope WHERE kind = 'person') AS known_person
             UNION
             SELECT member.id, true
             FROM entity_scope AS root
-            CROSS JOIN LATERAL read_model.graph_incidence(root.entity_id, root.kind, 0) AS incidence
+            CROSS JOIN LATERAL read_model.graph_incidence(root.entity_id, 'person', 0) AS incidence
             CROSS JOIN unnest(incidence.members) AS member(id)
             WHERE root.kind = 'person'
         )

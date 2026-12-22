@@ -197,7 +197,7 @@ internal static partial class CanonicalParliamentReads
                         AND proof.source_entity_id = key.actor_key
                         AND (proof.identifier_authority = 'assemblee' OR
                             (visible.source = 'senat' AND key.actor_key ~ '^senat:person:[A-Za-z0-9]{6}$'))
-                    CROSS JOIN LATERAL read_model.resolve_public_graph_node(visible.entity_id) AS resolved
+                    CROSS JOIN LATERAL read_model.resolve_public_graph_node(CASE WHEN registered.kind = 'person' THEN visible.entity_id END) AS resolved
                     WHERE registered.source IN ('assemblee', 'assemblee-archives', 'senat') AND registered.kind = 'person'
                       AND registered.source_entity_id = key.actor_key AND resolved.kind = 'person'
                 ) AS candidate
@@ -251,7 +251,7 @@ internal static partial class CanonicalParliamentReads
             CROSS JOIN LATERAL (
                 SELECT entity_id FROM read_model.identity WHERE entity_id = registered.id LIMIT 1
             ) AS requested
-            CROSS JOIN LATERAL read_model.resolve_public_graph_node(requested.entity_id) AS target
+            CROSS JOIN LATERAL read_model.resolve_public_graph_node(CASE WHEN registered.kind = 'person' THEN requested.entity_id END) AS target
             WHERE registered.kind = 'person' AND target.kind = 'person' AND
         """;
 

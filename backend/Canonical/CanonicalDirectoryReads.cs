@@ -11,12 +11,16 @@ internal static partial class CanonicalDirectoryReads
         string? source, string? after, string? limit, string? page, CancellationToken token)
     {
         if (kind is not ("person" or "organization") || source is not (null or "dila" or "hatvp") ||
-            (kind == "person" ? view is not null || source is not null : view is not (null or "roots" or "all")))
+            (kind == "person" ? view is not null || source is not null : view is not (null or "roots" or "all" or "canonical")))
             return Results.BadRequest();
 
-        source ??= "dila";
+        if (view == "canonical" && source is not null)
+            return Results.BadRequest();
+
+        if (view != "canonical")
+            source ??= "dila";
         var directoryView = kind == "person" ? "person" : view ?? (source == "dila" ? "roots" : "all");
-        var scope = kind == "person" || source == "dila" ? directoryView : $"{directoryView}-{source}";
+        var scope = source == "hatvp" ? $"{directoryView}-{source}" : directoryView;
         if ((after is not null && page is not null) || !TryReadCursor(after, scope, out var cursor))
             return Results.BadRequest();
 
@@ -67,6 +71,7 @@ internal static partial class CanonicalDirectoryReads
         {
             "person" => People(cursor is not null),
             "roots" => OrganizationRoots,
+            "canonical" => CanonicalOrganizations,
             _ => Organizations
         };
         var rows = (await connection.QueryAsync<DirectoryRow>(new CommandDefinition(sql,
@@ -156,6 +161,17 @@ internal static partial class CanonicalDirectoryReads
 
     private const string AfterCursor = """
         (@afterName::text IS NULL OR (entry.normalized_name COLLATE "C", entry.entity_id) > (@afterName, @afterId))
+        """;
+
+    private const string CanonicalOrganizations = $$"""
+        {{CurrentDirectoryRevisions}}, page AS MATERIALIZED (
+            SELECT entry.entity_id, entry.kind, entry.display_name, entry.normalized_name, entry.observation_id
+            FROM read_model.projected_identity AS entry
+            WHERE entry.kind = 'organization' AND {{AfterCursor}}
+              AND {{PublicDirectoryEntry}} AND {{CanonicalOrganizationEntry}}
+            {{PageOrder}}
+        )
+        {{OrganizationRows}}
         """;
 
     private const string Organizations = $$"""
@@ -268,8 +284,9 @@ internal static partial class CanonicalDirectoryReads
         var cursor = hasCursor ? "AND entry.entity_id > @after" : "";
         var matches = filterName ? $$"""
             , alias_matches AS MATERIALIZED (
-                SELECT read_model.directory_visible_anchor(entry.entity_id) AS entity_id
-                FROM read_model.directory_alias_candidate AS alias
+                SELECT CASE WHEN entry.kind = 'organization' THEN ({{PublicOrganizationAnchor}})
+                            ELSE read_model.directory_visible_anchor(entry.entity_id) END AS entity_id
+                FROM read_model.search_alias AS alias
                 JOIN read_model.projected_identity AS entry ON entry.entity_id = alias.alias_id
                 WHERE entry.normalized_name LIKE @prefix || '%' {{kind}} AND {{PublicDirectoryEntry}}
             ), matches AS (
@@ -286,7 +303,9 @@ internal static partial class CanonicalDirectoryReads
             {{CurrentDirectoryRevisions}}{{matches}}, page AS MATERIALIZED (
                 SELECT entry.entity_id, entry.kind, entry.display_name
                 {{candidates}}
-                WHERE {{PublicDirectoryEntry}} AND {{CanonicalDirectoryEntry}} {{kind}} {{cursor}}
+                WHERE {{PublicDirectoryEntry}} {{kind}} {{cursor}}
+                  AND CASE WHEN entry.kind = 'organization' THEN {{CanonicalOrganizationEntry}}
+                           ELSE {{CanonicalPersonEntry}} END
                 ORDER BY entry.entity_id LIMIT @limit
             )
             SELECT entry.entity_id AS Id, entry.kind, entry.display_name AS Name,

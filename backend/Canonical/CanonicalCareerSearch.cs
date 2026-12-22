@@ -21,9 +21,8 @@ internal sealed partial class CanonicalReads
             await ResolveCareerOrganizationAsync(connection, transaction, query.OrganizationId, token);
         if (query.OrganizationId is not null && organization is null)
             return Results.NotFound();
-        var offices = organization is null ? null : await connection.QuerySingleAsync<Guid[]>(new CommandDefinition("""
-            SELECT members FROM read_model.graph_incidence(@id, 'organization', 0)
-            """, new { organization.Id }, transaction, cancellationToken: token));
+        var offices = organization is null ? null : (await new GraphIdentityReads(connection, transaction, token)
+            .ScopesAsync([(organization.Id, "organization")], 0)).Single().Members;
 
         var repository = new CareerSearchRepository(connection, transaction);
         var selection = new CareerSelection(query, offices);
@@ -139,16 +138,15 @@ internal sealed partial class CanonicalReads
     {
         const string prefix = "canonical:organization:";
         var key = identity.StartsWith(prefix, StringComparison.Ordinal) ? identity[prefix.Length..] : identity;
-        var rows = (await connection.QueryAsync<CareerOrganization>(new CommandDefinition("""
-            SELECT DISTINCT visible.entity_id AS Id, visible.kind, visible.display_name AS Name
-            FROM knowledge.identity candidate
-            CROSS JOIN LATERAL read_model.resolve_public_graph_node(candidate.id) visible
-            WHERE candidate.kind = 'organization' AND visible.kind = 'organization'
+        var ids = (await connection.QueryAsync<Guid>(new CommandDefinition("""
+            SELECT candidate.id FROM knowledge.identity candidate
+            WHERE candidate.kind = 'organization'
               AND (candidate.id = @id OR (@id::uuid IS NULL AND candidate.source_entity_id = @key))
-            LIMIT 2
             """, new { key, id = Guid.TryParse(key, out var guid) ? guid : (Guid?)null }, transaction,
-            commandTimeout: 5, cancellationToken: token))).AsList();
-        return rows.Count == 1 ? rows[0] : null;
+            commandTimeout: 5, cancellationToken: token))).ToArray();
+        var rows = (await new GraphIdentityReads(connection, transaction, token).ResolveAsync(ids))
+            .Values.DistinctBy(node => node.Id).ToArray();
+        return rows.Length == 1 ? new CareerOrganization(rows[0].Id, rows[0].Kind, rows[0].Name) : null;
     }
 
     private sealed record CareerOrganization(Guid Id, string Kind, string Name);

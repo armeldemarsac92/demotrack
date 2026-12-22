@@ -1,5 +1,6 @@
 using System.Data;
 using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Dapper;
 using Demotrack.Canonical.Knowledge;
@@ -255,69 +256,117 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
     private CommandDefinition Query(string sql, object? parameters = null) =>
         new(sql, parameters, transaction, commandTimeout: 2, cancellationToken: deadline);
 
-    private Task<Node?> ResolveAsync(Guid id) =>
-        connection.QuerySingleOrDefaultAsync<Node>(Query("""
-            SELECT entity_id AS Id, kind, display_name AS Name FROM read_model.resolve_public_graph_node(@id)
-            """, new { id }));
+    private readonly GraphIdentityReads identities = new(connection, transaction, deadline);
+
+    private async Task<Node?> ResolveAsync(Guid id) =>
+        await identities.ResolveAsync(id) is { } node ? new Node(node.Id, node.Kind, node.Name) : null;
 
     private async Task<Link[]> LinksAsync((Guid Id, string Kind)[] roots, Filter filter, long after, int limit,
         HashSet<long> used, ProofKey? proof = null)
     {
-        var query = filter.Direction switch
+        var scopes = (await identities.ScopesAsync(roots, after)).ToDictionary(scope => scope.Id);
+        var query = proof is not null ? EvidenceLinks(scopes.Values, proof) : filter.Direction switch
         {
             "outgoing" => Outgoing,
             "incoming" => Incoming,
             _ => Both
         };
-        return (await connection.QueryAsync<Link>(Query(query, new
+        if (query is null)
+            return [];
+
+        var cursors = roots.ToDictionary(root => root.Id, _ => after);
+        var links = roots.ToDictionary(root => root.Id, _ => new List<Link>());
+        var batchSize = limit;
+
+        while (cursors.Count > 0)
         {
-            ids = roots.Select(root => root.Id).ToArray(),
-            kinds = roots.Select(root => root.Kind).ToArray(),
-            excluded = used.ToArray(),
-            proofFrom = proof?.FromId,
-            proofTo = proof?.ToId,
-            after,
-            limit,
-            filter.RelationshipType,
-            filter.NeighborKind,
-            FromDate = filter.From?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            ToDate = filter.To?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-        }))).ToArray();
+            var requested = JsonSerializer.Serialize(roots.Where(root => cursors.ContainsKey(root.Id)).Select(root => new
+            {
+                id = root.Id,
+                kind = root.Kind,
+                after = cursors[root.Id],
+                members = scopes[root.Id].Members,
+                hidden = scopes[root.Id].Hidden,
+                additional = scopes[root.Id].Additional
+            }));
+            var rows = (await connection.QueryAsync<LinkCandidate>(Query(query, new
+            {
+                scopes = requested,
+                excluded = used.ToArray(),
+                proofFrom = proof?.FromId,
+                proofTo = proof?.ToId,
+                proofId = proof?.EdgeId,
+                proofType = proof?.RelationshipType,
+                limit = batchSize,
+                filter.RelationshipType,
+                filter.NeighborKind,
+                FromDate = filter.From?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                ToDate = filter.To?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            }))).ToLookup(row => row.RootId);
+
+            var neighbors = await identities.ResolveAsync(rows.SelectMany(group => group)
+                .Select(row => row.NeighborId).Distinct().ToArray());
+            foreach (var rootId in cursors.Keys.ToArray())
+            {
+                var page = rows[rootId].ToArray();
+                var visible = page.Where(row => neighbors.TryGetValue(row.NeighborId, out var neighbor)
+                    && neighbor.Id != rootId && (filter.NeighborKind is null || neighbor.Kind == filter.NeighborKind))
+                    .Select(row =>
+                    {
+                        var neighbor = neighbors[row.NeighborId];
+                        return new Link(rootId, row.EdgeId, row.Outgoing ? rootId : neighbor.Id,
+                            row.Outgoing ? neighbor.Id : rootId, neighbor.Kind, row.RelationshipType);
+                    })
+                    .OrderBy(link => link.EdgeId).ThenBy(link => link.ToId).ThenBy(link => link.FromId)
+                    .DistinctBy(link => link.EdgeId);
+                links[rootId].AddRange(visible.Take(limit - links[rootId].Count));
+                if (proof is not null || page.Length < batchSize || links[rootId].Count >= limit)
+                    cursors.Remove(rootId);
+                else
+                    cursors[rootId] = page[^1].EdgeId;
+            }
+            batchSize = Math.Max(batchSize, 16);
+        }
+        return roots.SelectMany(root => links[root.Id]).ToArray();
     }
 
-    // Keep the index ordered by edge id on each side. Apply the same
-    // eligibility and period checks before each limit, including the witness.
+    private sealed record LinkCandidate(Guid RootId, long EdgeId, Guid NeighborId, bool Outgoing, string RelationshipType);
+
+    // Preserve edge order per root. Resolve the candidate endpoints together
+    // and continue the page when unpublished or self-referential edges are removed.
     private static string SelectLinks(string branches) => $$"""
         SELECT root.id AS RootId, page.*
-        FROM unnest(@ids::uuid[], @kinds::text[]) WITH ORDINALITY AS root(id, kind, ordinal)
+        FROM jsonb_to_recordset(@scopes::jsonb) AS root(id uuid, kind text, after bigint, members uuid[], hidden bigint[], additional bigint[])
         CROSS JOIN LATERAL (
-            SELECT DISTINCT ON (candidate.EdgeId) candidate.*
-            FROM read_model.graph_incidence(root.id, root.kind, @after) AS scope
-            CROSS JOIN LATERAL read_model.territorial_graph_supports(root.kind, scope.members, @after) AS office
-            CROSS JOIN LATERAL unnest(scope.members) AS member(id)
+            SELECT DISTINCT candidate.*
+            FROM read_model.territorial_graph_supports(root.kind, root.members, root.after) AS office
+            CROSS JOIN LATERAL unnest(root.members) AS member(id)
             CROSS JOIN LATERAL (
                 {{branches}}
             ) AS candidate
-            ORDER BY candidate.EdgeId, candidate.ToId, candidate.FromId
-            LIMIT @limit
+            ORDER BY candidate.EdgeId
+            FETCH FIRST @limit ROWS WITH TIES
         ) AS page
-        ORDER BY root.ordinal, page.EdgeId
+        ORDER BY root.id, page.EdgeId
         """;
 
-    private static string Incident(bool outgoing, bool related = false, bool additional = false)
+    private static string Incident(bool outgoing, bool related = false, bool additional = false, bool proof = false)
     {
         var local = outgoing ? "from_id" : "to_id";
         var other = outgoing ? "to_id" : "from_id";
+        // A proof resolves a single physical key. Its related-edge lookup needs
+        // only that key's relationship type, independent of the public type.
+        var requestedType = proof ? "@proofType" : "@RelationshipType";
         var source = related
-            ? $"read_model.graph_related_edges(member.id, {(outgoing ? "true" : "false")}, @after, coalesce(@RelationshipType, ''))"
+            ? $"read_model.graph_related_edges(member.id, {(outgoing ? "true" : "false")}, root.after, coalesce({requestedType}, ''))"
             : "read_model.graph_relation";
         var type = related ? "edge.relationship_type" : "edge.public_type";
         // A proof names both endpoints before alias resolution. An additional office
         // can still reach the edge from a root that isn't either raw endpoint.
         var endpoint = outgoing ? "@proofFrom" : "@proofTo";
         var match = additional
-            ? "member.id = root.id AND edge.edge_id = ANY(scope.additional)"
-            : $"edge.{local} = member.id AND ({endpoint}::uuid IS NULL OR member.id = {endpoint})";
+            ? "member.id = root.id AND edge.edge_id = ANY(root.additional)"
+            : $"edge.{local} = member.id" + (proof ? $" AND member.id = {endpoint}" : "");
         if (related)
             match += """
                  AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = edge.observation_id)
@@ -326,27 +375,18 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
                      JOIN ingestion.withdrawn_document AS withdrawn ON withdrawn.id = linked.document_id
                      WHERE linked.observation_id = edge.observation_id)
                 """;
-        else
+        else if (!proof)
             // Aliases keep their kind. Reject mismatches before resolving the public neighbor.
             match += $$"""
                  AND (@NeighborKind::text IS NULL OR @NeighborKind = (
                      SELECT kind FROM knowledge.identity WHERE id = edge.{{other}}))
                 """;
         const string visibleSupport = """
-            AND (edge.edge_id <> ALL(scope.hidden) OR NOT edge.corroborates)
+            AND (edge.edge_id <> ALL(root.hidden) OR NOT edge.corroborates)
             AND edge.edge_id <> ALL(office.supporting)
             """;
-        return $$"""
-            (SELECT edge.edge_id AS EdgeId, {{(outgoing ? "root.id" : "neighbor.entity_id")}} AS FromId,
-                    {{(outgoing ? "neighbor.entity_id" : "root.id")}} AS ToId, neighbor.kind AS NeighborKind, {{type}} AS RelationshipType
-             FROM {{source}} AS edge
-             CROSS JOIN LATERAL read_model.resolve_public_graph_node(
-                 coalesce(office.anchors[array_position(office.aliases, edge.{{other}})], edge.{{other}})) AS neighbor
-             WHERE {{match}} AND edge.edge_id > @after AND edge.edge_id <> ALL(@excluded::bigint[])
-               {{(related ? "" : visibleSupport)}}
-               AND neighbor.entity_id <> root.id
+        var filters = proof ? "AND edge.edge_id = @proofId" : $$"""
                AND (@RelationshipType::text IS NULL OR {{type}} = @RelationshipType)
-               AND (@NeighborKind::text IS NULL OR neighbor.kind = @NeighborKind)
                AND ((@FromDate::date IS NULL AND @ToDate::date IS NULL)
                     OR (coalesce(edge.effective_from, edge.effective_to, edge.observed_on) IS NOT NULL
                         AND NOT EXISTS (
@@ -362,16 +402,44 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
                         WHEN 'month' THEN (date_trunc('month', edge.effective_to) + interval '1 month - 1 day')::date
                         ELSE edge.effective_to
                     END, CASE WHEN edge.effective_from IS NULL THEN edge.observed_on END, 'infinity'::date) >= @FromDate::date)
+            """;
+        return $$"""
+            (SELECT edge.edge_id AS EdgeId,
+                    coalesce(office.anchors[array_position(office.aliases, edge.{{other}})], edge.{{other}}) AS NeighborId,
+                    {{(outgoing ? "true" : "false")}} AS Outgoing, {{type}} AS RelationshipType
+             FROM {{source}} AS edge
+             WHERE {{match}} AND edge.edge_id > root.after AND edge.edge_id <> ALL(@excluded::bigint[])
+               {{(related ? "" : visibleSupport)}}
+               {{filters}}
              ORDER BY edge.edge_id LIMIT @limit)
             """;
     }
 
-    private static readonly string FromEdges = Incident(true) + "\nUNION ALL\n" + Incident(true, related: true);
-    private static readonly string ToEdges = Incident(false) + "\nUNION ALL\n" + Incident(false, related: true)
-        + "\nUNION ALL\n" + Incident(false, additional: true);
+    private static string Incidents(bool outgoing, bool proof = false)
+    {
+        var edges = Incident(outgoing, proof: proof) + "\nUNION ALL\n" + Incident(outgoing, related: true, proof: proof);
+        return outgoing || proof ? edges : edges + "\nUNION ALL\n" + Incident(false, additional: true);
+    }
+
+    private static readonly string FromEdges = Incidents(true);
+    private static readonly string ToEdges = Incidents(false);
     private static readonly string Outgoing = SelectLinks(FromEdges);
     private static readonly string Incoming = SelectLinks(ToEdges);
     private static readonly string Both = SelectLinks(FromEdges + "\nUNION ALL\n" + ToEdges);
+
+    private static string? EvidenceLinks(IEnumerable<GraphIdentityReads.Scope> scopes, ProofKey proof)
+    {
+        // The raw endpoints are known. Check visibility with the same branches as
+        // neighbor pages, including positions reached via an additional office.
+        var branches = new List<string>();
+        if (scopes.Any(scope => scope.Members.Contains(proof.FromId)))
+            branches.Add(Incidents(true, proof: true));
+        if (scopes.Any(scope => scope.Members.Contains(proof.ToId)))
+            branches.Add(Incidents(false, proof: true));
+        if (scopes.Any(scope => scope.Additional.Contains(proof.EdgeId)))
+            branches.Add(Incident(false, additional: true, proof: true));
+        return branches.Count == 0 ? null : SelectLinks(string.Join("\nUNION ALL\n", branches));
+    }
 
     private const string DateBounds = """
         CASE edge.effective_from_precision
@@ -421,7 +489,7 @@ internal sealed partial class CanonicalGraph(NpgsqlConnection connection, Npgsql
         var byId = rows.ToDictionary(row => row.EdgeId);
         var positions = byId.Values.Select(row => row.PositionObservationId).OfType<long>().Distinct().ToArray();
         var episodes = positions.Length == 0 ? new Dictionary<long, PositionEpisode>() :
-            await PositionEpisodes.ForObservationsAsync(connection, transaction, positions, deadline);
+            await PositionEpisodes.ForObservationsAsync(connection, transaction, positions, deadline, identities);
         return links.Select(link =>
         {
             var row = byId[link.EdgeId];

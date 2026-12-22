@@ -278,10 +278,22 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
     {
         var prefix = $"canonical:{kind}:";
         var key = sourceId.StartsWith(prefix, StringComparison.Ordinal) ? sourceId[prefix.Length..] : sourceId;
+        if (kind == "organization")
+        {
+            await using var connection = await dataSource.OpenConnectionAsync(token);
+            await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+            await connection.ExecuteAsync(new CommandDefinition("SET LOCAL jit = off", transaction: transaction, cancellationToken: token));
+            var ids = (await connection.QueryAsync<Guid>(new CommandDefinition("""
+                SELECT id FROM knowledge.identity WHERE source_entity_id = @key AND kind = 'organization'
+                """, new { key }, transaction, cancellationToken: token))).ToArray();
+            var roots = (await new GraphIdentityReads(connection, transaction, token).ResolveAsync(ids))
+                .Values.Select(node => node.Id).Distinct().ToArray();
+            return roots.Length == 1 ? roots[0] : null;
+        }
         return (await CanonicalDirectoryReads.ReadRowsAsync<Guid?>(dataSource, """
             SELECT (array_agg(DISTINCT coalesce(target.entity_id, historical.entity_id)))[1]
             FROM knowledge.identity AS registered
-            LEFT JOIN LATERAL read_model.resolve_public_graph_node(registered.id) AS target ON true
+            LEFT JOIN LATERAL read_model.resolve_public_graph_node(CASE WHEN registered.kind = 'person' THEN registered.id END) AS target ON true
             LEFT JOIN LATERAL read_model.detailed_identity(CASE WHEN target.entity_id IS NULL AND registered.kind = 'person'
                 THEN registered.id END) historical ON true
             WHERE registered.source_entity_id = @key AND registered.kind = @kind
@@ -301,12 +313,18 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
     internal const string EntryEvidence = """
         CROSS JOIN LATERAL (
             SELECT * FROM ingestion.public_observation WHERE id = CASE
-                WHEN entry.kind = 'organization' AND entry.source IN ('biographies', 'ecologie-biographies', 'bercy-biographies', 'hatvp')
-                THEN (
+                WHEN entry.kind = 'organization' AND EXISTS (
+                    SELECT FROM ingestion.organization_observation org
+                    JOIN ingestion.batch b ON b.id = org.batch_id
+                    WHERE org.observation_id = entry.observation_id
+                      AND (org.organization_kind IN ('declared_organization', 'declared_municipality')
+                           OR (org.organization_kind = 'documented_organization' AND b.publication_scope = ''))
+                ) THEN (
                     SELECT role.observation_id FROM read_model.projected_position AS role
+                    JOIN ingestion.organization_observation org ON org.observation_id = entry.observation_id
                     WHERE (role.organization_id, role.source, role.revision) =
                           (entry.entity_id, entry.source, entry.revision)
-                      AND (entry.source <> 'hatvp' OR role.source_record_id = (
+                      AND (org.organization_kind = 'documented_organization' OR role.source_record_id = (
                           SELECT source_record_id FROM ingestion.observation WHERE id = entry.observation_id))
                       AND EXISTS (
                           WITH candidate AS (SELECT role.observation_id AS id, role.person_id, role.organization_id)
@@ -326,14 +344,15 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
 
     private async Task<EntityDetail?> EntityAsync(Guid id, CancellationToken token, bool observed = false)
     {
-        const string target = """
-            WITH requested AS (
-                SELECT coalesce((SELECT CASE WHEN @observed AND kind = 'person' THEN @id ELSE entity_id END
-                    FROM read_model.resolve_public_graph_node(@id)), @id) AS id
-            )
-            """;
-        return (await CanonicalDirectoryReads.ReadRowsAsync<EntityDetail>(dataSource,
-            target + "\n" + EntityQuery + "\nWHERE " + VisibleIdentityConditions, new { id, observed }, token)).SingleOrDefault();
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+        await connection.ExecuteAsync(new CommandDefinition("SET LOCAL jit = off", transaction: transaction, cancellationToken: token));
+        var root = await new GraphIdentityReads(connection, transaction, token).ResolveAsync(id);
+        var target = observed && root?.Kind == "person" ? id : root?.Id ?? id;
+        const string requested = "WITH requested AS (SELECT @target::uuid AS id)";
+        return await connection.QuerySingleOrDefaultAsync<EntityDetail>(new CommandDefinition(
+            requested + "\n" + EntityQuery + "\nWHERE " + VisibleIdentityConditions,
+            new { target }, transaction, commandTimeout: 2, cancellationToken: token));
     }
 
     private const string EntityQuery = $$"""
@@ -349,7 +368,8 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                    organization.organization_kind AS OrganizationKind, organization.original_type AS OriginalType,
                    {{CanonicalDirectoryReads.OrganizationSubtitle}} AS Subtitle,
                    coalesce(organization.published_acronym, organization.acronym) AS Acronym, organization.mission,
-                   CASE WHEN entry.source = 'lobbying' THEN proof.document_references[1] ELSE organization.website END AS WebsiteValue,
+                   CASE WHEN organization.organization_kind = 'registered_interest_organization'
+                       THEN proof.document_references[1] ELSE organization.website END AS WebsiteValue,
                    organization.usage_name AS UsageName, organization.lobbying_sectors AS Sectors, organization.lobbying_categories AS LobbyingCategories,
                    organization.former_names AS FormerNames,
                    CASE WHEN organization.organization_kind = 'documented_organization' AND EXISTS (
@@ -390,7 +410,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                            OFFSET 0
                        ) AS p
                        WHERE p.person_id = entry.entity_id OR EXISTS (
-                           SELECT FROM read_model.graph_incidence(entry.entity_id, entry.kind, 0) AS links
+                           SELECT FROM read_model.graph_incidence(entry.entity_id, 'person', 0) AS links
                            WHERE p.person_id = ANY(links.members)
                        )
                    ) END AS ParliamentaryData
@@ -469,12 +489,9 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         await connection.ExecuteAsync(new CommandDefinition("SET LOCAL jit = off; SET LOCAL plan_cache_mode = force_generic_plan",
             transaction: transaction, cancellationToken: token));
-        var membership = (await connection.QueryAsync<(Guid Id, string Kind)>(new CommandDefinition("""
-            SELECT unnest(links.members), root.kind
-            FROM read_model.resolve_public_graph_node(@id) AS root
-            CROSS JOIN LATERAL read_model.graph_incidence(root.entity_id, root.kind, 0) AS links
-            """, new { id }, transaction, commandTimeout: 2, cancellationToken: token))).AsList();
-        var members = membership.Select(member => member.Id).ToArray();
+        var identities = new GraphIdentityReads(connection, transaction, token);
+        var root = await identities.ResolveAsync(id);
+        var members = root is null ? [] : (await identities.ScopesAsync([(root.Id, root.Kind)], 0)).Single().Members;
         if (members.Length == 0 && chronological)
             return Results.NotFound();
 
@@ -485,7 +502,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             SELECT observation_id FROM read_model.projected_position
             WHERE person_id = ANY(@members) OR organization_id = ANY(@members)
             """;
-        var person = membership.FirstOrDefault().Kind == "person";
+        var person = root?.Kind == "person";
         var plan = await PositionEpisodes.ForMembersAsync(connection, transaction, members, person, token, collapse: chronological);
         var requested = CareerCandidates(person ? direct : direct + "\nUNION\n" + CorporateBoundPositions);
         var dated = $"""
@@ -791,7 +808,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
     private Task<List<DeclarationDetail>> DeclarationsAsync(Guid id, long after, int limit, CancellationToken token) =>
         CanonicalDirectoryReads.ReadRowsAsync<DeclarationDetail>(dataSource, """
             WITH root AS MATERIALIZED (
-                SELECT entity_id FROM read_model.resolve_public_graph_node(@id) WHERE kind = 'person'
+                SELECT entity_id FROM read_model.resolve_public_graph_node((SELECT id FROM knowledge.identity WHERE id = @id AND kind = 'person')) WHERE kind = 'person'
             )
             SELECT item.*
             FROM root
@@ -828,7 +845,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
     private Task<List<InterestDetail>> InterestsAsync(Guid id, long after, int limit, CancellationToken token) =>
         CanonicalDirectoryReads.ReadRowsAsync<InterestDetail>(dataSource, """
             WITH root AS MATERIALIZED (
-                SELECT entity_id FROM read_model.resolve_public_graph_node(@id) WHERE kind = 'person'
+                SELECT entity_id FROM read_model.resolve_public_graph_node((SELECT id FROM knowledge.identity WHERE id = @id AND kind = 'person')) WHERE kind = 'person'
             ), holdings AS MATERIALIZED (
                 SELECT item.*
                 FROM root
@@ -921,14 +938,15 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                    WHEN holder.observation_id IS NOT NULL THEN
                        array_remove(ARRAY[evidence.locator, holder.structure_locator] || allowed.citation_locators
                            || ARRAY[holder.signature_locator], NULL)
-                   WHEN @Source = 'lobbying' AND @Kind = 'lobbying_activity' THEN
+                   WHEN @Kind = 'lobbying_activity' THEN
                    ARRAY[evidence.locator] || ARRAY(
                        SELECT locator FROM ingestion.lobbying_action_detail
                        WHERE activity_observation_id = evidence.id ORDER BY ordinal)
                    WHEN position.municipality_code_locator IS NOT NULL THEN
                        ARRAY[evidence.locator, position.municipality_code_locator]
-                   WHEN @Source = 'lobbying' AND evidence.kind = 'organization' THEN
-                       (SELECT lobbying_locators FROM ingestion.organization_observation WHERE observation_id = evidence.id)
+                   WHEN evidence.kind = 'organization' THEN
+                       (SELECT lobbying_locators FROM ingestion.organization_observation
+                        WHERE observation_id = evidence.id AND organization_kind = 'registered_interest_organization')
                END AS Locators, decision.context_excerpt AS ContextExcerpt,
                decision.cabinet_issuer ->> 'authorityExcerpt' AS AuthorityExcerpt,
                coalesce(holder.signature_excerpt, decision.cabinet_issuer ->> 'signatureExcerpt') AS SignatureExcerpt,
@@ -976,12 +994,25 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         SELECT key.id, coalesce(linked.document_id, key.document_id) AS document_id
         FROM observation_key AS key
         LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = key.id
-        WHERE (read_model.observation_is_published(key.id) OR (@Kind = 'entity' AND key.publication_scope <> ''
-            AND read_model.source_document_scoped_proof_is_public(key.id, 'organization')))
+        WHERE CASE WHEN @Kind IN ('entity', 'organization') AND EXISTS (
+                  SELECT FROM ingestion.organization_observation org
+                  WHERE org.observation_id = key.id AND org.organization_kind = 'legal_unit')
+              THEN EXISTS (SELECT FROM read_model.legal_unit_directory WHERE observation_id = key.id OFFSET 0)
+              ELSE read_model.observation_is_published(key.id) END
         """;
 
-    private const string ProcurementProof = ObservationKey + """
-
+    private const string ProcurementProof = """
+        WITH edition AS MATERIALIZED (
+            SELECT id FROM ingestion.batch WHERE (source, revision) = (@Source, @Revision)
+        ), observation_key AS MATERIALIZED (
+            SELECT observation.id
+            FROM edition JOIN ingestion.observation AS observation ON observation.batch_id = edition.id
+            WHERE observation.external_id IN (@ObservationKey, @ParentObservationKey)
+            UNION
+            SELECT party.observation_id
+            FROM edition JOIN ingestion.public_contract_party AS party ON party.batch_id = edition.id
+            WHERE party.observation_key = @ObservationKey
+        )
         SELECT key.id, coalesce(linked.document_id, contract.document_id) AS document_id, detail.locator AS detail_locator
         FROM observation_key AS key
         CROSS JOIN LATERAL (
@@ -999,7 +1030,6 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             WHERE modification.observation_id = key.id
               AND contract.observation_key || ':modification:' || modification.modification_ordinal = @ObservationKey
         ) AS detail
-        WHERE key.source = 'decp'
         """;
 
     private const string OfficialHolderProof = ObservationKey + """
@@ -1024,10 +1054,18 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             WHERE binding.observation_id = key.id AND identity.source = key.source
               AND (identity.kind = @Kind OR @Kind = 'entity')
               AND (identity.observation_id = key.id
-                  OR (@Kind = 'entity' AND key.publication_scope <> '' AND key.source <> 'entreprises'))
-              AND (@Kind <> 'entity' OR identity.kind <> 'organization'
-                  OR identity.source NOT IN ('hatvp', 'biographies', 'ecologie-biographies', 'bercy-biographies'))
-              AND (@Kind <> 'organization' OR key.source <> 'hatvp' OR NOT EXISTS (
+                  OR (@Kind = 'entity' AND key.publication_scope <> '' AND NOT EXISTS (
+                      SELECT FROM ingestion.organization_observation AS unit
+                      WHERE unit.observation_id = identity.observation_id AND unit.organization_kind = 'legal_unit'
+                        AND unit.siren_evidence IS DISTINCT FROM 'Attestation'
+                  )))
+              AND (@Kind <> 'entity' OR NOT EXISTS (
+                  SELECT FROM ingestion.organization_observation org
+                  WHERE org.observation_id = key.id AND
+                        (org.organization_kind IN ('declared_organization', 'declared_municipality')
+                         OR (org.organization_kind = 'documented_organization' AND key.publication_scope = ''))
+              ))
+              AND (@Kind <> 'organization' OR NOT EXISTS (
                   SELECT FROM ingestion.organization_observation AS org
                   WHERE org.observation_id = key.id AND org.organization_kind = 'declared_organization'
               ) OR EXISTS (
@@ -1038,12 +1076,6 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                     AND (role.source, role.revision, role.source_record_id, active.locator) =
                         (key.source, key.revision, cited.source_record_id, cited.locator)
               ))
-              AND (@Kind <> 'entity' OR identity.source <> 'entreprises' OR EXISTS (
-                  SELECT FROM (
-                      SELECT observation_id FROM read_model.verified_legal_unit_registration
-                      WHERE siren = key.publication_scope LIMIT 1
-                  ) AS unit WHERE unit.observation_id = key.id
-              ))
         )
         UNION ALL
         -- A complete intermediate edition need never have been projected.
@@ -1052,8 +1084,11 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         FROM observation_key original
         JOIN ingestion.position_history h ON h.origin_id = original.id
         JOIN ingestion.observation_document linked ON linked.observation_id = h.observation_id
-        JOIN read_model.published_identity i ON i.observation_id = h.observation_id AND i.source = original.source
-        WHERE (i.kind = @Kind OR @Kind = 'entity')
+        WHERE EXISTS (
+            SELECT FROM read_model.published_identity i
+            WHERE (i.observation_id, i.source) = (h.observation_id, original.source)
+              AND (i.kind = @Kind OR @Kind = 'entity') OFFSET 0
+        )
           AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = original.id)
         """;
 
@@ -1166,15 +1201,32 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             var detailLocator = reference.Kind is "ballot" or "vote" or "amendment" or "amendment-author" or "public_contract"
                 ? "proof.detail_locator" : "NULL::text";
             var citationLocators = reference.Kind == OfficialHolderProofKind ? "proof.citation_locators" : "NULL::text[]";
-            return (await CanonicalDirectoryReads.ReadRowsAsync<DocumentaryEvidence>(dataSource,
-                $"""
+            var sql = $"""
                 WITH allowed AS MATERIALIZED (
                     SELECT proof.id, proof.document_id, {detailLocator} AS detail_locator,
                            {citationLocators} AS citation_locators
                     FROM ({allowed}) AS proof
                 )
                 {EvidenceQuery}
-                """, address, token)).SingleOrDefault();
+                """;
+            if (address.EdgeId is not { } edgeId || allowed != publication)
+                return (await CanonicalDirectoryReads.ReadRowsAsync<DocumentaryEvidence>(dataSource, sql, address, token)).SingleOrDefault();
+
+            await using var connection = await dataSource.OpenConnectionAsync(token);
+            await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+            await connection.ExecuteAsync(new CommandDefinition("SET LOCAL jit = off", transaction: transaction, cancellationToken: token));
+            var endpoints = (await connection.QueryAsync<(Guid From, Guid To)>(new CommandDefinition("""
+                SELECT from_id, to_id FROM read_model.graph_proof_key(@edgeId)
+                """, new { edgeId }, transaction, cancellationToken: token))).ToArray();
+            if (endpoints.Length != 1)
+                return null;
+            var (from, to) = endpoints[0];
+            var nodes = await new GraphIdentityReads(connection, transaction, token).ResolveAsync([from, to]);
+            if (!nodes.TryGetValue(from, out var origin) || !nodes.TryGetValue(to, out var destination) ||
+                origin.Id == destination.Id)
+                return null;
+            return await connection.QuerySingleOrDefaultAsync<DocumentaryEvidence>(new CommandDefinition(
+                sql, address, transaction, commandTimeout: 2, cancellationToken: token));
         }
 
         // A shared organization can be cited by several roles in a single
@@ -1186,7 +1238,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         var evidence = await ReadAsync(publication, reference);
         if (evidence is null && reference.EdgeId is null && reference.Kind is "person" or "organization" or "position")
             evidence = await ReadAsync(DirectoryReference, reference);
-        if (evidence is null && reference.Kind == "organization")
+        if (evidence is null && reference.EdgeId is null && reference.Kind is "organization" or "entity")
             evidence = await ReadAsync(legalUnitKey + "\n" + selectProof + VisibleLegalUnit, reference);
 
         if (evidence is null && (reference.EdgeId is not null || reference.Kind is "person" or "organization" or "entity" or "position"))
@@ -1226,16 +1278,14 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
 
     private const string VisibleEdge = """
         FROM read_model.graph_proof_key(@EdgeId) AS edge
-        CROSS JOIN LATERAL read_model.resolve_public_graph_node(edge.from_id) AS origin
-        CROSS JOIN LATERAL read_model.resolve_public_graph_node(edge.to_id) AS destination
         JOIN read_model.graph_proof_document AS evidence ON evidence.id IN (edge.observation_id, edge.unit_id)
         JOIN ingestion.document AS document ON (document.source, document.id) = (evidence.source, evidence.document_id)
         LEFT JOIN read_model.admitted_origin admitted ON admitted.observation_id = evidence.id
         WHERE (evidence.source, coalesce(admitted.revision, evidence.revision), evidence.external_id) =
               (@Source, @Revision, @ObservationKey)
-          AND origin.entity_id <> destination.entity_id
         """;
 
+    // Both endpoints of a registration are already verified here against their exact receipts.
     private const string VisibleLegalUnit = """
         FROM candidate AS entry
         CROSS JOIN LATERAL (
@@ -1243,42 +1293,49 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
             WHERE unit.siren = entry.siren
             LIMIT 2
         ) AS unit
-        JOIN ingestion.batch AS registered ON (registered.source, registered.revision) = (unit.source, unit.revision)
+        JOIN knowledge.direct_organization_siren AS registered
+          ON (registered.entity_id, registered.observation_id, registered.siren, registered.purpose) =
+             (unit.entity_id, unit.observation_id, unit.siren, 'register')
         JOIN ingestion.document AS proof_document ON proof_document.id = registered.document_id
         JOIN ingestion.observation AS evidence ON evidence.id = entry.observation_id
         JOIN ingestion.organization_observation AS detail ON detail.observation_id = evidence.id
-        LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = evidence.id
-        JOIN ingestion.document AS document ON (document.source, document.id) =
-            (entry.source, coalesce(linked.document_id, entry.document_id))
+        JOIN ingestion.document AS document ON document.id = entry.document_id
         WHERE CASE entry.purpose
             WHEN 'registration' THEN EXISTS (
                 SELECT FROM knowledge.organization_registration AS edge
                 WHERE (edge.organization_id, edge.organization_observation_id, edge.siren,
                        edge.legal_unit_id, edge.legal_unit_observation_id) =
-                      (entry.entity_id, entry.observation_id, entry.siren, unit.entity_id, unit.observation_id)
+                      (entry.entity_id, entry.observation_id, entry.siren, unit.entity_id, unit.observation_id) OFFSET 0
             )
             WHEN 'identity' THEN EXISTS (
-                SELECT FROM knowledge.identity_candidate AS decision
-                WHERE (decision.method, decision.rule_version, decision.state) = ('exact_legal_unit_siren', 1, 'confirmed')
-                  AND (decision.claim_observation_id, decision.decision_observation_id, decision.claimant_id,
-                       decision.subject_id, decision.reference_id) =
-                      (unit.observation_id, entry.observation_id, unit.entity_id, entry.entity_id, entry.siren)
+                SELECT FROM read_model.legal_unit_identity_evidence AS link
+                WHERE (link.organization_id, link.organization_observation_id, link.siren,
+                       link.legal_unit_id, link.legal_unit_observation_id) =
+                      (entry.entity_id, entry.observation_id, entry.siren, unit.entity_id, unit.observation_id) OFFSET 0
             )
-            WHEN 'register' THEN entry.observation_id = unit.observation_id
+            WHEN 'register' THEN (entry.entity_id, entry.observation_id) = (unit.entity_id, unit.observation_id)
         END
         """;
 
     private async Task<OrganizationLegalUnit?> LegalUnitAsync(Guid? id, string? siren, CancellationToken token)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
-        return await ReadLegalUnitAsync(connection, null, id, siren, token);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+        var match = await ReadLegalUnitAsync(connection, transaction, id, siren, token);
+        if (match is not null)
+        {
+            var registrants = await ReadLobbyingOrganizationsAsync(connection, transaction, match.LegalUnit, token);
+            match = match with { LegalUnit = match.LegalUnit with { LobbyingOrganizations = registrants } };
+        }
+        await transaction.CommitAsync(token);
+        return match;
     }
 
     private static async Task<OrganizationLegalUnit?> ReadLegalUnitAsync(NpgsqlConnection connection,
         NpgsqlTransaction? transaction, Guid? id, string? siren, CancellationToken token)
     {
         var predicate = id is not null ? "reference.entity_id = @id" :
-            "reference.purpose = 'register' AND reference.registry_identifiers @> ARRAY['siren:' || @siren] AND reference.siren = @siren";
+            "reference.purpose = 'register' AND reference.siren = @siren";
         var rows = (await ReadRegistrationsAsync(connection, transaction, predicate, new { id, siren }, token)).AsList();
         return rows.Count == 1 ? rows[0] : null;
     }
@@ -1298,12 +1355,12 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                        (SELECT coalesce(org.published_acronym, org.acronym)
                         FROM ingestion.organization_observation org WHERE org.observation_id = unit.observation_id) AS Acronym,
                        unit.observation_id AS EvidenceId,
-                       unit.source, unit.revision, unit.external_id AS ObservationKey, unit.locator,
-                       unit.producer, unit.document_key AS DocumentKey, unit.document_version AS DocumentVersion,
-                       unit.document_url AS DocumentUrl, unit.document_sha256 AS DocumentSha256, unit.collected_at AS CollectedAt,
+                       unit.source, registered.revision, unit.external_id AS ObservationKey, unit.locator,
+                       proof_document.producer, proof_document.external_id AS DocumentKey, proof_document.version AS DocumentVersion,
+                       proof_document.url AS DocumentUrl, proof_document.sha256 AS DocumentSha256, proof_document.collected_at AS CollectedAt,
                        proof_document.title AS Document, proof_document.license,
                        entry.entity_id AS OrganizationId, detail.organization_kind AS OrganizationKind,
-                       detail.registry_identifiers AS RegistryIdentifiers, evidence.id AS EvidenceId, entry.source,
+                       entry.registry_identifiers AS RegistryIdentifiers, evidence.id AS EvidenceId, entry.source,
                        entry.revision, evidence.external_id AS ObservationKey, evidence.locator, document.producer,
                        document.external_id AS DocumentKey, document.version AS DocumentVersion, document.url AS DocumentUrl,
                        document.sha256 AS DocumentSha256, document.collected_at AS CollectedAt,
@@ -1311,6 +1368,43 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                        document.title AS Document, document.license
                 """ + "\n" + VisibleLegalUnit, parameters, transaction, commandTimeout: 2, cancellationToken: token),
             (unit, proof) => new OrganizationLegalUnit(unit.ToEntry(), proof), splitOn: "OrganizationId");
+
+    // A public register page or publicly documented lobbying facts make a declarant's
+    // activities addressable. This checks navigation after the identity has been confirmed.
+    private static async Task<Declarant[]> ReadLobbyingOrganizationsAsync(NpgsqlConnection connection,
+        NpgsqlTransaction transaction, LegalUnitEntry unit, CancellationToken token) =>
+        (await connection.QueryAsync<Declarant>(new CommandDefinition("""
+            SELECT DISTINCT actor.entity_id AS Id, actor.display_name AS Name, actor.kind
+            FROM read_model.legal_unit_identity_evidence AS link
+            CROSS JOIN LATERAL (
+                SELECT entity_id, observation_id, display_name, kind, source, revision
+                FROM read_model.published_identity
+                WHERE (entity_id, observation_id) = (link.organization_id, link.organization_observation_id)
+                LIMIT 1
+            ) actor
+            CROSS JOIN LATERAL (
+                SELECT FROM read_model.lobbying_registrant
+                WHERE (organization_id, source, revision) = (actor.entity_id, actor.source, actor.revision)
+                LIMIT 1
+            ) registrant
+            JOIN ingestion.organization_observation AS detail ON detail.observation_id = actor.observation_id
+            WHERE (link.legal_unit_id, link.legal_unit_observation_id) = (@EntityId, @EvidenceId)
+              AND (
+                  cardinality(detail.lobbying_locators) > 0
+                  OR EXISTS (SELECT FROM read_model.lobbying_exercise AS exercise
+                             WHERE exercise.organization_id = actor.entity_id OFFSET 0)
+                  OR EXISTS (SELECT FROM read_model.lobbying_client AS client
+                             WHERE client.organization_id = actor.entity_id OFFSET 0)
+                  OR EXISTS (
+                      SELECT FROM read_model.position AS role
+                      WHERE (role.organization_id, role.source, role.revision) =
+                            (actor.entity_id, actor.source, actor.revision)
+                        AND role.position_kind IN ('lobbying_representative', 'registered_management')
+                        AND read_model.observation_is_published(role.observation_id) OFFSET 0
+                  )
+              )
+            ORDER BY Name, Id
+            """, new { unit.EntityId, unit.Proof.EvidenceId }, transaction, commandTimeout: 2, cancellationToken: token))).ToArray();
 
     private sealed record LegalUnitRow(Guid EntityId, string Siren, string Name, string LegalForm, string? ActivityCode,
         string AdministrativeState, string? CreatedOn, string? ClosedOn, string? HeadquartersSiret, string? Acronym,
@@ -1328,6 +1422,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         string AdministrativeState, string? CreatedOn, string? ClosedOn, string? HeadquartersSiret, string? Acronym,
         RegistrationProof Proof)
     {
+        public Declarant[] LobbyingOrganizations { get; init; } = [];
         // Only a checked, publicly diffusible legal unit reaches this projection.
         public string DiffusionStatus => "O";
         public string? Sector => LegalForm switch
@@ -1359,20 +1454,13 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
 
     private sealed record ProofReference(string Kind, string Source, long Revision, string ObservationKey, long? EdgeId, long? SupportId)
     {
-        // DECP subproofs share the parent's indexed observation and refer to a separate locator within the same file.
+        // Contract modifications share the parent's indexed observation and have a separate locator.
         public string ParentObservationKey
         {
             get
             {
                 if (Kind != "public_contract")
                     return ObservationKey;
-
-                const string partyPrefix = "decp:party:";
-                if (ObservationKey.StartsWith(partyPrefix, StringComparison.Ordinal))
-                {
-                    var locatorSeparator = ObservationKey.LastIndexOf(':');
-                    return locatorSeparator > partyPrefix.Length ? ObservationKey[partyPrefix.Length..locatorSeparator] : ObservationKey;
-                }
 
                 var modificationSeparator = ObservationKey.LastIndexOf(":modification:", StringComparison.Ordinal);
                 return modificationSeparator > 0 ? ObservationKey[..modificationSeparator] : ObservationKey;

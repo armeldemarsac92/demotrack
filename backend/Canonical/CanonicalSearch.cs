@@ -96,7 +96,13 @@ internal static class CanonicalSearch
 
         await connection.ExecuteAsync(Command("SET LOCAL jit = off; SET LOCAL plan_cache_mode = force_generic_plan"));
         // Walk old numbered links without loading a proof or a subtitle for each skipped hit.
-        var includeParties = legacy && query.Kind != "person" && query.Source is null or "decp";
+        var includeParties = legacy && query.Kind != "person" && (query.Source is null ||
+            await connection.QuerySingleAsync<bool>(Command("""
+                SELECT EXISTS (
+                    SELECT FROM ingestion.batch AS batch WHERE batch.source = @Source
+                      AND EXISTS (SELECT FROM ingestion.public_contract_observation WHERE batch_id = batch.id)
+                )
+                """, new { query.Source })));
         await connection.ExecuteAsync(Command("DECLARE hits NO SCROLL CURSOR FOR " + SearchSql(legacy, includeParties), args));
         for (var remaining = skip; remaining > 0; remaining -= 2000)
             await connection.ExecuteAsync(Command(FormattableString.Invariant($"MOVE FORWARD {Math.Min(remaining, 2000)} FROM hits")));
@@ -114,7 +120,7 @@ internal static class CanonicalSearch
             if (keys.Length == 0)
                 return LegacyResults(rows.Select(LegacyMatch), page, size, hasMore);
 
-            var parties = (await CanonicalProcurementReads.ReadPartiesAsync(connection, transaction, keys, token))
+            var parties = (await CanonicalProcurementReads.ReadPartiesAsync(connection, transaction, keys, token, query.Source))
                 .ToDictionary(party => party.Id);
             var results = rows.ToDictionary(row => row.Id, LegacyMatch);
             return LegacyResults(hits.Take(size).Select(hit => hit.Party is { } key
@@ -145,10 +151,18 @@ internal static class CanonicalSearch
     private static async Task<IResult> SearchOrganizationsAsync(NpgsqlDataSource dataSource, Query query, string? terms,
         string? number, int size, CancellationToken token)
     {
-        var sql = query.Mode == "public-contracts" ? ContractMatches :
-            LobbyingSql(terms is not null, query.Mode == "lobbying-client");
-        var rows = await CanonicalDirectoryReads.ReadRowsAsync<Match>(dataSource, sql,
-            new { terms, number, query.After, limit = size + 1 }, token);
+        var rows = query.Mode == "public-contracts"
+            ? await CanonicalDirectoryReads.ReadRowsAsync<Match>(dataSource, ContractMatches, new
+            {
+                terms = number is null ? terms : null,
+                siren = number?[..9],
+                siret = number is { Length: 14 } ? number : null,
+                query.After,
+                limit = size + 1
+            }, token)
+            : await CanonicalDirectoryReads.ReadRowsAsync<Match>(dataSource,
+                LobbyingSql(terms is not null, query.Mode == "lobbying-client"),
+                new { terms, number, query.After, limit = size + 1 }, token);
         return SearchResults(rows.Take(size), rows.Count > size ? rows[size - 1].Id : null);
     }
 
@@ -245,11 +259,10 @@ internal static class CanonicalSearch
                 SELECT DISTINCT detail.batch_id, detail.organization_key
                 FROM ingestion.{{kind}}_observation AS detail
                 WHERE detail.search_vector @@ to_tsquery('simple', @terms)
-                  AND detail.batch_id = (
-                      SELECT batch.id
-                      FROM knowledge.source_projection AS published
+                  AND EXISTS (
+                      SELECT FROM knowledge.source_projection AS published
                       JOIN ingestion.batch AS batch USING (source, revision)
-                      WHERE published.source = 'lobbying'
+                      WHERE batch.id = detail.batch_id
                   )
             ),
             """ : "";
@@ -292,11 +305,27 @@ internal static class CanonicalSearch
             """;
     }
 
+    // Filter the ordered candidates before opening the current public evidence for each match.
     private const string ContractMatches = """
+        WITH candidates AS (
+            SELECT identity.entity_id, identity.observation_id, identity.kind, identity.display_name,
+                   lookup.siren, coalesce(@siret::text, lookup.siret) AS siret
+            FROM ingestion.organization_lookup_number lookup
+            JOIN read_model.projected_identity identity USING (observation_id)
+            WHERE identity.kind = 'organization' AND (@after::uuid IS NULL OR identity.entity_id > @after)
+              AND (@siren::text IS NULL OR lookup.siren = @siren)
+              AND (@siret::text IS NULL OR lookup.siret IS NULL OR lookup.siret = @siret)
+              AND (@terms::text IS NULL OR to_tsvector('simple', identity.normalized_name) @@ to_tsquery('simple', @terms))
+              AND CASE WHEN coalesce(@siret::text, lookup.siret) IS NULL
+                    THEN EXISTS (SELECT FROM ingestion.public_contract_party WHERE siren = lookup.siren)
+                    ELSE EXISTS (SELECT FROM ingestion.public_contract_party WHERE siret = coalesce(@siret::text, lookup.siret)) END
+            ORDER BY identity.entity_id OFFSET 0
+        )
         SELECT identity.entity_id AS Id, identity.kind, identity.display_name AS Name,
-               hit.label, document.source, batch.revision, 'public_contract' AS ProofKind, proof.id AS EvidenceId,
-               proof.assertion_kind AS AssertionKind,
-               'decp:party:' || proof.external_id || ':' || hit.locator AS ObservationKey,
+               CASE hit.role WHEN 'buyer' THEN 'Acheteur' ELSE 'Titulaire' END || ' · ' ||
+                   coalesce(nullif(market.subject, ''), 'Marché public') AS Label,
+               document.source, market.revision, 'public_contract' AS ProofKind, proof.id AS EvidenceId,
+               proof.assertion_kind AS AssertionKind, hit.observation_key AS ObservationKey,
                hit.locator, proof.observed_on::text AS ObservedOn, proof.document_references AS OtherReferences,
                document.producer, document.title AS Document, document.url AS DocumentUrl,
                document.external_id AS DocumentKey, document.version AS DocumentVersion, document.sha256 AS DocumentSha256,
@@ -304,20 +333,37 @@ internal static class CanonicalSearch
                NULL::text AS Subtitle, NULL::text AS RecordUrl, NULL::text[] AS Domains, NULL::text AS ClientIdentifierType,
                NULL::text AS ClientIdentifier, NULL::boolean AS FormerClient,
                market.contract_key AS ContractKey, market.version_key AS VersionKey
-        FROM read_model.search_contract_organizations(@terms, @number, @after, @limit) AS hit
-        JOIN read_model.projected_identity AS identity ON identity.entity_id = hit.organization_id
+        FROM candidates AS identity
+        CROSS JOIN LATERAL (
+            SELECT FROM read_model.published_identity visible
+            WHERE (visible.entity_id, visible.observation_id) = (identity.entity_id, identity.observation_id) LIMIT 1
+        ) pub
+        CROSS JOIN LATERAL (
+            SELECT visible.*
+            FROM (
+                SELECT * FROM ingestion.public_contract_party WHERE identity.siret IS NULL AND siren = identity.siren
+                UNION ALL
+                SELECT * FROM ingestion.public_contract_party WHERE siret = identity.siret
+            ) AS party
+            CROSS JOIN LATERAL (
+                SELECT * FROM read_model.public_contract_party
+                WHERE (observation_id, party_ordinal) = (party.observation_id, party.party_ordinal)
+                  AND siren IS NOT NULL LIMIT 1
+            ) AS visible
+            WHERE party.identifier_valid
+            ORDER BY party.contract_key, party.version_key, party.observation_id, party.party_ordinal LIMIT 1
+        ) AS hit
         JOIN ingestion.observation AS proof ON proof.id = hit.observation_id
-        JOIN ingestion.public_contract_observation AS market ON market.observation_id = proof.id
-        JOIN ingestion.batch AS batch ON batch.id = proof.batch_id
-        LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = proof.id
-        JOIN ingestion.document AS document ON (document.source, document.id) =
-            (batch.source, coalesce(linked.document_id, batch.document_id))
-        ORDER BY identity.entity_id
+        CROSS JOIN LATERAL (
+            SELECT * FROM read_model.public_contract_evidence WHERE observation_id = proof.id LIMIT 1
+        ) AS market
+        JOIN ingestion.document AS document ON document.id = market.document_id
+        ORDER BY identity.entity_id LIMIT @limit
         """;
 
     // Sort candidate IDs before resolving them. A public alias contributes the
     // proof that matched the query, even when the displayed name is different.
-    // DECP identifiers are declarations, not inferred identities. Apply the same proof check
+    // Declared contract identifiers retain the address supplied by the publisher. Apply the same proof check
     // as on the party page, in order, before counting a result for a numbered link.
     private const string DeclaredParties = """
         UNION ALL
@@ -326,14 +372,15 @@ internal static class CanonicalSearch
                     WHEN starts_with(lower(identifier), @needle) THEN 1 ELSE 2 END,
                lower(identifier)
         FROM ingestion.public_contract_party AS party
-        WHERE strpos(lower(identifier), @needle) > 0
+        JOIN ingestion.batch AS batch ON batch.id = party.batch_id
+        WHERE strpos(lower(identifier), @needle) > 0 AND (@source::text IS NULL OR batch.source = @source)
         GROUP BY identifier_key, identifier
         """;
 
     private const string PartyIsPublic = """
         UNION ALL
         SELECT proof.observation_id
-        FROM (SELECT hit.party AS key) AS requested
+        FROM (SELECT hit.party AS key, @source::text AS source) AS requested
         CROSS JOIN LATERAL (
         """ + "\n" + CanonicalProcurementReads.PartyProof + """
 
@@ -347,6 +394,8 @@ internal static class CanonicalSearch
         return $$"""
             WITH current_revision AS MATERIALIZED (
                 SELECT source, revision FROM read_model.directory_current_revision
+            ), registrations AS MATERIALIZED (
+                SELECT observation_id, entity_id FROM read_model.legal_unit_directory
             ), aliases AS MATERIALIZED (
                 SELECT alias_id, canonical_id FROM read_model.search_alias
             ), alternatives AS MATERIALIZED (
@@ -374,7 +423,7 @@ internal static class CanonicalSearch
                 FROM read_model.projected_identity AS entry
                 WHERE (@kind::text IS NULL OR entry.kind = @kind) AND (@source::text IS NULL OR entry.source = @source)
                   AND (((entry.source, entry.revision) IN (SELECT source, revision FROM current_revision)) IS TRUE
-                       OR entry.entity_id IN (SELECT entity_id FROM knowledge.organization_siren WHERE purpose = 'register'))
+                       OR entry.entity_id IN (SELECT entity_id FROM registrations))
                   AND (@terms::text IS NULL OR strpos(entry.normalized_name, @needle) > 0
                        OR to_tsvector('simple', entry.normalized_name) @@ to_tsquery('simple', @terms)
                        OR entry.observation_id IN (SELECT observation_id FROM alternatives))
@@ -404,15 +453,30 @@ internal static class CanonicalSearch
                 FROM read_model.projected_identity AS entry
                 JOIN read_model.projected_identity AS target ON target.entity_id = hit.id AND target.kind = entry.kind
                 WHERE entry.entity_id = hit.matched
-                  AND (target.entity_id = entry.entity_id OR CASE WHEN target.source = 'entreprises'
-                      THEN read_model.search_registration(target.observation_id, target.source_entity_id)
-                      ELSE ((target.source, target.revision) IN (SELECT source, revision FROM current_revision)) IS TRUE END)
-                  AND CASE WHEN entry.source = 'entreprises' THEN read_model.search_registration(entry.observation_id, entry.source_entity_id)
-                           ELSE ((entry.source, entry.revision) IN (SELECT source, revision FROM current_revision)) IS TRUE END
-                  AND CASE WHEN entry.entity_id IN (SELECT alias_id FROM aliases) THEN EXISTS (
-                          SELECT FROM read_model.resolve_public_graph_node(entry.entity_id) AS resolved
-                          WHERE resolved.entity_id = hit.id
-                      ) ELSE read_model.directory_source_proof_is_public(entry) END
+                  AND (target.entity_id = entry.entity_id OR target.observation_id IN (SELECT observation_id FROM registrations)
+                        OR ((target.source, target.revision) IN (SELECT source, revision FROM current_revision)) IS TRUE)
+                  AND (entry.observation_id IN (SELECT observation_id FROM registrations)
+                       OR ((entry.source, entry.revision) IN (SELECT source, revision FROM current_revision)) IS TRUE)
+                  AND CASE WHEN entry.entity_id IN (SELECT alias_id FROM aliases) THEN
+                        CASE WHEN entry.kind = 'organization' THEN EXISTS (
+                            SELECT FROM LATERAL (
+                                SELECT anchor_id FROM read_model.graph_organization_anchor
+                                WHERE requested_id = entry.entity_id OFFSET 0
+                            ) anchor
+                            WHERE EXISTS (
+                                SELECT FROM read_model.published_identity item
+                                WHERE item.entity_id = ANY(ARRAY[entry.entity_id, anchor.anchor_id])
+                                HAVING bool_or(item.entity_id = entry.entity_id)
+                                    AND hit.id = CASE WHEN bool_or(item.entity_id = anchor.anchor_id)
+                                                      THEN anchor.anchor_id ELSE entry.entity_id END
+                            )
+                        ) ELSE EXISTS (
+                            SELECT FROM read_model.resolve_public_graph_node(CASE WHEN entry.kind = 'person' THEN entry.entity_id END) AS resolved
+                            WHERE resolved.entity_id = hit.id
+                        ) END
+                      WHEN {{Knowledge.DirectoryVisibility.IsLegalUnit}} THEN
+                          entry.observation_id IN (SELECT observation_id FROM registrations)
+                      ELSE read_model.directory_source_proof_is_public(entry) END
                   AND EXISTS (
                       SELECT FROM ingestion.public_observation AS proof WHERE proof.id = entry.observation_id
                         AND NOT EXISTS (

@@ -90,7 +90,7 @@ export function readProcurementSelection(params: Query | URLSearchParams) {
   const selection = {
     role,
     after: procurementKey(readParam(query, "after")),
-    marche: /^decp:contract:\d{14}:[0-9a-f]{64}$/.test(market) ? market : undefined,
+    marche: /^[a-zA-Z0-9_-]+:contract:\d{14}:[0-9a-f]{64}$/.test(market) ? procurementKey(market) : undefined,
     versions: procurementKey(readParam(query, "versions")),
     version: market && version.startsWith(`${market}:`) && /^[0-9a-f]{64}$/.test(version.slice(market.length + 1))
       ? version : undefined,

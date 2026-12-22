@@ -41,7 +41,7 @@ internal sealed partial class CanonicalReads
     internal static bool ValidProfileId(string id) =>
         id.Length is > 0 and <= 128 && id.All(c => char.IsAsciiLetterOrDigit(c) || c is ':' or '-' or '_' or ' ') ||
         id.Length <= 128 && System.Text.RegularExpressions.Regex.IsMatch(id,
-            @"\Adecp:organization:(?:hors-ue|ridet|tva):[-a-zA-Z0-9_: ./#]+\z") ||
+            @"\A[a-zA-Z0-9_-]+:organization:(?:hors-ue|ridet|tva):[-a-zA-Z0-9_: ./#]+\z") ||
         id.Length is 150 or 173 && System.Text.RegularExpressions.Regex.IsMatch(id,
             @"\A(?:canonical:organization:)?reading:[a-f0-9]{64}:organization:[a-f0-9]{64}\z");
 
@@ -60,7 +60,7 @@ internal sealed partial class CanonicalReads
         return (entry, members);
     }
 
-    private static async Task<(EntityDetail? Entry, Guid[] Members, CanonicalProcurementReads.PartyProfile? Party)>
+    private static async Task<(EntityDetail? Entry, Guid[] Members, Guid? RequestedId, CanonicalProcurementReads.PartyProfile? Party)>
         OrganizationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string id, CancellationToken token)
     {
         var (entry, members) = await ProfileAsync(connection, transaction, "organization", id, token);
@@ -68,7 +68,31 @@ internal sealed partial class CanonicalReads
         var key = id.StartsWith(prefix, StringComparison.Ordinal) ? id[prefix.Length..] : id;
         var party = entry is null && members.Length <= 1
             ? await CanonicalProcurementReads.ReadPartyAsync(connection, transaction, key, token) : null;
-        return (entry, members, party);
+        Guid? requestedId = entry?.Id;
+        if (entry is not null && members.Length > 1)
+        {
+            if (Guid.TryParse(key, out var guid) && members.Contains(guid))
+                requestedId = guid;
+            else
+                requestedId = await connection.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
+                    SELECT (array_agg(identity.id))[1]
+                    FROM knowledge.identity AS identity
+                    WHERE identity.id = ANY(@members) AND identity.source_entity_id = @key
+                    HAVING count(*) = 1
+                    """, new { members, key }, transaction, commandTimeout: 2, cancellationToken: token)) ?? entry.Id;
+        }
+        return (entry, members, requestedId, party);
+    }
+
+    private static async Task<OrganizationLegalUnit?> ReadProfileLegalUnitAsync(NpgsqlConnection connection,
+        NpgsqlTransaction transaction, Guid? requestedId, Guid? anchorId, string? siren, CancellationToken token)
+    {
+        if (requestedId is null && siren is null)
+            return null;
+
+        var match = await ReadLegalUnitAsync(connection, transaction, requestedId, siren, token);
+        return match is null && anchorId is not null && anchorId != requestedId
+            ? await ReadLegalUnitAsync(connection, transaction, anchorId, null, token) : match;
     }
 
     private async Task<IResult> OrganizationProfileAsync(string id, CancellationToken token)
@@ -81,7 +105,7 @@ internal sealed partial class CanonicalReads
         CommandDefinition Query(string sql, object? parameters = null) =>
             new(sql, parameters, transaction, commandTimeout: 2, cancellationToken: token);
 
-        var (entry, originals, party) = await OrganizationAsync(connection, transaction, id, token);
+        var (entry, originals, requestedId, party) = await OrganizationAsync(connection, transaction, id, token);
         if (entry is null && party is null)
             return Results.NotFound();
 
@@ -106,21 +130,14 @@ internal sealed partial class CanonicalReads
         if (entry?.InvalidSiret == true || !EntrepriseConnector.IsSiren(siren) ||
             (siret is not null && !siret.StartsWith(siren!, StringComparison.Ordinal)))
             siren = null;
-        var match = siren is null ? null : await ReadLegalUnitAsync(connection, transaction,
-            entry?.OrganizationKind == "declared_municipality" ? null : entry?.Id, siren, token);
-        var registrant = siren is null || entry?.Source == LobbyingConnector.Source ? null :
-            await connection.QuerySingleOrDefaultAsync<Declarant>(Query("""
-                SELECT actor.entity_id AS Id, actor.display_name AS Name, actor.kind
-                FROM read_model.published_identity AS actor
-                WHERE actor.entity_id = (
-                    SELECT current.organization_id FROM read_model.lobbying_registrant AS current
-                    WHERE current.organization_key = 'lobbying:org:SIREN:' || @siren
-                    ORDER BY current.organization_id LIMIT 1)
-                  AND EXISTS (
-                      SELECT FROM knowledge.organization_siren AS link
-                      WHERE link.entity_id = actor.entity_id AND link.siren = @siren AND link.purpose = 'identity'
-                      OFFSET 0)
-                """, new { siren }));
+        var municipality = entry?.OrganizationKind == "declared_municipality";
+        var match = await ReadProfileLegalUnitAsync(connection, transaction,
+            municipality ? null : requestedId, municipality ? null : entry?.Id, siren, token);
+        siren = match?.LegalUnit.Siren ?? siren;
+        var registrants = entry is not null && !municipality && match is not null &&
+            match.IdentifierProof.Relation is ("register" or "identity")
+            ? await ReadLobbyingOrganizationsAsync(connection, transaction, match.LegalUnit, token) : [];
+        var registrant = registrants is [var only] && only.Id != requestedId ? only : null;
         await transaction.CommitAsync(token);
 
         var directory = entry?.OrganizationKind == "directory_group";
@@ -143,6 +160,7 @@ internal sealed partial class CanonicalReads
             Sectors = entry?.Sectors,
             LobbyingCategories = entry?.LobbyingCategories,
             lobbyingOrganization = registrant,
+            lobbyingOrganizations = registrants,
             sources = party?.Sources ?? [ProfileProof(entry!)],
             legalIdentity = match is null ? null : Registration(match.LegalUnit),
             parents = links.Where(l => l.Parent).Select(Related),
@@ -436,23 +454,25 @@ internal sealed partial class CanonicalReads
 
         await using var connection = await dataSource.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
-        var (entry, originals, party) = await OrganizationAsync(connection, transaction, id, token);
+        var (entry, originals, requestedId, party) = await OrganizationAsync(connection, transaction, id, token);
         if (entry is null && party is null)
             return Results.NotFound();
 
         var registered = party is { Siret: not null } or { Siren: null } ? null :
-            await ReadLegalUnitAsync(connection, transaction, entry?.Id, party?.Siren, token);
+            await ReadProfileLegalUnitAsync(connection, transaction, requestedId, entry?.Id, party?.Siren, token);
         var matches = new Dictionary<Guid, object>();
-        // A SIRET identifies a particular establishment, not all offices of the legal unit.
+        // A SIRET identifies a particular establishment. The unit's career may cite
+        // an attached service while the service keeps its own career and identity.
         static bool Establishment(OrganizationLegalUnit link) => link.IdentifierProof.RegistryIdentifiers
             .OfType<string>().Any(value => value.StartsWith("siret:", StringComparison.Ordinal));
-        if (registered is not null && !Establishment(registered))
+        if (registered is not null && registered.IdentifierProof.Relation is ("register" or "identity") && !Establishment(registered))
         {
             var unit = registered.LegalUnit;
             var others = await ReadRegistrationsAsync(connection, transaction,
                 "reference.siren = @Siren AND reference.entity_id IS DISTINCT FROM @Id::uuid AND reference.purpose <> 'register'",
-                new { unit.Siren, Id = entry?.Id }, token);
-            foreach (var other in others.Where(o => o.LegalUnit.EntityId == unit.EntityId && !Establishment(o)))
+                new { unit.Siren, Id = registered.IdentifierProof.OrganizationId }, token);
+            foreach (var other in others.Where(o => o.LegalUnit.EntityId == unit.EntityId && !Establishment(o) &&
+                (o.IdentifierProof.Relation == "registration" || originals.Contains(o.IdentifierProof.OrganizationId))))
             {
                 var proofs = new List<object> { RegistrationProofItem(unit.Proof) };
                 if (party is not null)
@@ -464,7 +484,7 @@ internal sealed partial class CanonicalReads
             }
         }
 
-        var rows = await ProfilePositionsAsync(connection, transaction, [.. originals, .. matches.Keys], person: false,
+        var rows = await ProfilePositionsAsync(connection, transaction, originals.Concat(matches.Keys).Distinct().ToArray(), person: false,
             first: (page - 1) * pageSize, take: pageSize + 1, token);
         await transaction.CommitAsync(token);
         return Results.Ok(new
@@ -590,7 +610,7 @@ internal sealed partial class CanonicalReads
         var predicate = person ? "person_id" : "organization_id";
         var plan = await PositionEpisodes.ForMembersAsync(connection, transaction, members, person, token,
             collapse: preview is null, includeMandates: !person || consolidated);
-        var corporate = !person && (preview is null || preview.Source == "entreprises");
+        var corporate = !person && (preview is null || preview.OrganizationKind == "legal_unit");
         var requested = $"SELECT observation_id FROM read_model.projected_position WHERE {predicate} = ANY(@members)";
         if (corporate)
             requested += "\nUNION\n" + CorporateBoundPositions;

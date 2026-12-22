@@ -78,8 +78,8 @@ internal sealed partial class CanonicalReads
     private const string BodaccForPerson = """
         WITH candidates AS MATERIALIZED (
             SELECT DISTINCT role.observation_id, role.external_id, role.person_id
-            FROM read_model.resolve_public_graph_node(@id) AS root
-            CROSS JOIN LATERAL read_model.graph_incidence(root.entity_id, root.kind, @after) AS links
+            FROM read_model.resolve_public_graph_node((SELECT id FROM knowledge.identity WHERE id = @id AND kind = 'person')) AS root
+            CROSS JOIN LATERAL read_model.graph_incidence(root.entity_id, 'person', @after) AS links
             CROSS JOIN unnest(links.members) AS member(id)
             JOIN read_model.projected_position AS role ON role.person_id = member.id
             WHERE root.kind = 'person' AND role.source = 'hatvp' AND role.observation_id > @after

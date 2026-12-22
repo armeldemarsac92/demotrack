@@ -116,8 +116,14 @@ internal static class CanonicalSourceDocuments
             ) AS candidate
             JOIN LATERAL (
                 SELECT observed.id, observed.kind,
-                       CASE WHEN batch.publication_scope <> '' THEN
-                           read_model.source_document_scoped_proof_is_public(observed.id, observed.kind) ELSE false END AS scoped,
+                       CASE WHEN batch.publication_scope = '' THEN false
+                           WHEN observed.kind = 'organization' THEN EXISTS (
+                               SELECT FROM read_model.legal_unit_directory WHERE observation_id = observed.id OFFSET 0)
+                           WHEN observed.kind = 'amendment' THEN EXISTS (
+                               SELECT FROM read_model.parliament_amendment WHERE observation_id = observed.id OFFSET 0)
+                           WHEN observed.kind = 'public_contract' THEN EXISTS (
+                               SELECT FROM read_model.public_contract_evidence WHERE observation_id = observed.id OFFSET 0)
+                           ELSE false END AS scoped,
                        CASE WHEN batch.publication_scope = '' THEN EXISTS (
                            SELECT FROM knowledge.source_projection AS current
                            WHERE current.source = batch.source AND (current.revision = batch.revision OR
@@ -139,7 +145,7 @@ internal static class CanonicalSourceDocuments
               ) WHEN proof.scoped THEN true WHEN proof.published THEN
                   CASE proof.kind
                       WHEN 'person' THEN EXISTS (SELECT FROM read_model.identity WHERE observation_id = proof.id OFFSET 0)
-                      WHEN 'organization' THEN EXISTS (SELECT FROM read_model.identity WHERE observation_id = proof.id OFFSET 0)
+                      WHEN 'organization' THEN EXISTS (SELECT FROM read_model.published_identity WHERE observation_id = proof.id OFFSET 0)
                       WHEN 'position' THEN read_model.career_position_is_public(proof.id)
                       WHEN 'nominal_decision' THEN EXISTS (
                           SELECT FROM read_model.nominal_decision WHERE observation_id = proof.id OFFSET 0)

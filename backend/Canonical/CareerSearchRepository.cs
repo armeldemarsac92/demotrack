@@ -80,9 +80,9 @@ internal sealed class CareerSearchRepository(NpgsqlConnection connection, Npgsql
         const string sql = """
             SELECT person.entity_id, person.display_name, incidence.members
             FROM unnest(@ids::uuid[], @expand::boolean[]) WITH ORDINALITY AS candidate(id, expand, ordinal)
-            CROSS JOIN LATERAL read_model.resolve_public_graph_node(candidate.id) person
+            CROSS JOIN LATERAL read_model.resolve_public_graph_node((SELECT id FROM knowledge.identity WHERE id = candidate.id AND kind = 'person')) person
             LEFT JOIN LATERAL read_model.graph_incidence(
-                CASE WHEN candidate.expand THEN person.entity_id END, person.kind, 0) incidence ON true
+                CASE WHEN candidate.expand THEN person.entity_id END, 'person', 0) incidence ON true
             WHERE (person.entity_id, person.kind) = (candidate.id, 'person')
               AND (NOT candidate.expand OR incidence.members IS NOT NULL)
               AND (@terms::text IS NULL OR EXISTS (
@@ -116,11 +116,8 @@ internal sealed class CareerSearchRepository(NpgsqlConnection connection, Npgsql
     }
 
     internal async Task<Dictionary<Guid, Guid>> InstitutionsAsync(Guid[] ids, CancellationToken token) =>
-        (await connection.QueryAsync<(Guid Id, Guid Root)>(Command("""
-            SELECT id, resolved.entity_id FROM unnest(@ids::uuid[]) AS requested(id)
-            CROSS JOIN LATERAL read_model.resolve_public_graph_node(id) resolved
-            WHERE resolved.kind = 'organization'
-            """, new { ids }, token))).ToDictionary(row => row.Id, row => row.Root);
+        (await new GraphIdentityReads(connection, transaction, token).ResolveAsync(ids))
+            .Where(item => item.Value.Kind == "organization").ToDictionary(item => item.Key, item => item.Value.Id);
 
     internal Task<IEnumerable<CareerSupport>> CabinetSupportsAsync(Guid[] ids, CancellationToken token) =>
         connection.QueryAsync<CareerSupport>(Command("""

@@ -2,7 +2,6 @@ using System.Data;
 using System.Globalization;
 using System.Text.Json.Serialization;
 using Dapper;
-using Demotrack.Ingestion;
 using Npgsql;
 
 namespace Demotrack.Canonical;
@@ -90,8 +89,8 @@ internal static class CanonicalProcurementReads
     private static bool ValidIdentifier(string? type, string? identifier) => type switch
     {
         null => identifier is null,
-        "SIREN" => EntrepriseConnector.IsSiren(identifier),
-        "SIRET" => EntrepriseConnector.IsSiret(identifier),
+        "SIREN" => BusinessNumbers.IsSiren(identifier),
+        "SIRET" => BusinessNumbers.IsSiret(identifier),
         _ => false
     };
 
@@ -166,16 +165,14 @@ internal static class CanonicalProcurementReads
 
     internal static async Task<PartyProfile?> ReadPartyAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         string key, CancellationToken token) =>
-        key.StartsWith("decp:organization:", StringComparison.Ordinal)
-            ? (await ReadPartiesAsync(connection, transaction, [key], token)).SingleOrDefault()
-            : null;
+        (await ReadPartiesAsync(connection, transaction, [key], token)).SingleOrDefault();
 
     internal static Task<IEnumerable<PartyProfile>> ReadPartiesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        string[] keys, CancellationToken token) =>
+        string[] keys, CancellationToken token, string? source = null) =>
         connection.QueryAsync<ContractRow, PartyRow, PartyProfile>(
-            Command(PartyProfiles, new { keys }, transaction, token), (terms, party) =>
+            Command(PartyProfiles, new { keys, source }, transaction, token), (terms, party) =>
                 new PartyProfile(party.IdentifierKey, party.Identifier, party.Siren is not null ? "Identifiant juridique publié" :
-                    (!party.IdentifierValid && party.IdentifierType is "SIREN" or "SIRET") ? "Identifiant déclaré DECP (clé invalide)" : "Identifiant déclaré DECP",
+                    (!party.IdentifierValid && party.IdentifierType is "SIREN" or "SIRET") ? "Identifiant déclaré (clé invalide)" : "Identifiant déclaré",
                     party.Siren, party.Siret, [terms.LegacySource(party.Locator, party.SourceReference, "procurement-identifier")]),
             splitOn: "EvidenceId");
 
@@ -198,6 +195,7 @@ internal static class CanonicalProcurementReads
             WHERE candidate.identifier_key = requested.key AND candidate.batch_id = edition.batch_id
             ORDER BY candidate.observation_id, candidate.party_ordinal LIMIT 1
         ) AS party
+        WHERE requested.source IS NULL OR batch.source = requested.source
         ORDER BY party.siren IS NOT NULL DESC, document.provider_updated_at DESC NULLS LAST,
                  document.collected_at DESC, document.id DESC
         LIMIT 1
@@ -205,7 +203,7 @@ internal static class CanonicalProcurementReads
 
     private const string PartyProfiles = "SELECT " + ContractFields + ContractDocumentFields + NoMatchFields + ", " + PartyFields + """
 
-        FROM unnest(@keys) AS requested(key)
+        FROM (SELECT unnest(@keys) AS key, @source::text AS source) AS requested
         CROSS JOIN LATERAL (
         """ + "\n" + PartyProof + """
 
@@ -322,7 +320,7 @@ internal static class CanonicalProcurementReads
             roles = version.Roles.Split(','),
             buyer = new
             {
-                id = "decp:organization:siret:" + terms.BuyerSiret,
+                id = publishedParties[("buyer", null)].FirstOrDefault()?.IdentifierKey,
                 identifier = terms.BuyerSiret,
                 identifierType = "SIRET",
                 sources = Sources(publishedParties[("buyer", null)])
@@ -351,26 +349,8 @@ internal static class CanonicalProcurementReads
         return unit.HasValue ? await ReadAsync(unit.Value) ?? evidence : evidence;
     }
 
-    private static (string? Type, string? Identifier) OrganizationIdentifier(OrganizationEvidence evidence)
-    {
-        if (evidence.InvalidSiret == true)
-        {
-            return (null, null);
-        }
-
-        var sirets = RegistryValues(evidence.RegistryIdentifiers, "siret:");
-        if (evidence.OrganizationKind != "legal_unit" && sirets.Length > 0)
-        {
-            return sirets is [var siret] && EntrepriseConnector.IsSiret(siret) ? ("SIRET", siret) : (null, null);
-        }
-
-        var sirens = RegistryValues(evidence.RegistryIdentifiers, "siren:");
-        return sirens is [var siren] && EntrepriseConnector.IsSiren(siren) ? ("SIREN", siren) : (null, null);
-    }
-
-    private static string[] RegistryValues(Array identifiers, string prefix) =>
-        identifiers.OfType<string>().Where(identifier => identifier.StartsWith(prefix, StringComparison.Ordinal))
-            .Select(identifier => identifier[prefix.Length..]).Distinct(StringComparer.Ordinal).ToArray();
+    private static (string? Type, string? Identifier) OrganizationIdentifier(OrganizationEvidence evidence) =>
+        evidence.Siret is { } siret ? ("SIRET", siret) : ("SIREN", evidence.Siren);
 
     private static async Task<IResult> BrowseAsync(NpgsqlDataSource dataSource, string? identifierType, string? identifier, string? role, string? after,
         int size, CancellationToken token)
@@ -422,10 +402,11 @@ internal static class CanonicalProcurementReads
     private const string FindOrganizationEvidence = """
         SELECT identity.entity_id AS EntityId, identity.source, identity.observation_id AS EvidenceId, organization.organization_kind AS OrganizationKind,
                organization.registry_identifiers AS RegistryIdentifiers,
-               organization.invalid_siret AS InvalidSiret, observation.locator,
+               organization.invalid_siret AS InvalidSiret, lookup.siren, lookup.siret, observation.locator,
                document.external_id AS DocumentKey, document.url AS DocumentUrl
         FROM read_model.published_identity AS identity
         JOIN ingestion.organization_observation AS organization ON organization.observation_id = identity.observation_id
+        LEFT JOIN ingestion.organization_lookup_number lookup ON lookup.observation_id = organization.observation_id
         CROSS JOIN LATERAL (
             SELECT locator FROM ingestion.public_observation WHERE id = organization.observation_id LIMIT 1
         ) AS observation
@@ -461,8 +442,8 @@ internal static class CanonicalProcurementReads
         document.provider_updated_at AS DocumentUpdatedAt, document.license
         """;
 
-    private const string NoMatchFields = ", NULL::text AS MatchedRole, NULL::text AS MatchedPartyLocator";
-    private const string MatchFields = ", page.role AS MatchedRole, page.locator AS MatchedPartyLocator";
+    private const string NoMatchFields = ", NULL::text AS MatchedRole, NULL::text AS MatchedPartyLocator, NULL::text AS MatchedPartyKey";
+    private const string MatchFields = ", page.role AS MatchedRole, page.locator AS MatchedPartyLocator, page.observation_key AS MatchedPartyKey";
     private const string ContractDocumentFields = DocumentFields + ", document.collected_at AS CollectedAt";
 
     private const string BrowseContracts = """
@@ -472,18 +453,19 @@ internal static class CanonicalProcurementReads
             JOIN knowledge.scope_projection AS published USING (source, scope, revision)
             JOIN ingestion.batch AS batch ON (batch.source, batch.publication_scope, batch.revision)
                 = (accepted.source, accepted.scope, accepted.revision)
-            WHERE accepted.source = 'decp'
+            WHERE EXISTS (SELECT FROM ingestion.public_contract_observation WHERE batch_id = batch.id)
               AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = batch.document_id)
         ),
         page AS MATERIALIZED (
-            SELECT DISTINCT ON (candidate.contract_key) evidence.*, matched.role, matched.locator AS party_locator
+            SELECT DISTINCT ON (candidate.contract_key) evidence.*, matched.role, matched.locator AS party_locator,
+                   matched.observation_key AS party_key
             FROM ingestion.public_contract_observation AS candidate
             CROSS JOIN LATERAL (
                 SELECT * FROM read_model.public_contract_evidence
                 WHERE observation_id = candidate.observation_id LIMIT 1
             ) AS evidence
             LEFT JOIN LATERAL (
-                SELECT party.role, party.locator
+                SELECT party.role, party.locator, party.observation_key
                 FROM read_model.public_contract_party AS party
                 WHERE party.observation_id = candidate.observation_id AND party.role = @role
                 ORDER BY party.party_ordinal LIMIT 1
@@ -493,7 +475,7 @@ internal static class CanonicalProcurementReads
             ORDER BY candidate.contract_key, candidate.version_key, candidate.observation_id LIMIT @limit
         )
         SELECT
-        """ + ContractFields + ContractDocumentFields + ", evidence.role AS MatchedRole, evidence.party_locator AS MatchedPartyLocator" + """
+        """ + ContractFields + ContractDocumentFields + ", evidence.role AS MatchedRole, evidence.party_locator AS MatchedPartyLocator, evidence.party_key AS MatchedPartyKey" + """
 
         FROM page AS evidence JOIN ingestion.document AS document ON document.id = evidence.document_id
         ORDER BY evidence.contract_key
@@ -503,10 +485,10 @@ internal static class CanonicalProcurementReads
     private const string BrowseParty = """
         WITH page AS MATERIALIZED (
             SELECT DISTINCT ON (candidate.contract_key) candidate.contract_key, candidate.observation_id,
-                   candidate.role, candidate.locator
+                   candidate.role, candidate.locator, visible.observation_key
             FROM ingestion.public_contract_party AS candidate
             CROSS JOIN LATERAL (
-                SELECT FROM read_model.public_contract_party AS visible
+                SELECT visible.observation_key FROM read_model.public_contract_party AS visible
                 WHERE visible.observation_id = candidate.observation_id AND visible.party_ordinal = candidate.party_ordinal
                   AND visible.@identifier_column@ = @identifier
                 LIMIT 1
@@ -521,7 +503,10 @@ internal static class CanonicalProcurementReads
         """ + ContractFields + ContractDocumentFields + MatchFields + """
 
         FROM page
-        JOIN read_model.public_contract_evidence AS evidence ON evidence.observation_id = page.observation_id
+        CROSS JOIN LATERAL (
+            SELECT * FROM read_model.public_contract_evidence
+            WHERE observation_id = page.observation_id LIMIT 1
+        ) AS evidence
         JOIN ingestion.document AS document ON document.id = evidence.document_id
         ORDER BY evidence.contract_key
         """;
@@ -691,7 +676,7 @@ internal static class CanonicalProcurementReads
     private sealed record LegacyVersion(string ContractKey, string VersionKey, string Roles);
 
     private sealed record OrganizationEvidence(Guid EntityId, string Source, long EvidenceId, string OrganizationKind, Array RegistryIdentifiers,
-        bool? InvalidSiret, string Locator, string DocumentKey, string DocumentUrl);
+        bool? InvalidSiret, string? Siren, string? Siret, string Locator, string DocumentKey, string DocumentUrl);
 
     private sealed record ContractRow(string ContractKey, string VersionKey, long EvidenceId, string ObservationKey, string MarketId,
         string BuyerSiret, bool BuyerIdentifierValid, string? Provider, string? Nature, string? Subject, string? Cpv,
@@ -699,11 +684,10 @@ internal static class CanonicalProcurementReads
         bool DateConflict, string Locator, string Source, string PublicationScope, long Revision, string Producer,
         string Document, string DocumentUrl, string DocumentKey, string DocumentVersion, string DocumentSha256,
         DateTime? DocumentUpdatedAt, string License, [property: JsonIgnore] DateTime CollectedAt,
-        string? MatchedRole, string? MatchedPartyLocator)
+        string? MatchedRole, string? MatchedPartyLocator, string? MatchedPartyKey)
     {
         public string? SourceReference => CanonicalReads.Reference(ProofKind, Source, Revision, ObservationKey);
 
-        public string? MatchedPartyKey => MatchedPartyLocator is null ? null : $"decp:party:{ObservationKey}:{MatchedPartyLocator}";
         public string? MatchedPartySourceReference => MatchedPartyKey is { } key
             ? CanonicalReads.Reference(ProofKind, Source, Revision, key) : null;
 
@@ -713,7 +697,7 @@ internal static class CanonicalProcurementReads
             publicReference = sourceReference is not null,
             sourceReference,
             Producer,
-            dataset = "Données essentielles de la commande publique - fichiers consolidés",
+            dataset = Source,
             externalId = DocumentVersion.Length > 36 && DocumentVersion[36] == ':' &&
                 Guid.TryParseExact(DocumentVersion.AsSpan(0, 36), "D", out var resource) ? resource.ToString("D") : DocumentKey,
             title = Document,

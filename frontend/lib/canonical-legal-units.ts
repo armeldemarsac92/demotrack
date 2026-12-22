@@ -1,6 +1,5 @@
 import { cache } from "react";
-import { getApi, type CanonicalEntity, type Evidence, type OrganizationSector } from "@/lib/api";
-import { readProfileEntity } from "@/lib/profile-reads";
+import { getApi, type CanonicalEntity, type Evidence, type LobbyingOrganization, type OrganizationSector } from "@/lib/api";
 import { readSourceSegment } from "@/lib/source-evidence";
 
 type Observation = Pick<CanonicalEntity, "source" | "revision" | "observationKey" | "sourceReference">;
@@ -10,6 +9,7 @@ type RegistrationProof = Observation & {
   documentUrl: string;
   documentVersion: string;
   documentSha256: string;
+  locator: string;
 };
 
 type LegalUnit = {
@@ -25,6 +25,7 @@ type LegalUnit = {
   closedOn: string | null;
   headquartersSiret: string | null;
   proof: RegistrationProof;
+  lobbyingOrganizations?: LobbyingOrganization[];
 };
 
 type OrganizationLegalUnit = {
@@ -63,13 +64,14 @@ async function readRegistrationEvidence(proof: RegistrationProof) {
   return evidence?.id === source.id && evidence.publicReference && evidence.dataset === proof.source
     && evidence.observationKey === proof.observationKey && evidence.externalId === proof.documentKey
     && evidence.version === proof.documentVersion && evidence.url === proof.documentUrl
+    && evidence.sha256 === proof.documentSha256 && evidence.locator === proof.locator
     ? { ...evidence, revision: proof.revision } : null;
 }
 
 export const readLegalUnitProfile = cache(async (siren: string) => {
   if (!isValidSiren(siren)) return null;
   const legalUnit = await getApi<LegalUnit>(`/api/canonical/legal-units/${siren}`);
-  if (legalUnit?.siren !== siren || legalUnit.proof.source !== "entreprises") return null;
+  if (legalUnit?.siren !== siren) return null;
   const evidence = await readRegistrationEvidence(legalUnit.proof);
   return evidence ? { legalUnit, evidence } : null;
 });
@@ -84,6 +86,9 @@ export async function readOrganizationLegalUnit(organization: CanonicalEntity) {
   if (relation !== "registration" && relation !== "identity" && relation !== "register") return null;
   if (identifierProof.organizationId !== organization.id
     || !sameObservation(identifierProof, organization)
+    || identifierProof.documentKey !== organization.documentKey
+    || identifierProof.documentSha256 !== organization.documentSha256
+    || identifierProof.locator !== organization.locator
     || identifierProof.documentVersion !== organization.documentVersion
     || identifierProof.documentUrl !== organization.documentUrl
     || !identifierProof.registryIdentifiers.includes(`siren:${legalUnit.siren}`)
@@ -104,11 +109,4 @@ export async function readOrganizationLegalUnit(organization: CanonicalEntity) {
 
   const identifierEvidence = relation === "register" ? registration.evidence : independentIdentifierEvidence;
   return identifierEvidence ? { ...registration, identifierProof, identifierEvidence } : null;
-}
-
-export async function hasLegalUnitLobbyingRegistrant(legalUnit: LegalUnit) {
-  const profile = await readProfileEntity(`lobbying:org:SIREN:${legalUnit.siren}`, "organization", "canonical");
-  if (profile?.canonical?.source !== "lobbying") return false;
-  const registration = await readOrganizationLegalUnit(profile.canonical);
-  return registration?.identifierProof.relation === "identity" && registration.legalUnit.entityId === legalUnit.entityId;
 }

@@ -126,7 +126,7 @@ internal static class CanonicalAssemblyCollaborations
         WITH person AS MATERIALIZED (
             SELECT (array_agg(DISTINCT target.entity_id))[1] AS entity_id
             FROM knowledge.identity AS registered
-            CROSS JOIN LATERAL read_model.resolve_public_graph_node(registered.id) AS target
+            CROSS JOIN LATERAL read_model.resolve_public_graph_node(CASE WHEN registered.kind = 'person' THEN registered.id END) AS target
             WHERE registered.kind = 'person' AND target.kind = 'person' AND
         """ + (bySource ? " registered.source_entity_id = @sourceId " : " registered.id = @id ") + """
 
