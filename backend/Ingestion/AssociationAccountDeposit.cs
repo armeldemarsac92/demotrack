@@ -14,7 +14,7 @@ internal sealed record AssociationAccountReference(string Id, string Siren, Date
 }
 
 internal sealed record AssociationAccountDeposit(string RecordId, AssociationAccountReference Reference,
-    string Title, string Closing, string PublishedAt, DateOnly PublishedOn, int Revision)
+    string Title, string Closing, DateOnly ClosingDate, string PublishedAt, DateOnly PublishedOn, int Revision)
 {
     internal const string DilaRecords = "https://journal-officiel-datadila.opendatasoft.com/api/explore/v2.0/catalog/datasets/jo_associations/records";
     internal const string Fields = "id,source,titre,dca_siren,dca_datecloture,dca_rectificatif_version,dateparution";
@@ -43,6 +43,6 @@ internal sealed record AssociationAccountDeposit(string RecordId, AssociationAcc
             !entry.GetProperty("dca_rectificatif_version").TryGetInt32(out var revision) || revision < 0)
             return null;
 
-        return new(recordId, reference, title, closing, publishedAt, publishedOn, revision);
+        return new(recordId, reference, title, closing, DateOnly.FromDateTime(date.Date), publishedAt, publishedOn, revision);
     }
 }

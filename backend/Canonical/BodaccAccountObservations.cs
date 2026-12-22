@@ -38,31 +38,30 @@ internal sealed class BodaccAccountObservations(IHttpClientFactory clients, Time
     private static string RecordsUrl(string filter, string fields, int limit) =>
         FormattableString.Invariant($"{BodaccAccountDeposit.Records}?where={Uri.EscapeDataString(filter)}&select={fields}&limit={limit}");
 
-    public async Task<IReadOnlyList<OrganizationFiling>> ReadAsync(CancellationToken token)
-    {
-        var selection = Selection(configuration);
-        using var client = clients.CreateClient(Source);
-        var readings = new List<OrganizationFiling>(selection.Length);
-        foreach (var reference in selection)
-        {
-            var bytes = await FetchAsync(client, RequestUrl(reference), token);
-            var current = ReadJson(bytes, reference, clock.GetUtcNow());
-            var tip = reference;
-            for (var corrections = 0; ; corrections++)
-            {
-                readings.Add(current);
-                if (current.Revoked)
-                    break;
-                var next = await FindSuccessorAsync(client, tip, token);
-                if (next is null)
-                    break;
-                if (corrections == MaximumCorrections)
-                    throw new InvalidDataException("La chaîne de corrections BODACC dépasse la limite de lecture.");
+    public IReadOnlyList<string> SelectedKeys => Selection(configuration).Select(item => item.Id).ToArray();
 
-                tip = next.Reference;
-                bytes = await FetchAsync(client, RequestUrl(tip), token);
-                current = ReadJson(bytes, reference, clock.GetUtcNow(), current, next);
-            }
+    public async Task<IReadOnlyList<OrganizationFiling>> ReadAsync(string key, CancellationToken token)
+    {
+        var reference = BodaccDepositReference.Parse(key) ?? throw new InvalidDataException("Référence de dépôt invalide.");
+        using var client = clients.CreateClient(Source);
+        var readings = new List<OrganizationFiling>();
+        var bytes = await FetchAsync(client, RequestUrl(reference), token);
+        var current = ReadJson(bytes, reference, clock.GetUtcNow());
+        var tip = reference;
+        for (var corrections = 0; ; corrections++)
+        {
+            readings.Add(current);
+            if (current.Revoked)
+                break;
+            var next = await FindSuccessorAsync(client, tip, token);
+            if (next is null)
+                break;
+            if (corrections == MaximumCorrections)
+                throw new InvalidDataException("La chaîne de corrections BODACC dépasse la limite de lecture.");
+
+            tip = next.Reference;
+            bytes = await FetchAsync(client, RequestUrl(tip), token);
+            current = ReadJson(bytes, reference, clock.GetUtcNow(), current, next);
         }
         return readings;
     }
@@ -126,7 +125,11 @@ internal sealed class BodaccAccountObservations(IHttpClientFactory clients, Time
             var observation = new OrganizationObservation(evidence, $"{Source}:declarant:{account.Siren}",
                 account.Name, "legal_unit", "unknown", null, [], [$"siren:{account.Siren}"], SirenEvidence: SirenEvidence.Attestation)
             { IdentifierOrigin = new($"declarant:siren:{account.Siren}", reference.Id, IsOriginal: true) };
-            return new(document, observation, reference.Revision);
+            return new(document, observation, reference.Revision)
+            {
+                Closure = new(account.ClosingDate!.Value, "day", account.ClosingRaw!, "$.results[0].depot.dateCloture"),
+                DepositType = account.DepositType
+            };
         }
         catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or
             FormatException or ArgumentException)

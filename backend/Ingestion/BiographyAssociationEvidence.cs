@@ -89,7 +89,10 @@ internal static class BiographyAssociationEvidence
             account.Reference.ClosingDate != evidence.ClosingDate || account.Title != evidence.LegalName)
             return null;
 
-        var (recordId, _, _, closing, publishedAt, _, revision) = account;
+        var recordId = account.RecordId;
+        var closing = account.Closing;
+        var publishedAt = account.PublishedAt;
+        var revision = account.Revision;
         var facts = JsonSerializer.SerializeToUtf8Bytes(new { recordId, closing, publishedAt, revision });
         var hash = Convert.ToHexStringLower(SHA256.HashData(verifyAct ? Encoding.UTF8.GetBytes(record.GetRawText()) : facts));
         var observedAt = clock.GetUtcNow().ToString("O");
