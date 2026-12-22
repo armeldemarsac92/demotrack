@@ -10,27 +10,6 @@ internal sealed record RecordedBirth(long ObservationId, string Source, string U
 
 internal static class BirthAttestationMigration
 {
-    internal static async Task ApplySchemaAsync(NpgsqlConnection db, NpgsqlTransaction tx, CommandDefinition schema,
-        CancellationToken token)
-    {
-        // Withdrawals can touch the table first. A projection may already own
-        // the resolution lock. Never block on one while holding the other.
-        const string point = "birth_locks";
-        await tx.SaveAsync(point, token);
-        var acquire = new CommandDefinition(
-            "LOCK TABLE ingestion.person_birth_date IN ACCESS EXCLUSIVE MODE; " + IdentityOperations.TryResolutionLock,
-            transaction: tx, commandTimeout: 120, cancellationToken: token);
-        while (!await db.ExecuteScalarAsync<bool>(acquire))
-        {
-            await tx.RollbackAsync(point, token);
-            await db.ExecuteAsync(new CommandDefinition(IdentityOperations.ResolutionLock, transaction: tx,
-                commandTimeout: 120, cancellationToken: token));
-            await tx.RollbackAsync(point, token);
-        }
-        await tx.ReleaseAsync(point, token);
-        await db.ExecuteAsync(schema);
-    }
-
     internal static async Task RestoreAsync(NpgsqlConnection db, NpgsqlTransaction tx, CancellationToken token)
     {
         var records = await db.QueryAsync<RecordedBirth>(new CommandDefinition("""
