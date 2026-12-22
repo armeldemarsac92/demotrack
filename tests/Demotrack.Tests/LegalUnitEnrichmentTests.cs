@@ -289,15 +289,30 @@ public sealed class LegalUnitEnrichmentTests
             using var worker = new LegalUnitEnrichment(dataSource, new EntrepriseConnector(provider, TimeProvider.System),
                 TimeProvider.System);
             await Publish(new SnapshotStore(dataSource), new IdentityProjection(dataSource), EmployerMention());
-            Assert.Equal(1, await worker.QueueEmployerNamesAsync(10, default));
+            // The first page had a lower rank among several employers. Only this one needs page two.
+            Assert.Equal(1, await db.ExecuteAsync("""
+                INSERT INTO knowledge.enrichment_request
+                    (kind, request_key, input_revision, admission_event_id, priority, documentary_input)
+                SELECT 'entreprises', request_key, revision, event_id, -2, fingerprint FROM knowledge.employer_input
+                """));
             Assert.Equal("partial", await worker.ProcessNextAsync(default));
             Assert.Null(await worker.ProcessNextAsync(default));
             Assert.Equal(1, await worker.QueueEmployerNamesAsync(10, default));
+            Assert.True(await db.QuerySingleAsync<bool>("""
+                SELECT priority = -2 AND admission_event_id IS NOT NULL FROM knowledge.enrichment_request
+                """));
 
-            using var limited = new Register(nameSearchResponse: LastPage, page: 2, status: HttpStatusCode.TooManyRequests);
+            await db.ExecuteAsync("UPDATE knowledge.enrichment_request SET attempts = 5");
+            using var limited = new Register(nameSearchResponse: LastPage, page: 2, status: HttpStatusCode.TooManyRequests,
+                retryAfter: TimeSpan.FromMinutes(10));
             using var paused = new LegalUnitEnrichment(dataSource, new EntrepriseConnector(limited, TimeProvider.System),
                 TimeProvider.System);
             Assert.Equal("rate-limited", await paused.ProcessNextAsync(default));
+            Assert.True(await db.QuerySingleAsync<bool>("""
+                SELECT next_attempt_at IS NOT NULL AND isfinite(next_attempt_at)
+                    AND next_attempt_at > blocked_until FROM knowledge.enrichment_request
+                JOIN knowledge.enrichment_provider_cooldown ON kind = provider
+                """));
             Assert.True(await db.QuerySingleAsync<bool>("""
                 SELECT reason = 'provider-next-page' AND empty_attempts = 0 AND cardinality(sirens) = 0
                     AND jsonb_array_length(provider_pages) = 1 FROM knowledge.employer_search
@@ -481,10 +496,16 @@ public sealed class LegalUnitEnrichmentTests
                 INSERT INTO knowledge.enrichment_request (kind, request_key, input_revision, priority, next_attempt_at)
                 VALUES ('entreprises', 'first', 1, 2, now()), ('entreprises', 'second', 1, 1, now()),
                        ('document', 'other', 1, 1, now());
+                UPDATE knowledge.enrichment_request SET attempts = 5 WHERE request_key = 'first';
                 """);
             var first = Assert.IsType<EnrichmentClaim>(await new EnrichmentQueue(dataSource).ClaimAsync("entreprises", default));
             var until = DateTimeOffset.UtcNow.AddMinutes(1);
             Assert.True(await EnrichmentQueue.FinishAsync(db, null, first, "rate-limited", until, true, default));
+
+            Assert.True(await db.QuerySingleAsync<bool>("""
+                SELECT attempts = 0 AND next_attempt_at = @until FROM knowledge.enrichment_request
+                WHERE kind = 'entreprises' AND request_key = 'first'
+                """, new { until }));
 
             // Responses can outlive their lease and arrive in either order.
             var later = until.AddMinutes(1);
@@ -501,6 +522,124 @@ public sealed class LegalUnitEnrichmentTests
             await db.ExecuteAsync("UPDATE knowledge.enrichment_provider_cooldown SET blocked_until = now() WHERE provider = 'entreprises'");
             var second = Assert.IsType<EnrichmentClaim>(await restarted.ClaimAsync("entreprises", default));
             Assert.Equal("second", second.RequestKey);
+        });
+
+    [PostgreSqlFact]
+    public Task LaSixiemeLimitationDuRegistreReprogrammeLaDemandeSansPerdreSaPriorite() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            await Publish(store, projection, Attestation("dila"));
+            await Publish(store, projection, EmployerMention());
+            var retryAfter = TimeSpan.FromHours(2);
+            using var limited = new Register(status: HttpStatusCode.TooManyRequests, retryAfter: retryAfter);
+            using var worker = new LegalUnitEnrichment(dataSource, new EntrepriseConnector(limited, TimeProvider.System),
+                TimeProvider.System);
+            Assert.Equal(1, await worker.QueueEmployerNamesAsync(10, default));
+            Assert.Equal(1, await db.ExecuteAsync("""
+                UPDATE knowledge.enrichment_request SET attempts = 5
+                WHERE kind = 'entreprises' AND request_key = @Siren
+                """, new { Siren }));
+            var earliest = DateTimeOffset.UtcNow + retryAfter;
+            Assert.Equal("rate-limited", await worker.ProcessNextAsync(default));
+            Assert.Equal(1, limited.Calls);
+            Assert.True(await db.QuerySingleAsync<bool>("""
+                SELECT request.outcome = 'rate-limited' AND request.lease_token IS NULL
+                    AND request.next_attempt_at IS NOT NULL AND isfinite(request.next_attempt_at)
+                    AND request.next_attempt_at = cooldown.blocked_until AND cooldown.blocked_until >= @earliest
+                FROM knowledge.enrichment_request AS request
+                JOIN knowledge.enrichment_provider_cooldown AS cooldown ON request.kind = cooldown.provider
+                WHERE request.kind = 'entreprises' AND request.request_key = @Siren
+                """, new { Siren, earliest }));
+
+            using var provider = new Register();
+            using var restarted = new LegalUnitEnrichment(dataSource, new EntrepriseConnector(provider, TimeProvider.System),
+                TimeProvider.System);
+            Assert.Null(await restarted.ProcessNextAsync(default));
+            Assert.Equal(0, provider.Calls);
+            await db.ExecuteAsync("""
+                UPDATE knowledge.enrichment_provider_cooldown SET blocked_until = now();
+                UPDATE knowledge.enrichment_request SET next_attempt_at = now() WHERE request_key = @Siren
+                """, new { Siren });
+            Assert.Equal("checked", await restarted.ProcessNextAsync(default));
+            Assert.Equal(1, provider.Calls);
+            Assert.True(await db.QuerySingleAsync<bool>("""
+                SELECT attempts = 0 AND next_attempt_at <= now() FROM knowledge.enrichment_request
+                WHERE kind = 'entreprises' AND request_key LIKE 'name:%'
+                """));
+        });
+
+    [PostgreSqlFact]
+    public Task LaReadmissionNeRaccourcitPasLeDelaiDuDernierBailExpire() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            await Publish(store, projection, Attestation("dila"));
+            await Publish(store, projection, EmployerMention());
+            using var provider = new Register();
+            using var worker = new LegalUnitEnrichment(dataSource, new EntrepriseConnector(provider, TimeProvider.System),
+                TimeProvider.System);
+            Assert.Equal(1, await worker.QueueEmployerNamesAsync(10, default));
+            Assert.Equal(2, await db.ExecuteAsync("""
+                UPDATE knowledge.enrichment_request SET attempts = 6, outcome = NULL, lease_token = @lease,
+                    lease_expires_at = now() - interval '1 second', next_attempt_at = now() - interval '2 minutes'
+                WHERE kind = 'entreprises'
+                """, new { lease = Guid.NewGuid() }));
+
+            Assert.Equal("deferred", await worker.ImportAsync(Siren, default));
+            Assert.Equal(0, await worker.QueueEmployerNamesAsync(10, default));
+            Assert.Null(await worker.ProcessNextAsync(default));
+            Assert.Equal(0, provider.Calls);
+            Assert.Equal(2, await db.QuerySingleAsync<int>("""
+                SELECT count(*) FROM knowledge.enrichment_request WHERE kind = 'entreprises'
+                    AND attempts = 0 AND lease_token IS NULL AND next_attempt_at > now() AND isfinite(next_attempt_at)
+                """));
+        });
+
+    [PostgreSqlFact]
+    public Task LesAnciennesDemandesEpuiseesReprennentMaisPasUneIssueDefinitive() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            await Publish(store, projection, Attestation("dila"));
+            await Publish(store, projection, Attestation("lobbying", VerifiedHolder));
+            Assert.True(await RegistryFollowup.RunNextAsync(dataSource, NullLogger.Instance, default));
+            Assert.True(await RegistryFollowup.RunNextAsync(dataSource, NullLogger.Instance, default));
+            await Publish(store, projection, EmployerMention());
+            using var provider = new RneProvider();
+            using var worker = new LegalUnitEnrichment(dataSource, new EntrepriseConnector(provider, TimeProvider.System),
+                TimeProvider.System);
+            Assert.Equal(1, await worker.QueueEmployerNamesAsync(10, default));
+            Assert.Equal(3, await db.QuerySingleAsync<int>("""
+                SELECT count(*) FROM knowledge.enrichment_request
+                WHERE kind = 'entreprises' AND admission_event_id IS NOT NULL
+                """));
+            // States persisted by the previous worker, including a crash on its last claim.
+            await db.ExecuteAsync("""
+                UPDATE knowledge.enrichment_request SET attempts = 6, next_attempt_at = NULL, outcome = 'rate-limited'
+                WHERE request_key = @Siren;
+                UPDATE knowledge.enrichment_request SET attempts = 6, outcome = NULL, lease_token = @lease,
+                    lease_expires_at = now() - interval '30 days', next_attempt_at = now() - interval '30 days'
+                WHERE request_key = @VerifiedHolder;
+                UPDATE knowledge.enrichment_request SET attempts = 6, next_attempt_at = NULL, outcome = 'ambiguous'
+                WHERE request_key LIKE 'name:%'
+                """, new { Siren, VerifiedHolder, lease = Guid.NewGuid() });
+
+            Assert.Equal("checked", await worker.ProcessNextAsync(default));
+            Assert.Equal("checked", await worker.ProcessNextAsync(default));
+            Assert.Null(await worker.ProcessNextAsync(default));
+            Assert.Equal(2, await db.QuerySingleAsync<int>("""
+                SELECT count(*) FROM knowledge.enrichment_request
+                WHERE kind = 'entreprises' AND outcome = 'checked' AND lease_token IS NULL
+                  AND next_attempt_at > now() AND isfinite(next_attempt_at)
+                """));
+            Assert.True(await db.QuerySingleAsync<bool>("""
+                SELECT attempts = 6 AND outcome = 'ambiguous' AND next_attempt_at IS NULL
+                FROM knowledge.enrichment_request WHERE kind = 'entreprises' AND request_key LIKE 'name:%'
+                """));
         });
 
     private static async Task Publish(SnapshotStore store, IdentityProjection projection, ObservationSnapshot edition)
@@ -587,7 +726,7 @@ public sealed class LegalUnitEnrichmentTests
     }
 
     private sealed class Register(Func<Task>? beforeResponse = null, string? nameSearchResponse = null,
-        int page = 1, HttpStatusCode status = HttpStatusCode.OK)
+        int page = 1, HttpStatusCode status = HttpStatusCode.OK, TimeSpan? retryAfter = null)
         : HttpMessageHandler, IHttpClientFactory
     {
         public int Calls { get; private set; }
@@ -601,13 +740,16 @@ public sealed class LegalUnitEnrichmentTests
             Calls++;
             if (beforeResponse is not null)
                 await beforeResponse();
-            return new(status)
+            var response = new HttpResponseMessage(status)
             {
                 Content = new StringContent(nameSearchResponse ?? """
                     {"total_results":1,"results":[{"siren":"123456782","statut_diffusion":"O","nom_raison_sociale":"Atelier",
                      "nature_juridique":"5710","etat_administratif":"A"}]}
                     """)
             };
+            if (retryAfter is { } delay)
+                response.Headers.RetryAfter = new(delay);
+            return response;
         }
     }
 }

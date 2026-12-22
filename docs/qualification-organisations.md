@@ -265,3 +265,65 @@ S52 complet. L’essai des quatre déposants ne mesure pas la résolution
 d’organisations sans numéro commun. Le [contrôle de l’annuaire et du
 répertoire](qualification-organisations-sans-numero.md) couvre ce cas
 sur deux producteurs, avec une confirmation et deux positifs non réunis.
+
+## Reprise autonome des demandes du registre
+
+Le 22 décembre, sur une base neuve réservée à cette épreuve, le worker
+planifié a collecté les neuf éditions des [dépôts](qualification-depots-historiques.md)
+sans import ciblé. Six publications courantes et quatre demandes du registre
+en résultent. Trois vérifications ont abouti. Après la sixième limitation du
+dernier SIREN, son compteur valait six et sa prochaine échéance était vide.
+Le worker ne pouvait plus le sélectionner.
+
+La file commune garde la date de nouvelle tentative même en fin de cycle.
+L’heure supplémentaire après le sixième essai s’applique au registre.
+Un délai fournisseur plus long prévaut. La recherche d’un nom conserve
+la page déjà reçue. Les baux expirés relèvent de la file, y compris si
+une nouvelle attestation, un import ou la détection des noms arrive avant
+sa relève. Seules les demandes admises du registre avec une ancienne panne
+temporaire sans échéance et sans bail peuvent reprendre par cette récupération
+du stock. Le worker revérifie les appuis avant l’appel. Les refus définitifs,
+les continuations et les attentes de budget restent exclus.
+
+Sur la même base, sans modifier la demande, le redémarrage a repris le
+SIREN isolé. Les neuf éditions ont gardé leurs empreintes, états et heures
+de confirmation. Après six nouvelles limitations, la demande avait une
+échéance à 15 h 58 UTC et un compteur remis à zéro. Un autre redémarrage
+a conservé cette date. Les trois autres vérifications restent acquises.
+Les douze événements ont leurs reçus. Trois identités et quatre liens
+ont donné 17 réponses HTTP 200, graphes, pièces et relectures inclus.
+À 390 et 1 280 pixels, les quatre preuves s’ouvrent depuis les trois fiches
+avec leur clôture distincte de la publication, sans débordement ni erreur.
+Les deux éditions publiables liées au dernier SIREN attendent encore
+la vérification. Il n’y a eu ni nouvelle analyse payante ni manipulation
+de la date de reprise sur cette base.
+
+Sur copie de V, 23 638 entrées de recherche d’employeurs étaient disponibles.
+Dans une transaction annulée, l’ancienne fonction de planification a servi
+de témoin. Les lots C# de 96 puis 192 demandes ont conservé exactement les
+clés, révisions, identifiants d’événements, priorités et empreintes d’entrée.
+Un troisième lot de 192, après suppression de la fonction par la migration
+`524zjf`, donne les mêmes 480 demandes cumulées et 23 158 restantes.
+Les sélections ont pris entre 5,3 et 6,3 s sur cet échantillon. Aucune
+recherche extérieure n’a été lancée sur la copie. Le passage de 605 à 606
+migrations puis un second passage ont préservé les empreintes des reçus,
+tentatives d’analyse, budget et retraits. Sur le schéma neuf, le nombre
+de fonctions applicatives passe de 223 à 222.
+
+Les 22 tests ciblés passent sur chaque schéma. Les simulations couvrent
+la dernière limitation par SIREN et par nom, la reprise de la page suivante,
+les délais plus courts et plus longs que le cycle, le bail perdu depuis
+une seconde ou trente jours, une nouvelle admission avant récupération
+et une issue définitive. Les tests vérifient aussi la reprise BODACC,
+la recherche dans un catalogue et la conservation des réservations IA.
+Cette expérience ne mesure pas le débit en charge ni le délai de réponse
+normal du registre.
+
+Un [contrôle de seconde page](https://github.com/armeldemarsac92/demotrack/pull/304#discussion_r5019256434)
+a révélé une autre différence. Les 480 premières admissions ne testent
+pas le changement de rang d’une demande déjà admise. Une entreprise
+d’abord en deuxième position peut revenir seule. Réécrire sa priorité
+annulait le lien à l’événement. Le planificateur garde sa priorité initiale
+et l’événement de la première page. La demande peut alors reprendre à la
+page deux après limitation et redémarrage. Le renouvellement par SIREN
+conserve aussi cette priorité à événement identique.
