@@ -1,6 +1,7 @@
 using System.Data;
 using System.Net;
 using Dapper;
+using Demotrack.Ingestion;
 using Npgsql;
 
 namespace Demotrack.Canonical.Ingestion;
@@ -16,6 +17,12 @@ internal sealed class ProviderCollection(NpgsqlConnection connection, string sou
         acquired = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
             "SELECT pg_try_advisory_lock(hashtextextended(@source, 0))", new { source }, cancellationToken: token));
         return acquired;
+    }
+
+    internal async Task CheckAsync(DateTimeOffset now, CancellationToken token)
+    {
+        if (await PendingAsync(now, token) is { } blocked)
+            throw new PublicationRateLimitedException(blocked.Until, (HttpStatusCode?)blocked.Status ?? HttpStatusCode.TooManyRequests);
     }
 
     internal Task<Block?> PendingAsync(DateTimeOffset now, CancellationToken token) =>

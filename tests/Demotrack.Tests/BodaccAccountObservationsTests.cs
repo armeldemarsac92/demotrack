@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -85,6 +86,10 @@ public sealed class BodaccAccountObservationsTests
         Assert.Equal("Licence Ouverte", first.Document.License);
         Assert.Equal(new DateOnly(2025, 3, 18), first.Document.PublishedOn);
         Assert.Equal(20250054000524L, first.Revision);
+        Assert.Equal(new FilingClosure(new DateOnly(2024, 10, 31), "day", "2024-10-31",
+            "$.results[0].depot.dateCloture"), first.Closure);
+        Assert.Equal(new DateOnly(2025, 10, 31), second.Closure!.Date);
+        Assert.Equal("Comptes annuels et rapports", first.DepositType);
         Assert.Equal(first.Observation.SourceEntityId, second.Observation.SourceEntityId);
         Assert.NotEqual(first.Observation.Evidence.ExternalId, second.Observation.Evidence.ExternalId);
         Assert.Equal("legal_unit", first.Observation.OrganizationKind);
@@ -110,6 +115,11 @@ public sealed class BodaccAccountObservationsTests
 
         Assert.Equal(initial.Document.ExternalId, corrected.Document.ExternalId);
         Assert.Equal(initial.Observation.Evidence.ExternalId, corrected.Observation.Evidence.ExternalId);
+        Assert.Equal(initial.Observation.SourceEntityId, corrected.Observation.SourceEntityId);
+        Assert.Equal(new DateOnly(2025, 12, 31), initial.Closure!.Date);
+        Assert.Equal(new FilingClosure(new DateOnly(2024, 12, 31), "day", "2024-12-31",
+            "$.results[0].depot.dateCloture"), corrected.Closure);
+        Assert.Equal("Comptes annuels et rapports", corrected.DepositType);
         Assert.True(corrected.Revision > initial.Revision);
         Assert.Equal(20260064011870L, corrected.Revision);
         Assert.Equal(Correction, corrected.Observation.Evidence.SourceRecordId);
@@ -134,6 +144,8 @@ public sealed class BodaccAccountObservationsTests
         var payload = Response(Cancellation, "2026-04-28", null, "annulation", CancelledInitial, "2026-03-10");
         var cancelled = Read(payload, CancelledInitial, initial);
         Assert.True(cancelled.Revoked);
+        Assert.Null(cancelled.Closure);
+        Assert.Null(cancelled.DepositType);
         Assert.Equal(initial.Observation, cancelled.Observation);
         Assert.Equal(CancelledInitial, cancelled.Document.ExternalId);
         Assert.Equal(new DateOnly(2026, 4, 28), cancelled.Document.PublishedOn);
@@ -142,6 +154,48 @@ public sealed class BodaccAccountObservationsTests
         Assert.Contains(Uri.EscapeDataString($"id = '{Cancellation}'"), cancelled.Document.Url);
         Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(payload))), cancelled.Document.Sha256);
     }
+
+    [PostgreSqlFact]
+    public Task AnAnnulmentIsCommittedBeforeTheNextDepositFails() => WithDatabase(async (dataSource, db) =>
+    {
+        const string source = BodaccAccountObservations.Source;
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [$"{BodaccAccountObservations.DepositsKey}:0"] = CancelledInitial,
+            [$"{BodaccAccountObservations.DepositsKey}:1"] = Second
+        }).Build();
+        const string empty = """{"total_count":0,"results":[]}""";
+        var first = Response(CancelledInitial, "2026-03-10", "2025-10-31");
+        var second = Response(Second, "2026-03-10", "2025-12-31", siren: "000000026");
+        var revoked = Response(Cancellation, "2026-04-28", null, "annulation", CancelledInitial, "2026-03-10");
+        var projection = new IdentityProjection(dataSource);
+
+        // A failed successor lookup cannot publish the initial notice.
+        using var incomplete = new FilingResponses(first, HttpStatusCode.ServiceUnavailable, second, empty);
+        await Assert.ThrowsAsync<HttpRequestException>(() => incomplete.ImportAsync(dataSource, config, source));
+        Assert.Equal(Second, await db.QuerySingleAsync<string>("SELECT record_key FROM ingestion.filing_edition"));
+
+        using var finished = new FilingResponses(first, empty);
+        await finished.ImportAsync(dataSource, config, source);
+        await FilingResponses.DeliverAsync(projection, db, source);
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.current_filing"));
+
+        using var interrupted = new FilingResponses(first, revoked, revoked, HttpStatusCode.ServiceUnavailable);
+        await Assert.ThrowsAsync<HttpRequestException>(() => interrupted.ImportAsync(dataSource, config, source));
+        Assert.Contains(Second, interrupted.Requests.Last());
+        Assert.Equal(Second, await db.QuerySingleAsync<string>("SELECT record_key FROM knowledge.current_filing"));
+        Assert.Equal("000000026", await db.QuerySingleAsync<string>("SELECT siren FROM knowledge.direct_organization_siren"));
+        Assert.Equal(3, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.outbox"));
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.filing_edition WHERE active AND revoked"));
+
+        using var restarted = new FilingResponses(second, empty);
+        Assert.Equal("unchanged", (await restarted.ImportAsync(dataSource, config, source))?.Outcome);
+        Assert.Contains(Second, restarted.Requests.First());
+        await FilingResponses.DeliverAsync(projection, db, source);
+        Assert.Equal(3, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.consumer_receipts"));
+        Assert.True(await projection.RebuildAsync(source, default));
+        Assert.Equal(Second, await db.QuerySingleAsync<string>("SELECT record_key FROM knowledge.current_filing"));
+    });
 
     [PostgreSqlFact]
     public Task AWithdrawnAnnulmentStillSupersedesItsPredecessor() => WithDatabase(async (dataSource, db) =>
@@ -156,6 +210,10 @@ public sealed class BodaccAccountObservationsTests
         var projection = new IdentityProjection(dataSource);
         await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, source, result.Revision), default);
         Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.current_filing"));
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("""
+            SELECT count(*) FROM ingestion.filing_edition
+            WHERE active AND (closing_date IS NOT NULL OR deposit_type IS NOT NULL)
+            """));
         Assert.Equal(initial.Document.Sha256, await db.QuerySingleAsync<string>("SELECT sha256 FROM ingestion.document"));
         Assert.Equal("preserved-current-edition",
             (await HistoricalFilings.AcceptAsync(dataSource, source, [initial], default)).Outcome);
@@ -171,5 +229,8 @@ public sealed class BodaccAccountObservationsTests
         Assert.Throws<InvalidDataException>(() => Read(Response(First, "2025-03-18", "2024-10-31", siren: "000000019"), First));
         Assert.Throws<InvalidDataException>(() => Read(Response(First, "2025-03-18", "2025-10-31"), First));
         Assert.Throws<InvalidDataException>(() => Read(Response(First, "2025-03-18", null), First));
+        var malformed = Response(First, "2025-03-18", "2024-10-31")
+            .Replace("Comptes annuels", @"Comptes\\u0000annuels", StringComparison.Ordinal);
+        Assert.Throws<InvalidDataException>(() => Read(malformed, First));
     }
 }

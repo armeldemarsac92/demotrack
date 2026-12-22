@@ -8,7 +8,7 @@ namespace Demotrack.Ingestion;
 
 internal static class BodaccNotices
 {
-    private const string Records = "https://bodacc-datadila.opendatasoft.com/api/explore/v2.1/catalog/datasets/annonces-commerciales/records";
+    private const string Records = BodaccAccountDeposit.Records;
     private const string EntityFields = "id,dateparution,registre,listepersonnes";
     private const string ModificationFields = ",familleavis,modificationsgenerales";
     private const string ProofFields = EntityFields + ModificationFields + ",typeavis";

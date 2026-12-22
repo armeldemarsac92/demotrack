@@ -34,26 +34,20 @@ internal sealed class AssociationAccountObservations(IHttpClientFactory clients,
         return $"{AssociationAccountDeposit.DilaRecords}?where={filter}&select={AssociationAccountDeposit.Fields}&limit=2";
     }
 
-    public async Task<IReadOnlyList<OrganizationFiling>> ReadAsync(CancellationToken token)
+    public IReadOnlyList<string> SelectedKeys => Selection(configuration).Select(item => item.Id).ToArray();
+
+    public async Task<IReadOnlyList<OrganizationFiling>> ReadAsync(string key, CancellationToken token)
     {
-        var selection = Selection(configuration);
+        var reference = AssociationAccountReference.Parse(key) ?? throw new InvalidDataException("Référence de dépôt invalide.");
         using var client = clients.CreateClient(Source);
-        var readings = new List<OrganizationFiling>(selection.Length);
-        foreach (var reference in selection)
-        {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(10));
-            using var response = await client.GetAsync(RequestUrl(reference), HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            PublicationRateLimitedException.ThrowIfLimited(response, clock);
-            response.EnsureSuccessStatusCode();
-            await response.Content.LoadIntoBufferAsync(MaxResponseBytes, timeout.Token);
-            var bytes = await response.Content.ReadAsByteArrayAsync(timeout.Token);
-            readings.Add(ReadJson(bytes, reference, clock.GetUtcNow()));
-        }
-        if (readings.Select(item => item.Observation.Evidence.References.Single())
-            .Distinct(StringComparer.OrdinalIgnoreCase).Count() != readings.Count)
-            throw new InvalidDataException("Plusieurs dépôts citent le même avis de publication.");
-        return readings;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        using var response = await client.GetAsync(RequestUrl(reference), HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        PublicationRateLimitedException.ThrowIfLimited(response, clock);
+        response.EnsureSuccessStatusCode();
+        await response.Content.LoadIntoBufferAsync(MaxResponseBytes, timeout.Token);
+        var bytes = await response.Content.ReadAsByteArrayAsync(timeout.Token);
+        return [ReadJson(bytes, reference, clock.GetUtcNow())];
     }
 
     internal static OrganizationFiling ReadJson(byte[] bytes, AssociationAccountReference reference,
@@ -88,7 +82,11 @@ internal sealed class AssociationAccountObservations(IHttpClientFactory clients,
                 account.Title, "legal_unit", "unknown", null, [],
                 [$"siren:{reference.Siren}"], SirenEvidence: SirenEvidence.Attestation)
             { IdentifierOrigin = new("declarant:siren:" + reference.Siren, reference.Id, IsOriginal: true) };
-            return new(document, observation, account.Revision);
+            return new(document, observation, account.Revision)
+            {
+                UniqueNotice = account.Url,
+                Closure = new(account.ClosingDate, "day", account.Closing, "$.records[0].record.fields.dca_datecloture")
+            };
         }
         catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {

@@ -75,7 +75,8 @@ internal sealed record BodaccDepositNotice(BodaccDepositReference Reference, Dat
     }
 }
 
-internal sealed record BodaccAccountDeposit(BodaccDepositNotice Notice, string Siren, string Name, DateOnly? ClosingDate)
+internal sealed record BodaccAccountDeposit(BodaccDepositNotice Notice, string Siren, string Name,
+    DateOnly? ClosingDate, string? ClosingRaw, string? DepositType)
 {
     internal const string Records = "https://bodacc-datadila.opendatasoft.com/api/explore/v2.1/catalog/datasets/annonces-commerciales/records";
     internal const string NoticeFields = "id,publicationavis,parution,numeroannonce,dateparution,typeavis,familleavis,parutionavisprecedent";
@@ -116,17 +117,19 @@ internal sealed record BodaccAccountDeposit(BodaccDepositNotice Notice, string S
         {
             if (deposit is not null)
                 throw new InvalidDataException("L’annulation contient un dépôt de comptes inattendu.");
-            return new(notice, siren!, name, null);
+            return new(notice, siren!, name, null, null, null);
         }
 
         if (deposit is null)
             throw new InvalidDataException("Le dépôt de comptes structuré est absent.");
         using var json = JsonDocument.Parse(deposit, SourceJson);
-        if (!TryDate(json.RootElement.GetProperty("dateCloture").GetString(), out var closing) ||
-            closing > notice.PublishedOn || string.IsNullOrWhiteSpace(json.RootElement.GetProperty("typeDepot").GetString()))
+        var raw = json.RootElement.GetProperty("dateCloture").GetString();
+        var depositType = json.RootElement.GetProperty("typeDepot").GetString();
+        if (!TryDate(raw, out var closing) || closing > notice.PublishedOn ||
+            string.IsNullOrWhiteSpace(depositType) || depositType.Any(char.IsControl))
             throw new InvalidDataException("Le dépôt ne comporte pas une date native de clôture cohérente.");
 
-        return new(notice, siren!, name, closing);
+        return new(notice, siren!, name, closing, raw, depositType);
     }
 
     private static string? NormalizeSiren(string? value) => value is { Length: 11 } && value[3] == ' ' && value[7] == ' '

@@ -388,6 +388,8 @@ internal static class CanonicalHost
         services.AddHttpClient(source, client =>
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Demotrack/0.1 (+https://github.com/armeldemarsac92/demotrack)"))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .AddHttpMessageHandler(services => new PublicationCooldown(
+                services.GetRequiredService<NpgsqlDataSource>(), services.GetRequiredService<TimeProvider>()))
             .RemoveAllLoggers();
 
     internal static void RegisterLegalUnits(IServiceCollection services)

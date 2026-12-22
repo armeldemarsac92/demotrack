@@ -13,7 +13,8 @@ internal interface ISnapshotReader
 
 internal interface IFilingReader
 {
-    Task<IReadOnlyList<OrganizationFiling>> ReadAsync(CancellationToken token);
+    IReadOnlyList<string> SelectedKeys { get; }
+    Task<IReadOnlyList<OrganizationFiling>> ReadAsync(string key, CancellationToken token);
 }
 
 internal sealed record ImportSelection(string? Archive, DateTimeOffset? ModifiedSince, int? Year, string? Period,
@@ -40,6 +41,7 @@ internal sealed record SourceAdapter(string Source, string MappingVersion, TimeS
     internal Func<string, bool>? ValidArchive { get; init; }
     internal Func<string, bool>? ImportSucceeded { get; init; }
     internal Func<string, string?>? ObservationWithdrawalAlias { get; init; }
+    internal (string Url, string Key)? PublicationApi { get; init; }
     internal bool RequiresPiece { get; init; }
     internal (string Key, string Message)? ManualActivation { get; init; }
 
@@ -68,11 +70,11 @@ internal static class SourceCatalog
             Daily, services => services.TryAddSingleton<LobbyingConnector>())
             with { ReadMappingRevision = LobbyingPeopleObservations.MappingRevision },
         Filings<AssociationAccountObservations>(AssociationAccountObservations.Source,
-            AssociationAccountObservations.MappingVersion, AssociationAccountObservations.DepositsKey,
-            config => AssociationAccountObservations.Selection(config).Select(reference => reference.Id).ToArray()),
+            AssociationAccountObservations.MappingVersion, AssociationAccountObservations.DepositsKey)
+            with { PublicationApi = (AssociationAccountDeposit.DilaRecords, AssociationAccountObservations.Source) },
         Filings<BodaccAccountObservations>(BodaccAccountObservations.Source,
-            BodaccAccountObservations.MappingVersion, BodaccAccountObservations.DepositsKey,
-            config => BodaccAccountObservations.Selection(config).Select(reference => reference.Id).ToArray()),
+            BodaccAccountObservations.MappingVersion, BodaccAccountObservations.DepositsKey)
+            with { PublicationApi = (BodaccAccountDeposit.Records, BodaccMandates.Source) },
         Snapshot<RecusalObservations>(RecusalConnector.Source, RecusalObservations.MappingVersion,
             Daily, services => services.TryAddSingleton<RecusalConnector>()),
         Snapshot<RecusalArchiveObservations>(RecusalArchiveObservations.Source, RecusalArchiveObservations.MappingVersion,
@@ -217,6 +219,13 @@ internal static class SourceCatalog
 
     private static readonly Dictionary<string, SourceAdapter> BySource = Adapters.ToDictionary(a => a.Source, StringComparer.Ordinal);
 
+    private static readonly Dictionary<string, string> PublicationProviders = Adapters
+        .Select(adapter => adapter.PublicationApi)
+        .OfType<(string Url, string Key)>()
+        .ToDictionary(api => api.Url, api => api.Key, StringComparer.Ordinal);
+
+    internal static string? PublicationProvider(Uri url) => PublicationProviders.GetValueOrDefault(url.GetLeftPart(UriPartial.Path));
+
     internal static IEnumerable<SourceAdapter> Scheduled => Adapters.Where(a => a.Interval.HasValue);
 
     internal static void RegisterDocumentBatches(IServiceCollection services, IConfiguration configuration)
@@ -272,16 +281,16 @@ internal static class SourceCatalog
                 services.GetRequiredService<TimeProvider>())
         };
 
-    private static SourceAdapter Filings<T>(string source, string mapping, string selection,
-        Func<IConfiguration, string[]> selectedKeys) where T : class, IFilingReader =>
+    private static SourceAdapter Filings<T>(string source, string mapping, string selection) where T : class, IFilingReader =>
         new(source, mapping, Weekly, services => services.TryAddSingleton<T>(), async (services, _, token) =>
-        {
-            var readings = await services.GetRequiredService<T>().ReadAsync(token);
-            return await HistoricalFilings.AcceptAsync(services.GetRequiredService<NpgsqlDataSource>(), source, readings, token);
-        })
+            (await FilingSchedule.CollectAsync(services, source, services.GetRequiredService<T>(), Weekly, null, token)).Result)
         {
             Enabled = config => config.GetValue<bool>($"Sync:Sources:{source}") && config.GetSection(selection).GetChildren().Any(),
-            Collect = (services, config, now, token) => FilingSchedule.CollectAsync(services, source, selectedKeys(config), Weekly, now, token)
+            Collect = async (services, _, now, token) =>
+            {
+                var (delay, result) = await FilingSchedule.CollectAsync(services, source, services.GetRequiredService<T>(), Weekly, now, token);
+                return (delay, result?.Outcome);
+            }
         };
 
     private static SourceAdapter Snapshot<T>(string source, string mapping, TimeSpan interval,
