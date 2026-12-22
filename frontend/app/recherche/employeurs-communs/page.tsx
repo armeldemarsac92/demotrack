@@ -5,7 +5,7 @@ import { DeclaredDate, EvidenceList } from "@/components/evidence";
 import { SearchForm } from "@/components/search-form";
 import { entityPath, readParam, type Query, withQuery } from "@/lib/api";
 import { formatDate, formatNumber } from "@/lib/format";
-import { isSharedEmployerSearchTerm, readSharedEmployers, sharedEmployerEvidence, sharedEmployerPagination, sharedEmployerSearchError,
+import { isSharedEmployerSearchTerm, readSharedEmployers, sharedEmployerPagination, sharedEmployerSearchError,
   type SharedEmployerEvidenceRole } from "@/lib/shared-employers";
 
 const path = "/recherche/employeurs-communs";
@@ -14,6 +14,7 @@ const exportPath = "/api/shared-employers/export";
 export const metadata = { title: "Employeurs communs" };
 
 const relationLabels: Record<string, string> = {
+  "declared-parliamentary-collaboration": "Collaboration parlementaire déclarée",
   "declared-parliamentary-employment": "Collaboration parlementaire déclarée",
   "official-parliamentary-employment": "Collaboration parlementaire attestée par une source officielle",
   "documented-professional-employment": "Emploi professionnel documenté",
@@ -56,14 +57,14 @@ export default async function SharedEmployersPage({ searchParams }: { searchPara
         <section className="search-results">
           <div className="section-lead">
             <h2>{q ? <>Résultats pour «&nbsp;{q}&nbsp;»</> : "Employeurs recensés"}</h2>
-            <div className="actions">
+            {!result.numbered && <div className="actions">
               <a className="button button-outline" href={withQuery(exportPath, { q, ...pagination, format: "csv" })}>
                 <Download size={17} aria-hidden="true" /> Page en CSV
               </a>
               <a className="button button-outline" href={withQuery(exportPath, { q, ...pagination, format: "json" })}>
                 <Download size={17} aria-hidden="true" /> Page en JSON
               </a>
-            </div>
+            </div>}
           </div>
           <p className="note">
             Télécharger les 100 premiers employeurs de la recherche avec tous leurs emplois en{" "}
@@ -79,52 +80,46 @@ export default async function SharedEmployersPage({ searchParams }: { searchPara
             <ul className="career-results">
               {result.items.map(({ id, employer, personCount, positions, positionsNext }) => (
                 <li key={id}>
-                  <h3>{employer.id ? <Link className="text-link" href={entityPath(employer)} prefetch={false}>{employer.name}</Link> : employer.name}</h3>
+                  <h3>{employer.id ? <Link className="text-link" href={entityPath({ kind: employer.kind, id: employer.id })} prefetch={false}>{employer.name}</Link> : employer.name}</h3>
                   <p>{formatNumber(personCount)} responsables publics{employer.siren && <> · SIREN {employer.siren}</>}</p>
-                  {!pagination.employer && <Link className="text-link" href={withQuery(path, { q, employer: id })} prefetch={false}>
+                  {!result.numbered && !pagination.employer && <Link className="text-link" href={withQuery(path, { q, employer: id })} prefetch={false}>
                     Voir le détail de cet employeur
                   </Link>}
                   <ol className="timeline">
-                    {positions.map(({ position, person, corroboration, relationType }) => {
-                      const { evidenceId, title, effectiveFrom, effectiveFromPrecision, effectiveFromRaw,
-                        effectiveTo, effectiveToPrecision, effectiveToRaw, observedOn, temporalConflict, declaredRetained } = position;
-                      const declared = position.assertionKind === "declaration";
+                    {positions.map(({ id, person, title, relationType, sources, corroboration = [], observedAt,
+                      startDate, startPrecision, startDateRaw, endDate, endPrecision, endDateRaw, dateConflict }) => {
+                      const declared = sources[0]?.nature === "declaration";
                       return (
-                        <li key={evidenceId}>
-                          <h4>{person.id ? <Link className="text-link" href={entityPath(person)} prefetch={false}>{person.name}</Link> : person.name}</h4>
+                        <li key={id}>
+                          {person && <h4>{person.id ? <Link className="text-link" href={entityPath(person)} prefetch={false}>{person.name}</Link> : person.name}</h4>}
                           <div className="position-tags">
-                            <span className="tag">{relationLabels[relationType] ?? "Emploi documenté"}</span>
+                            <span className="tag">{relationLabels[relationType ?? ""] ?? "Emploi documenté"}</span>
                           </div>
                           <p>{title}</p>
                           <dl className="position-dates">
-                            <div><dt>{declared ? "Début déclaré" : "Début"}</dt><dd><DeclaredDate value={effectiveFrom} raw={effectiveFrom ? null : effectiveFromRaw} precision={effectiveFromPrecision} /></dd></div>
-                            <div><dt>{declared ? "Fin déclarée" : "Fin"}</dt><dd><DeclaredDate value={effectiveTo} raw={effectiveTo ? null : effectiveToRaw} precision={effectiveToPrecision} /></dd></div>
-                            {observedOn && <div><dt>Observation</dt><dd>{formatDate(observedOn)}</dd></div>}
+                            <div><dt>{declared ? "Début déclaré" : "Début"}</dt><dd><DeclaredDate value={startDate} raw={startDate ? null : startDateRaw} precision={startPrecision} /></dd></div>
+                            <div><dt>{declared ? "Fin déclarée" : "Fin"}</dt><dd><DeclaredDate value={endDate} raw={endDate ? null : endDateRaw} precision={endPrecision} /></dd></div>
+                            {observedAt && <div><dt>Observation</dt><dd>{formatDate(observedAt)}</dd></div>}
                           </dl>
-                          {temporalConflict && <p className="note">{declared ? "Les dates déclarées sont contradictoires." : "Les dates de cet emploi sont contradictoires."}</p>}
-                          <EvidenceList sources={[{ ...sharedEmployerEvidence(position),
-                            positionTitle: title, positionStartDate: effectiveFrom, positionStartRaw: effectiveFromRaw,
-                            positionStartPrecision: effectiveFromPrecision, positionEndDate: effectiveTo,
-                            positionEndRaw: effectiveToRaw, positionEndPrecision: effectiveToPrecision,
-                            positionDateConflict: temporalConflict, declaredRetained,
-                          }]} label={declared ? "Voir la déclaration publiée" : "Voir la preuve de l’emploi"} />
+                          {dateConflict && <p className="note">{declared ? "Les dates déclarées sont contradictoires." : "Les dates de cet emploi sont contradictoires."}</p>}
+                          <EvidenceList sources={sources} label={declared ? "Voir la déclaration publiée" : "Voir la preuve de l’emploi"} />
                           {Object.entries(evidenceRoleLabels).map(([role, label]) => {
-                            const sources = corroboration.filter((source) => source.evidenceRole === role).map(sharedEmployerEvidence);
+                            const sources = corroboration.filter((source) => source.evidenceRole === role);
                             return sources.length > 0 && <EvidenceList key={role} sources={sources} label={label} />;
                           })}
                         </li>
                       );
                     })}
                   </ol>
-                  {positionsNext !== null && <Link className="text-link" href={withQuery(path, { q, employer: id, positionAfter: positionsNext })} prefetch={false}>
+                  {positionsNext != null && <Link className="text-link" href={withQuery(path, { q, employer: id, positionAfter: positionsNext })} prefetch={false}>
                     Emplois suivants pour cet employeur
                   </Link>}
                 </li>
               ))}
             </ul>
           )}
-          {pagination.page !== undefined ? (
-            <Pagination result={{ page: pagination.page, hasMore: !!result.next }} path={path} query={{ q }} />
+          {result.numbered || pagination.page !== undefined ? (
+            <Pagination result={result.numbered ?? { page: pagination.page ?? 1, hasMore: !!result.next }} path={path} query={{ q }} />
           ) : (pagination.after || pagination.employer || result.next) && <nav className="pagination" aria-label="Pagination">
             {pagination.after || pagination.employer ? <Link className="button button-outline" href={withQuery(path, { q })}>
               <ArrowLeft size={17} aria-hidden="true" /> Premiers résultats

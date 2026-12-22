@@ -37,6 +37,12 @@ Les exemples suivants utilisent des observations construites. Les adaptateurs, r
 - Le serveur et le relais web refusent aussi 20 requêtes invalides sur les critères, le format et la pagination. Sur mobile, le terme invalide ou répété, les curseurs incompatibles et les trois formes de résultat vide ont été vérifiés. Pendant l’arrêt de la seule API de test, les deux téléchargements renvoient 502. La relance conserve le terme, le groupe et le décalage 48. Les deux emplois, l’export et une preuve redeviennent accessibles.
 - Avec deux API et la même autorité HTTP, Redis sert la réponse de l’autre instance pour les deux routes de liste. Des ports présentés comme deux hôtes distincts ont des entrées séparées. Sur une copie de la base de test, le retrait d’un des deux emplois fait disparaître le groupe des deux API et des exports JSON et CSV, puis la pièce renvoie 404 sur les deux instances. Cette séquence s’est achevée en 6,35 s pour une entrée valable 30 s. Les téléchargements ne passent pas par le cache de sortie.
 
+## Compatibilité des deux contrats
+
+Le déploiement Compose par défaut sert encore les routes historiques. Sur un relais local qui laisse passer uniquement ces routes vers l’API de compatibilité PostgreSQL, la liste retrouve les 24 groupes puis deux, les 50 emplois d’un même groupe et les deux formats de téléchargement. Cette vérification simule l’absence de la route canonique par un HTTP 404. Le moteur Neo4j et Compose n’ont pas été démarrés pour cet essai.
+
+Vérifier aussi la recherche de collaborations déclarées, son export et le retour vers la fiche de l’employeur parlementaire. Une réponse 503 reste une erreur et un curseur canonique ne doit jamais rouvrir silencieusement la première page historique. Avec la seule interface historique, trois déclarations datées et les deux formats ont été retrouvés. Sur V avec l’API canonique, ouvrir les deux panneaux des emplois communs, puis les trois de la recherche et de la fiche de l’employeur. Les dates, identifiants et versions correspondent à ceux des dépôts. Les deux écrans emploient la même conversion de preuve.
+
 ## Rejouer les contrats
 
 1. Appeler `/api/canonical/shared-employers` sans terme puis avec `q`. Suivre `next` dans `after`. Pour une seule fiche, conserver le terme, passer son identifiant dans `employer` et reprendre `positionsNext` dans `positionAfter`. Ne pas envoyer de curseur de liste dans ce cas.

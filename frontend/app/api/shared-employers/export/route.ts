@@ -28,6 +28,8 @@ export async function GET(request: Request) {
       || (!/^\d{1,3}$/.test(limit) || Number(limit) < 1 || Number(limit) > 100)) {
     return Response.json({ error: "Pagination invalide." }, { status: 400 });
   }
+  const fallbackOnNotFound = !params.has("limit") && !pagination.page && !pagination.after && !pagination.employer
+    ? withQuery("/api/shared-employers/export", { q, format }) : undefined;
   return exportResponse(withQuery(`${SHARED_EMPLOYERS_API_PATH}/export`, { q, format, ...pagination, limit }),
-    format, "demotrack-employeurs-communs", SHARED_EMPLOYERS_TIMEOUT_MS, { forwardHeaders: true });
+    format, "demotrack-employeurs-communs", SHARED_EMPLOYERS_TIMEOUT_MS, { forwardHeaders: true, fallbackOnNotFound });
 }
