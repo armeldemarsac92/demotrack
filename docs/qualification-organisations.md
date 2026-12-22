@@ -318,3 +318,12 @@ et une issue définitive. Les tests vérifient aussi la reprise BODACC,
 la recherche dans un catalogue et la conservation des réservations IA.
 Cette expérience ne mesure pas le débit en charge ni le délai de réponse
 normal du registre.
+
+Un [contrôle de seconde page](https://github.com/armeldemarsac92/demotrack/pull/304#discussion_r5019256434)
+a révélé une autre différence. Les 480 premières admissions ne testent
+pas le changement de rang d’une demande déjà admise. Une entreprise
+d’abord en deuxième position peut revenir seule. Réécrire sa priorité
+annulait le lien à l’événement. Le planificateur garde sa priorité initiale
+et l’événement de la première page. La demande peut alors reprendre à la
+page deux après limitation et redémarrage. Le renouvellement par SIREN
+conserve aussi cette priorité à événement identique.

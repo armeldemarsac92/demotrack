@@ -222,7 +222,7 @@ internal sealed class LegalUnitRequestRepository(NpgsqlConnection db, NpgsqlTran
             ? existing.Outcome : requested.Outcome;
         return requested with
         {
-            Priority = Math.Max(existing.Priority, requested.Priority),
+            Priority = existing.EventId == requested.EventId ? existing.Priority : Math.Max(existing.Priority, requested.Priority),
             NextAttemptAt = next,
             Outcome = outcome,
             Attempts = existing.EventId is null && existing.Outcome is null && requested.Outcome is null ? existing.Attempts : 0

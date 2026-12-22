@@ -74,6 +74,7 @@ internal sealed class EmployerNameSchedule(NpgsqlConnection db, CancellationToke
         """;
 
     // Match the exact row seen by the reader. A concurrent claim or completion wins.
+    // Rank sets the initial priority only. Changing it would invalidate the same admission.
     private const string Admit = """
         WITH chosen AS MATERIALIZED (
             SELECT * FROM unnest(@keys::text[], @revisions::bigint[], @events::uuid[], @fingerprints::bytea[],
@@ -84,7 +85,7 @@ internal sealed class EmployerNameSchedule(NpgsqlConnection db, CancellationToke
         SELECT @Kind, key, revision, event, -rank, fingerprint FROM chosen ORDER BY key
         ON CONFLICT (kind, request_key) DO UPDATE
         SET input_revision = EXCLUDED.input_revision, admission_event_id = EXCLUDED.admission_event_id,
-            priority = EXCLUDED.priority, documentary_input = EXCLUDED.documentary_input,
+            documentary_input = EXCLUDED.documentary_input,
             outcome = NULL, next_attempt_at = statement_timestamp(), attempts = 0
         WHERE q.xmin::text = (SELECT version FROM chosen WHERE key = EXCLUDED.request_key)
         """;

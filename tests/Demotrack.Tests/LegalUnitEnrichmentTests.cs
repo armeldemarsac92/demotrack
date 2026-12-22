@@ -289,10 +289,18 @@ public sealed class LegalUnitEnrichmentTests
             using var worker = new LegalUnitEnrichment(dataSource, new EntrepriseConnector(provider, TimeProvider.System),
                 TimeProvider.System);
             await Publish(new SnapshotStore(dataSource), new IdentityProjection(dataSource), EmployerMention());
-            Assert.Equal(1, await worker.QueueEmployerNamesAsync(10, default));
+            // The first page had a lower rank among several employers. Only this one needs page two.
+            Assert.Equal(1, await db.ExecuteAsync("""
+                INSERT INTO knowledge.enrichment_request
+                    (kind, request_key, input_revision, admission_event_id, priority, documentary_input)
+                SELECT 'entreprises', request_key, revision, event_id, -2, fingerprint FROM knowledge.employer_input
+                """));
             Assert.Equal("partial", await worker.ProcessNextAsync(default));
             Assert.Null(await worker.ProcessNextAsync(default));
             Assert.Equal(1, await worker.QueueEmployerNamesAsync(10, default));
+            Assert.True(await db.QuerySingleAsync<bool>("""
+                SELECT priority = -2 AND admission_event_id IS NOT NULL FROM knowledge.enrichment_request
+                """));
 
             await db.ExecuteAsync("UPDATE knowledge.enrichment_request SET attempts = 5");
             using var limited = new Register(nameSearchResponse: LastPage, page: 2, status: HttpStatusCode.TooManyRequests,
