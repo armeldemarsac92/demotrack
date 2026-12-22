@@ -72,6 +72,8 @@ export type Evidence = PositionPeriods & {
   version?: string | null;
   revision?: number | null;
   locators?: string[] | null;
+  closure?: { date: string; precision: "day"; raw: string; locator: string } | null;
+  depositType?: string | null;
   filedAt?: string | null;
   filedPrecision?: DatePrecision | null;
   declarationId?: string | null;

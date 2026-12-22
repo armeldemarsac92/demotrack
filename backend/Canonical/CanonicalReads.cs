@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Dapper;
+using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Knowledge;
 using Demotrack.Ingestion;
 using Microsoft.AspNetCore.WebUtilities;
@@ -206,6 +207,8 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                 evidence.MandatePeriod,
                 evidence.FunctionPeriod,
                 evidence.CorrectionHistory,
+                evidence.Closure,
+                evidence.DepositType,
                 publicReference = true,
                 filename = reference.Kind == "public_contract" && evidence.Title.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
                     ? evidence.Title : (evidence.ExternalId.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
@@ -952,12 +955,17 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                coalesce(holder.signature_excerpt, decision.cabinet_issuer ->> 'signatureExcerpt') AS SignatureExcerpt,
                period.mandate_period::text AS MandatePeriodData, period.function_period::text AS FunctionPeriodData,
                CASE WHEN evidence.kind = 'position' THEN read_model.position_revision_evidence(evidence.id)::text
-               END AS CorrectionHistoryData
+               END AS CorrectionHistoryData,
+               deposit.closing_date AS ClosingDate, deposit.closing_precision AS ClosingPrecision,
+               deposit.closing_raw AS ClosingRaw, deposit.closing_locator AS ClosingLocator, deposit.deposit_type AS DepositType
         FROM allowed
         CROSS JOIN LATERAL (
             SELECT * FROM ingestion.public_observation WHERE id = allowed.id LIMIT 1
         ) AS evidence
         JOIN ingestion.document AS document ON (document.source, document.id) = (@Source, allowed.document_id)
+        LEFT JOIN ingestion.filing_edition AS deposit
+          ON (deposit.batch_id, deposit.document_id) = (evidence.batch_id, document.id)
+         AND deposit.active AND NOT deposit.revoked
         LEFT JOIN ingestion.nominal_decision_observation AS decision ON @Kind = 'decision' AND decision.observation_id = evidence.id
         LEFT JOIN ingestion.official_holder_attestation AS holder
           ON @Kind = 'official_holder_attestation' AND evidence.kind = @Kind AND holder.observation_id = evidence.id
@@ -1649,8 +1657,11 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         string? DeclaredStartDatePrecision, string? DeclaredEndDatePrecision, bool? DeclaredDateConflict, string? FiledPrecision,
         bool IsDeclaredPosition, bool IsDeclarationReading, long? DeclarationRevision, string? DeclarationKey, string? OriginalPositionKey,
         Array? Locators, string? ContextExcerpt, string? AuthorityExcerpt, string? SignatureExcerpt,
-        string? MandatePeriodData, string? FunctionPeriodData, string? CorrectionHistoryData)
+        string? MandatePeriodData, string? FunctionPeriodData, string? CorrectionHistoryData,
+        DateOnly? ClosingDate, string? ClosingPrecision, string? ClosingRaw, string? ClosingLocator, string? DepositType)
     {
+        public FilingClosure? Closure => ClosingDate is { } date && ClosingPrecision is { } precision &&
+            ClosingRaw is { } raw && ClosingLocator is { } locator ? new(date, precision, raw, locator) : null;
         public AttestedPeriod? MandatePeriod => AttestedPeriod.FromJson(MandatePeriodData);
         public AttestedPeriod? FunctionPeriod => AttestedPeriod.FromJson(FunctionPeriodData);
         public PositionRevisionEvidence[]? CorrectionHistory => PositionRevisionEvidence.FromJson(CorrectionHistoryData);

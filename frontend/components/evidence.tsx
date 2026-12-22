@@ -125,6 +125,12 @@ export function EvidenceDetails({ evidence, permalink = false }: { evidence: Evi
         <div><dt>{evidence.observationKey ? "Référence du document" : "Identifiant source"}</dt><dd>{evidence.externalId || "Non précisé"}</dd></div>
         {evidence.observationKey && <div><dt>Identifiant de l’observation</dt><dd>{evidence.observationKey}</dd></div>}
         <div><dt>Nature</dt><dd>{evidence.nature ? displayStatus(evidence.nature, natureLabels) : "Non précisée"}</dd></div>
+        {evidence.depositType?.trim() && <div><dt>Type de dépôt</dt><dd>{evidence.depositType}</dd></div>}
+        {evidence.closure?.date && <>
+          <div><dt>Date de clôture des comptes</dt><dd><DeclaredDate value={evidence.closure.date} precision={evidence.closure.precision} /></dd></div>
+          {evidence.closure.raw?.trim() && <div><dt>Valeur de clôture dans la source</dt><dd>{evidence.closure.raw}</dd></div>}
+          {evidence.closure.locator?.trim() && <div className="metadata-full"><dt>Localisation de la date de clôture dans le document</dt><dd>{evidence.closure.locator}</dd></div>}
+        </>}
         <div><dt>Publication</dt><dd>{formatDate(evidence.publishedAt)}</dd></div>
         {evidence.observedAt && <div><dt>Observation</dt><dd>{formatDate(evidence.observedAt)}</dd></div>}
         {evidence.electedAt && <div><dt>Date d’élection</dt><dd>{formatDate(evidence.electedAt)}</dd></div>}
