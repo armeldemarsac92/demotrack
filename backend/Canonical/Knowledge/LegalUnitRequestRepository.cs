@@ -8,6 +8,8 @@ namespace Demotrack.Canonical.Knowledge;
 // queue name and stock/renewal contract at this boundary.
 internal sealed class LegalUnitRequestRepository(NpgsqlConnection db, NpgsqlTransaction tx, CancellationToken token)
 {
+    internal const int RetryHours = 1;
+    internal static readonly string[] TemporaryFailures = ["provider-error", "rate-limited", "inconclusive"];
     private const string Kind = LegalUnitStockEvidence.RequestKind;
     private readonly LegalUnitStockEvidence _stockEvidence = new(db, tx, token);
     private CommandDefinition Command(string sql, object? args = null) => new(sql, args, tx, cancellationToken: token);
@@ -204,10 +206,12 @@ internal sealed class LegalUnitRequestRepository(NpgsqlConnection db, NpgsqlTran
 
     private static bool CanRenew(Existing request, DateTime now)
     {
-        var expired = request.LeaseExpiresAt <= now;
+        // The operator and a new sponsor can both reach this row before lease recovery.
+        var expired = request.LeaseExpiresAt is { } until &&
+            (request.Attempts >= EnrichmentQueue.MaxAttempts ? until.AddHours(RetryHours) : until) <= now;
         return (request.LeaseToken is null || expired) && request.Continuation is null &&
             (request.Outcome is "withdrawn" or "unattested" || request.EventId is null || expired ||
-                request.NextAttemptAt is null && request.Outcome is ("provider-error" or "rate-limited" or "inconclusive"));
+                request.NextAttemptAt is null && request.Outcome is { } failure && TemporaryFailures.Contains(failure));
     }
 
     private static Pending Renew(Existing existing, Pending requested, DateTime now)

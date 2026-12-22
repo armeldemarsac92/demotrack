@@ -10,6 +10,7 @@ namespace Demotrack.Canonical;
 internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, EntrepriseConnector connector,
     TimeProvider clock, IConfiguration? configuration = null) : BackgroundService
 {
+    private const int BatchSize = 96;
     private readonly EnrichmentQueue queue = new(dataSource);
     private DateTimeOffset nextNames;
 
@@ -20,7 +21,7 @@ internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, Entrepris
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var batch = Math.Clamp(configuration?.GetValue("Sync:EmployerCandidateBatchSize", 96) ?? 96, 1, 96);
+        var batch = Math.Clamp(configuration?.GetValue("Sync:EmployerCandidateBatchSize", BatchSize) ?? BatchSize, 1, BatchSize);
         var batches = Math.Clamp(configuration?.GetValue("Sync:EmployerCandidateBatchesPerRun", 2) ?? 2, 1, 4);
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -28,7 +29,7 @@ internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, Entrepris
             if (outcome is null && clock.GetUtcNow() >= nextNames &&
                 await QueueEmployerNamesAsync(batch * batches, stoppingToken) > 0)
                 continue;
-            if (outcome is null or "provider-error" or "rate-limited" or "inconclusive")
+            if (outcome is null || LegalUnitRequestRepository.TemporaryFailures.Contains(outcome))
                 await Task.Delay(TimeSpan.FromSeconds(outcome is null ? 1 : 5), clock, stoppingToken);
         }
     }
@@ -36,8 +37,7 @@ internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, Entrepris
     internal async Task<int> QueueEmployerNamesAsync(int limit, CancellationToken token)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
-        var (queued, remaining) = await connection.QuerySingleAsync<(int, int)>(new CommandDefinition(
-            "SELECT * FROM knowledge.queue_employer_names(@limit, resume_pages => true)", new { limit }, cancellationToken: token));
+        var (queued, remaining) = await new EmployerNameSchedule(connection, token).QueueAsync(limit);
         Telemetry.EmployerBacklog.Record(remaining);
         var minutes = Math.Clamp(configuration?.GetValue("Sync:EmployerCandidateContinuationMinutes", 60) ?? 60, 1, 1440);
         nextNames = clock.GetUtcNow().AddMinutes(remaining > 0 || queued > 0 ? minutes : 1440);
@@ -130,7 +130,12 @@ internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, Entrepris
         await transaction.CommitAsync(token);
     }
 
-    internal Task<string?> ProcessNextAsync(CancellationToken token) => ProcessNextAsync(token, null);
+    internal async Task<string?> ProcessNextAsync(CancellationToken token)
+    {
+        await queue.RecoverExpiredAsync(EntrepriseConnector.Source, BatchSize, LegalUnitRequestRepository.RetryHours,
+            "SELECT 1 WHERE r.admission_event_id IS NOT NULL", token, LegalUnitRequestRepository.TemporaryFailures);
+        return await ProcessNextAsync(token, null);
+    }
 
     private async Task<string?> ProcessNextAsync(CancellationToken token, string? siren)
     {
@@ -174,7 +179,9 @@ internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, Entrepris
     private async Task<string> RetryAsync(EnrichmentClaim claim, string outcome, TimeSpan delay, CancellationToken token)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
-        return await EnrichmentQueue.FinishAsync(connection, null, claim, outcome, clock.GetUtcNow() + delay, true, token)
+        var now = clock.GetUtcNow();
+        return await EnrichmentQueue.FinishAsync(connection, null, claim, outcome, now + delay, true, token,
+            nextCycle: now.AddHours(LegalUnitRequestRepository.RetryHours))
             ? outcome : "superseded";
     }
 

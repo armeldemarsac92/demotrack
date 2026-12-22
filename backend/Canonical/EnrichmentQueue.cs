@@ -33,9 +33,10 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
         FOR UPDATE
         """;
 
-    // The caller supplies its eligibility check for the locked candidate r. A continuation may represent a paid submission.
+    // A caller may opt in to recover old temporary failures that were left without a deadline.
+    // Never reclaim a continuation here. It can represent a paid submission.
     internal async Task RecoverExpiredAsync(string kind, int size, int retryHours, [ConstantExpected] string eligible,
-        CancellationToken token)
+        CancellationToken token, string[]? stalledOutcomes = null)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
         var recovered = await connection.ExecuteAsync(new CommandDefinition($"""
@@ -43,20 +44,23 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
                 SELECT r.request_key, r.input_revision, r.documentary_generation
                 FROM knowledge.enrichment_request AS r
                 CROSS JOIN LATERAL ({eligible} LIMIT 1) AS live
-                WHERE r.kind = @kind AND r.attempts = @MaxAttempts AND r.outcome IS NULL
-                  AND r.lease_token IS NOT NULL AND r.lease_expires_at <= statement_timestamp()
-                  AND r.continuation IS NULL AND r.next_attempt_at <= statement_timestamp()
+                WHERE r.kind = @kind AND r.attempts = @MaxAttempts AND r.continuation IS NULL
+                  AND ((r.outcome IS NULL AND r.lease_token IS NOT NULL
+                        AND r.lease_expires_at <= statement_timestamp() AND r.next_attempt_at <= statement_timestamp())
+                    OR (r.outcome = ANY(@stalled) AND r.lease_token IS NULL AND r.lease_expires_at IS NULL
+                        AND r.next_attempt_at IS NULL AND r.analysis_budget_wait_usd IS NULL))
                 ORDER BY r.lease_expires_at, r.request_key
                 LIMIT @size FOR UPDATE OF r SKIP LOCKED
             )
             UPDATE knowledge.enrichment_request AS request
             SET outcome = 'retry', attempts = 0, lease_token = NULL, lease_expires_at = NULL,
-                next_attempt_at = greatest(request.lease_expires_at + @retryHours * interval '1 hour',
+                next_attempt_at = greatest(
+                    coalesce(request.lease_expires_at + @retryHours * interval '1 hour', statement_timestamp()),
                     (SELECT blocked_until FROM knowledge.enrichment_provider_cooldown WHERE provider = @kind))
             FROM expired
             WHERE (request.kind, request.request_key, request.input_revision, request.documentary_generation)
                 = (@kind, expired.request_key, expired.input_revision, expired.documentary_generation)
-            """, new { kind, MaxAttempts, size, retryHours }, cancellationToken: token));
+            """, new { kind, MaxAttempts, size, retryHours, stalled = stalledOutcomes ?? [] }, cancellationToken: token));
         if (recovered > 0)
             ReportExhaustion(kind, recovered);
     }
@@ -135,7 +139,8 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
     {
         // The provider's Retry-After applies to every claim. A new cycle only delays this one.
         var exhausted = retry && claim.Attempts >= MaxAttempts;
-        var due = exhausted ? nextCycle : next;
+        // Exhaustion may postpone a retry, but must never erase its deadline.
+        var due = exhausted && (next is null || nextCycle > next) ? nextCycle : next;
         var finished = await connection.ExecuteAsync(new CommandDefinition($"""
             WITH locked AS MATERIALIZED ({LockClaimLease}), {Cooldown}
             UPDATE knowledge.enrichment_request AS request
@@ -164,7 +169,7 @@ internal sealed class EnrichmentQueue(NpgsqlDataSource dataSource)
             due,
             reset = due is not null && (!retry || exhausted)
         }, transaction, cancellationToken: token));
-        if (finished == 1 && exhausted && nextCycle is not null)
+        if (finished == 1 && exhausted && due is not null)
             ReportExhaustion(claim.Kind, 1);
         return finished == 1;
     }

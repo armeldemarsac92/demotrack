@@ -130,9 +130,8 @@ internal sealed class BodaccMandates(NpgsqlDataSource dataSource, IHttpClientFac
                 };
                 var delay = error is BodaccRetryAfterException retry ? retry.Delay : TimeSpan.FromMinutes(15);
                 var next = now + delay;
-                var tomorrow = now.AddHours(RetryHours);
                 await EnrichmentQueue.FinishAsync(db, null, claim, state, next, true, token,
-                    nextCycle: next > tomorrow ? next : tomorrow);
+                    nextCycle: now.AddHours(RetryHours));
                 if (error is not BodaccHistoryIncompleteException)
                     return state;
                 outcome = state;
