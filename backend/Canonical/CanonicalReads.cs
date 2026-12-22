@@ -1269,10 +1269,16 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
 
         if (evidence is null && (reference.EdgeId is not null || reference.Kind is "person" or "organization" or "entity" or "position"))
         {
-            var revision = await ReissuedEvidence.CurrentRevisionAsync(dataSource, reference.Source, reference.Revision,
+            var release = await ReissuedEvidence.FindAsync(dataSource, reference.Source, reference.Revision,
                 reference.ObservationKey, token);
-            if (revision.HasValue)
-                return await ReadAsync(publication, reference with { Revision = revision.Value });
+            if (release is not null &&
+                await ReadAsync(publication, reference with { Revision = release.CurrentRevision }) is { } current)
+                return current with
+                {
+                    Version = release.Version,
+                    CollectedAt = release.CollectedAt,
+                    UpdatedAt = release.UpdatedAt
+                };
         }
         return evidence;
     }

@@ -50,12 +50,12 @@ internal static class LobbyingClientIdentifiers
                coalesce(registrant_piece.document_id, batch.document_id) AS "RegistrantDocumentId",
                document.source AS "DocumentSource", document.url AS "DocumentUrl", batch_document.url AS "BatchUrl"
         FROM ingestion.lobbying_client_observation client
-        JOIN ingestion.observation proof ON (proof.id, proof.batch_id) = (client.observation_id, client.batch_id)
+        JOIN ingestion.observation proof ON proof.id = client.observation_id
         JOIN ingestion.batch batch ON batch.id = client.batch_id
         JOIN ingestion.document batch_document ON batch_document.id = batch.document_id
         JOIN ingestion.organization_observation registrant ON (registrant.batch_id, registrant.source_entity_id) =
             (client.batch_id, client.organization_key)
-        JOIN ingestion.observation declaration ON (declaration.id, declaration.batch_id) = (registrant.observation_id, batch.id)
+        JOIN ingestion.observation declaration ON declaration.id = registrant.observation_id
         LEFT JOIN ingestion.observation_document client_piece ON client_piece.observation_id = proof.id
         LEFT JOIN ingestion.observation_document registrant_piece ON registrant_piece.observation_id = declaration.id
         JOIN ingestion.document document ON document.id = coalesce(client_piece.document_id, batch.document_id)
