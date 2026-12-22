@@ -50,18 +50,12 @@ public sealed class OrganizationRegistrationTests
             static string?[] Roles(JsonElement rows) => rows.EnumerateArray().Select(row => row.GetProperty("title").GetString()).Order().ToArray();
             async Task AssertGroup(Guid root, params Guid[] members)
             {
-                var groups = (await db.QueryAsync<(Guid Root, Guid[] Members)>("""
-                    SELECT visible.entity_id, incidence.members
-                    FROM unnest(@members) member(id)
-                    CROSS JOIN LATERAL read_model.resolve_public_graph_node(member.id) visible
-                    CROSS JOIN LATERAL read_model.graph_incidence(visible.entity_id, visible.kind, 0) incidence
-                    """, new { members })).ToArray();
-                Assert.Equal(members.Length, groups.Length);
-                Assert.All(groups, group =>
-                {
-                    Assert.Equal(root, group.Root);
-                    Assert.Equal(members.Order(), group.Members.Order());
-                });
+                var reader = new GraphIdentityReads(db, null, default);
+                var groups = await reader.ResolveAsync(members);
+                Assert.Equal(members.Length, groups.Count);
+                Assert.All(groups.Values, group => Assert.Equal(root, group.Id));
+                var scope = Assert.Single(await reader.ScopesAsync([(root, "organization")], 0));
+                Assert.Equal(members.Order(), scope.Members.Order());
             }
             async Task AssertProfile(string key, params string[] roles)
             {

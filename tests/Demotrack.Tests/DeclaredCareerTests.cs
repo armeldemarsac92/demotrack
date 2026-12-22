@@ -264,7 +264,10 @@ public sealed class DeclaredCareerTests
             new DeclarationObservation(Declared(filing, "/declaration"), person, filing, edition, "DI", filedOn.ToString("yyyy-MM-dd"), "day"),
             new OrganizationObservation(new(employer, "/declaration/activities/1/employer", "official_record", filedOn, []), employer,
                 "Conseil régional d’Île-de-France", "regional_council", "public", null, [],
-                employerIdentifier ? ["insee:region:11"] : [], RegistryAuthority: source == Authority),
+                employerIdentifier ? ["insee:region:11"] : [], RegistryAuthority: source == Authority)
+            {
+                IdentifierOrigin = employerIdentifier ? new(isPrimary ? "regional-register" : "council", employer, true) : null
+            },
             activity
         ];
         if (earlierExercise)
