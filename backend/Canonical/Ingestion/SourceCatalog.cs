@@ -11,6 +11,11 @@ internal interface ISnapshotReader
     Task<ObservationSnapshot> ReadAsync(CancellationToken token);
 }
 
+internal interface IFilingReader
+{
+    Task<IReadOnlyList<OrganizationFiling>> ReadAsync(CancellationToken token);
+}
+
 internal sealed record ImportSelection(string? Archive, DateTimeOffset? ModifiedSince, int? Year, string? Period,
     string? ManifestPath = null, string? DocumentPath = null);
 
@@ -60,14 +65,12 @@ internal static class SourceCatalog
             MorbihanEnergiesCommitteeObservations.MappingVersion, Weekly),
         Snapshot<LobbyingPeopleObservations>(LobbyingConnector.Source, LobbyingPeopleObservations.MappingVersion,
             Daily, services => services.TryAddSingleton<LobbyingConnector>()),
-        new(AssociationAccountObservations.Source, AssociationAccountObservations.MappingVersion, Weekly,
-            services => services.TryAddSingleton<AssociationAccountObservations>(),
-            async (services, _, token) => await services.GetRequiredService<AssociationAccountObservations>()
-                .ImportAsync(services.GetRequiredService<NpgsqlDataSource>(), token))
-            {
-                Enabled = config => config.GetValue<bool>($"Sync:Sources:{AssociationAccountObservations.Source}") &&
-                    config.GetSection(AssociationAccountObservations.DepositsKey).GetChildren().Any()
-            },
+        Filings<AssociationAccountObservations>(AssociationAccountObservations.Source,
+            AssociationAccountObservations.MappingVersion, AssociationAccountObservations.DepositsKey,
+            config => AssociationAccountObservations.Selection(config).Select(reference => reference.Id).ToArray()),
+        Filings<BodaccAccountObservations>(BodaccAccountObservations.Source,
+            BodaccAccountObservations.MappingVersion, BodaccAccountObservations.DepositsKey,
+            config => BodaccAccountObservations.Selection(config).Select(reference => reference.Id).ToArray()),
         Snapshot<RecusalObservations>(RecusalConnector.Source, RecusalObservations.MappingVersion,
             Daily, services => services.TryAddSingleton<RecusalConnector>()),
         Snapshot<RecusalArchiveObservations>(RecusalArchiveObservations.Source, RecusalArchiveObservations.MappingVersion,
@@ -265,6 +268,18 @@ internal static class SourceCatalog
             DocumentBatch = services => BiographyNotices.BatchSource(services.GetRequiredService<NpgsqlDataSource>(),
                 services.GetRequiredService<IConfiguration>(), adapter, services.GetRequiredService<IHttpClientFactory>(),
                 services.GetRequiredService<TimeProvider>())
+        };
+
+    private static SourceAdapter Filings<T>(string source, string mapping, string selection,
+        Func<IConfiguration, string[]> selectedKeys) where T : class, IFilingReader =>
+        new(source, mapping, Weekly, services => services.TryAddSingleton<T>(), async (services, _, token) =>
+        {
+            var readings = await services.GetRequiredService<T>().ReadAsync(token);
+            return await HistoricalFilings.AcceptAsync(services.GetRequiredService<NpgsqlDataSource>(), source, readings, token);
+        })
+        {
+            Enabled = config => config.GetValue<bool>($"Sync:Sources:{source}") && config.GetSection(selection).GetChildren().Any(),
+            Collect = (services, config, now, token) => FilingSchedule.CollectAsync(services, source, selectedKeys(config), Weekly, now, token)
         };
 
     private static SourceAdapter Snapshot<T>(string source, string mapping, TimeSpan interval,

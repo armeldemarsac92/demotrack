@@ -10,7 +10,7 @@ internal sealed record RecordedBirth(long ObservationId, string Source, string U
 
 internal static class BirthAttestationMigration
 {
-    internal static async Task ApplyAsync(NpgsqlConnection db, NpgsqlTransaction tx, CommandDefinition schema,
+    internal static async Task ApplySchemaAsync(NpgsqlConnection db, NpgsqlTransaction tx, CommandDefinition schema,
         CancellationToken token)
     {
         // Withdrawals can touch the table first. A projection may already own
@@ -29,7 +29,6 @@ internal static class BirthAttestationMigration
         }
         await tx.ReleaseAsync(point, token);
         await db.ExecuteAsync(schema);
-        await RestoreAsync(db, tx, token);
     }
 
     internal static async Task RestoreAsync(NpgsqlConnection db, NpgsqlTransaction tx, CancellationToken token)
