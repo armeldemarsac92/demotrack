@@ -18,6 +18,7 @@ internal sealed record ObservationSnapshot(
     int Received, int Rejected, IReadOnlyDictionary<string, int> MinimumCoverage)
 {
     public const int ContractVersion = 1;
+    public LegalUnitCheck? RegisterCheck { get; init; }
     // Only mappings that keep record keys, kinds and locators compatible
     // may use the same reference format for identical bytes.
     public string? ReferenceFormat { get; init; }
@@ -226,13 +227,21 @@ internal sealed record NominalDecisionObservation(
 // Set only by a mapping that has verified the legal unit and the issuing register.
 internal enum SirenEvidence { Register, Attestation }
 
+// A scoped check can also report a restriction without naming the unit.
+internal sealed record LegalUnitCheck(string Siren, string Outcome, string? LegalForm = null,
+    string? ActivityCode = null, string? AdministrativeState = null, DateOnly? CreatedOn = null,
+    DateOnly? ClosedOn = null, string? HeadquartersSiret = null);
+
 internal sealed record OrganizationObservation(
     ObservationEvidence Evidence, string SourceEntityId, string DisplayName, string OrganizationKind,
     string Sector, string? OriginalType, string[] FormerNames, string[] RegistryIdentifiers, bool? InvalidSiret = null,
     SirenEvidence? SirenEvidence = null, string? Acronym = null, string? Mission = null, string? Website = null,
     string? UsageName = null, string[]? LobbyingSectors = null, string[]? LobbyingCategories = null, string[]? LobbyingLocators = null,
     bool RegistryAuthority = false, RegisterEntry? OfficialId = null)
-    : Observation(Evidence);
+    : Observation(Evidence)
+{
+    internal AttestationOrigin? IdentifierOrigin { get; init; }
+}
 
 internal sealed record LobbyingExerciseObservation(
     ObservationEvidence Evidence, string OrganizationKey, long ExerciseId, DateOnly StartsOn, DateOnly EndsOn,
@@ -247,7 +256,10 @@ internal sealed record LobbyingActionDetails(
 
 internal sealed record LobbyingClientObservation(
     ObservationEvidence Evidence, string OrganizationKey, string IdentifierType, string Identifier,
-    string Name, bool? IsFormer, DateTime? AddedAt, DateTime? DeactivatedAt, DateOnly? CeasedOn) : Observation(Evidence);
+    string Name, bool? IsFormer, DateTime? AddedAt, DateTime? DeactivatedAt, DateOnly? CeasedOn) : Observation(Evidence)
+{
+    internal AttestationOrigin? IdentifierOrigin { get; init; }
+}
 
 internal sealed record RelationshipObservation(
     ObservationEvidence Evidence, string SubjectKey, string ObjectKey, string RelationshipType) : Observation(Evidence);

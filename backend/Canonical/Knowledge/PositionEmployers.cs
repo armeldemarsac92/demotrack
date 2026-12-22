@@ -34,15 +34,11 @@ internal static class PositionEmployers
         """;
 
     public static async Task<Dictionary<long, PositionParticipants>> ResolveAsync(NpgsqlConnection connection,
-        NpgsqlTransaction transaction, DeclaredActivity[] roles, CancellationToken token)
+        NpgsqlTransaction transaction, GraphIdentityReads identities, DeclaredActivity[] roles, CancellationToken token)
     {
         var ids = roles.SelectMany(r => new[] { r.PersonId, r.OrganizationId }).Distinct().ToArray();
-        var roots = (await connection.QueryAsync<(Guid Observed, Guid Public)>(new CommandDefinition("""
-            SELECT member.id, resolved.entity_id
-            FROM unnest(@ids::uuid[]) member(id)
-            CROSS JOIN LATERAL read_model.resolve_public_graph_node(member.id) resolved
-            """, new { ids }, transaction, commandTimeout: 2, cancellationToken: token)))
-            .ToDictionary(item => item.Observed, item => item.Public);
+        var roots = (await identities.ResolveAsync(ids))
+            .ToDictionary(item => item.Key, item => item.Value.Id);
 
         var jobs = roles.Where(r => r.Kind == "professional").Select(r => r.ObservationId).ToArray();
         var employers = jobs.Length == 0 ? [] : (await connection.QueryAsync<(long Id, Guid Employer)>(

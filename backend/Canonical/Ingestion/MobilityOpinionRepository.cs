@@ -89,8 +89,8 @@ internal sealed class MobilityOpinionRepository(NpgsqlDataSource dataSource)
             UPDATE knowledge.enrichment_request SET next_attempt_at = statement_timestamp() + interval '1 day'
             WHERE (kind, request_key, documentary_input) = (@Kind, @Id, @fingerprint) AND lease_token IS NULL
               AND @SameReading;
-            SELECT knowledge.reconcile_mandates(ARRAY[@BatchId]);
-            """, new { Kind, request.Id, fingerprint, check.BatchId, check.SameReading }, tx, cancellationToken: token));
+            """, new { Kind, request.Id, fingerprint, check.SameReading }, tx, cancellationToken: token));
+        await IdentityProjection.ReconcileMandatesAsync(db, tx, [check.BatchId], null, null, token);
         var change = ProjectionChange.Publication(check.BatchId);
         await IdentityProjection.RecheckDocumentaryLinksAsync(db, tx, change, "deferred_recheck", token);
         await tx.CommitAsync(token);

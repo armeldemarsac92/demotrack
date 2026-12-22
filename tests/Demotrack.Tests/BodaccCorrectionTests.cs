@@ -16,6 +16,26 @@ namespace Demotrack.Tests;
 public sealed class BodaccCorrectionTests
 {
     [PostgreSqlFact]
+    public Task WithdrawingOneNoticeEditionWithdrawsAllItsEditions() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            await db.ExecuteAsync("""
+                INSERT INTO ingestion.source (key) VALUES ('bodacc') ON CONFLICT DO NOTHING;
+                INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at, sha256)
+                SELECT 'bodacc', 'B202000011234', version, 'BODACC', 'Annonce', 'https://example.test/annonce',
+                       'Test', now(), repeat(digest, 64)
+                FROM (VALUES ('notice-version-1', 'a'), ('notice-version-2', 'b')) AS edition(version, digest);
+                """);
+
+            await new SnapshotStore(dataSource).WithdrawAsync("bodacc", "document", "notice-version-1", default);
+
+            Assert.Equal(2, await db.ExecuteScalarAsync<int>("""
+                SELECT count(DISTINCT id) FROM ingestion.withdrawn_document
+                WHERE source = 'bodacc' AND withdrawal_key = 'B202000011234'
+                """));
+        });
+
+    [PostgreSqlFact]
     public Task AnEligibleMandateCanBeCheckedAgainAfterSixTransientFailures() =>
         WithDatabase(async (dataSource, db) =>
         {

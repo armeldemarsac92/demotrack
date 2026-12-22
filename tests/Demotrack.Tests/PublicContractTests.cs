@@ -221,6 +221,119 @@ public sealed class PublicContractTests
         });
 
     [PostgreSqlFact]
+    public Task ContractPartySupportsTheDirectoryFromAnyPublisherAndWithdrawalStaysScoped() =>
+        WithDatabase(async (dataSource, db) =>
+        {
+            const string otherPublisher = "other-contract-publisher";
+            const string siren = "552100554";
+            const string buyerKey = "decp:organization:siret:73282932000074";
+            const string holderKey = "other:organization:552100554";
+            const string contracts = "/api/canonical/contracts";
+            const string bySiren = contracts + "?identifierType=SIREN&identifier=" + siren;
+            const string bySiret = contracts + "?identifierType=SIRET&identifier=73282932000074";
+            const string legacy = "/api/organizations/" + holderKey;
+            var store = new SnapshotStore(dataSource);
+            var projection = new IdentityProjection(dataSource);
+            var market = ("market-1", 'a', 100m);
+            var other = await AcceptEditionFromAsync(store, otherPublisher, "2026-01", JanuaryRelease, 'a', market);
+            // Supply a native party key that cannot be derived from the contract key or its locator.
+            await db.ExecuteAsync("""
+                UPDATE ingestion.public_contract_party
+                SET observation_key = 'native-party:' || party_ordinal,
+                    identifier_key = CASE WHEN role = 'holder' THEN @holderKey ELSE identifier_key END
+                WHERE batch_id = @BatchId
+                """, new { other.BatchId, holderKey });
+            await ProjectAsync(projection, other, otherPublisher);
+            Assert.Equal([otherPublisher], await PublishersAsync());
+
+            var document = new SourceDocument("register", "DINUM", "Annuaire", siren,
+                $"https://recherche-entreprises.api.gouv.fr/search?q={siren}", "Unité légale",
+                JanuaryRelease.ToString("O"), null, "search.json", "Licence Ouverte", new string('b', 64));
+            await using (var tx = await db.BeginTransactionAsync())
+            {
+                var unit = await LegalUnitObservation.AcceptAsync(db, tx, new(siren, EntrepriseObservation.Found, document,
+                    new(document, siren, "Atelier", null, null, "5710", "A", null, null, null)), default);
+                await tx.CommitAsync();
+                await ProjectAsync(projection, unit, EntrepriseConnector.Source);
+            }
+
+            await using var app = await StartApiAsync(dataSource);
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var contract = Assert.Single(await ItemsAsync(contracts));
+            var contractUrl = $"{contracts}/{contract.GetProperty("contractKey").GetString()}";
+            var versionUrl = $"{contractUrl}/versions/{contract.GetProperty("versionKey").GetString()}";
+            Assert.Equal(otherPublisher, contract.GetProperty("source").GetString());
+            var evidence = Assert.Single(await ItemsAsync(versionUrl + "/evidence"));
+            Assert.Single(await ItemsAsync(contractUrl));
+            var party = Assert.Single(await ItemsAsync(versionUrl + "/parties"), item => item.GetProperty("role").GetString() == "holder");
+            var modification = Assert.Single(await ItemsAsync(versionUrl + "/modifications"));
+            var matched = Assert.Single(await ItemsAsync(bySiren));
+            Assert.Equal(party.GetProperty("observationKey").GetString(), matched.GetProperty("matchedPartyKey").GetString());
+            Assert.Single(await ItemsAsync(bySiret));
+            Assert.Equal(party.GetProperty("sourceReference").GetString(), matched.GetProperty("matchedPartySourceReference").GetString());
+            Assert.Equal(party.GetProperty("observationKey").GetString(),
+                Assert.Single(await ItemsAsync(contracts + "?role=holder")).GetProperty("matchedPartyKey").GetString());
+            var canonicalHit = Assert.Single(await ItemsAsync($"/api/canonical/search?mode=public-contracts&q={siren}"));
+            Assert.Equal(party.GetProperty("sourceReference").GetString(),
+                canonicalHit.GetProperty("matchedFacts")[0].GetProperty("sourceReference").GetString());
+            Assert.Single(await ItemsAsync($"/api/canonical/entities/{canonicalHit.GetProperty("id").GetGuid()}/contracts"));
+            var legacyHit = Assert.Single(await ItemsAsync($"/api/search?q={siren}&source={otherPublisher}"));
+            Assert.Equal(holderKey, legacyHit.GetProperty("id").GetString());
+            Assert.Equal(party.GetProperty("sourceReference").GetString(),
+                legacyHit.GetProperty("sources")[0].GetProperty("sourceReference").GetString());
+            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(legacy)).StatusCode);
+            Assert.Single(await ItemsAsync(legacy + "/contracts"));
+            foreach (var proof in new[] { evidence, party, modification })
+                Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(ProofUrl(proof))).StatusCode);
+
+            var decp = await AcceptEditionAsync(store, "2026-01", JanuaryRelease, 'a', market);
+            await ProjectAsync(projection, decp);
+            Assert.Equal([DecpConnector.Source, otherPublisher], await PublishersAsync());
+            var decpEvidence = Assert.Single(await ItemsAsync(versionUrl + "/evidence"),
+                item => item.GetProperty("source").GetString() == DecpConnector.Source);
+            var correction = await AcceptEditionAsync(store, "2026-01", JanuaryRelease.AddDays(1), 'c', ("market-1", 'b', 120m));
+            await ProjectAsync(projection, correction);
+            Assert.Equal(otherPublisher, Assert.Single(await ItemsAsync(versionUrl + "/evidence")).GetProperty("source").GetString());
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(ProofUrl(decpEvidence))).StatusCode);
+
+            await store.WithdrawAsync(DecpConnector.Source, "observation", buyerKey, default);
+            Assert.Equal([otherPublisher], await PublishersAsync());
+            Assert.Equal(otherPublisher, Assert.Single(await ItemsAsync(contracts)).GetProperty("source").GetString());
+            Assert.Single(await ItemsAsync(contractUrl));
+            foreach (var proof in new[] { evidence, party, modification })
+                Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(ProofUrl(proof))).StatusCode);
+            Assert.Empty(await ItemsAsync($"/api/search?q={siren}&source={DecpConnector.Source}"));
+
+            await store.WithdrawAsync(otherPublisher, "observation", party.GetProperty("observationKey").GetString()!, default);
+            Assert.Empty(await PublishersAsync());
+            Assert.Empty(await ItemsAsync(bySiren));
+            Assert.Single(await ItemsAsync(contracts));
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(ProofUrl(party))).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(ProofUrl(evidence))).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(ProofUrl(modification))).StatusCode);
+
+            await store.WithdrawAsync(otherPublisher, "observation", buyerKey, default);
+            Assert.Empty(await PublishersAsync());
+            Assert.Empty(await ItemsAsync(contracts));
+            Assert.Empty(await ItemsAsync(bySiren));
+            Assert.Empty(await ItemsAsync($"/api/canonical/search?mode=public-contracts&q={siren}"));
+            Assert.Empty(await ItemsAsync($"/api/search?q={siren}&source={otherPublisher}"));
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(contractUrl)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(legacy)).StatusCode);
+            foreach (var proof in new[] { evidence, party, modification })
+                Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(ProofUrl(proof))).StatusCode);
+
+            async Task<JsonElement[]> ItemsAsync(string url) =>
+                (await http.GetFromJsonAsync<JsonElement>(url)).GetProperty("items").EnumerateArray().ToArray();
+            static string ProofUrl(JsonElement item) => "/api/canonical/sources/" + item.GetProperty("sourceReference").GetString();
+            Task<IEnumerable<string>> PublishersAsync() => db.QueryAsync<string>("""
+                SELECT source FROM knowledge.contract_contribution
+                WHERE siren = @siren AND can_request AND can_publish AND can_review_rne
+                ORDER BY source
+                """, new { siren });
+        });
+
+    [PostgreSqlFact]
     public Task RestrictedBuyerLosesItsMarketsAndTheHoldersLeaseButKeepsItsOwnRenewal() =>
         WithDatabase(async (dataSource, db) =>
         {
@@ -252,8 +365,12 @@ public sealed class PublicContractTests
                 "SELECT siren FROM knowledge.directory_sponsor WHERE source = 'decp'"));
         });
 
-    private static async Task<SnapshotResult> AcceptEditionAsync(SnapshotStore store, string period, DateTimeOffset releasedAt,
-        char archiveHash, params (string MarketId, char Version, decimal Amount)[] markets)
+    private static Task<SnapshotResult> AcceptEditionAsync(SnapshotStore store, string period, DateTimeOffset releasedAt,
+        char archiveHash, params (string MarketId, char Version, decimal Amount)[] markets) =>
+        AcceptEditionFromAsync(store, DecpConnector.Source, period, releasedAt, archiveHash, markets);
+
+    private static async Task<SnapshotResult> AcceptEditionFromAsync(SnapshotStore store, string publisher, string period,
+        DateTimeOffset releasedAt, char archiveHash, params (string MarketId, char Version, decimal Amount)[] markets)
     {
         var filename = $"decp-{period}.json";
         var sha256 = new string(archiveHash, 64);
@@ -276,14 +393,14 @@ public sealed class PublicContractTests
         });
         await using var cursor = records.ToAsyncEnumerable().GetAsyncEnumerator();
         Assert.True(await cursor.MoveNextAsync());
-        return await store.AcceptAsync(new(DecpConnector.Source, document, [], 0, 0, new Dictionary<string, int>()),
+        return await store.AcceptAsync(new(publisher, document, [], 0, 0, new Dictionary<string, int>()),
             default, scope: period, contracts: new PublicContracts(cursor, () => (markets.Length, 0)));
     }
 
-    private static Task ProjectAsync(IdentityProjection projection, SnapshotResult accepted)
+    private static Task ProjectAsync(IdentityProjection projection, SnapshotResult accepted, string publisher = DecpConnector.Source)
     {
         Assert.Equal("accepted", accepted.Outcome);
         return projection.ProjectAsync(
-            ObservationBatchAccepted.Create(accepted.BatchId!.Value, DecpConnector.Source, accepted.Revision), default);
+            ObservationBatchAccepted.Create(accepted.BatchId!.Value, publisher, accepted.Revision), default);
     }
 }

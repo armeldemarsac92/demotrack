@@ -114,7 +114,7 @@ internal static class CanonicalDeclaredCollaborations
             employer = await connection.QuerySingleOrDefaultAsync<Guid?>(Command($"""
                 SELECT (array_agg(DISTINCT target.entity_id))[1]
                 FROM knowledge.identity AS registered
-                CROSS JOIN LATERAL read_model.resolve_public_graph_node(registered.id) AS target
+                CROSS JOIN LATERAL read_model.resolve_public_graph_node(CASE WHEN registered.kind = 'person' THEN registered.id END) AS target
                 WHERE registered.kind = 'person' AND target.kind = 'person' AND {predicate}
                 HAVING count(DISTINCT target.entity_id) = 1
                 """, new { id, sourceId }, transaction, token));

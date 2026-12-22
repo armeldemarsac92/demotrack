@@ -22,11 +22,15 @@ internal sealed class IdentityPublicationRepository(NpgsqlConnection db, NpgsqlT
 
     internal async Task<Guid[]> AliasesAsync(string method, long[] affected) =>
         (await db.QueryAsync<Guid>(Command("""
-            SELECT DISTINCT subject_id FROM knowledge.identity_candidate
+            SELECT DISTINCT member.id FROM knowledge.identity_candidate d
+            CROSS JOIN LATERAL (
+                SELECT d.subject_id AS id
+                UNION ALL SELECT d.claimant_id WHERE d.method = @legalUnit
+            ) member
             WHERE to_regclass('knowledge.identity_publication_link') IS NOT NULL
               AND method = @method AND rule_version = 1
               AND (decision_observation_id = ANY(@affected) OR claim_observation_id = ANY(@affected))
-            """, new { method, affected }))).ToArray();
+            """, new { method, affected, legalUnit = RegisterIdentities.LegalUnit }))).ToArray();
 
     internal async Task<HashSet<PublicationLink>> SupportedAsync(Guid[] aliases)
     {

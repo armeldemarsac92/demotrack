@@ -58,25 +58,28 @@ internal sealed class RegistrationRepository(NpgsqlConnection db, NpgsqlTransact
             """, new { keys, Methods }));
 
     internal Task<IEnumerable<Witness>> WitnessesAsync(string[] keys) =>
-        db.QueryAsync<Witness>(Command("""
+        db.QueryAsync<Witness, AttestationOrigin, Witness>(Command("""
             SELECT entity_id AS "EntityId", observation_id AS "ObservationId", authority AS "Authority",
                    identifier AS "Identifier", is_primary AS "IsPrimary", reference_id AS "ReferenceId",
                    document_sha256 AS "DocumentSha256", NULL::text AS "OrganizationKind", @Person AS "Method",
-                   NULL::text AS "Producer", NULL::text AS "Url"
+                   NULL::text AS "Producer", NULL::text AS "Url",
+                   NULL::text AS "Authority", NULL::text AS "Reference", NULL::boolean AS "IsOriginal"
             FROM knowledge.registered_person WHERE reference_id = ANY(@keys)
             UNION ALL
             SELECT entity_id, observation_id, authority, identifier, is_primary, reference_id, document_sha256,
-                   organization_kind, @Organization, NULL, NULL
+                   organization_kind, @Organization, NULL, NULL, NULL, NULL, NULL
             FROM read_model.registered_organization_entry WHERE reference_id = ANY(@keys)
             UNION ALL
             SELECT proof.entity_id, proof.observation_id, 'insee:region', right(proof.reference_id, 2),
                    detail.registry_authority, proof.reference_id, d.sha256, detail.organization_kind,
-                   @Council, d.producer, d.url
+                   @Council, d.producer, d.url, origin.original_authority, origin.original_reference, origin.is_original
             FROM knowledge.regional_council_identifier_proof proof
             JOIN ingestion.organization_observation detail USING (observation_id)
+            LEFT JOIN ingestion.organization_identifier_origin origin USING (observation_id)
             JOIN ingestion.batch b ON b.id = detail.batch_id
             LEFT JOIN ingestion.observation_document linked ON linked.observation_id = detail.observation_id
             JOIN ingestion.document d ON d.id = coalesce(linked.document_id, b.document_id)
             WHERE proof.reference_id = ANY(@keys)
-            """, new { keys, Person, Organization, Council }));
+            """, new { keys, Person, Organization, Council }), (witness, origin) => witness with { Origin = origin },
+            splitOn: nameof(AttestationOrigin.Authority));
 }

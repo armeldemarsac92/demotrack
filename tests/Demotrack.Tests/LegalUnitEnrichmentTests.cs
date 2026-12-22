@@ -540,7 +540,8 @@ public sealed class LegalUnitEnrichmentTests
             new string(service ? 'a' : 'b', 64));
         var entry = new OrganizationObservation(new(id, service ? "ligne 1" : $"$.publications[{publicationIndex}]",
             service ? "official_record" : "declaration", null, []), id, "Atelier",
-            service ? "administrative_service" : "registered_interest_organization", "public", null, [], ["siren:" + siren]);
+            service ? "administrative_service" : "registered_interest_organization", "public", null, [], ["siren:" + siren])
+        { IdentifierOrigin = new(service ? "dila:annuaire" : "declarant:siren:" + siren, id, true) };
         return new(source, doc, [entry], 1, 0, new Dictionary<string, int>());
     }
 

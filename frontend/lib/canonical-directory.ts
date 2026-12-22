@@ -1,6 +1,6 @@
 import { getApi, isCanonicalEntityId, MAX_PAGE, readApi, readPage, readParam, withQuery, type Entity, type Kind, type Paged, type Query } from "@/lib/api";
 
-export type DirectoryView = "roots" | "all";
+export type DirectoryView = "roots" | "all" | "canonical";
 
 export type NameWitness = {
   name: string;
@@ -60,6 +60,7 @@ export async function readDirectoryWithLegacy(scope: DirectoryView | "person", a
   if (result !== null) {
     return { ...result, numbered: page === undefined ? null : { page, hasMore: result.next !== null } };
   }
+  if (scope === "canonical") return null;
   const legacy = await readApi<Paged<Entity>>(withQuery(kind === "person" ? "/api/persons" : "/api/organizations", {
     page: page ?? 1, pageSize, roots: view === "roots" ? "true" : undefined, source: view ? "dila" : undefined,
   }));

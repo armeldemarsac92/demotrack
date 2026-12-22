@@ -18,6 +18,14 @@ internal sealed class IleDeFranceCouncillorObservations(IHttpClientFactory clien
 
     public const string MappingVersion = "json-export-v3";
 
+    private static readonly AttestationOrigin CouncilOrigin = new("region:11", Dataset, IsOriginal: true);
+
+    internal static RecoveredOrganizationIdentifier? RestoreCouncil(RecordedOrganizationIdentifier row) =>
+        row.Url == DatasetUrl && row.DocumentKey == Dataset && row.Entity == CouncilKey && row.ExternalId == CouncilKey
+        && row.Locator == "Notice du jeu de données" && row.OrganizationKind == "regional_council"
+        && row.AssertionKind == "official_record" && !row.RegistryAuthority && row.Scope.Length == 0
+        && row.RegistryIdentifiers is ["insee:region:11"] ? new(CouncilOrigin) : null;
+
     public async Task<ObservationSnapshot> ReadAsync(CancellationToken cancellationToken)
     {
         using var client = clients.CreateClient(Source);
@@ -39,6 +47,9 @@ internal sealed class IleDeFranceCouncillorObservations(IHttpClientFactory clien
             new OrganizationObservation(
                 new ObservationEvidence(CouncilKey, "Notice du jeu de données", "official_record", observedOn, [DatasetUrl]),
                 CouncilKey, "Conseil régional d’Île-de-France", "regional_council", "public", null, [], ["insee:region:11"])
+            {
+                IdentifierOrigin = CouncilOrigin
+            }
         };
 
         int? previousId = null;

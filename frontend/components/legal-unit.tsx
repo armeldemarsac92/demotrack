@@ -38,7 +38,7 @@ export function LegalIdentitySection({ identity, siren, acronym }: {
         {identity.closedAt && <div><dt>Fermeture</dt><dd>{formatDate(identity.closedAt)}</dd></div>}
         {identity.headquartersSiret && <div><dt>SIRET du siège</dt><dd>{identity.headquartersSiret}</dd></div>}
       </dl>
-      <EvidenceList sources={identity.sources} label={siren ? "Vérification dans l’Annuaire des entreprises" : undefined} />
+      <EvidenceList sources={identity.sources} label={siren ? "Vérifier l’inscription officielle" : undefined} />
     </section>
   );
 }
@@ -77,7 +77,7 @@ export function OrganizationLegalRegistration({ registration }: { registration: 
         {serviceSiret && <div><dt>SIRET du service</dt><dd>{serviceSiret}</dd></div>}
       </dl>
       <EvidenceList sources={[identifierEvidence]} label={`${isService ? "Identifiant attesté" : "Identifiant déclaré"} · ${identifierEvidence.producer}`} />
-      <EvidenceList sources={[evidence]} label="Vérification dans l’Annuaire des entreprises" />
+      <EvidenceList sources={[evidence]} label="Vérifier l’inscription officielle" />
     </section>
   );
 }

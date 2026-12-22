@@ -1,0 +1,172 @@
+using System.Security.Cryptography;
+using System.Text;
+using Dapper;
+using Demotrack.Canonical;
+using Demotrack.Canonical.Ingestion;
+using Demotrack.Canonical.Knowledge;
+using Demotrack.Canonical.Messaging;
+using Demotrack.Ingestion;
+using Microsoft.Extensions.Configuration;
+using Xunit;
+using static Demotrack.Tests.PostgreSqlTest;
+
+namespace Demotrack.Tests;
+
+public sealed class AssociationAccountObservationsTests
+{
+    private const string First = "000000018_31122024";
+    private const string Second = "000000026_31122023";
+    private const string FirstRecord = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    private const string FirstResponse = """
+        {"total_count":1,"records":[
+          {"record":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","fields":{
+            "id":"000000018_31122024","source":"dca","titre":"Association fictive des Nuages",
+            "dca_siren":"000000018","dca_datecloture":"2024-12-31T00:00:00+00:00",
+            "dca_rectificatif_version":0,"dateparution":"2025-03-15"}}}
+        ]}
+        """;
+    private const string SecondResponse = """
+        {"total_count":1,"records":[
+          {"record":{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","fields":{
+            "id":"000000026_31122023","source":"dca","titre":"Association fictive des Étoiles",
+            "dca_siren":"000000026","dca_datecloture":"2023-12-31",
+            "dca_rectificatif_version":1,"dateparution":"2024-06-21"}}}
+        ]}
+        """;
+
+    private static IConfiguration Config() => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+    {
+        ["AssociationAccounts:Deposits:0"] = Second,
+        ["AssociationAccounts:Deposits:1"] = First
+    }).Build();
+
+    private static AssociationAccountReading Read(string response, string reference, DateTimeOffset collectedAt) =>
+        AssociationAccountObservations.ReadJson(Encoding.UTF8.GetBytes(response), AssociationAccountReference.Parse(reference)!, collectedAt);
+
+    [Fact]
+    public void EachDepositProducesAnOriginalLegalUnitAttestationWithItsOwnProof()
+    {
+        var selection = AssociationAccountObservations.Selection(Config());
+        Assert.Equal([First, Second], selection.Select(item => item.Id));
+        var collectedAt = DateTimeOffset.UtcNow;
+        var firstReading = Read(FirstResponse, First, collectedAt);
+        var secondReading = Read(SecondResponse, Second, collectedAt);
+
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(FirstResponse))), firstReading.Document.Sha256);
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(SecondResponse))), secondReading.Document.Sha256);
+        Assert.Equal(AssociationAccountDeposit.Producer, firstReading.Document.Producer);
+        Assert.Contains(Uri.EscapeDataString($"id = '{First}'"), firstReading.Document.Url);
+        Assert.DoesNotContain(Second, firstReading.Document.Url);
+        Assert.Contains(Uri.EscapeDataString($"id = '{Second}'"), secondReading.Document.Url);
+        Assert.DoesNotContain(First, secondReading.Document.Url);
+        Assert.Equal(0, firstReading.Revision);
+        Assert.Equal(1, secondReading.Revision);
+
+        var first = firstReading.Observation;
+        Assert.Equal("Association fictive des Nuages", first.DisplayName);
+        Assert.Equal("legal_unit", first.OrganizationKind);
+        Assert.Equal(["siren:000000018"], first.RegistryIdentifiers);
+        Assert.Equal(SirenEvidence.Attestation, first.SirenEvidence);
+        Assert.Equal(new AttestationOrigin("declarant:siren:000000018", First, true), first.IdentifierOrigin);
+        Assert.Equal("official_record", first.Evidence.AssertionKind);
+        Assert.Equal(new DateOnly(2025, 3, 15), first.Evidence.ObservedOn);
+        Assert.Contains("2024-12-31", first.Evidence.Locator);
+        Assert.NotEqual(first.Evidence.ExternalId, first.SourceEntityId);
+        Assert.Equal(First, first.Evidence.SourceRecordId);
+        Assert.Contains(First, first.Evidence.DocumentAliases!);
+        Assert.Equal(First, first.Evidence.CarryWithdrawal);
+        Assert.Equal([AssociationAccountDeposit.DilaRecords + "/" + FirstRecord], first.Evidence.References);
+        Assert.Contains("$.records[0].record.fields", first.Evidence.Locator);
+        Assert.Contains("$.records[0].record.fields", secondReading.Observation.Evidence.Locator);
+    }
+
+    [Fact]
+    public void InvalidOrIncompleteRecordInvalidatesTheEntireSelection()
+    {
+        var mismatched = FirstResponse.Replace("\"dca_siren\":\"000000018\"", "\"dca_siren\":\"000000026\"", StringComparison.Ordinal);
+        var error = Assert.Throws<InvalidDataException>(() => Read(mismatched, First, DateTimeOffset.UtcNow));
+        Assert.Contains("invalide", error.Message);
+
+        var incomplete = FirstResponse.Replace("\"total_count\":1", "\"total_count\":2", StringComparison.Ordinal);
+        Assert.Throws<InvalidDataException>(() => Read(incomplete, First, DateTimeOffset.UtcNow));
+    }
+
+    [PostgreSqlFact]
+    public Task CorrectionReplayAndWithdrawalPreserveIndependentDepositProofs() => WithDatabase(async (dataSource, db) =>
+    {
+        var source = AssociationAccountObservations.Source;
+        var projection = new IdentityProjection(dataSource);
+        var time = DateTimeOffset.UtcNow;
+        var first = Read(FirstResponse, First, time);
+        var second = Read(SecondResponse, Second, time);
+        var corrected = Read(FirstResponse.Replace("\"dca_rectificatif_version\":0", "\"dca_rectificatif_version\":1",
+                StringComparison.Ordinal).Replace("Nuages", "Ciels", StringComparison.Ordinal), First, time.AddMinutes(1));
+
+        async Task<SnapshotResult> Publish(params AssociationAccountReading[] readings)
+        {
+            var result = await AssociationAccountObservations.AcceptAsync(dataSource, readings, default);
+            Assert.Equal("accepted", result.Outcome);
+            await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, source, result.Revision), default);
+            return result;
+        }
+
+        await Publish(first, second);
+        var current = await Publish(corrected, second);
+        var replay = await AssociationAccountObservations.AcceptAsync(dataSource,
+            [first with { Document = first.Document with { CollectedAt = time.AddMinutes(2) } }, second], default);
+        Assert.Equal("preserved-current-edition", replay.Outcome);
+        Assert.Equal(current.Revision, replay.Revision);
+        Assert.Equal(3, await db.ExecuteScalarAsync<int>("""
+            SELECT count(*) FROM ingestion.document WHERE source = @source AND external_id IN (@First, @Second)
+            """, new { source, First, Second }));
+
+        // A deposit omitted from the selection still cannot be reintroduced at an older native version.
+        await Publish(second);
+        Assert.Equal("preserved-current-edition",
+            (await AssociationAccountObservations.AcceptAsync(dataSource, [first, second], default)).Outcome);
+        await Publish(corrected, second);
+
+        var attachments = (await db.QueryAsync<(string Siren, string Url, string Sha256)>("""
+            SELECT claim.siren, doc.url, doc.sha256 FROM knowledge.direct_organization_siren claim
+            JOIN ingestion.document doc ON doc.id = claim.document_id
+            WHERE claim.source = @source ORDER BY claim.siren
+            """, new { source })).ToArray();
+        Assert.Equal([("000000018", corrected.Document.Url, corrected.Document.Sha256),
+            ("000000026", second.Document.Url, second.Document.Sha256)], attachments);
+
+        await new SnapshotStore(dataSource).WithdrawAsync(source, "document", First, default);
+        Assert.Equal("000000026", await db.QuerySingleAsync<string>("""
+            SELECT siren FROM knowledge.direct_organization_siren WHERE source = @source
+            """, new { source }));
+        Assert.Equal("unchanged", (await AssociationAccountObservations.AcceptAsync(dataSource, [corrected, second], default)).Outcome);
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("""
+            SELECT count(*) FROM knowledge.direct_organization_siren
+            WHERE source = @source AND siren = '000000018'
+            """, new { source }));
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("""
+            SELECT count(*) FROM knowledge.direct_organization_siren
+            WHERE source = @source AND siren = '000000026'
+            """, new { source }));
+    });
+
+    [Fact]
+    public void ScheduledOnlyIfExplicitlyEnabledWithSelection()
+    {
+        var config = Config();
+        var adapter = SourceCatalog.Get(AssociationAccountObservations.Source);
+        Assert.Equal(TimeSpan.FromDays(7), adapter.Interval);
+        Assert.True(SourceCatalog.SupportsImport(AssociationAccountObservations.Source));
+        Assert.False(adapter.IsEnabled(config));
+        config["Sync:Sources:jo-associations"] = "true";
+        Assert.True(adapter.IsEnabled(config));
+        config["AssociationAccounts:Deposits:0"] = "000000018_31122023";
+        Assert.Contains("un seul", Assert.Throws<InvalidDataException>(() =>
+            AssociationAccountObservations.Selection(config)).Message);
+        var empty = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Sync:Sources:jo-associations"] = "true"
+        }).Build();
+        Assert.False(adapter.IsEnabled(empty));
+    }
+}

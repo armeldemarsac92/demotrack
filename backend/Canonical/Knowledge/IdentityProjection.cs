@@ -86,10 +86,12 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
             await RecheckDocumentaryLinksAsync(connection, transaction, change, "observation_batch", token);
         }
 
-        await connection.ExecuteAsync(Command("""
+        var receipt = await connection.ExecuteAsync(Command("""
             INSERT INTO events.consumer_receipts (consumer_name, event_id, applied_projection_generation)
             VALUES (@Consumer, @EventId, @AppliedProjectionGeneration) ON CONFLICT DO NOTHING
             """, new { Consumer = ConsumerName, message.EventId, AppliedProjectionGeneration = apply ? deliveryGeneration : null }));
+        if (receipt != 0 && apply && deliveryGeneration is not null)
+            await new CorporateMandateProjection(connection, transaction, token).AdmittedAsync(message.ImportId, previousImport);
 
         await transaction.CommitAsync(token);
         activity?.SetTag("demotrack.projection.applied", apply);
@@ -260,9 +262,24 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         if (edition.Scope.Length == 0)
             await new FilingIdentity(connection, transaction, token).RefreshAsync(change, origin);
 
-        foreach (var sql in DependentProjections)
-            await connection.ExecuteAsync(new CommandDefinition(sql, edition, transaction, cancellationToken: token));
+        await connection.ExecuteAsync(new CommandDefinition(Assignments, edition, transaction, cancellationToken: token));
+        Guid? admission = edition.ImportId == edition.PreviousImport ? null : edition.ImportId;
+        await new LegalUnitProjection(connection, transaction, token).RefreshAsync(change.Batches, admission);
+        var deferred = admission is not null && await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT EXISTS (
+                SELECT FROM knowledge.registry_followup job
+                JOIN events.event_journal event USING (event_id)
+                WHERE job.kind = 'careers' AND event.import_id = @ImportId)
+            """, edition, transaction, cancellationToken: token));
+        var mandates = deferred ? change.Batches.Where(id => id != admission).ToArray() : change.Batches;
+        await ReconcileMandatesAsync(connection, transaction, mandates, null, null, token);
+        await connection.ExecuteAsync(new CommandDefinition(GraphEdges, edition, transaction, cancellationToken: token));
     }
+
+    internal static Task ReconcileMandatesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid[] batches, string? scope, string? key, CancellationToken token) =>
+        connection.ExecuteAsync(new CommandDefinition("SELECT knowledge.reconcile_mandates(@batches, @scope, @key)",
+            new { batches, scope, key }, transaction, cancellationToken: token));
 
     private static readonly string[] Projection =
     [
@@ -465,9 +482,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         """
     ];
 
-    private static readonly string[] DependentProjections =
-    [
-        """
+    private const string Assignments = """
         SELECT knowledge.index_named_acts(@ImportId);
         SELECT knowledge.index_assignments(@ImportId, @PreviousImport);
         SELECT knowledge.index_holder_appointments(@ImportId, @PreviousImport);
@@ -475,23 +490,9 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         FROM knowledge.attachment_claim item
         JOIN ingestion.assignment_proof proof ON proof.observation_id = item.claim
         WHERE item.batch_id = @ImportId HAVING count(*) > 0;
+        """;
 
-        SELECT knowledge.refresh_legal_units(ARRAY[@ImportId, CAST(@PreviousImport AS uuid)],
-            NULLIF(@ImportId, CAST(@PreviousImport AS uuid)));
-
-        SELECT knowledge.refresh_lobbying_client_relations(unit.siren)
-        FROM ingestion.legal_unit_observation AS unit
-        WHERE unit.batch_id = @ImportId AND EXISTS (
-            SELECT FROM ingestion.lobbying_client_observation AS client
-            WHERE client.identifier_type = 'SIREN' AND client.identifier = unit.siren);
-
-        SELECT knowledge.reconcile_mandates(ARRAY[CASE WHEN NOT EXISTS (
-            SELECT FROM knowledge.registry_followup job
-            JOIN events.event_journal event USING (event_id)
-            WHERE job.kind = 'careers' AND event.import_id = @ImportId AND @ImportId IS DISTINCT FROM @PreviousImport
-        ) THEN @ImportId END, CAST(@PreviousImport AS uuid)]);
-        """,
-        """
+    private const string GraphEdges = """
         SELECT read_model.refresh_declared_employment_graph_keys(@ImportId) WHERE @Source = 'hatvp';
 
         SELECT CASE WHEN @Scope = '' THEN read_model.refresh_source_graph_edges(@Source)
@@ -500,6 +501,5 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
                END
         FROM knowledge.published_revision
         WHERE (source, scope, revision) = (@Source, @Scope, @Revision) AND visible;
-        """
-    ];
+        """;
 }

@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Dapper;
+using Demotrack.Canonical.Knowledge;
 using Demotrack.Ingestion;
 using Npgsql;
 
@@ -133,6 +134,8 @@ internal sealed class HatvpMunicipalChecks(
         await connection.ExecuteAsync(Command("""
             SELECT key FROM ingestion.source WHERE key IN ('hatvp', @Source) ORDER BY key FOR NO KEY UPDATE;
             """, new { Source }));
+        await connection.ExecuteAsync(Command(IdentityOperations.ResolutionLock));
+        var requests = new LegalUnitRequestRepository(connection, transaction, token);
         var previous = await connection.QuerySingleOrDefaultAsync<string[]?>(Command("""
             SELECT array_agg(DISTINCT last.siren) FROM ingestion.hatvp_municipal_check AS last
             JOIN ingestion.position_observation AS role ON role.observation_id = last.position_observation_id
@@ -177,10 +180,12 @@ internal sealed class HatvpMunicipalChecks(
                 confirmed = [];
             }
             else
-                await connection.ExecuteAsync(Command("SELECT knowledge.request_legal_units(NULL, @siren)", new { siren }));
+                await requests.RequestAsync(target: siren);
         }
         if (previous is not null)
-            await connection.ExecuteAsync(Command("SELECT knowledge.retire_municipal_requests(@previous::text[])", new { previous }));
+            await requests.InvalidateAsync(previous, []);
+        var changed = (previous ?? []).Concat(siren is null ? [] : new[] { siren }).Distinct().ToArray();
+        await new LegalUnitSupportRepository(connection, transaction, token).RefreshAsync(changed);
         await transaction.CommitAsync(token);
         return (saved.Count, confirmed.Length);
     }

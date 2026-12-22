@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
-using Dapper;
 using Demotrack.Ingestion;
 using Npgsql;
 
@@ -10,7 +9,7 @@ internal static class LegalUnitObservation
 {
     private static readonly IReadOnlyDictionary<string, int> NoMinimumCoverage = new Dictionary<string, int>();
 
-    internal static async Task<SnapshotResult> AcceptAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+    internal static Task<SnapshotResult> AcceptAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         EntrepriseObservation result, CancellationToken token)
     {
         var proof = result.Document ?? throw new InvalidDataException("Le contrôle de l’unité légale doit être documenté.");
@@ -28,33 +27,32 @@ internal static class LegalUnitObservation
         var observation = company is null
             ? new OrganizationObservation(evidence, key, proof.Title, "unknown", "unknown", null, [], [])
             : new OrganizationObservation(evidence, key, company.Denomination, "legal_unit", "unknown", null, [],
-                [$"siren:{result.Siren}"], SirenEvidence: SirenEvidence.Register, Acronym: acronym);
+                [$"siren:{result.Siren}"], SirenEvidence: SirenEvidence.Register, Acronym: acronym)
+            { IdentifierOrigin = RegisterOrigin(result.Siren) };
         var snapshot = new ObservationSnapshot(EntrepriseConnector.Source, document, [observation], Received: 1,
-            Rejected: 0, NoMinimumCoverage);
-
-        var accepted = await SnapshotStore.AcceptAsync(connection, transaction, snapshot,
-            scope: result.Siren, correctedRevision: null, token);
-        if (accepted.Outcome == "accepted")
+            Rejected: 0, NoMinimumCoverage)
         {
-            await connection.ExecuteAsync(new CommandDefinition("""
-                INSERT INTO ingestion.legal_unit_observation (batch_id, siren, outcome, legal_form, activity_code,
-                                                              administrative_state, created_on, closed_on, headquarters_siret)
-                VALUES (@BatchId, @Siren, @Outcome, @LegalForm, @ActivityCode, @AdministrativeState,
-                        CAST(@CreatedOn AS date), CAST(@ClosedOn AS date), @HeadquartersSiret)
-                """, new
-            {
-                accepted.BatchId,
-                result.Siren,
-                result.Outcome,
-                LegalForm = company?.NatureJuridique,
-                ActivityCode = company?.ActivitePrincipale,
-                AdministrativeState = company?.EtatAdministratif,
-                CreatedOn = company?.DateCreation?.ToDateTime(TimeOnly.MinValue),
-                ClosedOn = company?.DateFermeture?.ToDateTime(TimeOnly.MinValue),
-                HeadquartersSiret = company?.SiretSiege
-            }, transaction, cancellationToken: token));
-        }
+            RegisterCheck = new(result.Siren, result.Outcome, company?.NatureJuridique, company?.ActivitePrincipale,
+                company?.EtatAdministratif, company?.DateCreation, company?.DateFermeture, company?.SiretSiege)
+        };
 
-        return accepted;
+        return SnapshotStore.AcceptAsync(connection, transaction, snapshot,
+            scope: result.Siren, correctedRevision: null, token);
+    }
+
+    private static AttestationOrigin RegisterOrigin(string siren) => new("insee:sirene", siren, IsOriginal: true);
+
+    internal static RecoveredOrganizationIdentifier? RestoreIdentifierOrigin(RecordedOrganizationIdentifier record)
+    {
+        if (record is not
+            {
+                OrganizationKind: "legal_unit", AssertionKind: "official_record", RegisterOutcome: "checked",
+                RegisterSiren: { } siren, Evidence: null or nameof(SirenEvidence.Register)
+            } || record.Scope != siren || record.Siren != siren ||
+            !BusinessNumbers.IsSiren(siren) || record.Entity != "entreprises:siren:" + siren ||
+            record.ExternalId != record.Entity || record.SourceRecordId != record.ExternalId ||
+            record.Locator != EntrepriseRecord.Locator || record.Url != "https://recherche-entreprises.api.gouv.fr/search?q=" + siren)
+            return null;
+        return new(RegisterOrigin(siren), record.Evidence is null ? SirenEvidence.Register : null);
     }
 }

@@ -40,7 +40,8 @@ internal sealed partial class CanonicalGraph
 
     private Task<ProofKey?> ProofKeyAsync(long edgeId) =>
         connection.QuerySingleOrDefaultAsync<ProofKey>(Query("""
-            SELECT from_id AS FromId, to_id AS ToId, observation_id AS ObservationId,
+            SELECT edge.edge_id AS EdgeId, edge.relationship_type AS RelationshipType,
+                   from_id AS FromId, to_id AS ToId, observation_id AS ObservationId,
                    unit_id AS UnitId, mandate_batch_id AS MandateBatchId, edge.fact_kind = 'position' AS IsPosition
             FROM read_model.graph_proof_key(@edgeId)
             JOIN knowledge.graph_edge_key AS edge ON edge.edge_id = @edgeId
@@ -51,17 +52,18 @@ internal sealed partial class CanonicalGraph
         long[] observations = [];
         if (key.IsPosition && !cursor.IsNotice)
         {
-            var episodes = await PositionEpisodes.ForObservationsAsync(connection, transaction, [key.ObservationId], deadline);
+            var episodes = await PositionEpisodes.ForObservationsAsync(connection, transaction, [key.ObservationId], deadline, identities);
             if (episodes.TryGetValue(key.ObservationId, out var episode))
                 observations = episode.Observations.Where(id => id != key.ObservationId).ToArray();
         }
+        var episodeEdges = await EpisodeEdgesAsync(link, observations);
         var rows = (await connection.QueryAsync<long, Proof, Support>(Query(ProofsSql, new
         {
             link.EdgeId,
             key.ObservationId,
             key.UnitId,
-            EpisodeObservations = observations,
-            link.RelationshipType,
+            EpisodeObservations = episodeEdges.Select(edge => edge.ObservationId).ToArray(),
+            EpisodeEdgeIds = episodeEdges.Select(edge => edge.EdgeId).ToArray(),
             link.FromId,
             link.ToId,
             RootId = root.Id,
@@ -100,7 +102,32 @@ internal sealed partial class CanonicalGraph
         return Results.Ok(new EvidencePage(link.EdgeId, rows[0].Proof, proofs, notices, next));
     }
 
-    private sealed record ProofKey(Guid FromId, Guid ToId, long ObservationId, long? UnitId, Guid? MandateBatchId, bool IsPosition);
+    private async Task<(long EdgeId, long ObservationId)[]> EpisodeEdgesAsync(Link link, long[] observations)
+    {
+        if (observations.Length == 0)
+            return [];
+
+        // A verified parliamentary job points to the elected employer.
+        if (link.RelationshipType == "DECLARED_EMPLOYED_BY")
+            return (await connection.QueryAsync<(long, long)>(Query("""
+                SELECT edge_id, observation_id FROM read_model.declared_employment_graph_edge
+                WHERE observation_id = ANY(@observations)
+                """, new { observations }))).ToArray();
+
+        // A government dossier alone does not identify the offices in each observation.
+        var edges = (await connection.QueryAsync<(long EdgeId, long ObservationId, Guid From, Guid To)>(Query("""
+            SELECT edge.edge_id, edge.observation_id, edge.from_id, edge.to_id
+            FROM read_model.graph_edge edge
+            WHERE edge.fact_kind = 'position' AND edge.observation_id = ANY(@observations)
+              AND read_model.ordinary_graph_edge_is_public(edge)
+            """, new { observations }))).ToArray();
+        var endpoints = await identities.ResolveAsync(edges.SelectMany(edge => new[] { edge.From, edge.To }).Distinct().ToArray());
+        return edges.Where(edge => endpoints.TryGetValue(edge.From, out var from) && from.Id == link.FromId &&
+            endpoints.TryGetValue(edge.To, out var to) && to.Id == link.ToId).Select(edge => (edge.EdgeId, edge.ObservationId)).ToArray();
+    }
+
+    private sealed record ProofKey(long EdgeId, string RelationshipType, Guid FromId, Guid ToId, long ObservationId,
+        long? UnitId, Guid? MandateBatchId, bool IsPosition);
     private sealed record EvidencePage(long EdgeId, Proof Proof, Support[] CorroboratingProofs,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         CanonicalReads.BodaccNotice[]? CorporateMandateNotices, string? Next);
@@ -150,23 +177,8 @@ internal sealed partial class CanonicalGraph
     }
 
     private const string ProofsSql = $$"""
-        WITH episode_edges AS MATERIALIZED (
-            -- A government dossier, for example, does not by itself identify
-            -- the offices reported in its different observations.
-            SELECT edge.edge_id, edge.observation_id
-            FROM read_model.graph_edge AS edge
-            CROSS JOIN LATERAL read_model.resolve_public_graph_node(edge.from_id) origin
-            CROSS JOIN LATERAL read_model.resolve_public_graph_node(edge.to_id) target
-            WHERE @RelationshipType <> 'DECLARED_EMPLOYED_BY'
-              AND edge.fact_kind = 'position' AND edge.observation_id = ANY(@EpisodeObservations::bigint[])
-              AND read_model.ordinary_graph_edge_is_public(edge)
-              AND (origin.entity_id, target.entity_id) = (@FromId, @ToId)
-            UNION ALL
-            -- A verified parliamentary job points to the elected employer.
-            SELECT job.edge_id, job.observation_id
-            FROM read_model.declared_employment_graph_edge AS job
-            WHERE @RelationshipType = 'DECLARED_EMPLOYED_BY' AND cardinality(@EpisodeObservations::bigint[]) > 0
-              AND job.observation_id = ANY(@EpisodeObservations::bigint[])
+        WITH episode_edges(edge_id, observation_id) AS MATERIALIZED (
+            SELECT * FROM unnest(@EpisodeEdgeIds::bigint[], @EpisodeObservations::bigint[])
         ), candidates AS MATERIALIZED (
             SELECT @EdgeId::bigint AS edge_id, @ObservationId::bigint AS observation_id, false AS unit, 0 AS priority
             UNION ALL (

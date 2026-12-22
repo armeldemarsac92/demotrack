@@ -98,7 +98,11 @@ internal sealed class DilaObservations(DilaConnector connector, SnapshotStore st
                 organization.Id, organization.Name, organization.IsDirectory ? "directory_group" : "administrative_service",
                 "public", organization.Type, organization.FormerNames, RegistryIdentifiers(organization),
                 organization.InvalidSiret, Acronym: organization.Acronym, Mission: organization.Mission,
-                Website: organization.Website));
+                Website: organization.Website)
+            {
+                IdentifierOrigin = organization is { IsDirectory: false, Siren: not null, InvalidSiret: false }
+                    ? ServiceOrigin(organization.Id) : null
+            });
         }
 
         foreach (var position in snapshot.Positions)
@@ -125,6 +129,22 @@ internal sealed class DilaObservations(DilaConnector connector, SnapshotStore st
                 document.Url, document.License, collected, edition, document.Sha256, providerUpdatedAt),
             observations, snapshot.Received, snapshot.Rejected, MinimumCoverage)
         { AssignmentProofs = OfficialAppointments.Directory(observations) };
+    }
+
+    private static AttestationOrigin ServiceOrigin(string service) => new("dila:annuaire", service, IsOriginal: true);
+
+    internal static RecoveredOrganizationIdentifier? RestoreIdentifierOrigin(RecordedOrganizationIdentifier record)
+    {
+        const string prefix = "dila:org:";
+        if (record is not { OrganizationKind: "administrative_service", AssertionKind: "official_record", Siren: { } siren } ||
+            !BusinessNumbers.IsSiren(siren) || record.InvalidSiret == true || record.Scope != "" ||
+            !record.Entity.StartsWith(prefix, StringComparison.Ordinal) || !Guid.TryParseExact(record.Entity[prefix.Length..], "D", out _) ||
+            record.ExternalId != record.Entity || record.SourceRecordId != record.ExternalId ||
+            !record.Locator.StartsWith("/service/", StringComparison.Ordinal) ||
+            !record.Locator.EndsWith($" (id {record.Entity[prefix.Length..]})", StringComparison.Ordinal) ||
+            !record.Url.StartsWith("https://echanges.dila.gouv.fr/OPENDATA/RefOrgaAdminEtat/", StringComparison.Ordinal))
+            return null;
+        return new(ServiceOrigin(record.Entity));
     }
 
     private static string[] RegistryIdentifiers(DilaOrganization organization)

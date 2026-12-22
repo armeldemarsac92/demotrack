@@ -31,7 +31,7 @@ internal sealed class RegistryFollowup(NpgsqlDataSource dataSource, ILogger<Regi
             SET attempts = 0, next_attempt_at = statement_timestamp(), failed_at = NULL
             FROM knowledge.current_registry_event AS active
             WHERE job.kind = @kind AND job.event_id = active.event_id AND job.failed_at IS NOT NULL
-            """, new { kind }, cancellationToken: token)) == 1;
+            """, new { kind }, cancellationToken: token)) > 0;
     }
 
     internal static async Task<bool> RunNextAsync(NpgsqlDataSource dataSource, ILogger logger, CancellationToken token)
@@ -42,11 +42,11 @@ internal sealed class RegistryFollowup(NpgsqlDataSource dataSource, ILogger<Regi
             new(sql, args, transaction, cancellationToken: token);
 
         var job = await connection.QuerySingleOrDefaultAsync<Pending>(Command("""
-            SELECT job.kind, job.event_id AS "EventId", active.import_id AS "Batch"
+            SELECT job.kind, job.event_id AS "EventId", active.import_id AS "Batch", active.source AS "Source"
             FROM knowledge.registry_followup AS job
             JOIN knowledge.current_registry_event AS active USING (event_id)
             WHERE job.failed_at IS NULL AND job.next_attempt_at <= statement_timestamp()
-            ORDER BY job.kind DESC LIMIT 1 FOR UPDATE OF job SKIP LOCKED
+            ORDER BY job.kind DESC, job.next_attempt_at, job.event_id LIMIT 1 FOR UPDATE OF job SKIP LOCKED
             """));
         if (job is null || !await connection.ExecuteScalarAsync<bool>(Command(IdentityOperations.TryResolutionLock)))
             return false;
@@ -57,8 +57,8 @@ internal sealed class RegistryFollowup(NpgsqlDataSource dataSource, ILogger<Regi
         {
             if (job.Kind == "directory")
             {
-                await connection.ExecuteAsync(Command("SELECT knowledge.request_legal_units(@Batch, NULL)", job));
-                await connection.ExecuteAsync(Command("SELECT knowledge.refresh_lobbying_client_relations(NULL)", job));
+                await new LegalUnitRequestRepository(connection, transaction, token).RequestAsync(admitted: job.Batch);
+                await new LobbyingClientRelations(connection, transaction, token).RefreshAsync();
             }
             else if (!await connection.ExecuteScalarAsync<bool>(Command(
                 "SELECT knowledge.recheck_registry_careers(@Batch)", job)) ||
@@ -69,7 +69,7 @@ internal sealed class RegistryFollowup(NpgsqlDataSource dataSource, ILogger<Regi
 
             // Acceptance can advance during a recheck. Take the source lock only for settlement.
             if (!await connection.ExecuteScalarAsync<bool>(Command(
-                    "SELECT true FROM ingestion.source WHERE key = 'lobbying' FOR SHARE SKIP LOCKED")) ||
+                    "SELECT true FROM ingestion.source WHERE key = @Source FOR SHARE SKIP LOCKED", job)) ||
                 await connection.ExecuteAsync(Command("""
                     DELETE FROM knowledge.registry_followup AS job USING knowledge.current_registry_event AS active
                     WHERE job.kind = @Kind AND job.event_id = @EventId AND job.event_id = active.event_id
@@ -104,5 +104,5 @@ internal sealed class RegistryFollowup(NpgsqlDataSource dataSource, ILogger<Regi
         return true;
     }
 
-    private sealed record Pending(string Kind, Guid EventId, Guid Batch);
+    private sealed record Pending(string Kind, Guid EventId, Guid Batch, string Source);
 }

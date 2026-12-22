@@ -1,3 +1,5 @@
+using System.Data;
+using Dapper;
 using System.Globalization;
 using System.Text.Json;
 using Demotrack.Ingestion;
@@ -50,8 +52,36 @@ internal static class CanonicalLobbyingReads
         var key = id.StartsWith(prefix, StringComparison.Ordinal) ? id[prefix.Length..] : id;
         var uuid = Guid.TryParse(key, out var guid) ? (Guid?)guid : null;
         view ??= "activities";
-        var rows = await CanonicalDirectoryReads.ReadRowsAsync<LobbyingRow>(dataSource, PageSql(view, legacy, uuid.HasValue),
-            new { id = uuid, key, after = after ?? 0, skip = (number - 1) * size, limit = size + 1, legacy }, token);
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+        await connection.ExecuteAsync(new CommandDefinition("SET LOCAL jit = off", transaction: transaction, cancellationToken: token));
+        var requested = uuid ?? await connection.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
+            SELECT (array_agg(identity.id))[1] FROM knowledge.identity AS identity
+            WHERE identity.kind = 'organization' AND identity.source_entity_id = @key
+            HAVING count(*) = 1
+            """, new { key }, transaction, cancellationToken: token));
+        if (requested is null)
+            return Results.NotFound();
+        var direct = await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT EXISTS (
+                SELECT FROM read_model.lobbying_registrant AS registrant
+                JOIN read_model.projected_identity AS entry ON entry.entity_id = registrant.organization_id
+                WHERE registrant.organization_id = @requested)
+            """, new { requested }, transaction, cancellationToken: token));
+        var fallback = direct ? null : await new GraphIdentityReads(connection, transaction, token).ResolveAsync(requested.Value);
+        var rows = (await connection.QueryAsync<LobbyingRow>(new CommandDefinition(PageSql(view, legacy),
+            new
+            {
+                id = requested,
+                FallbackId = fallback?.Id,
+                FallbackKind = fallback?.Kind,
+                FallbackName = fallback?.Name,
+                after = after ?? 0,
+                skip = (number - 1) * size,
+                limit = size + 1,
+                legacy
+            },
+            transaction, commandTimeout: 2, cancellationToken: token))).AsList();
         if (rows.Count == 0)
             return Results.NotFound();
 
@@ -67,13 +97,8 @@ internal static class CanonicalLobbyingReads
             });
     }
 
-    private static string PageSql(string view, bool legacy, bool byId)
+    private static string PageSql(string view, bool legacy)
     {
-        var requested = byId ? "@id" : """
-            (SELECT (array_agg(identity.id))[1] FROM knowledge.identity AS identity
-             WHERE identity.kind = 'organization' AND identity.source_entity_id = @key
-             HAVING count(*) = 1)
-            """;
         var activities = view == "activities";
         var clients = view == "clients";
         var itemTable = view switch
@@ -135,7 +160,7 @@ internal static class CanonicalLobbyingReads
                    document.provider_updated_at AS UpdatedAt, document.sha256 AS DocumentSha256
                    {{actionDetails}}
                    {{clientOrganization}}
-            FROM (SELECT {{requested}} AS id) AS requested
+            FROM (SELECT @id::uuid AS id) AS requested
             CROSS JOIN LATERAL (
                 WITH direct AS MATERIALIZED (
                     SELECT entry.entity_id, entry.kind, entry.display_name
@@ -145,8 +170,8 @@ internal static class CanonicalLobbyingReads
                 )
                 SELECT * FROM direct
                 UNION ALL
-                SELECT * FROM read_model.resolve_public_graph_node(requested.id)
-                WHERE NOT EXISTS (SELECT FROM direct)
+                SELECT @FallbackId::uuid, @FallbackKind::text, @FallbackName::text
+                WHERE @FallbackId::uuid IS NOT NULL AND NOT EXISTS (SELECT FROM direct)
             ) AS identity
             LEFT JOIN LATERAL (
                 SELECT registrant.* FROM read_model.lobbying_registrant AS registrant

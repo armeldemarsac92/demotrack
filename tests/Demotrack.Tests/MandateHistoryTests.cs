@@ -240,7 +240,8 @@ public sealed partial class TerritorialMandateProjectionTests
         first = first with
         {
             Observations = first.Observations.Select(item => item is PersonObservation person
-                ? person with { BirthDate = birth } : item).ToArray()
+                ? person with { BirthDate = birth, BirthOrigin = new("rne", person.Evidence.ExternalId, true) }
+                : item).ToArray()
         };
         await PublishCouncilEditionAsync(store, projection, first);
         clock.Now = clock.Now.AddDays(1);
@@ -249,7 +250,8 @@ public sealed partial class TerritorialMandateProjectionTests
         var document = new ObservationDocument("annuaire", "1", "Autre registre", "Annuaire",
             "https://example.test/annuaire", "Test", clock.Now, new DateOnly(2028, 7, 4), new string('b', 64));
         var record = new PersonObservation(new("personne", "fiche", "official_record", null, []),
-            "annuaire:person:1", "Lou", "Exemple", OfficialId: new("annuaire", "1", true), BirthDate: birth);
+            "annuaire:person:1", "Lou", "Exemple", OfficialId: new("annuaire", "1", true), BirthDate: birth)
+        { BirthOrigin = new("annuaire", "1", true) };
         await PublishCouncilEditionAsync(store, projection, new("annuaire", document, [record], 1, 0, new Dictionary<string, int>()));
         var root = await db.QuerySingleAsync<Guid>("SELECT canonical_id FROM read_model.person_record_evidence");
         await using var api = await StartApiAsync(data);

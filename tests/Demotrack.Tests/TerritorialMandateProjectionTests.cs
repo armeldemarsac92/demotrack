@@ -90,8 +90,9 @@ public sealed partial class TerritorialMandateProjectionTests
         Assert.Equal(pair.Canonical, await db.ExecuteScalarAsync<Guid>(
             "SELECT DISTINCT canonical_id FROM read_model.independent_person_anchor WHERE alias_id = @Alias", new { pair.Alias }));
         var council = await db.QuerySingleAsync<(Guid Canonical, Guid Alias)>("SELECT canonical_id, alias_id FROM read_model.regional_council_identity_link_evidence");
-        Assert.Equal(council.Canonical, await db.ExecuteScalarAsync<Guid>("SELECT entity_id FROM read_model.resolve_public_graph_node(@Alias)", new { council.Alias }));
-        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT cardinality(members) FROM read_model.graph_incidence(@Canonical, 'organization', 0)", new { council.Canonical }));
+        var graph = new GraphIdentityReads(db, null, default);
+        Assert.Equal(council.Canonical, (await graph.ResolveAsync(council.Alias))?.Id);
+        Assert.Equal(2, Assert.Single(await graph.ScopesAsync([(council.Canonical, "organization")], 0)).Members.Length);
         Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT cardinality(members) FROM read_model.graph_incidence(@Canonical, 'person', 0)", new { pair.Canonical }));
         await using var api = await StartApiAsync(data);
         using var client = new HttpClient { BaseAddress = new Uri(api.Urls.Single()) };
@@ -213,7 +214,10 @@ public sealed partial class TerritorialMandateProjectionTests
             new(new ObservationEvidence(thirdKey + code, "Région " + code, "official_record",
                     DateOnly.FromDateTime(clock.Now.UtcDateTime), [thirdUrl], SourceRecordId: "record-" + code),
                 thirdKey + code, "Conseil régional " + code, "regional_council", "public",
-                null, [], ["insee:region:" + code]);
+                null, [], ["insee:region:" + code])
+            {
+                IdentifierOrigin = new("collectivites", "record-" + code, IsOriginal: true)
+            };
 
         await PublishAsync(third);
         Assert.Equal(2, await db.ExecuteScalarAsync<int>("""
@@ -428,7 +432,11 @@ public sealed partial class TerritorialMandateProjectionTests
 
     private static ObservationSnapshot CouncilEdition(string source, string edition, char fingerprint, params OrganizationObservation[] councils) =>
         new(source, new ObservationDocument(edition, "1", source, "Répertoire des régions", $"https://{source}.example.org/{edition}",
-            "Licence ouverte 2.0", DateTimeOffset.UtcNow, null, new string(fingerprint, 64)), councils,
+            "Licence ouverte 2.0", DateTimeOffset.UtcNow, null, new string(fingerprint, 64)),
+            councils.Select(council => council with
+            {
+                IdentifierOrigin = council.IdentifierOrigin ?? new AttestationOrigin("authority:" + source, council.Evidence.ExternalId, true)
+            }).ToArray(),
             councils.Length, 0, new Dictionary<string, int> { ["organization"] = councils.Length });
 
     private static OrganizationObservation RegionalCouncil(string externalId, string entityId, string code, bool authority = false) =>

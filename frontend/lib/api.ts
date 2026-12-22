@@ -28,6 +28,8 @@ export type Entity = {
   subtitle?: string | null;
 };
 
+export type LobbyingOrganization = Entity & { kind: "organization" };
+
 export type PositionRevisionEvidence = {
   title: string;
   producer: string;
@@ -151,6 +153,7 @@ export type Organization = Entity & {
   sectors?: string[] | null;
   lobbyingCategories?: string[] | null;
   lobbyingOrganization?: Entity | null;
+  lobbyingOrganizations?: LobbyingOrganization[];
   formerNames?: string[] | null;
   isDirectory?: boolean;
   legalIdentity?: {
@@ -187,8 +190,10 @@ export type CanonicalEntity = Entity & {
   parliamentaryMandates?: (ParliamentaryFact & { chamberId: string })[];
   producer: string;
   document: string;
+  documentKey: string;
   documentUrl: string;
   documentVersion: string;
+  documentSha256: string;
   license: string;
   locator: string;
   observedOn: string | null;
@@ -504,7 +509,7 @@ export type OrganizationIdentity = {
   state: "source_identity" | "ambiguous" | "corroborated";
   identities: (Entity & { kind: "organization"; source: string })[];
   links: {
-    method: "official_organization_registration" | "exact_regional_council";
+    method: "official_organization_registration" | "exact_regional_council" | "exact_legal_unit_siren";
     canonicalId: string;
     aliasId: string;
     ruleVersion: number;
@@ -595,7 +600,7 @@ export function readPage(query: Query) {
 
 export function isEntityId(value: string) {
   return /^[a-z0-9:_ -]{1,128}$/i.test(value) ||
-    (value.length <= 128 && /^decp:organization:(?:hors-ue|ridet|tva):[-a-zA-Z0-9_: ./#]+$/.test(value)) ||
+    (value.length <= 128 && /^[a-zA-Z0-9_-]+:organization:(?:hors-ue|ridet|tva):[-a-zA-Z0-9_: ./#]+$/.test(value)) ||
     /^(?:canonical:organization:)?reading:[a-f0-9]{64}:organization:[a-f0-9]{64}$/.test(value);
 }
 

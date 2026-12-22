@@ -66,7 +66,7 @@ internal static partial class CanonicalIdentityReads
             SELECT entry.entity_id, entry.display_name, entry.source,
                    EXISTS (
                        SELECT FROM knowledge.identity_candidate candidate
-                       WHERE candidate.method IN ('official_organization_registration', 'exact_regional_council')
+                       WHERE candidate.method IN ('official_organization_registration', 'exact_regional_council', 'exact_legal_unit_siren')
                          AND candidate.state = 'ambiguous'
                          AND ((candidate.claimant_id, candidate.claim_observation_id) = (entry.entity_id, entry.observation_id)
                            OR (candidate.subject_id, candidate.decision_observation_id) = (entry.entity_id, entry.observation_id))
@@ -84,7 +84,10 @@ internal static partial class CanonicalIdentityReads
             FROM requested
         ), links AS MATERIALIZED (
             SELECT link.* FROM root
-            JOIN read_model.organization_registration_links link ON link.canonical_id = root.canonical_id
+            CROSS JOIN LATERAL (
+                SELECT * FROM read_model.organization_registration_links
+                WHERE canonical_id = root.canonical_id OFFSET 0
+            ) link
         )
         SELECT root.display_name AS RequestedName, root.source AS RequestedSource, root.ambiguous,
                root.canonical_id AS CanonicalId, piece.CanonicalName, piece.CanonicalSource,

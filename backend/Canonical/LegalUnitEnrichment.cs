@@ -1,5 +1,7 @@
+using System.Data;
 using Dapper;
 using Demotrack.Canonical.Ingestion;
+using Demotrack.Canonical.Knowledge;
 using Demotrack.Ingestion;
 using Npgsql;
 
@@ -101,18 +103,22 @@ internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, Entrepris
             return outcome;
 
         await using var connection = await dataSource.OpenConnectionAsync(token);
-        return await connection.QuerySingleAsync<string>(new CommandDefinition($"""
-            SELECT CASE WHEN NOT EXISTS (SELECT {ActiveSupport}) THEN 'unattested'
-                        WHEN stock.outcome IS NOT NULL THEN stock.outcome
-                        WHEN request.outcome = 'withdrawn' THEN 'withdrawn'
-                        WHEN request.outcome = 'no-result' AND request.next_attempt_at > statement_timestamp() THEN 'no-result'
-                        WHEN EXISTS (SELECT FROM knowledge.enrichment_provider_cooldown
-                            WHERE provider = @kind AND blocked_until > statement_timestamp()) THEN 'rate-limited'
-                        ELSE 'deferred' END
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+        var status = await connection.QuerySingleAsync<(bool Attested, string? Outcome, DateTime? NextAttempt,
+            DateTime? BlockedUntil, DateTime At)>(new CommandDefinition($"""
+            SELECT EXISTS (SELECT {ActiveSupport}), request.outcome, request.next_attempt_at,
+                (SELECT blocked_until FROM knowledge.enrichment_provider_cooldown WHERE provider = @kind), statement_timestamp()
             FROM (SELECT 1) AS target
-            LEFT JOIN knowledge.legal_unit_stock(@siren) AS stock ON true
             LEFT JOIN knowledge.enrichment_request AS request ON (request.kind, request.request_key) = (@kind, @siren)
-            """, new { kind = EntrepriseConnector.Source, siren }, cancellationToken: token));
+            """, new { kind = EntrepriseConnector.Source, siren }, transaction, cancellationToken: token));
+        if (!status.Attested)
+            return "unattested";
+        var stock = await new LegalUnitRequestRepository(connection, transaction, token).ReadStockAsync(siren, status.At);
+        if (stock is not null)
+            return stock.Outcome;
+        if (status.Outcome == "withdrawn" || (status.Outcome == "no-result" && status.NextAttempt > status.At))
+            return status.Outcome;
+        return status.BlockedUntil > status.At ? "rate-limited" : "deferred";
     }
 
     private async Task AdmitAsync(string siren, CancellationToken token)
@@ -120,8 +126,7 @@ internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, Entrepris
         await using var connection = await dataSource.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(token);
         if ((await LockSponsorsAsync(connection, transaction, siren, token)).Length != 0)
-            await connection.ExecuteAsync(new CommandDefinition(
-                "SELECT knowledge.request_legal_units(NULL, @siren)", new { siren }, transaction, cancellationToken: token));
+            await new LegalUnitRequestRepository(connection, transaction, token).RequestAsync(target: siren);
         await transaction.CommitAsync(token);
     }
 
@@ -183,7 +188,13 @@ internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, Entrepris
         var siren = claim.RequestKey;
         var locked = await LockSponsorsAsync(connection, transaction, siren, token);
         if (result?.Document is not null)
+        {
             await SnapshotStore.LockSourceAsync(connection, transaction, EntrepriseConnector.Source, token);
+            // Publication and withdrawal lock the affected identities before
+            // updating a lease. Admission must follow that same order.
+            await connection.ExecuteAsync(new CommandDefinition(IdentityOperations.ResolutionLock,
+                transaction: transaction, cancellationToken: token));
+        }
         var current = await EnrichmentQueue.LockCurrentAsync(connection, transaction, claim, token);
         // An official restriction still protects a previously public entry after
         // the last sponsor disappeared. Never supersede a newer register edition.
@@ -200,14 +211,13 @@ internal sealed class LegalUnitEnrichment(NpgsqlDataSource dataSource, Entrepris
         if (!current && !restrict)
             return "superseded";
 
-        var stock = await connection.QuerySingleAsync<(bool Attested, string? Outcome, DateTimeOffset? Until)>(
-            new CommandDefinition($"""
-                SELECT EXISTS (SELECT {ActiveSupport} AND source = ANY(@locked)), outcome, valid_until
-                FROM (SELECT 1) AS request LEFT JOIN knowledge.legal_unit_stock(@siren) ON true
-                """, new { siren, locked }, transaction, cancellationToken: token));
-        var outcome = stock.Outcome;
-        var next = stock.Until;
-        if (!restrict && (!stock.Attested || !EntrepriseConnector.IsSiren(siren)))
+        var attested = await connection.QuerySingleAsync<bool>(new CommandDefinition($"""
+            SELECT EXISTS (SELECT {ActiveSupport} AND source = ANY(@locked))
+            """, new { siren, locked }, transaction, cancellationToken: token));
+        var stock = await new LegalUnitRequestRepository(connection, transaction, token).ReadStockAsync(siren);
+        var outcome = stock?.Outcome;
+        DateTimeOffset? next = stock?.ValidUntil;
+        if (!restrict && (!attested || !EntrepriseConnector.IsSiren(siren)))
         {
             outcome = "unattested";
             // A new sponsor may have committed between our source scan and the

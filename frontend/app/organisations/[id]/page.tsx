@@ -8,9 +8,9 @@ import { EvidenceList } from "@/components/evidence";
 import { LegalIdentitySection, LegalUnitIdentity, OrganizationLegalRegistration } from "@/components/legal-unit";
 import { OrganizationRegistrationIdentity } from "@/components/organization-registration";
 import { CanonicalProfileSource, Hierarchy, ProfileHeader, Timeline } from "@/components/profile";
-import { type CanonicalEntity, entityPath, externalLink, readEntitySegment, readParam, readPositionCursor, type Organization, type Query, withQuery } from "@/lib/api";
+import { type CanonicalEntity, type Entity, entityPath, externalLink, getApi, readEntitySegment, readParam, readPositionCursor, type Organization, type Query, withQuery } from "@/lib/api";
 import { canonicalCursor } from "@/lib/canonical-graph";
-import { hasLegalUnitLobbyingRegistrant, organizationSiren, readLegalUnitProfile, readOrganizationLegalUnit } from "@/lib/canonical-legal-units";
+import { organizationSiren, readLegalUnitProfile, readOrganizationLegalUnit } from "@/lib/canonical-legal-units";
 import { readProfileEntity } from "@/lib/profile-reads";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<Query> };
@@ -34,7 +34,6 @@ export default async function OrganizationPage({ params, searchParams }: Props) 
   if (siren) {
     const result = await readLegalUnitProfile(siren);
     if (!result) notFound();
-    const hasLobbying = await hasLegalUnitLobbyingRegistrant(result.legalUnit).catch(() => false);
     return (
       <div className="frame standard-page narrow">
         <Link className="back-link" href="/annuaire">L’annuaire</Link>
@@ -44,7 +43,7 @@ export default async function OrganizationPage({ params, searchParams }: Props) 
         </header>
         <LegalUnitIdentity {...result} />
         <OrganizationActivities marketPath={entityPath({ kind: "organization", id: result.legalUnit.entityId })}
-          lobbyingPath={hasLobbying ? entityPath({ kind: "organization", id }) : undefined} />
+          lobbyingOrganizations={result.legalUnit.lobbyingOrganizations} />
         <OrganizationCareerLinks id={result.legalUnit.entityId} />
       </div>
     );
@@ -59,6 +58,15 @@ export default async function OrganizationPage({ params, searchParams }: Props) 
 
   const organization = result.legacy;
   const identity = organization.legalIdentity;
+  const lobbyingOrganizations = organization.lobbyingOrganizations ?? (organization.lobbyingOrganization ? [organization.lobbyingOrganization] : []);
+  const isHistoricalDeclarant = organization.id.startsWith("lobbying:") || organization.id.startsWith("canonical:organization:lobbying:");
+  const declarant = isHistoricalDeclarant
+    ? await getApi<{ organization: Pick<Entity, "id" | "name"> }>(withQuery(
+      `/api/canonical/entities/${encodeURIComponent(organization.id)}/lobbying`, { limit: 1 },
+    )).catch(() => null) : null;
+  const directLobbyist = isHistoricalDeclarant
+    ? { id: declarant?.organization.id ?? organization.id, name: declarant?.organization.name ?? organization.name, kind: "organization" as const }
+    : null;
   return (
     <div className="frame standard-page">
       <ProfileHeader entity={organization} />
@@ -68,9 +76,9 @@ export default async function OrganizationPage({ params, searchParams }: Props) 
             <EvidenceList sources={organization.sources} label="Références de l’organisation" />
             <HistoricalLegalUnitLink id={organization.id} />
             <nav className="filters" aria-label="Activités documentées">
-              {(organization.siren || organization.siret || organization.id.startsWith("decp:organization:")) && <Link className="filter" href={`${entityPath(organization)}/marches`}>Marchés publics</Link>}
-              {organization.id.startsWith("lobbying:") && <Link className="filter" href={`${entityPath(organization)}/lobbying`}>Représentation d’intérêts</Link>}
-              {organization.lobbyingOrganization && <Link className="filter" href={`${entityPath(organization.lobbyingOrganization)}/lobbying`}>Représentation d’intérêts de l’unité légale</Link>}
+              {(organization.siren || organization.siret || organization.sources.some(source => source.nature === "procurement-identifier")) && <Link className="filter" href={`${entityPath(organization)}/marches`}>Marchés publics</Link>}
+              {directLobbyist && !lobbyingOrganizations.some(entry => entry.id === directLobbyist.id) && <LobbyingLinks organizations={[directLobbyist]} />}
+              <LobbyingLinks organizations={lobbyingOrganizations} legalUnit />
             </nav>
           </OrganizationPresentation>
           {identity && <LegalIdentitySection identity={identity} />}
@@ -141,10 +149,19 @@ async function HistoricalLegalUnitLink({ id }: { id: string }) {
   </Link></p>;
 }
 
-function OrganizationActivities({ marketPath, lobbyingPath }: { marketPath: string; lobbyingPath?: string }) {
+function LobbyingLinks({ organizations, legalUnit = false }: { organizations: Entity[]; legalUnit?: boolean }) {
+  return organizations.map(organization => <Link key={organization.id} className="filter" href={`${entityPath(organization)}/lobbying`} prefetch={false}>
+    Représentation d’intérêts{legalUnit ? " de l’unité légale" : ""}{(legalUnit || organizations.length > 1) && ` · ${organization.name}`}
+  </Link>);
+}
+
+function OrganizationActivities({ marketPath, lobbyingOrganizations = [] }: {
+  marketPath: string;
+  lobbyingOrganizations?: Entity[];
+}) {
   return <nav className="filters" aria-label="Activités documentées">
     <Link className="filter" href={`${marketPath}/marches`} prefetch={false}>Marchés publics</Link>
-    {lobbyingPath && <Link className="filter" href={`${lobbyingPath}/lobbying`} prefetch={false}>Représentation d’intérêts</Link>}
+    <LobbyingLinks organizations={lobbyingOrganizations} />
   </nav>;
 }
 
@@ -162,8 +179,15 @@ function OrganizationCareerLinks({ id }: { id: string }) {
 async function CanonicalOrganizationProfile({ organization, after, hierarchyAfter }: { organization: CanonicalEntity; after?: string; hierarchyAfter?: number }) {
   const path = entityPath(organization);
   const registration = await readOrganizationLegalUnit(organization).catch(() => null);
-  const hasLobbying = organization.source === "lobbying" || (registration?.identifierProof.relation === "register"
-    && await hasLegalUnitLobbyingRegistrant(registration.legalUnit).catch(() => false));
+  const registrants = registration?.legalUnit.lobbyingOrganizations;
+  let lobbyingOrganizations: Entity[] = [];
+  if (registration?.identifierProof.relation === "register") {
+    lobbyingOrganizations = registrants ?? [];
+  } else if (registration?.identifierProof.relation === "identity" && registrants) {
+    lobbyingOrganizations = registrants.filter(entry => entry.id === organization.id);
+  } else if (organization.organizationKind === "registered_interest_organization") {
+    lobbyingOrganizations = [organization];
+  }
   const identifiers = organization.registryIdentifiers ?? [];
   const acronym = registration?.identifierProof.relation === "register" && registration.legalUnit.acronym
     ? null : organization.acronym;
@@ -178,7 +202,7 @@ async function CanonicalOrganizationProfile({ organization, after, hierarchyAfte
       <div className="profile-columns">
         <div className="profile-primary">
           <OrganizationPresentation organization={{ ...organization, acronym, siren, siret, usageName }} typeLabel={typeLabel}>
-            <OrganizationActivities marketPath={path} lobbyingPath={hasLobbying ? path : undefined} />
+            <OrganizationActivities marketPath={path} lobbyingOrganizations={lobbyingOrganizations} />
           </OrganizationPresentation>
           {registration && <OrganizationLegalRegistration registration={registration} />}
           <OrganizationRegistrationIdentity id={organization.id} />
