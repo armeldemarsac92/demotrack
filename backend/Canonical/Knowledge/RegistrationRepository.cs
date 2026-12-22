@@ -57,6 +57,37 @@ internal sealed class RegistrationRepository(NpgsqlConnection db, NpgsqlTransact
             WHERE method = ANY(@methods) AND rule_version = 1 AND state <> 'superseded' AND reference_id = ANY(@keys)
             """, new { keys, Methods }));
 
+    internal async Task<OrganizationPresenceResolution.Entry[]> ContactsAsync(string[] keys)
+    {
+        var sites = keys.Where(key => key.StartsWith("site:", StringComparison.Ordinal)).ToArray();
+        if (sites.Length == 0)
+            return [];
+
+        var rows = await db.QueryAsync<OrganizationPresenceResolution.Entry, AttestationOrigin, OrganizationPresenceResolution.Entry>(
+            Command("""
+                WITH sites AS MATERIALIZED (
+                    SELECT DISTINCT p.reference_id FROM ingestion.organization_presence p
+                    JOIN ingestion.organization_observation o USING (observation_id)
+                    WHERE p.reference_id = ANY(@sites) AND p.extent = @whole
+                    GROUP BY p.reference_id, o.normalized_name HAVING count(*) > 1
+                )
+                SELECT record.entity_id AS "Id", record.observation_id AS "Observation", record.reference_id AS "Site",
+                       record.normalized_name AS "Name", record.homepage AS "Homepage",
+                       record.address_fingerprint AS "Fingerprint", record.extent AS "Extent",
+                       record.registry_identifiers AS "Identifiers", record.invalid_siret AS "InvalidSiret",
+                       record.source AS "Source", record.revision AS "Revision", record.external_id AS "ExternalId",
+                       record.sha256 AS "DocumentSha256", record.url AS "Url",
+                       record.original_authority AS "Authority", record.original_reference AS "Reference",
+                       record.is_original AS "IsOriginal"
+                FROM sites
+                CROSS JOIN LATERAL (
+                    SELECT * FROM read_model.current_organization_presence
+                    WHERE reference_id = sites.reference_id OFFSET 0
+                ) record
+                """, new { sites, whole = nameof(OrganizationExtent.Whole) }), (record, origin) => record with { Origin = origin }, splitOn: nameof(AttestationOrigin.Authority));
+        return rows.ToArray();
+    }
+
     internal Task<IEnumerable<Witness>> WitnessesAsync(string[] keys) =>
         db.QueryAsync<Witness, AttestationOrigin, Witness>(Command("""
             SELECT entity_id AS "EntityId", observation_id AS "ObservationId", authority AS "Authority",

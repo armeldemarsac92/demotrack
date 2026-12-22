@@ -7,7 +7,7 @@ namespace Demotrack.Canonical;
 
 internal sealed class LobbyingPeopleObservations(LobbyingConnector connector) : ISnapshotReader
 {
-    internal const string MappingVersion = "agora_repertoire_opendata.json:lobbying-facts-v6";
+    internal const string MappingVersion = "agora_repertoire_opendata.json:lobbying-facts-v7";
     private const string MappingRevisionMarker = ":lobbying-facts-v";
 
     internal static int MappingRevision(string version)
@@ -43,7 +43,8 @@ internal sealed class LobbyingPeopleObservations(LobbyingConnector connector) : 
                 UsageName: first.UsageName, LobbyingSectors: sectors, LobbyingCategories: categories, LobbyingLocators: locators)
             {
                 IdentifierOrigin = LobbyingConnector.VerifiedSiren(first.IdentifierType, first.Identifier) is { } siren
-                    ? DeclarationOrigin(siren, declarations.Key) : null
+                    ? DeclarationOrigin(siren, declarations.Key) : null,
+                Presence = ReadPresence(declarations, declarations.Key)
             });
         }
 
@@ -162,6 +163,49 @@ internal sealed class LobbyingPeopleObservations(LobbyingConnector connector) : 
             });
     }
 
+    private static OrganizationPresence? ReadPresence(IEnumerable<LobbyingOrganization> declarations, string registration)
+    {
+        var first = declarations.First();
+        var origin = first.IdentifierType switch
+        {
+            "SIREN" when LobbyingConnector.VerifiedSiren(first.IdentifierType, first.Identifier) is { } siren =>
+                DeclarationOrigin(siren, registration),
+            "RNA" when Regex.IsMatch(first.Identifier, @"\AW[0-9]{9}\z") =>
+                DeclarationOrigin("rna", first.Identifier, registration),
+            "HATVP" => DeclarationOrigin("hatvp", first.Identifier, registration),
+            _ => null
+        };
+        if (origin is null)
+            return null;
+
+        var declaredSites = declarations.Where(row => row.HasWebsite).Select(row => row.Website).Distinct().ToArray();
+        var websites = declaredSites.OfType<OrganizationSite>().ToArray();
+        if (websites.Length == 0)
+            return null;
+
+        var category = first.Category is null ? null : ObservationNames.Normalize(first.Category);
+        var name = ObservationNames.Normalize(first.Name);
+        // The observation cites the first publication. Other declarations can reserve a host,
+        // but cannot supply a missing assertion or override incompatible declarations.
+        if (first.Website is null || declaredSites.Length != 1 || name.Length == 0 || !InstitutionalCategory(category) ||
+            declarations.Any(row => row.Category is null || ObservationNames.Normalize(row.Category) != category ||
+                ObservationNames.Normalize(row.Name) != name))
+            return new OrganizationPresence(origin, OrganizationExtent.Unspecified,
+                websites.Select(site => site with { IsHomepage = false }).Distinct().ToArray(), null);
+
+        // Missing permission, a missing address or inconsistent fingerprints all preclude an address claim.
+        var addresses = declarations.Select(row => row.Address).Distinct().ToArray();
+        var address = addresses.Length == 1 ? addresses[0] : null;
+        return new OrganizationPresence(origin, OrganizationExtent.Whole, websites, address);
+    }
+
+    private static bool InstitutionalCategory(string? category) => category is
+        "association" or "syndicat" or "organisation syndicale et professionnelle" or "organisation professionnelle" or
+        "federation professionnelle" or "chambre consulaire" or "fondation" or "societe commerciale" or
+        "societe commerciale et civile autre que cabinet d avocats et societe de conseil" or
+        "societe civile autre que cabinet d avocats" or "cooperative agricole" or
+        "etablissement public exercant une activite industrielle et commerciale" or "organisme de recherche";
+
     private static ObservationEvidence Evidence(string id, string locator, string recordId) =>
         new(id, locator, "declaration", ObservedOn: null, [], SourceRecordId: recordId);
 
@@ -174,7 +218,10 @@ internal sealed class LobbyingPeopleObservations(LobbyingConnector connector) : 
     // The declarant attests its identity in the public register. The editor of
     // the export only publishes that declaration.
     private static AttestationOrigin DeclarationOrigin(string siren, string registration) =>
-        new("declarant:siren:" + siren, registration, IsOriginal: true);
+        DeclarationOrigin("siren", siren, registration);
+
+    private static AttestationOrigin DeclarationOrigin(string identifierType, string identifier, string registration) =>
+        new($"declarant:{identifierType}:{identifier}", registration, IsOriginal: true);
 
     private static AttestationOrigin? ClientOrigin(string organization, string registrationLocator, string identifierType,
         string identifier, string externalId, string locator) =>

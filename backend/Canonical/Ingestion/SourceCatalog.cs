@@ -25,6 +25,7 @@ internal sealed record SourceAdapter(string Source, string MappingVersion, TimeS
     string? Client = null)
 {
     internal Func<ObservationDocument, string, DateTime?, bool>? Supersedes { get; init; }
+    internal Func<string, int>? ReadMappingRevision { get; init; }
     internal Func<string, string?>? DocumentWithdrawalAlias { get; init; }
     internal Func<IServiceProvider, IConfiguration, DateTimeOffset, CancellationToken, Task<(TimeSpan Delay, string? Outcome)>>? Collect { get; init; }
     internal Func<IConfiguration, bool>? Enabled { get; init; }
@@ -64,7 +65,8 @@ internal static class SourceCatalog
         Snapshot<MorbihanEnergiesCommitteeObservations>(MorbihanEnergiesCommitteeObservations.Source,
             MorbihanEnergiesCommitteeObservations.MappingVersion, Weekly),
         Snapshot<LobbyingPeopleObservations>(LobbyingConnector.Source, LobbyingPeopleObservations.MappingVersion,
-            Daily, services => services.TryAddSingleton<LobbyingConnector>()),
+            Daily, services => services.TryAddSingleton<LobbyingConnector>())
+            with { ReadMappingRevision = LobbyingPeopleObservations.MappingRevision },
         Filings<AssociationAccountObservations>(AssociationAccountObservations.Source,
             AssociationAccountObservations.MappingVersion, AssociationAccountObservations.DepositsKey,
             config => AssociationAccountObservations.Selection(config).Select(reference => reference.Id).ToArray()),
@@ -92,7 +94,7 @@ internal static class SourceCatalog
             return selection.Archive is { } day
                 ? await directory.ImportAttachmentsAsync(DateOnly.ParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture), token)
                 : await directory.ImportAsync(token, selection.ModifiedSince);
-        }),
+        }) { ReadMappingRevision = DilaObservations.MappingRevision },
         new(JorfConnector.Source, JorfStock.MappingVersion, Daily, RegisterJournal,
             async (services, selection, token) => await services.GetRequiredService<JorfStock>().ImportAsync(selection.Archive, token))
         {

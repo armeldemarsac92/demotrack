@@ -7,6 +7,8 @@ internal static class OrganizationIdentifiers
 {
     private sealed record Claim(long ObservationId, string Siren, string Purpose);
 
+    // The composite foreign key already binds the proof to the batch. Using
+    // its primary key avoids scanning the new, not yet analyzed batch per row.
     private const string Read = """
         SELECT o.observation_id AS "ObservationId", o.organization_kind AS "OrganizationKind",
                proof.assertion_kind AS "AssertionKind", o.registry_identifiers AS "RegistryIdentifiers",
@@ -17,7 +19,7 @@ internal static class OrganizationIdentifiers
                proof.source_record_id AS "SourceRecordId", proof.locator AS "Locator", doc.url AS "Url",
                doc.external_id AS "DocumentKey", doc.version AS "DocumentVersion"
         FROM ingestion.organization_observation o
-        JOIN ingestion.observation proof ON (proof.id, proof.batch_id) = (o.observation_id, o.batch_id)
+        JOIN ingestion.observation proof ON proof.id = o.observation_id
         JOIN ingestion.batch batch ON batch.id = o.batch_id
         LEFT JOIN ingestion.legal_unit_observation unit ON unit.batch_id = o.batch_id
         LEFT JOIN ingestion.observation_document linked ON linked.observation_id = proof.id

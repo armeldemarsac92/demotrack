@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Demotrack.Canonical;
 
 namespace Demotrack.Ingestion;
 
@@ -164,12 +165,14 @@ internal sealed partial class DilaConnector(IHttpClientFactory clients, TimeProv
 
             var (organizationId, externalId, name, locator, isDirectory) = serviceInfo;
             var recordUrl = WebUrl(Field(service, "url_service_public"));
-            var website = service.GetProperty("site_internet").EnumerateArray()
-                .Select(link => WebUrl(Field(link, "valeur"))).FirstOrDefault(url => url is not null);
+            var websites = service.GetProperty("site_internet").EnumerateArray()
+                .Select(link => WebUrl(Field(link, "valeur"))).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+            var website = websites.FirstOrDefault();
             var formerNames = service.GetProperty("ancien_nom").EnumerateArray()
                 .Select(value => value.GetString()?.Trim())
                 .OfType<string>().Where(value => value.Length > 0).Distinct().ToArray();
-            var siren = Field(service, "siren");
+            var suppliedSiren = Field(service, "siren");
+            var siren = suppliedSiren;
             var suppliedSiret = Field(service, "siret");
             siren = EntrepriseConnector.IsSiren(siren) ? siren : null;
             var siret = EntrepriseConnector.IsSiret(suppliedSiret) ? suppliedSiret : null;
@@ -188,9 +191,14 @@ internal sealed partial class DilaConnector(IHttpClientFactory clients, TimeProv
                     siren = legalUnit;
                 }
             }
+            var type = Field(service, "type_organisme");
             var organization = new DilaOrganization(
-                organizationId, externalId, name, Field(service, "type_organisme"), Field(service, "sigle"),
-                Field(service, "mission"), website, siren, siret, invalidSiret, formerNames, recordUrl, locator, isDirectory);
+                organizationId, externalId, name, type, Field(service, "sigle"),
+                Field(service, "mission"), website, siren, siret, invalidSiret, formerNames, recordUrl, locator, isDirectory)
+            {
+                Presence = ReadPresence(service, organizationId, type, isDirectory, websites, recordUrl,
+                    suppliedSiret, suppliedSiren, siren)
+            };
             if (!organizations.TryAdd(organizationId, organization))
             {
                 throw new InvalidDataException("Le référentiel DILA contient un identifiant de service en double.");
@@ -250,8 +258,62 @@ internal sealed partial class DilaConnector(IHttpClientFactory clients, TimeProv
                 IsDirectoryGrouping = organizations[link.ChildId].IsDirectory || organizations[link.ParentId].IsDirectory
             }).ToArray();
         rejected += hierarchy.Count - linked.Length;
-        return new DilaSnapshot(document, organizations.Values.ToArray(), positions.Values.OfType<DilaPosition>().ToArray(),
+        var subordinate = linked.Where(link => !link.IsDirectoryGrouping).Select(link => link.ChildId).ToHashSet(StringComparer.Ordinal);
+        var offices = organizations.Values.Select(organization =>
+            subordinate.Contains(organization.Id) && organization.Presence is { } presence
+                ? organization with { Presence = presence with { Extent = OrganizationExtent.Subdivision } }
+                : organization).ToArray();
+        return new DilaSnapshot(document, offices, positions.Values.OfType<DilaPosition>().ToArray(),
             linked, received, rejected, duplicates, contradictoryIdentifiers);
+    }
+
+    private static OrganizationPresence? ReadPresence(JsonElement service, string id, string? type,
+        bool isDirectory, string[] websites, string? recordUrl, string? suppliedSiret, string? suppliedSiren, string? siren)
+    {
+        if (isDirectory || Field(service, "statut_de_diffusion") != "true" || Field(service, "version_type") != "Publiable")
+            return null;
+
+        var extent = suppliedSiret is not null ? OrganizationExtent.Subdivision :
+            suppliedSiren != siren ? OrganizationExtent.Unspecified :
+            type is "Établissement public" or "Association d'utilité publique" or "Groupement d'intérêt public"
+                ? OrganizationExtent.Whole : OrganizationExtent.Unspecified;
+        return new OrganizationPresence(new("dila:annuaire", id, IsOriginal: true), extent,
+            websites.Where(url => url != recordUrl && !IsDirectoryWebsite(url))
+                .Select(OrganizationSite.From).OfType<OrganizationSite>().Distinct().ToArray(), PhysicalAddress(service));
+    }
+
+    private static bool IsDirectoryWebsite(string url)
+    {
+        var host = new Uri(url).Host.TrimEnd('.');
+        return host is "lannuaire.service-public.gouv.fr" or "lannuaire.service-public.fr"
+            or "annuaire.service-public.gouv.fr" or "annuaire.service-public.fr";
+    }
+
+    private static OrganizationAddress? PhysicalAddress(JsonElement service)
+    {
+        if (!service.TryGetProperty("adresse", out var addresses) || addresses.ValueKind != JsonValueKind.Array)
+            return null;
+
+        OrganizationAddress? result = null;
+        foreach (var address in addresses.EnumerateArray())
+        {
+            if (Field(address, "type_adresse") != "Adresse")
+                continue;
+
+            var street = Field(address, "numero_voie");
+            var postalCode = Field(address, "code_postal");
+            var city = Field(address, "nom_commune");
+            if (Field(address, "pays") != "France" || Field(address, "complement1") is not null ||
+                Field(address, "complement2") is not null || Field(address, "service_distribution") is not null ||
+                postalCode is not { Length: 5 } || !postalCode.All(char.IsAsciiDigit))
+                return null;
+
+            var physical = OrganizationAddress.From(street, postalCode, city, "FR");
+            if (physical is null || (result is not null && physical != result))
+                return null;
+            result = physical;
+        }
+        return result;
     }
 
     private static DilaService? ReadService(JsonElement service, int index)

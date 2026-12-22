@@ -8,7 +8,9 @@ internal sealed class RegisterIdentities(NpgsqlConnection db, NpgsqlTransaction 
     internal const string Organization = "official_organization_registration";
     internal const string Council = "exact_regional_council";
     internal const string LegalUnit = "exact_legal_unit_siren";
-    internal static readonly string[] Methods = [Person, Organization, Council, LegalUnit];
+    internal const string Presence = "organization_presence";
+    internal static readonly string[] RegistryMethods = [Person, Organization, Council, LegalUnit];
+    internal static readonly string[] Methods = [.. RegistryMethods, Presence];
 
     private readonly RegistrationRepository _registrations = new(db, tx, token);
 
@@ -33,15 +35,28 @@ internal sealed class RegisterIdentities(NpgsqlConnection db, NpgsqlTransaction 
         var directions = new IdentityDirections(proposals.Where(p => p.Decision.State == "confirmed")
             .Select(p => (p.Decision.ClaimantId, p.Decision.SubjectId)).ToHashSet());
         var repository = new IdentityDecisionRepository(db, tx);
-        foreach (var method in Methods)
+        var anchors = new HashSet<(Guid Root, Guid Alias)>();
+        foreach (var method in RegistryMethods)
         {
             var decisions = proposals.Where(item => item.Method == method).Select(item => item.Decision)
                 .Select(d => directions.Conflicts(d.ClaimantId, d.SubjectId) ? d with { State = "ambiguous" } : d)
                 .ToArray();
+            if (method == LegalUnit && numbers.Length != 0)
+                anchors.UnionWith(await new LegalUnitProfiles(db, tx, token).RefreshAsync(numbers, decisions));
+            else if (method != Person)
+                anchors.UnionWith(decisions.Where(d => d.State == "confirmed").Select(d => (d.ClaimantId, d.SubjectId)));
+            await SaveAsync(method, decisions);
+        }
+
+        // A contact may extend an existing profile, never change the direction
+        // or the eligibility of a stronger registration.
+        var contacts = await _registrations.ContactsAsync(related);
+        await SaveAsync(Presence, OrganizationPresenceResolution.Resolve(contacts, new IdentityDirections(anchors)));
+
+        async Task SaveAsync(string method, IdentityDecision[] decisions)
+        {
             var observations = previous.Where(item => item.Method == method).Select(item => item.Observation)
                 .Concat(decisions.Select(d => d.ClaimObservationId)).Distinct().ToArray();
-            if (method == LegalUnit && numbers.Length != 0)
-                await new LegalUnitProfiles(db, tx, token).RefreshAsync(numbers, decisions);
             if (observations.Length > 0)
                 await repository.SaveAsync(method, observations, decisions, origin, token);
         }
