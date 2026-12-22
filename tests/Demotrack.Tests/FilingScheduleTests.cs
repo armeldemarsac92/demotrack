@@ -124,6 +124,111 @@ public sealed class FilingScheduleTests
             """));
     });
 
+    [PostgreSqlFact]
+    public Task ACorrectionSettlesTheNoticeWithoutReplayingTheOtherReceipt() => WithDatabase(async (dataSource, db) =>
+    {
+        await using var services = new ServiceCollection().AddSingleton(dataSource)
+            .AddSingleton(TimeProvider.System).BuildServiceProvider();
+        var projection = new IdentityProjection(dataSource);
+        const string first = "bulletin-a", second = "bulletin-b";
+        const string left = "000000018-2025", right = "000000026-2025";
+        const string notice = "https://registre.test/avis-1";
+        var now = DateTimeOffset.UtcNow;
+        var a = Filing(left, 'a', now, notice);
+        var b = Filing(right, 'b', now, notice);
+        var correction = Filing(right, 'c', now, "https://registre.test/avis-2", revision: 1);
+
+        async Task Collect(string source, OrganizationFiling edition)
+        {
+            await FilingSchedule.CollectAsync(services, source, new Ledger(edition), TimeSpan.FromDays(1), null, default);
+            await FilingResponses.DeliverAsync(projection, db, source);
+        }
+
+        Task<IEnumerable<string>> Visible() => db.QueryAsync<string>(
+            "SELECT record_key FROM knowledge.current_filing ORDER BY record_key");
+
+        await Collect(first, a);
+        Assert.Equal([left], await Visible());
+        await Collect(second, b);
+        Assert.Empty(await Visible());
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("""
+            SELECT count(*) FROM knowledge.enrichment_request
+            WHERE kind = 'entreprises' AND outcome IS DISTINCT FROM 'withdrawn'
+            """));
+
+        await Collect(second, correction);
+        Assert.Equal([left, right], await Visible());
+        await Collect(second, b);
+        Assert.True(await projection.RebuildAsync(first, default));
+        Assert.Equal([left, right], await Visible());
+        Assert.Equal(3, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.consumer_receipts"));
+        Assert.Equal(3, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.filing_notice_transition"));
+        Assert.Equal(["000000018", "000000026"], await db.QueryAsync<string>("""
+            SELECT request_key FROM knowledge.enrichment_request
+            WHERE kind = 'entreprises' AND outcome IS DISTINCT FROM 'withdrawn' ORDER BY request_key
+            """));
+    });
+
+    [PostgreSqlFact]
+    public Task AWithheldCorrectionCannotReleaseAPreviouslyClaimedNotice() => WithDatabase(async (dataSource, db) =>
+    {
+        const string source = "public-ledger", left = "000000018-2025", right = "000000026-2025";
+        const string notice = "https://registre.test/avis-1";
+        var now = DateTimeOffset.UtcNow;
+        var a = Filing(left, 'a', now, notice);
+        var b = Filing(right, 'b', now, notice);
+        var correction = Filing(left, 'c', now, "https://registre.test/avis-2", revision: 1);
+        var projection = new IdentityProjection(dataSource);
+
+        await HistoricalFilings.AcceptAsync(dataSource, source, [a, b], default);
+        await FilingResponses.DeliverAsync(projection, db, source);
+        await new SnapshotStore(dataSource).WithdrawAsync(source, "document", left, default);
+        await HistoricalFilings.AcceptAsync(dataSource, source, [correction], default);
+        Assert.Empty(await db.QueryAsync<string>("SELECT record_key FROM knowledge.current_filing"));
+        Assert.True(await projection.RebuildAsync(source, default));
+        Assert.Empty(await db.QueryAsync<string>("SELECT record_key FROM knowledge.current_filing"));
+    });
+
+    [PostgreSqlFact]
+    public Task ALateClaimStillCountsWhenTheCurrentEditionOmitsTheReference() => WithDatabase(async (dataSource, db) =>
+    {
+        const string source = "public-ledger", left = "000000018-2025", right = "000000026-2025";
+        const string notice = "https://registre.test/avis-1";
+        var now = DateTimeOffset.UtcNow;
+        var earlier = Filing(left, 'a', now, notice);
+        var latest = Filing(left, 'c', now, revision: 1);
+        var other = Filing(right, 'b', now, notice);
+        var projection = new IdentityProjection(dataSource);
+
+        await HistoricalFilings.AcceptAsync(dataSource, source, [latest, other], default);
+        await FilingResponses.DeliverAsync(projection, db, source);
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM knowledge.current_filing"));
+
+        await HistoricalFilings.AcceptAsync(dataSource, source, [earlier], default);
+        Assert.Empty(await db.QueryAsync<string>("SELECT record_key FROM knowledge.current_filing"));
+        Assert.True(await projection.RebuildAsync(source, default));
+        Assert.Empty(await db.QueryAsync<string>("SELECT record_key FROM knowledge.current_filing"));
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.document"));
+    });
+
+    [PostgreSqlFact]
+    public Task AWithheldReceiptCanRecoverTheNoticeWithoutItsDocument() => WithDatabase(async (dataSource, db) =>
+    {
+        const string source = "public-ledger", left = "000000018-2025", right = "000000026-2025";
+        const string notice = "https://registre.test/avis-1";
+        var a = Filing(left, 'a', DateTimeOffset.UtcNow, notice);
+        var b = Filing(right, 'b', DateTimeOffset.UtcNow, notice);
+        await new SnapshotStore(dataSource).WithdrawAsync(source, "document", left, default);
+        await HistoricalFilings.AcceptAsync(dataSource, source, [a with { UniqueNotice = null }, b], default);
+        await FilingResponses.DeliverAsync(new IdentityProjection(dataSource), db, source);
+        Assert.Equal(right, await db.QuerySingleAsync<string>("SELECT record_key FROM knowledge.current_filing"));
+
+        await HistoricalFilings.AcceptAsync(dataSource, source, [a], default);
+        Assert.Empty(await db.QueryAsync<string>("SELECT record_key FROM knowledge.current_filing"));
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM ingestion.document"));
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.event_journal"));
+    });
+
     private sealed class Ledger(params OrganizationFiling[] records) : IFilingReader
     {
         public IReadOnlyList<string> SelectedKeys => records.Select(item => item.Document.ExternalId).ToArray();
@@ -136,15 +241,17 @@ public sealed class FilingScheduleTests
         }
     }
 
-    private static OrganizationFiling Filing(string key, char hash, DateTimeOffset collectedAt)
+    private static OrganizationFiling Filing(string key, char hash, DateTimeOffset collectedAt,
+        string? notice = null, int revision = 0)
     {
-        var document = new ObservationDocument(key, "filing:0", "Test",
+        var document = new ObservationDocument(key, $"filing:{revision}", "Test",
             "Dépôt fictif", "https://example.test/" + key, "Licence Ouverte", collectedAt, null, new string(hash, 64));
-        var observation = new OrganizationObservation(new("deposit:" + key, "Exercice", "official_record", null, [],
+        var observation = new OrganizationObservation(new("deposit:" + key, "Exercice", "official_record", null,
+            notice is null ? [] : [notice],
             SourceRecordId: key), "declarant:" + key[..9], "Association fictive", "legal_unit", "unknown", null, [],
             ["siren:" + key[..9]], SirenEvidence: SirenEvidence.Attestation)
         { IdentifierOrigin = new("declarant:siren:" + key[..9], key, true) };
-        return new(document, observation, 0);
+        return new(document, observation, revision) { UniqueNotice = notice };
     }
 
     private sealed class CollectionClock : TimeProvider

@@ -1118,7 +1118,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         JOIN knowledge.current_filing current ON (current.entity_id, current.document_id) =
             (owner.entity_id, duplicate.document_id)
         JOIN ingestion.observation active ON active.id = current.observation_id
-        WHERE NOT previous.active AND NOT previous.revoked
+        WHERE NOT previous.active AND NOT previous.notice_disputed AND NOT previous.revoked
           AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = original.id OFFSET 0)
           AND (active.external_id, active.locator) = (evidence.external_id, evidence.locator)
           AND EXISTS (SELECT FROM read_model.legal_unit_directory d

@@ -179,6 +179,63 @@ déjà retiré, les corrections, les retraits et la reconstruction. Les erreurs
 HTTP provoquées dans ces tests et les retraits locaux sont simulés. Ces
 contrôles ne mesurent ni la couverture nationale ni la tenue en charge.
 
+## Avis revendiqué par plusieurs dépôts
+
+Le [signalement sur #303](https://github.com/armeldemarsac92/demotrack/pull/303#issuecomment-7955882189)
+concerne deux clés différentes qui citent le même avis natif. Avec le binaire
+de #302, une sélection commune échoue avant admission. Deux sélections
+successives publient les deux dépôts. Avec #303, la première clé gagne et
+la seconde provoque un rejet. Aucune de ces issues ne prouve l’attribution.
+
+Chaque adaptateur transmet la référence de l’avis avec la preuve. Le moteur
+des dépôts mémorise son empreinte et retrouve les chaînes liées, y compris
+chez un autre lecteur. Le code C# réexamine les revendications et suspend
+les appuis concurrents dans la transaction qui constate le conflit. Chaque
+clé conserve son dernier reçu. Les transitions sont enregistrées dans
+`knowledge.filing_notice_transition`. Les autres chaînes restent autonomes.
+
+Une correction admissible désignant un autre avis ou une annulation documentée
+permet de réexaminer l’attribution. Une référence omise et une pièce interdite
+ne libèrent pas l’avis antérieur. Quand une ancienne référence arrive après
+une correction sans référence, le moteur peut enregistrer son empreinte
+sans republier l’édition remplacée. Le retrait reste prioritaire.
+
+### Contrôles de convergence du 22 décembre 2026
+
+- Deux références fictives liées à des unités différentes et une troisième
+  indépendante. Les tests croisent les ordres d’arrivée, le retrait préalable
+  de chaque côté, les sélections séparées, une correction et un autre lecteur.
+  Sur deux copies de #302, trois dépôts étaient initialement visibles. Après
+  migration et rejeu, les deux litigieux ont chacun une transition et leur
+  demande au registre est suspendue. La troisième demande reste éligible.
+  Les trois reçus sont conservés.
+- Sur schéma neuf dans un ordre et restauré dans l’ordre inverse, vérifier
+  l’en-tête `Age` pour la recherche, la fiche et le graphe avant d’admettre
+  la seconde référence. En 2,58 s et 4,99 s, avant livraison de l’événement
+  et avant les 30 s du cache, la recherche ne donne plus que le tiers. La
+  fiche, le graphe et l’ancienne preuve du premier dépôt répondent 404.
+  Même état après livraison, rejeu et reconstruction. Après correction,
+  trois fiches sont visibles, la preuve indépendante est inchangée et les
+  deux bases ont trois transitions et quatre reçus. Deux essais sans cache
+  chaud attesté pendant les tests concurrents ont été écartés.
+- Sur deux lecteurs fictifs, bloquer la résolution, mettre en attente la
+  correction de B puis la livraison de A et libérer le verrou. La livraison
+  relit la preuve après acquisition. Avant cette correction, le dépôt de A
+  était public sans sa fiche. Les deux sont maintenant visibles pour un seul
+  reçu. La migration elle-même passe les deux ordres de concurrence avec un
+  lecteur ou un rédacteur de la table des éditions.
+- Deux copies de collectes réelles de trois et neuf éditions ne produisent
+  aucun litige supplémentaire. Sur la seconde, après retrait local, les cinq
+  dépôts publics et leurs quatre unités demeurent consultables. Les 22
+  lectures HTTP des fiches, pièces et graphes répondent 200 avec les dates
+  et repères attendus. La copie intégrale de V passe de 607 à 608 migrations
+  puis rejoue sans changement des empreintes contrôlées, y compris les
+  332 686 contributions d’annuaire.
+
+Le conflit et la correction ont été provoqués en laboratoire. Aucun conflit
+de ce type n’a été observé sur les deux lots publics contrôlés. Les durées
+mesurent ces parcours locaux et ne qualifient pas la tenue en charge.
+
 ## Reproduire sur une base de qualification
 
 1. Renseigner les tableaux de configuration `AssociationAccounts:Deposits`

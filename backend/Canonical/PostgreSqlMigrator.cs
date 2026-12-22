@@ -12,6 +12,7 @@ internal sealed class PostgreSqlMigrator(NpgsqlDataSource dataSource)
     private const string ResourcePrefix = "Canonical.Migrations.";
     private const string BirthAttestations = "524za_birth_attestations.sql";
     private const string FilingEditions = "524zja_filing_editions.sql";
+    private const string FilingNoticeClaims = "524zn_filing_notice_claims.sql";
 
     public async Task ApplyAsync(CancellationToken cancellationToken)
     {
@@ -90,6 +91,8 @@ internal sealed class PostgreSqlMigrator(NpgsqlDataSource dataSource)
                 AssociationAccountObservations.NativeRevision);
         if (applied.Contains("524zm_presence_review.sql"))
             await new RegisterIdentities(connection, transaction, cancellationToken).RecheckExistingPresenceAsync();
+        if (applied.Contains(FilingNoticeClaims))
+            await new FilingNoticeReview(connection, transaction, cancellationToken).RestoreAsync();
 
         await transaction.CommitAsync(cancellationToken);
     }
@@ -103,7 +106,8 @@ internal sealed class PostgreSqlMigrator(NpgsqlDataSource dataSource)
         if (installed.ContainsKey("524f_person_birth_dates.sql") && !installed.ContainsKey(BirthAttestations))
             tables += "LOCK TABLE ingestion.person_birth_date IN ACCESS EXCLUSIVE MODE; ";
         if (installed.ContainsKey(FilingEditions) &&
-            (!installed.ContainsKey("524zjd_filing_closure.sql") || !installed.ContainsKey("524zje_filing_notice.sql")))
+            (!installed.ContainsKey("524zjd_filing_closure.sql") || !installed.ContainsKey("524zje_filing_notice.sql") ||
+             !installed.ContainsKey(FilingNoticeClaims)))
             tables += "LOCK TABLE ingestion.filing_edition IN ACCESS EXCLUSIVE MODE; ";
 
         if (tables.Length == 0)

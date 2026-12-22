@@ -534,6 +534,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             """, new { source, scope, key, keys },
             transaction, cancellationToken: token));
         var change = ProjectionChange.Withdrawal(source, scope, key);
+        await new FilingNoticeReview(connection, transaction, token).RecheckSourceAsync(source, "withdrawal");
         await new WithdrawalRechecks(connection, transaction, token).RefreshAsync(change);
         await PersonBirthDates.RemoveWithdrawnAsync(connection, transaction, source, token);
         await new FilingIdentity(connection, transaction, token).RefreshAsync(change, "withdrawal");

@@ -16,6 +16,18 @@ internal sealed class LegalUnitProjection(NpgsqlConnection connection, NpgsqlTra
         await new LegalUnitSupportRepository(connection, transaction, token).RefreshAsync(holders);
     }
 
+    internal async Task RecheckFilingsAsync(Guid[] batches)
+    {
+        var inputs = await _repository.InputsAsync(batches, null, null, registry: false, admitted: null);
+        var numbers = inputs.Select(input => input.Siren).Distinct().ToArray();
+        if (numbers.Length == 0)
+            return;
+
+        await _repository.LockAsync();
+        await _requests.InvalidateAsync(numbers, []);
+        await _requests.RequestTargetsAsync(numbers);
+    }
+
     internal async Task BackfillAsync()
     {
         var keys = (await connection.QueryAsync<string>(new CommandDefinition("""

@@ -12,6 +12,9 @@ internal sealed class FilingIdentityProjection(NpgsqlConnection db, NpgsqlTransa
         if (batches.Length == 0)
             return;
 
+        // A correction from another adapter may release this filing during
+        // delivery. Select its public evidence only after taking the shared lock.
+        await db.ExecuteAsync(Command(IdentityOperations.ResolutionLock));
         var affected = (await db.QueryAsync<Guid>(Command("""
             SELECT DISTINCT e.entity_id
             FROM ingestion.filing_edition f
@@ -48,7 +51,7 @@ internal sealed class FilingIdentityProjection(NpgsqlConnection db, NpgsqlTransa
             """, new { affected, selected }));
     }
 
-    private CommandDefinition Command(string sql, object args) => new(sql, args, tx, cancellationToken: token);
+    private CommandDefinition Command(string sql, object? args = null) => new(sql, args, tx, cancellationToken: token);
 
     private sealed record Proof(Guid EntityId, long ObservationId, string RecordKey, DateTime? PublishedOn);
 }
