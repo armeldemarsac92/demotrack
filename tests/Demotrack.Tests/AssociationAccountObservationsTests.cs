@@ -41,7 +41,7 @@ public sealed class AssociationAccountObservationsTests
         ["AssociationAccounts:Deposits:1"] = First
     }).Build();
 
-    private static AssociationAccountReading Read(string response, string reference, DateTimeOffset collectedAt) =>
+    private static OrganizationFiling Read(string response, string reference, DateTimeOffset collectedAt) =>
         AssociationAccountObservations.ReadJson(Encoding.UTF8.GetBytes(response), AssociationAccountReference.Parse(reference)!, collectedAt);
 
     [Fact]
@@ -103,17 +103,23 @@ public sealed class AssociationAccountObservationsTests
         var corrected = Read(FirstResponse.Replace("\"dca_rectificatif_version\":0", "\"dca_rectificatif_version\":1",
                 StringComparison.Ordinal).Replace("Nuages", "Ciels", StringComparison.Ordinal), First, time.AddMinutes(1));
 
-        async Task<SnapshotResult> Publish(params AssociationAccountReading[] readings)
+        long projected = 0;
+        async Task<SnapshotResult> Publish(params OrganizationFiling[] readings)
         {
-            var result = await AssociationAccountObservations.AcceptAsync(dataSource, readings, default);
+            var result = await HistoricalFilings.AcceptAsync(dataSource, source, readings, default);
             Assert.Equal("accepted", result.Outcome);
-            await projection.ProjectAsync(ObservationBatchAccepted.Create(result.BatchId!.Value, source, result.Revision), default);
+            var batches = await db.QueryAsync<(Guid Id, long Revision)>("""
+                SELECT id, revision FROM ingestion.batch WHERE source = @source AND revision > @projected ORDER BY revision DESC
+                """, new { source, projected });
+            foreach (var batch in batches)
+                await projection.ProjectAsync(ObservationBatchAccepted.Create(batch.Id, source, batch.Revision), default);
+            projected = result.Revision;
             return result;
         }
 
         await Publish(first, second);
         var current = await Publish(corrected, second);
-        var replay = await AssociationAccountObservations.AcceptAsync(dataSource,
+        var replay = await HistoricalFilings.AcceptAsync(dataSource, source,
             [first with { Document = first.Document with { CollectedAt = time.AddMinutes(2) } }, second], default);
         Assert.Equal("preserved-current-edition", replay.Outcome);
         Assert.Equal(current.Revision, replay.Revision);
@@ -122,10 +128,17 @@ public sealed class AssociationAccountObservationsTests
             """, new { source, First, Second }));
 
         // A deposit omitted from the selection still cannot be reintroduced at an older native version.
-        await Publish(second);
+        var omitted = await HistoricalFilings.AcceptAsync(dataSource, source, [second], default);
+        Assert.Equal("unchanged", omitted.Outcome);
+        Assert.Equal(current.Revision, omitted.Revision);
+        Assert.Equal(corrected.Document.Sha256, await db.QuerySingleOrDefaultAsync<string>("""
+            SELECT doc.sha256 FROM knowledge.direct_organization_siren claim
+            JOIN ingestion.document doc ON doc.id = claim.document_id
+            WHERE claim.source = @source AND claim.siren = '000000018'
+            """, new { source }));
         Assert.Equal("preserved-current-edition",
-            (await AssociationAccountObservations.AcceptAsync(dataSource, [first, second], default)).Outcome);
-        await Publish(corrected, second);
+            (await HistoricalFilings.AcceptAsync(dataSource, source, [first, second], default)).Outcome);
+        Assert.True(await projection.RebuildAsync(source, default));
 
         var attachments = (await db.QueryAsync<(string Siren, string Url, string Sha256)>("""
             SELECT claim.siren, doc.url, doc.sha256 FROM knowledge.direct_organization_siren claim
@@ -139,7 +152,7 @@ public sealed class AssociationAccountObservationsTests
         Assert.Equal("000000026", await db.QuerySingleAsync<string>("""
             SELECT siren FROM knowledge.direct_organization_siren WHERE source = @source
             """, new { source }));
-        Assert.Equal("unchanged", (await AssociationAccountObservations.AcceptAsync(dataSource, [corrected, second], default)).Outcome);
+        Assert.Equal("unchanged", (await HistoricalFilings.AcceptAsync(dataSource, source, [corrected, second], default)).Outcome);
         Assert.Equal(0, await db.ExecuteScalarAsync<int>("""
             SELECT count(*) FROM knowledge.direct_organization_siren
             WHERE source = @source AND siren = '000000018'
@@ -161,8 +174,9 @@ public sealed class AssociationAccountObservationsTests
         config["Sync:Sources:jo-associations"] = "true";
         Assert.True(adapter.IsEnabled(config));
         config["AssociationAccounts:Deposits:0"] = "000000018_31122023";
-        Assert.Contains("un seul", Assert.Throws<InvalidDataException>(() =>
-            AssociationAccountObservations.Selection(config)).Message);
+        Assert.Equal(2, AssociationAccountObservations.Selection(config).Length);
+        config["AssociationAccounts:Deposits:0"] = First;
+        Assert.Throws<InvalidDataException>(() => AssociationAccountObservations.Selection(config));
         var empty = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Sync:Sources:jo-associations"] = "true"

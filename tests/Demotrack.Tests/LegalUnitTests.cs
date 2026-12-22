@@ -15,7 +15,7 @@ using static Demotrack.Tests.PostgreSqlTest;
 
 namespace Demotrack.Tests;
 
-public sealed class LegalUnitTests
+public sealed partial class LegalUnitTests
 {
     [PostgreSqlFact]
     public Task UneInscriptionNeConfirmePasUneIdentiteEtLesDeuxSuiventLeursPreuves() =>
