@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
 using Dapper;
+using Demotrack.Canonical.Ingestion;
+using Demotrack.Canonical.Knowledge;
 using Npgsql;
 
 namespace Demotrack.Canonical;
@@ -67,6 +69,12 @@ internal sealed class PostgreSqlMigrator(NpgsqlDataSource dataSource)
                 await Ingestion.BirthAttestationMigration.ApplyAsync(connection, transaction, command, cancellationToken);
             else
                 await connection.ExecuteAsync(command);
+            if (filename == "524za_organization_identifiers.sql")
+                await OrganizationIdentifiers.BackfillAsync(connection, transaction, cancellationToken);
+            if (filename == "524zab_client_identifiers.sql")
+                await LobbyingClientIdentifiers.BackfillAsync(connection, transaction, cancellationToken);
+            if (filename.StartsWith("524zd_legal_unit_links.", StringComparison.Ordinal))
+                await new LegalUnitProjection(connection, transaction, cancellationToken).BackfillAsync();
             await connection.ExecuteAsync(new CommandDefinition(
                 "INSERT INTO operations.schema_migration (filename, sha256) VALUES (@filename, @sha256)",
                 new { filename, sha256 }, transaction, cancellationToken: cancellationToken));

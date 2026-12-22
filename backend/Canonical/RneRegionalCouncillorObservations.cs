@@ -97,7 +97,10 @@ internal sealed class RneRegionalCouncillorObservations(IHttpClientFactory clien
             if (councils.TryAdd(code, region))
             {
                 observations.Add(new OrganizationObservation(evidence, councilKey, $"Conseil régional ({region})",
-                    "regional_council", "public", null, [], [$"insee:region:{code}"], RegistryAuthority: true));
+                    "regional_council", "public", null, [], [$"insee:region:{code}"], RegistryAuthority: true)
+                {
+                    IdentifierOrigin = CouncilOrigin(code)
+                });
             }
             else if (councils[code] != region)
             {
@@ -156,6 +159,21 @@ internal sealed class RneRegionalCouncillorObservations(IHttpClientFactory clien
 
     // A row attests the value in this register. Its key is not a permanent
     // person identifier and contains no part of the private date.
+    private static AttestationOrigin CouncilOrigin(string code) => new("rne", "region:" + code, IsOriginal: true);
+
+    internal static RecoveredOrganizationIdentifier? RestoreCouncil(RecordedOrganizationIdentifier row)
+    {
+        if (row.Url != DatasetUrl || row.DocumentKey != ResourceId || row.OrganizationKind != "regional_council"
+            || row.AssertionKind != "official_record" || !row.RegistryAuthority || row.Scope.Length != 0
+            || !row.Locator.StartsWith("csv:row:", StringComparison.Ordinal)
+            || row.RegistryIdentifiers is not [string identifier] || !identifier.StartsWith("insee:region:", StringComparison.Ordinal))
+            return null;
+
+        var code = identifier["insee:region:".Length..];
+        return code.Length == 2 && code.All(char.IsAsciiDigit) && row.Entity == $"{Source}:org:{code}" && row.ExternalId == row.Entity
+            ? new(CouncilOrigin(code)) : null;
+    }
+
     private static AttestationOrigin BirthOrigin(string rowId) => new("rne", rowId, IsOriginal: true);
 
     internal static AttestationOrigin? RestoreBirthOrigin(RecordedBirth record)

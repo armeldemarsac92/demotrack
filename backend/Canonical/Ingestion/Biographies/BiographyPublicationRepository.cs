@@ -155,7 +155,11 @@ internal static class BiographyPublicationRepository
                     SELECT @role, document_id, support_kind, asserted_siren, locator, nature, record_url, observed_organization_on,
                         verified_facts, withdrawal_sources, record_wide_withdrawal,
                         reading_document_id, reading_attempt_id, reading_input_sha256, reading_facts_sha256
-                    FROM ingestion.biography_attachment WHERE role_observation_id = @prior
+                    FROM ingestion.biography_attachment WHERE role_observation_id = @prior;
+                    INSERT INTO ingestion.biography_identifier_origin (role_observation_id, document_id,
+                        original_authority, original_reference, is_original)
+                    SELECT @role, document_id, original_authority, original_reference, is_original
+                    FROM ingestion.biography_identifier_origin WHERE role_observation_id = @prior
                     """, new { role, prior }, tx, cancellationToken: token));
             return;
         }
@@ -199,6 +203,7 @@ internal static class BiographyPublicationRepository
                 readingFacts = support.Reading?.FactsSha256
             }, tx, cancellationToken: token));
         }
+        await BiographyIdentifierOrigins.RestoreAsync(db, tx, role, token);
     }
 
     private static async Task<long> SaveSupportDocumentAsync(NpgsqlConnection db, NpgsqlTransaction tx,

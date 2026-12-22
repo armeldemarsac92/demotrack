@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Dapper;
 using Demotrack.Canonical.Ingestion;
+using Demotrack.Canonical.Knowledge;
 using Demotrack.Ingestion;
 using Npgsql;
 using static Demotrack.Canonical.BiographyValues;
@@ -69,11 +70,18 @@ internal static class BiographyCaptureRepository
         }, tx,
             cancellationToken: token));
 
-    internal static Task WithdrawGoneAsync(NpgsqlConnection db, NpgsqlTransaction tx, string source, string[] gone, CancellationToken token) =>
-        db.ExecuteAsync(new CommandDefinition("""
+    internal static async Task WithdrawGoneAsync(NpgsqlConnection db, NpgsqlTransaction tx, string source, string[] gone, CancellationToken token)
+    {
+        if (gone.Length == 0)
+            return;
+        var withdrawals = new WithdrawalRechecks(db, tx, token);
+        await withdrawals.RememberAsync();
+        await db.ExecuteAsync(new CommandDefinition("""
             INSERT INTO ingestion.withdrawal (source, scope, external_id)
             SELECT @source, 'document', key FROM unnest(@gone) key ON CONFLICT DO NOTHING
             """, new { source, gone }, tx, cancellationToken: token));
+        await withdrawals.RefreshAsync();
+    }
 
     internal static Task RefreshCaptureTimeAsync(NpgsqlConnection db, NpgsqlTransaction tx, string source, DateTimeOffset collectedAt, CancellationToken token) =>
         db.ExecuteAsync(new CommandDefinition("UPDATE ingestion.biography_capture SET captured_at = @collectedAt WHERE source = @source",

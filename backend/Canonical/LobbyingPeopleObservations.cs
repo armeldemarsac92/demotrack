@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Ingestion;
 
@@ -39,7 +40,11 @@ internal sealed class LobbyingPeopleObservations(LobbyingConnector connector) : 
             observations.Add(new OrganizationObservation(
                 evidence, declarations.Key, first.Name, "registered_interest_organization", "unknown",
                 categories.Length > 1 ? "Représentant d’intérêts" : first.Category, [], RegistryIdentifiers(first),
-                UsageName: first.UsageName, LobbyingSectors: sectors, LobbyingCategories: categories, LobbyingLocators: locators));
+                UsageName: first.UsageName, LobbyingSectors: sectors, LobbyingCategories: categories, LobbyingLocators: locators)
+            {
+                IdentifierOrigin = LobbyingConnector.VerifiedSiren(first.IdentifierType, first.Identifier) is { } siren
+                    ? DeclarationOrigin(siren, declarations.Key) : null
+            });
         }
 
         foreach (var organization in snapshot.Organizations)
@@ -89,7 +94,11 @@ internal sealed class LobbyingPeopleObservations(LobbyingConnector connector) : 
                     WithdrawalAliases = organizationId == clientKey ? [organizationId] : [organizationId, clientKey]
                 };
                 observations.Add(new LobbyingClientObservation(clientEvidence, organizationId, client.IdentifierType,
-                    client.Identifier, client.Name, client.IsFormer, client.AddedAt, client.DeactivatedAt, client.CeasedOn));
+                    client.Identifier, client.Name, client.IsFormer, client.AddedAt, client.DeactivatedAt, client.CeasedOn)
+                {
+                    IdentifierOrigin = ClientOrigin(organizationId, organization.Locator, client.IdentifierType,
+                        client.Identifier, mentionId, client.Locator)
+                });
                 received++;
             }
 
@@ -161,6 +170,49 @@ internal sealed class LobbyingPeopleObservations(LobbyingConnector connector) : 
             out var parsed) ? parsed : null;
 
     private static DateOnly? ToDate(DateTime? value) => value is { } time ? DateOnly.FromDateTime(time) : null;
+
+    // The declarant attests its identity in the public register. The editor of
+    // the export only publishes that declaration.
+    private static AttestationOrigin DeclarationOrigin(string siren, string registration) =>
+        new("declarant:siren:" + siren, registration, IsOriginal: true);
+
+    private static AttestationOrigin? ClientOrigin(string organization, string registrationLocator, string identifierType,
+        string identifier, string externalId, string locator) =>
+        identifierType == "SIREN" && BusinessNumbers.IsSiren(identifier) &&
+        externalId == $"{organization}:client:SIREN:{identifier}" &&
+        Regex.IsMatch(registrationLocator, @"\A\$\.publications\[[0-9]+\]\z") &&
+        Regex.IsMatch(locator, @"\A\$\.publications\[[0-9]+\]\.clients\[[0-9]+\]\z") &&
+        locator.StartsWith(registrationLocator + ".clients[", StringComparison.Ordinal)
+            ? new("declarant:" + organization, externalId, IsOriginal: true) : null;
+
+    internal static AttestationOrigin? RestoreClientOrigin(RecordedLobbyingClient record)
+    {
+        if (record.Source != LobbyingConnector.Source || record.BatchUrl != LobbyingConnector.ExportUrl ||
+            record.DocumentUrl != LobbyingConnector.ExportUrl || record.RegistrantExternalId != record.OrganizationKey ||
+            record.RegistrantRecordId != record.OrganizationKey || record.ClientRecordId != record.ExternalId ||
+            !Regex.IsMatch(record.RegistrantLocator, @"\A\$\.publications\[[0-9]+\]\z"))
+            return null;
+
+        foreach (var locator in record.RegistrantLocators ?? [record.RegistrantLocator])
+            if (ClientOrigin(record.OrganizationKey, locator, record.IdentifierType, record.Identifier,
+                record.ExternalId, record.Locator) is { } origin)
+                return origin;
+        return null;
+    }
+
+    internal static string[] ClientWithdrawalAliases(RecordedLobbyingClient record) =>
+        [record.OrganizationKey, LobbyingConnector.OrganizationId(record.IdentifierType, record.Identifier)];
+
+    internal static RecoveredOrganizationIdentifier? RestoreIdentifierOrigin(RecordedOrganizationIdentifier record)
+    {
+        if (record is not { OrganizationKind: "registered_interest_organization", AssertionKind: "declaration", Siren: { } siren } ||
+            !BusinessNumbers.IsSiren(siren) || record.Scope != "" || record.Url != LobbyingConnector.ExportUrl ||
+            record.Entity != LobbyingConnector.OrganizationId("SIREN", siren) || record.ExternalId != record.Entity ||
+            record.SourceRecordId != record.ExternalId || !record.Locator.StartsWith("$.publications[", StringComparison.Ordinal) ||
+            !record.Locator.EndsWith(']'))
+            return null;
+        return new(DeclarationOrigin(siren, record.Entity));
+    }
 
     private static string[] RegistryIdentifiers(LobbyingOrganization organization) => organization.IdentifierType switch
     {

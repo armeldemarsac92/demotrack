@@ -47,9 +47,9 @@ internal sealed class PositionEpisodes
     }
 
     public static async Task<Dictionary<long, PositionEpisode>> ForObservationsAsync(NpgsqlConnection connection,
-        NpgsqlTransaction transaction, long[] observationIds, CancellationToken token)
+        NpgsqlTransaction transaction, long[] observationIds, CancellationToken token, GraphIdentityReads? identities = null)
     {
-        var repository = new PositionEpisodeRepository(connection, transaction);
+        var repository = new PositionEpisodeRepository(connection, transaction, identities);
         var plan = await PrepareAsync(repository, observationIds.Distinct().ToArray(), false, false, false, token);
         var selection = await plan.ForPageAsync(observationIds, token);
         return observationIds.Distinct().Where(selection.Episodes.ContainsKey)

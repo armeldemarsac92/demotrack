@@ -22,9 +22,29 @@ internal sealed class IdentityExclusionRepository(NpgsqlConnection connection, N
             reasons = pairs.Select(pair => pair.Reason ?? defaultReason).ToArray()
         }));
 
-    internal Task<(int Changed, bool Conflict)> ApplyGroupAsync(bool restore, Guid? id, string key, string? kind, Guid reviewId) =>
-        connection.QuerySingleAsync<(int, bool)>(Command(restore ? RestoreGroup : RevokeGroup + ConflictResult,
-            new { id, key, kind, reviewId }));
+    internal async Task<(int Changed, bool Conflict)> ApplyGroupAsync(bool restore, Guid? id, string key, string? kind, Guid reviewId)
+    {
+        if (restore)
+            return await connection.QuerySingleAsync<(int, bool)>(Command(RestoreGroup, new { id, key, kind, reviewId }));
+
+        var candidates = (await connection.QueryAsync<(Guid Id, string Kind, Guid? Equivalent)>(Command("""
+            SELECT i.id, i.kind, read_model.equivalent_organization_anchor(CASE WHEN i.kind = 'organization' THEN i.id END)
+            FROM knowledge.identity i
+            WHERE (@kind::text IS NULL OR @kind = i.kind)
+              AND (i.id = @id OR (@id::uuid IS NULL AND i.source_entity_id = @key))
+            """, new { id, key, kind }))).ToArray();
+        var reader = new GraphIdentityReads(connection, transaction, token);
+        var visible = await reader.ResolveAsync(candidates.Select(candidate => candidate.Id).ToArray());
+        var anchors = candidates.Where(candidate => visible.TryGetValue(candidate.Id, out var node) &&
+                node.Kind == candidate.Kind && (candidate.Kind != "organization" || node.Id == (candidate.Equivalent ?? candidate.Id)))
+            .Select(candidate => visible[candidate.Id]).DistinctBy(node => node.Id).ToArray();
+        if (anchors.Length != 1)
+            return (0, false);
+        var anchor = anchors[0];
+        var members = (await reader.ScopesAsync([(anchor.Id, anchor.Kind)], 0)).Single().Members;
+        return await connection.QuerySingleAsync<(int, bool)>(Command(RevokeGroup + ConflictResult,
+            new { anchorId = anchor.Id, members, reviewId }));
+    }
 
     private const string InputPairs = """
         WITH supplied AS (
@@ -82,23 +102,12 @@ internal sealed class IdentityExclusionRepository(NpgsqlConnection connection, N
     // Resolve the public graph group, including an alias or the historical source key.
     // Capture all of its published member pairs in a single review.
     private const string RevokeGroup = """
-        WITH anchors AS MATERIALIZED (
-            SELECT DISTINCT root.entity_id
-            FROM knowledge.identity i
-            CROSS JOIN LATERAL read_model.resolve_public_graph_node(i.id) root
-            WHERE i.kind = root.kind AND i.kind IN ('person','organization')
-              AND (@kind::text IS NULL OR @kind = i.kind)
-              AND (i.kind <> 'organization' OR root.entity_id = coalesce(read_model.equivalent_organization_anchor(i.id), i.id))
-              AND (i.id = @id OR (@id::uuid IS NULL AND i.source_entity_id = @key))
-              AND EXISTS (SELECT FROM read_model.published_identity p WHERE p.entity_id = i.id)
-        ), anchor AS MATERIALIZED (
-            SELECT i.id, i.kind, i.source_entity_id FROM knowledge.identity i
-            WHERE i.id IN (SELECT entity_id FROM anchors) AND (SELECT count(*) FROM anchors) = 1
+        WITH anchor AS MATERIALIZED (
+            SELECT id, kind, source_entity_id FROM knowledge.identity WHERE id = @anchorId
         ), members AS MATERIALIZED (
             SELECT DISTINCT anchor.kind AS entity_kind, p.source COLLATE "C" AS source, p.source_entity_id COLLATE "C" AS source_entity_id
             FROM anchor
-            CROSS JOIN LATERAL read_model.graph_incidence(anchor.id, anchor.kind, 0) incidence
-            CROSS JOIN LATERAL unnest(incidence.members) member(id)
+            CROSS JOIN unnest(@members::uuid[]) member(id)
             CROSS JOIN LATERAL (
                 SELECT p.source, p.source_entity_id FROM read_model.published_identity p
                 WHERE p.entity_id = member.id AND p.kind = anchor.kind

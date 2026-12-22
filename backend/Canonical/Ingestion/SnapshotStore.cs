@@ -48,11 +48,17 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
     internal static async Task<SnapshotResult> AcceptAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         ObservationSnapshot snapshot, string scope, long? correctedRevision, CancellationToken cancellationToken,
         IAsyncEnumerator<ParliamentaryBallot>? ballots = null, IAsyncEnumerator<ParliamentaryAmendment>? amendments = null,
-        PublicContracts? contracts = null, PrivateAdmission? privateAdmission = null)
+        PublicContracts? contracts = null, PrivateAdmission? privateAdmission = null,
+        IReadOnlyDictionary<string, ObservationDocument>? proofs = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(snapshot.Source);
         var streamed = ballots is not null || amendments is not null || contracts is not null;
         PositionHistory.Validate(snapshot, scope, streamed);
+        if (proofs is not null && (streamed || privateAdmission is not null || snapshot.ReviewOnly ||
+            snapshot.RetainPositionHistory || proofs.Count != snapshot.Observations.Count ||
+            snapshot.Observations.Any(o => !o.Evidence.IsPublic || o.Evidence.Capture is not null ||
+                !proofs.ContainsKey(o.Evidence.ExternalId))))
+            throw new InvalidDataException("Chaque observation publique doit être liée à sa pièce d’origine.");
         if (privateAdmission != PrivateAdmission.Review && snapshot.Observations.Any(o => o is DocumentaryReviewObservation))
             throw new InvalidDataException("Une proposition documentaire exige une admission en revue interne.");
         var overlapping = snapshot.Overlapping;
@@ -87,12 +93,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                 o is DocumentaryReviewObservation && !o.Evidence.IsPublic) => "private_facts",
             _ => throw new InvalidDataException("La décision de droits ne correspond pas à la capture privée.")
         };
-        IEnumerable<string> documentKeys = document.WithdrawalAliases;
-        if (document.PublicKey is { } publicKey)
-            documentKeys = documentKeys.Append(publicKey);
-        var aliases = documentKeys.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-        if (aliases.Any(string.IsNullOrWhiteSpace))
-            throw new InvalidDataException("Une clé de retrait ne peut pas être vide.");
+        var aliases = SnapshotDocuments.WithdrawalKeys(document);
 
         async Task<bool> DocumentWithdrawnAsync()
         {
@@ -312,29 +313,11 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
         // filtered during insertion. Never commit a batch without its event.
         const string savepoint = "accept_observation_snapshot";
         await transaction.SaveAsync(savepoint, cancellationToken);
-        var documentId = await connection.QuerySingleAsync<long>(Command("""
-            INSERT INTO ingestion.document (source, external_id, version, producer, title, url, license, collected_at,
-                                            published_on, sha256, provider_updated_at, withdrawal_aliases, public_key)
-            VALUES (@Source, @ExternalId, @Version, @Producer, @Title, @Url, @License, @CollectedAt,
-                    CAST(@PublishedOn AS date), @Sha256, @ProviderUpdatedAt, @aliases, @PublicKey)
-            ON CONFLICT (source, external_id, version, sha256) DO UPDATE SET sha256 = EXCLUDED.sha256
-            RETURNING id
-            """, new
-        {
-            snapshot.Source,
-            document.ExternalId,
-            document.Version,
-            document.Producer,
-            document.Title,
-            document.Url,
-            document.License,
-            document.PublicKey,
-            CollectedAt = document.CollectedAt.ToUniversalTime(),
-            aliases,
-            PublishedOn = document.PublishedOn?.ToDateTime(TimeOnly.MinValue),
-            document.Sha256,
-            ProviderUpdatedAt = document.ProviderUpdatedAt?.ToUniversalTime()
-        }));
+        var withdrawals = new WithdrawalRechecks(connection, transaction, cancellationToken);
+        await withdrawals.RememberAsync();
+        var documents = new SnapshotDocuments(connection, transaction, snapshot.Source, cancellationToken);
+        var documentId = await documents.SaveAsync(document, aliases);
+        var linkedDocuments = proofs is null ? null : await documents.SaveProofsAsync(proofs);
 
         var history = snapshot.RetainPositionHistory || !streamed && PositionHistory.TracksDirectoryEvidence(snapshot, scope)
             ? new PositionHistoryRepository(connection, transaction, cancellationToken) : null;
@@ -441,7 +424,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             {
                 var types = await PositionTypeCatalog.ResolveAsync(connection, transaction,
                     group.OfType<PositionObservation>().Where(IsPublic), cancellationToken);
-                var rows = new { BatchId = batchId, snapshot.Source, Rows = SerializeObservations(group, types) };
+                var rows = new { BatchId = batchId, snapshot.Source, Rows = SerializeObservations(group, types, linkedDocuments) };
                 if (group.Any(item => item.Evidence.WithdrawalGroup is not null))
                     await connection.ExecuteAsync(Command("""
                         SELECT ingestion.restrict_members(@Source, NULL, CAST(@Rows AS jsonb))
@@ -465,11 +448,17 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             return new SnapshotResult(null, revision, "withdrawn", 0);
         }
 
+        await OrganizationIdentifiers.SaveAsync(connection, transaction, batchId, snapshot, scope, cancellationToken);
+        await LobbyingClientIdentifiers.SaveAsync(connection, transaction, batchId, snapshot, cancellationToken);
+        if (snapshot.RegisterCheck is { } check)
+            await new LegalUnitProjection(connection, transaction, cancellationToken).RecheckBuyerAsync(check.Siren);
+
         if (history is not null)
             await history.SaveAsync(batchId, documentId, snapshot.Corrections, admitted.Keys.ToArray());
         if (privateAdmission == PrivateAdmission.Review)
             await DocumentaryReviewStaging.PersistAsync(snapshot, connection, transaction, batchId, cancellationToken);
         await SaveAssignmentsAsync(connection, transaction, batchId, snapshot.AssignmentProofs, cancellationToken);
+        await withdrawals.RefreshAsync();
         await connection.ExecuteAsync(Command("UPDATE ingestion.source SET revision = @Revision WHERE key = @Source",
             new { snapshot.Source, Revision = nextRevision }));
         await PostgreSqlOutbox.RecordAsync(connection, transaction,
@@ -519,9 +508,9 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             SELECT ingestion.restrict_members(@source, @key, NULL) WHERE @scope = 'observation';
             """, new { source, scope, key, keys },
             transaction, cancellationToken: token));
-        await PersonBirthDates.RemoveWithdrawnAsync(connection, transaction, source, token);
         var change = ProjectionChange.Withdrawal(source, scope, key);
-        await new RegisterIdentities(connection, transaction, token).RefreshAsync(change, "withdrawal");
+        await new WithdrawalRechecks(connection, transaction, token).RefreshAsync(change);
+        await PersonBirthDates.RemoveWithdrawnAsync(connection, transaction, source, token);
         await new FilingIdentity(connection, transaction, token).RefreshAsync(change, "withdrawal");
         await RecusalProjection.RefreshAsync(connection, transaction, source, token);
         await IdentityProjection.RecheckPositionHistoryAsync(connection, transaction, source, token);
@@ -625,7 +614,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
         observation.Evidence.IsPublic && observation is not PositionObservation { TemporalStatus: "planned" } &&
         (observation is not PositionObservation { TemporalConflict: true } || observation.Evidence.AssertionKind == "declaration");
 
-    private static string SerializeObservations(IReadOnlyList<Observation> observations, IReadOnlyDictionary<string, string> types) =>
+    private static string SerializeObservations(IReadOnlyList<Observation> observations, IReadOnlyDictionary<string, string> types,
+        IReadOnlyDictionary<string, long>? linkedDocuments) =>
         JsonSerializer.Serialize(observations.Select(observation =>
         {
             var evidence = observation.Evidence;
@@ -679,7 +669,8 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                 cited_acts = named?.Citations.Select(act => act.Key).Distinct().ToArray(),
                 registered_url = registration?.Url,
                 needs_registration = named?.RequiresRegistration,
-                proof_id = evidence.Capture?.Approval.DocumentId,
+                proof_id = linkedDocuments is not null && linkedDocuments.TryGetValue(evidence.ExternalId, out var linkedDocument)
+                    ? linkedDocument : evidence.Capture?.Approval.DocumentId,
                 recusal = observation is RecusalObservation item ? RecusalFields(item) : null,
                 withdrawal_aliases = HasProjectionKey(observation)
                     ? (evidence.WithdrawalAliases ?? []).Append(evidence.SourceRecordId!).Distinct()

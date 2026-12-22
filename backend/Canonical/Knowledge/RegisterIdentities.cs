@@ -7,7 +7,8 @@ internal sealed class RegisterIdentities(NpgsqlConnection db, NpgsqlTransaction 
     internal const string Person = "exact_provider_id";
     internal const string Organization = "official_organization_registration";
     internal const string Council = "exact_regional_council";
-    internal static readonly string[] Methods = [Person, Organization, Council];
+    internal const string LegalUnit = "exact_legal_unit_siren";
+    internal static readonly string[] Methods = [Person, Organization, Council, LegalUnit];
 
     private readonly RegistrationRepository _registrations = new(db, tx, token);
 
@@ -22,7 +23,10 @@ internal sealed class RegisterIdentities(NpgsqlConnection db, NpgsqlTransaction 
         var related = await _registrations.LockAndExpandAsync(keys);
         var previous = await _registrations.PreviousAsync(related);
         var witnesses = await _registrations.WitnessesAsync(related);
-        var proposals = Match(witnesses).ToList();
+        var numbers = related.Where(BusinessNumbers.IsSiren).ToArray();
+        var units = new LegalUnitRegistry(db, tx, token);
+        var registry = numbers.Length == 0 ? [] : await units.RefreshAsync(numbers);
+        var proposals = Match(witnesses.Concat(registry)).ToList();
 
         // Each register is evaluated on its own evidence first. A record
         // cannot be both an alias and a representative across registers.
@@ -36,6 +40,8 @@ internal sealed class RegisterIdentities(NpgsqlConnection db, NpgsqlTransaction 
                 .ToArray();
             var observations = previous.Where(item => item.Method == method).Select(item => item.Observation)
                 .Concat(decisions.Select(d => d.ClaimObservationId)).Distinct().ToArray();
+            if (method == LegalUnit && numbers.Length != 0)
+                await new LegalUnitProfiles(db, tx, token).RefreshAsync(numbers, decisions);
             if (observations.Length > 0)
                 await repository.SaveAsync(method, observations, decisions, origin, token);
         }
@@ -50,20 +56,20 @@ internal sealed class RegisterIdentities(NpgsqlConnection db, NpgsqlTransaction 
             foreach (var anchor in primary)
             {
                 var peers = copies.Where(anchor.CanCompare).ToList();
-                var byPublisher = peers.ToLookup(w => w.Producer);
+                var byAuthority = peers.ToLookup(w => w.Scope, StringComparer.OrdinalIgnoreCase);
                 foreach (var peer in peers)
                 {
                     // A council code describes a territory. Two bodies
-                    // claiming it in one publisher's records compete. A
+                    // claiming it in one authority's records compete. A
                     // transcription of an official entry instead adduces
                     // another witness of the very same organization.
                     var unique = anchor.Method switch
                     {
-                        Council => byPublisher[peer.Producer].All(item => item.EntityId == peer.EntityId),
+                        Council => byAuthority[peer.Scope].All(item => item.EntityId == peer.EntityId),
                         Person => copies.Length == 1,
                         _ => true
                     };
-                    var confirmed = unique && primary.Length == 1 && anchor.OrganizationKind == peer.OrganizationKind
+                    var confirmed = unique && !anchor.Contested && primary.Length == 1 && anchor.OrganizationKind == peer.OrganizationKind
                         && anchor.DocumentSha256 != peer.DocumentSha256;
                     yield return (anchor.Method, new IdentityDecision(anchor.EntityId, peer.EntityId, anchor.ObservationId,
                         peer.ObservationId, anchor.ReferenceId, confirmed ? "confirmed" : "ambiguous", peer.Scope));
@@ -76,17 +82,30 @@ internal sealed class RegisterIdentities(NpgsqlConnection db, NpgsqlTransaction 
         bool IsPrimary, string ReferenceId, string DocumentSha256, string? OrganizationKind, string Method,
         string? Producer, string? Url)
     {
+        internal bool Contested { get; init; }
+        internal AttestationOrigin? Origin { get; init; }
+        internal IReadOnlyList<OrganizationAttestation> SupportingAttestations { get; init; } = [];
+
         public string? Scope => Method switch
         {
-            Council => Producer,
+            Council => Origin?.Authority.Trim(),
             Organization => EntityId.ToString("D"),
             _ => null
         };
 
-        public bool CanCompare(Witness peer) =>
-            EntityId != peer.EntityId && (Method != Council ||
-                DocumentSha256 != peer.DocumentSha256 && Producer != peer.Producer && Url != peer.Url &&
-                !string.IsNullOrWhiteSpace(Producer) && !string.IsNullOrWhiteSpace(peer.Producer) &&
-                !string.IsNullOrWhiteSpace(Url) && !string.IsNullOrWhiteSpace(peer.Url));
+        public bool CanCompare(Witness peer) => EntityId != peer.EntityId && (Method switch
+        {
+            Council => IndependentDocument(peer) && AttestationOrigin.Independent([Origin, peer.Origin]),
+            LegalUnit => ObservationId != peer.ObservationId && IndependentDocument(peer) &&
+                (AttestationOrigin.Independent([Origin, peer.Origin]) || peer.SupportingAttestations.Any(attestation =>
+                    attestation.Origins.Any(origin => AttestationOrigin.Independent([Origin, origin])) &&
+                    attestation.Documents.All(doc => doc.Sha256 != DocumentSha256 && doc.Url != Url))),
+            _ => true
+        });
+
+        private bool IndependentDocument(Witness peer) => DocumentSha256 != peer.DocumentSha256 && Url != peer.Url &&
+            !string.IsNullOrWhiteSpace(Url) && !string.IsNullOrWhiteSpace(peer.Url);
     }
+
+    internal sealed record OrganizationAttestation(AttestationOrigin[] Origins, (string Sha256, string Url)[] Documents);
 }

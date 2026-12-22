@@ -1,4 +1,5 @@
 using Dapper;
+using Demotrack.Canonical.Knowledge;
 using Npgsql;
 
 namespace Demotrack.Canonical.Ingestion;
@@ -107,10 +108,13 @@ internal static class ProfessionalRevisionRepository
               AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document d WHERE d.id = r.input_id)
             """, new { source }, tx, cancellationToken: token));
 
-    internal static Task RetireAsync(NpgsqlConnection db, NpgsqlTransaction tx, long[] previous, Guid[] batches,
-        CancellationToken token) => db.ExecuteAsync(new CommandDefinition("""
+    internal static async Task RetireAsync(NpgsqlConnection db, NpgsqlTransaction tx, long[] previous, Guid[] batches,
+        CancellationToken token)
+    {
+        await db.ExecuteAsync(new CommandDefinition("""
             DELETE FROM read_model.graph_edge WHERE fact_kind = 'position' AND observation_id = ANY(@previous);
             DELETE FROM read_model.projected_position WHERE observation_id = ANY(@previous);
-            SELECT knowledge.reconcile_mandates(@batches);
-            """, new { previous, batches }, tx, cancellationToken: token));
+            """, new { previous }, tx, cancellationToken: token));
+        await IdentityProjection.ReconcileMandatesAsync(db, tx, batches, null, null, token);
+    }
 }

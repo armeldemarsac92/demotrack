@@ -125,6 +125,7 @@ internal sealed class PublicContracts(IAsyncEnumerator<DecpRecord> records, Func
     {
         await connection.ExecuteAsync(new CommandDefinition(Create, transaction: transaction, cancellationToken: token));
         var occurrences = 0;
+        var document = records.Current.Document;
         await using (var import = await connection.BeginBinaryImportAsync(
             """
             COPY public_contract_stage (
@@ -134,7 +135,6 @@ internal sealed class PublicContracts(IAsyncEnumerator<DecpRecord> records, Func
             ) FROM STDIN (FORMAT BINARY)
             """, token))
         {
-            var document = records.Current.Document;
             do
             {
                 if (records.Current.Document != document)
@@ -199,7 +199,8 @@ internal sealed class PublicContracts(IAsyncEnumerator<DecpRecord> records, Func
         for (var first = 1; first <= occurrences; first += ContractsPerWrite)
         {
             saved += await connection.QuerySingleAsync<int>(new CommandDefinition(Persist,
-                new { batchId, first, end = first + ContractsPerWrite }, transaction, cancellationToken: token));
+                new { batchId, first, end = first + ContractsPerWrite, legacyDocumentKey = document.ExternalId },
+                transaction, cancellationToken: token));
         }
         return (contracts, occurrences, saved, received, rejected);
     }
@@ -212,13 +213,14 @@ internal sealed class PublicContracts(IAsyncEnumerator<DecpRecord> records, Func
             SELECT count(DISTINCT contract.contract_key)::integer
             FROM ingestion.public_contract_observation AS contract
             JOIN ingestion.observation AS evidence ON evidence.id = contract.observation_id
+            JOIN ingestion.public_contract_withdrawal_alias alias ON alias.observation_id = contract.observation_id
+            JOIN ingestion.batch batch ON batch.id = contract.batch_id
             WHERE contract.batch_id = @previousBatchId AND NOT EXISTS (
                 SELECT FROM public_contract_stage AS staged WHERE staged.contract_key = contract.contract_key
             ) AND NOT EXISTS (
-                SELECT FROM ingestion.withdrawal AS withdrawal WHERE withdrawal.source = 'decp'
+                SELECT FROM ingestion.withdrawal AS withdrawal WHERE withdrawal.source = batch.source
                 AND withdrawal.scope = 'observation' AND withdrawal.external_id IN (
-                    evidence.external_id, contract.version_key, contract.contract_key,
-                    'decp:organization:siret:' || contract.buyer_siret
+                    evidence.external_id, contract.version_key, contract.contract_key, alias.buyer_identifier_key
                 )
             )
             """, new { previousBatchId }, transaction, cancellationToken: token));
@@ -285,7 +287,7 @@ internal sealed class PublicContracts(IAsyncEnumerator<DecpRecord> records, Func
     private const string Persist = """
         UPDATE public_contract_stage AS staged SET suppressed = true
         WHERE staged.ordinal >= @first AND staged.ordinal < @end AND EXISTS (
-            SELECT FROM ingestion.withdrawal AS withdrawal WHERE withdrawal.source = 'decp'
+            SELECT FROM ingestion.withdrawal AS withdrawal WHERE withdrawal.source = (SELECT source FROM ingestion.batch WHERE id = @batchId)
               AND withdrawal.scope = 'observation'
               AND withdrawal.external_id IN (
                   staged.external_id, staged.version_key, staged.contract_key, 'decp:organization:siret:' || staged.buyer_siret
@@ -304,6 +306,10 @@ internal sealed class PublicContracts(IAsyncEnumerator<DecpRecord> records, Func
                provider, nature, subject, cpv, procedure, notification_date, publication_date, amount, duration_months
         FROM public_contract_stage WHERE ordinal >= @first AND ordinal < @end AND NOT suppressed;
 
+        INSERT INTO ingestion.public_contract_withdrawal_alias (observation_id, buyer_identifier_key, legacy_document_key)
+        SELECT observation_id, 'decp:organization:siret:' || buyer_siret, @legacyDocumentKey
+        FROM public_contract_stage WHERE ordinal >= @first AND ordinal < @end AND NOT suppressed;
+
         INSERT INTO ingestion.public_contract_modification (
             observation_id, modification_ordinal, modification_key, number, locator,
             notification_date, publication_date, amount, duration_months)
@@ -314,7 +320,7 @@ internal sealed class PublicContracts(IAsyncEnumerator<DecpRecord> records, Func
         CROSS JOIN LATERAL jsonb_to_record(change.attributes) AS detail(key text, number integer, locator text,
             notification_date date, publication_date date, amount numeric, duration_months integer)
         WHERE staged.ordinal >= @first AND staged.ordinal < @end AND NOT staged.suppressed AND NOT EXISTS (
-            SELECT FROM ingestion.withdrawal AS withdrawal WHERE withdrawal.source = 'decp'
+            SELECT FROM ingestion.withdrawal AS withdrawal WHERE withdrawal.source = (SELECT source FROM ingestion.batch WHERE id = @batchId)
               AND withdrawal.scope = 'observation' AND withdrawal.external_id IN (
                   detail.key, staged.contract_key || ':modification:' || detail.number,
                   staged.external_id || ':modification:' || change.ordinal
@@ -323,18 +329,19 @@ internal sealed class PublicContracts(IAsyncEnumerator<DecpRecord> records, Func
 
         INSERT INTO ingestion.public_contract_party (
             observation_id, batch_id, contract_key, version_key, party_ordinal, modification_key, role,
-            identifier_type, identifier, identifier_valid, siren, siret, locator, observation_key)
+            identifier_type, identifier, identifier_valid, siren, siret, locator, observation_key, identifier_key)
         SELECT staged.observation_id, @batchId, staged.contract_key, staged.version_key, entry.ordinal,
                entry.attributes ->> 'modification_key', entry.attributes ->> 'role',
                party.identifier_type, party.identifier, party.identifier_valid, party.siren, party.siret, party.locator,
-               'decp:party:' || staged.external_id || ':' || party.locator
+               'decp:party:' || staged.external_id || ':' || party.locator,
+               'decp:organization:' || lower(party.identifier_type) || ':' || party.identifier
         FROM public_contract_stage AS staged
         CROSS JOIN LATERAL jsonb_array_elements(staged.parties) WITH ORDINALITY AS entry(attributes, ordinal)
         CROSS JOIN LATERAL jsonb_to_record(entry.attributes -> 'party') AS party(
             identifier_type text, identifier text, identifier_valid boolean, siren text, siret text, locator text)
         WHERE staged.ordinal >= @first AND staged.ordinal < @end AND NOT staged.suppressed
           AND NOT EXISTS (
-              SELECT FROM ingestion.withdrawal AS withdrawal WHERE withdrawal.source = 'decp'
+              SELECT FROM ingestion.withdrawal AS withdrawal WHERE withdrawal.source = (SELECT source FROM ingestion.batch WHERE id = @batchId)
                 AND withdrawal.scope = 'observation' AND withdrawal.external_id IN (
                     'decp:party:' || staged.external_id || ':' || party.locator,
                     'decp:organization:' || lower(party.identifier_type) || ':' || party.identifier

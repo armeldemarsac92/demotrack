@@ -60,6 +60,14 @@ internal static class SourceCatalog
             MorbihanEnergiesCommitteeObservations.MappingVersion, Weekly),
         Snapshot<LobbyingPeopleObservations>(LobbyingConnector.Source, LobbyingPeopleObservations.MappingVersion,
             Daily, services => services.TryAddSingleton<LobbyingConnector>()),
+        new(AssociationAccountObservations.Source, AssociationAccountObservations.MappingVersion, Weekly,
+            services => services.TryAddSingleton<AssociationAccountObservations>(),
+            async (services, _, token) => await services.GetRequiredService<AssociationAccountObservations>()
+                .ImportAsync(services.GetRequiredService<NpgsqlDataSource>(), token))
+            {
+                Enabled = config => config.GetValue<bool>($"Sync:Sources:{AssociationAccountObservations.Source}") &&
+                    config.GetSection(AssociationAccountObservations.DepositsKey).GetChildren().Any()
+            },
         Snapshot<RecusalObservations>(RecusalConnector.Source, RecusalObservations.MappingVersion,
             Daily, services => services.TryAddSingleton<RecusalConnector>()),
         Snapshot<RecusalArchiveObservations>(RecusalArchiveObservations.Source, RecusalArchiveObservations.MappingVersion,
@@ -228,6 +236,19 @@ internal static class SourceCatalog
             .Select(adapter => adapter.Source).ToArray(),
         _ => [source]
     };
+
+    // Native SIREN readings include the on-demand official register, which has no scheduled snapshot.
+    private static readonly Dictionary<string, Func<RecordedOrganizationIdentifier, RecoveredOrganizationIdentifier?>> IdentifierRestorers = new(StringComparer.Ordinal)
+    {
+        [EntrepriseConnector.Source] = LegalUnitObservation.RestoreIdentifierOrigin,
+        [DilaConnector.Source] = DilaObservations.RestoreIdentifierOrigin,
+        [LobbyingConnector.Source] = LobbyingPeopleObservations.RestoreIdentifierOrigin,
+        [IleDeFranceCouncillorObservations.Source] = IleDeFranceCouncillorObservations.RestoreCouncil,
+        [RneRegionalCouncillorObservations.Source] = RneRegionalCouncillorObservations.RestoreCouncil
+    };
+
+    internal static RecoveredOrganizationIdentifier? RestoreIdentifierOrigin(RecordedOrganizationIdentifier record) =>
+        IdentifierRestorers.GetValueOrDefault(record.Source)?.Invoke(record);
 
     internal static SourceAdapter? Find(string source) => BySource.GetValueOrDefault(source);
 

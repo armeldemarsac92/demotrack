@@ -4,7 +4,8 @@ using static Demotrack.Canonical.Knowledge.PositionPublication;
 
 namespace Demotrack.Canonical.Knowledge;
 
-internal sealed class PositionEpisodeRepository(NpgsqlConnection connection, NpgsqlTransaction transaction)
+internal sealed class PositionEpisodeRepository(NpgsqlConnection connection, NpgsqlTransaction transaction,
+    GraphIdentityReads? identities = null)
 {
     public async Task<long[]> MemberPositionsAsync(Guid[] members, bool person, CancellationToken token)
     {
@@ -23,7 +24,7 @@ internal sealed class PositionEpisodeRepository(NpgsqlConnection connection, Npg
         ids.Length == 0 ? Task.FromResult(new HashSet<long>()) : VisibleObservationIdsAsync(connection, transaction, ids, token);
 
     public Task<Dictionary<long, PositionParticipants>> ParticipantsAsync(DeclaredActivity[] roles, CancellationToken token) =>
-        PositionEmployers.ResolveAsync(connection, transaction, roles, token);
+        PositionEmployers.ResolveAsync(connection, transaction, identities ?? new GraphIdentityReads(connection, transaction, token), roles, token);
 
     public async Task<List<MandatePair>> MandatesAsync(long[] positions, CancellationToken token) =>
         (await connection.QueryAsync<MandatePair>(new CommandDefinition("""
@@ -61,16 +62,18 @@ internal sealed class PositionEpisodeRepository(NpgsqlConnection connection, Npg
 
     public async Task<List<EpisodePair>> OfficialEpisodesAsync(long[] positions, CancellationToken token)
     {
-        var pairs = (await connection.QueryAsync<EpisodePair>(new CommandDefinition("""
-            WITH affected AS MATERIALIZED (
-                SELECT canonical_id, assignment_id FROM knowledge.government_dossier_resolution
-                WHERE assignment_id = ANY(@positions) OR mandate_id = ANY(@positions)
-                UNION
-                SELECT canonical_id, assignment_id FROM knowledge.archived_government_dependency
-                WHERE assignment_id = ANY(@positions) OR mandate_id = ANY(@positions)
-            )
+        // Even planning the publication views is expensive. Look up their
+        // dependency keys first, in the same repeatable-read transaction.
+        var affected = (await connection.QueryAsync<(Guid CanonicalId, long AssignmentId)>(new CommandDefinition("""
+            SELECT canonical_id, assignment_id FROM knowledge.government_dossier_resolution
+            WHERE assignment_id = ANY(@positions) OR mandate_id = ANY(@positions)
+            UNION
+            SELECT canonical_id, assignment_id FROM knowledge.archived_government_dependency
+            WHERE assignment_id = ANY(@positions) OR mandate_id = ANY(@positions)
+            """, new { positions }, transaction, commandTimeout: 2, cancellationToken: token))).ToArray();
+        var pairs = affected.Length == 0 ? [] : (await connection.QueryAsync<EpisodePair>(new CommandDefinition("""
             SELECT dossier.assignment_id AS Primary, mandate.id AS Support, true AS SameEpisode
-            FROM affected member
+            FROM unnest(@canonicals::uuid[], @assignments::bigint[]) member(canonical_id, assignment_id)
             CROSS JOIN LATERAL (
                 SELECT assignment_id, array_agg(DISTINCT mandate_id) AS mandates
                 FROM read_model.government_dossier current
@@ -79,7 +82,11 @@ internal sealed class PositionEpisodeRepository(NpgsqlConnection connection, Npg
                 HAVING count(DISTINCT appointment_id) = 1
             ) dossier
             CROSS JOIN LATERAL unnest(dossier.mandates) mandate(id)
-            """, new { positions }, transaction, commandTimeout: 2, cancellationToken: token))).AsList();
+            """, new
+        {
+            canonicals = affected.Select(member => member.CanonicalId).ToArray(),
+            assignments = affected.Select(member => member.AssignmentId).ToArray()
+        }, transaction, commandTimeout: 2, cancellationToken: token))).AsList();
 
         // The restored V register contains other explicitly adjudicated official episodes.
         // Its corroboration routine already rechecks publication and competition.
@@ -88,29 +95,47 @@ internal sealed class PositionEpisodeRepository(NpgsqlConnection connection, Npg
             transaction: transaction, cancellationToken: token));
         if (restored)
         {
-            pairs.AddRange(await connection.QueryAsync<EpisodePair>(new CommandDefinition("""
-                SELECT DISTINCT fact.representative_observation_id AS Primary, fact.evidence_observation_id AS Support,
-                       true AS SameEpisode
+            (long Id, string Kind)[] roles;
+            (long Primary, long Support)[] documentary;
+            using (var candidates = await connection.QueryMultipleAsync(new CommandDefinition("""
+                SELECT role.observation_id, detail.position_kind
                 FROM read_model.projected_position role
                 JOIN ingestion.position_observation detail USING (observation_id)
-                CROSS JOIN LATERAL read_model.current_position_corroboration(role.observation_id, detail.position_kind) fact
                 WHERE role.observation_id = ANY(@positions)
                   AND (detail.position_kind = 'ministerial_cabinet'
                        OR (detail.position_kind = 'elected_mandate' AND EXISTS (
                           SELECT FROM knowledge.dated_official_position_fact old
                           WHERE role.observation_id IN (old.primary_observation_id, old.supporting_observation_id)
-                            AND NOT knowledge.regional_affiliation_retyped(old.primary_observation_id, old.supporting_observation_id))))
-                  AND fact.representative_observation_id <> fact.evidence_observation_id
-                """, new { positions }, transaction, commandTimeout: 2, cancellationToken: token)));
-            pairs.AddRange(await connection.QueryAsync<EpisodePair>(new CommandDefinition("""
-                WITH eligible AS MATERIALIZED (
-                    SELECT DISTINCT candidate.primary_edge_id, candidate.supporting_edge_id
-                    FROM knowledge.graph_documentary_position_pair candidate
-                    JOIN read_model.projected_position role ON role.person_id IN (candidate.canonical_id, candidate.alias_id)
-                    WHERE role.observation_id = ANY(@positions)
-                )
+                            AND NOT knowledge.regional_affiliation_retyped(old.primary_observation_id, old.supporting_observation_id))));
+
+                SELECT DISTINCT candidate.primary_edge_id, candidate.supporting_edge_id
+                FROM knowledge.graph_documentary_position_pair candidate
+                JOIN read_model.projected_position role ON role.person_id IN (candidate.canonical_id, candidate.alias_id)
+                JOIN read_model.graph_edge lead ON lead.edge_id = candidate.primary_edge_id
+                JOIN read_model.graph_edge witness ON witness.edge_id = candidate.supporting_edge_id
+                WHERE role.observation_id = ANY(@positions)
+                  AND (lead.observation_id = ANY(@positions) OR witness.observation_id = ANY(@positions))
+                """, new { positions }, transaction, commandTimeout: 2, cancellationToken: token)))
+            {
+                roles = (await candidates.ReadAsync<(long, string)>()).ToArray();
+                documentary = (await candidates.ReadAsync<(long, long)>()).ToArray();
+            }
+            if (roles.Length > 0)
+                pairs.AddRange(await connection.QueryAsync<EpisodePair>(new CommandDefinition("""
+                SELECT DISTINCT fact.representative_observation_id AS Primary, fact.evidence_observation_id AS Support,
+                       true AS SameEpisode
+                FROM unnest(@ids::bigint[], @kinds::text[]) role(observation_id, position_kind)
+                CROSS JOIN LATERAL read_model.current_position_corroboration(role.observation_id, role.position_kind) fact
+                WHERE fact.representative_observation_id <> fact.evidence_observation_id
+                """, new
+                {
+                    ids = roles.Select(role => role.Id).ToArray(),
+                    kinds = roles.Select(role => role.Kind).ToArray()
+                }, transaction, commandTimeout: 2, cancellationToken: token)));
+            if (documentary.Length > 0)
+                pairs.AddRange(await connection.QueryAsync<EpisodePair>(new CommandDefinition("""
                 SELECT lead.observation_id AS Primary, witness.observation_id AS Support, true AS SameEpisode
-                FROM eligible
+                FROM unnest(@primary::bigint[], @support::bigint[]) eligible(primary_edge_id, supporting_edge_id)
                 CROSS JOIN LATERAL (
                     SELECT * FROM read_model.consolidated_graph_position pair
                     WHERE (pair.primary_edge_id, pair.supporting_edge_id) = (eligible.primary_edge_id, eligible.supporting_edge_id)
@@ -118,8 +143,11 @@ internal sealed class PositionEpisodeRepository(NpgsqlConnection connection, Npg
                 ) pair
                 JOIN read_model.graph_edge lead ON lead.edge_id = pair.primary_edge_id
                 JOIN read_model.graph_edge witness ON witness.edge_id = pair.supporting_edge_id
-                WHERE lead.observation_id = ANY(@positions) OR witness.observation_id = ANY(@positions)
-                """, new { positions }, transaction, commandTimeout: 2, cancellationToken: token)));
+                """, new
+                {
+                    primary = documentary.Select(pair => pair.Primary).ToArray(),
+                    support = documentary.Select(pair => pair.Support).ToArray()
+                }, transaction, commandTimeout: 2, cancellationToken: token)));
         }
         return pairs;
     }
