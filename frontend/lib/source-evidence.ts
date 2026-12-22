@@ -60,6 +60,9 @@ export type CanonicalFact = {
   publishedOn?: string | null;
   collectedAt: string;
   recordUrl?: string | null;
+  filedAt?: string | null;
+  declarationKey?: string | null;
+  declarationVersion?: string | null;
   sourceReference?: string | null;
 };
 
@@ -81,6 +84,9 @@ export function canonicalEvidence(fact: CanonicalFact): Evidence {
     observedAt: fact.observedOn,
     publishedAt: fact.publishedOn,
     recordUrl: fact.recordUrl,
+    filedAt: fact.filedAt,
+    declarationId: fact.declarationKey,
+    declarationVersion: fact.declarationVersion,
     references: fact.recordUrl ? [] : fact.otherReferences,
     url: fact.documentUrl,
     version: fact.documentVersion,

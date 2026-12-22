@@ -1,4 +1,5 @@
 using Dapper;
+using Demotrack.Canonical.Knowledge;
 using Npgsql;
 
 namespace Demotrack.Canonical;
@@ -12,14 +13,17 @@ internal sealed class CareerSearchRepository(NpgsqlConnection connection, Npgsql
     private CommandDefinition Command(string sql, object? parameters, CancellationToken token) =>
         new(sql, parameters, transaction, commandTimeout: 15, cancellationToken: token);
 
+    internal const string InstitutionalCandidates = """
+        SELECT person_id, observation_id FROM read_model.career_search_fact
+        WHERE position_kind = ANY(@kinds) AND organization_id IS NOT NULL
+          AND assertion_kind IN ('official_record', 'official_decision')
+        """;
+
     // Search only plausible holders. The candidate index can include stale
     // or excluded aliases. ReadHoldersAsync verifies the root and its members.
     internal Task OpenAsync(string mode, string needle, string? terms, Guid? after, string[]? sources, Guid[]? organizations, CancellationToken token)
     {
-        const string institutional = """
-            SELECT person_id, observation_id FROM read_model.career_search_fact
-            WHERE position_kind = ANY(@kinds) AND organization_id IS NOT NULL
-              AND assertion_kind IN ('official_record', 'official_decision')
+        const string institutional = InstitutionalCandidates + "\n" + """
               AND (@sources::text[] IS NULL OR source = ANY(@sources))
               AND (@organizations::uuid[] IS NULL OR organization_id = ANY(@organizations))
             """;
@@ -113,6 +117,37 @@ internal sealed class CareerSearchRepository(NpgsqlConnection connection, Npgsql
             WHERE person_id = ANY(@members) AND (NOT @institutional OR position_kind = ANY(@kinds))
             """;
         return (await connection.QueryAsync<CareerRole>(Command(sql, new { members, institutional, kinds = CareerRole.InstitutionalKinds }, token))).AsList();
+    }
+
+    // Only a published episode on a public member of this identity can establish
+    // responsibility. An index hit or a name match is insufficient.
+    internal async Task<Dictionary<Guid, CareerRole>> PublicOfficesAsync(Guid[] people, CancellationToken token)
+    {
+        if (people.Length == 0)
+            return [];
+
+        var members = (await connection.QueryAsync<(Guid Holder, Guid Member)>(Command("""
+            SELECT holder.id, member.id FROM unnest(@people::uuid[]) holder(id)
+            CROSS JOIN LATERAL read_model.graph_incidence(holder.id, 'person', 0) graph
+            CROSS JOIN LATERAL unnest(graph.members) member(id)
+            WHERE EXISTS (SELECT FROM read_model.published_identity WHERE entity_id = member.id LIMIT 1)
+            """, new { people }, token))).ToArray();
+        var roles = await RolesAsync(members.Select(pair => pair.Member).Distinct().ToArray(), true, token);
+        var offices = roles.Where(role => role.Usable && role.Institutional).ToArray();
+        if (offices.Length == 0)
+            return [];
+
+        var institutions = await InstitutionsAsync(offices.Select(role => role.OrganizationId!.Value).Distinct().ToArray(), token);
+        var verified = offices.Where(role => institutions.ContainsKey(role.OrganizationId!.Value)).ToArray();
+        var visible = new HashSet<long>();
+        foreach (var chunk in verified.Select(role => role.Id).Chunk(100))
+            visible.UnionWith(await PositionPublication.VisibleObservationIdsAsync(connection, transaction, chunk, token));
+
+        return members.Join(verified.Where(role => visible.Contains(role.Id)), pair => pair.Member, role => role.PersonId,
+                (pair, role) => (pair.Holder, Role: role))
+            .GroupBy(pair => pair.Holder)
+            .ToDictionary(group => group.Key, group => group.Select(pair => pair.Role)
+                .OrderBy(role => role.Source, StringComparer.Ordinal).ThenBy(role => role.SourceKey, StringComparer.Ordinal).First());
     }
 
     internal async Task<Dictionary<Guid, Guid>> InstitutionsAsync(Guid[] ids, CancellationToken token) =>

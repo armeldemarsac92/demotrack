@@ -22,7 +22,10 @@ export async function GET(request: Request) {
       return Response.json({ error: "Paramètres de recherche invalides." }, { status: 400 });
     }
     return exportResponse(withQuery("/api/canonical/declared-collaborations/export", { q, format, after }), format,
-      "demotrack-collaborations-declarees", DECLARED_COLLABORATIONS_TIMEOUT_MS, { forwardHeaders: true });
+      "demotrack-collaborations-declarees", DECLARED_COLLABORATIONS_TIMEOUT_MS, {
+        forwardHeaders: true,
+        fallbackOnNotFound: after ? undefined : withQuery("/api/collaborations/export", { q, mode, format }),
+      });
   }
   if (q.length < 2 || q.length > MAX_SEARCH_LENGTH || q.includes("\0")) {
     return Response.json({ error: `Indiquez un nom de 2 à ${MAX_SEARCH_LENGTH} caractères.` }, { status: 400 });
@@ -30,8 +33,8 @@ export async function GET(request: Request) {
 
   const filename = "demotrack-collaborations";
   const criteria = { q, format };
-  const canonical = await exportResponse(withQuery("/api/canonical/collaborations/export", criteria), format, filename);
-  return canonical.status === 404
-    ? exportResponse(withQuery("/api/collaborations/export", criteria), format, filename)
-    : canonical;
+  return exportResponse(withQuery("/api/canonical/collaborations/export", criteria), format, filename, undefined, {
+    forwardHeaders: true,
+    fallbackOnNotFound: withQuery("/api/collaborations/export", criteria),
+  });
 }

@@ -1,10 +1,14 @@
 import { fetchApi } from "@/lib/api";
 
 export async function exportResponse(
-  path: string, format: "csv" | "json", filename: string, timeoutMs?: number, options?: { forwardHeaders: boolean },
+  path: string, format: "csv" | "json", filename: string, timeoutMs?: number, options?: { forwardHeaders: boolean; fallbackOnNotFound?: string },
 ) {
   try {
-    const upstream = await fetchApi(path, timeoutMs);
+    let upstream = await fetchApi(path, timeoutMs);
+    if (upstream.status === 404 && options?.fallbackOnNotFound) {
+      await upstream.body?.cancel();
+      upstream = await fetchApi(options.fallbackOnNotFound, timeoutMs);
+    }
     if (!upstream.ok) {
       await upstream.body?.cancel();
       const status = upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502;

@@ -18,24 +18,15 @@ internal sealed partial class CanonicalReads
         // well as the representative. Keep their original source references.
         var members = selected.SelectMany(id => (episodes.TryGetValue(id, out var episode) ? episode.Observations : new[] { id })
             .Select(member => (Primary: id, Member: member))).ToArray();
-        var secondary = (await connection.QueryAsync<(long Primary, long Support)>(new CommandDefinition("""
-            SELECT primary_observation_id, observation_id FROM read_model.secondary_document_position
-            WHERE primary_observation_id = ANY(@owners)
-            """, new { owners = members.Select(item => item.Member).Distinct().ToArray() },
-            transaction, commandTimeout: 2, cancellationToken: token))).ToLookup(link => link.Primary, link => link.Support);
-        var pairs = members.SelectMany(link => secondary[link.Member].Prepend(link.Member)
-                .Where(id => id != link.Primary).Select(id => (link.Primary, Support: id)))
-            .Distinct().ToArray();
-        var witnesses = pairs.Select(pair => pair.Support).Distinct().ToArray();
-        var visible = witnesses.Length == 0 ? [] : await VisibleObservationIdsAsync(connection, transaction, witnesses, token, includeSecondary: true);
+        var byPrimary = await VisibleSupportsAsync(connection, transaction, members, token);
+        var visible = byPrimary.SelectMany(proofs => proofs);
         var rows = await PositionDetailsAsync(connection, transaction, selected.Concat(visible).Distinct().ToArray(), token);
         var byId = rows.ToDictionary(row => row.EvidenceId);
         var appointments = await CareerAppointmentProofsAsync(connection, transaction, byId.Keys.ToArray(), token);
-        var byPrimary = pairs.Where(pair => visible.Contains(pair.Support) && byId.ContainsKey(pair.Support)).ToLookup(pair => pair.Primary);
         return selected.Where(byId.ContainsKey).Select(id =>
         {
             var row = byId[id];
-            var peers = byPrimary[id].Select(pair => pair.Support).ToArray();
+            var peers = byPrimary[id].Where(byId.ContainsKey).ToArray();
             var proofs = peers.Select(peer => CareerEvidence.From(byId[peer]))
                 .Concat(peers.Prepend(id).SelectMany(key => appointments[key]))
                 .DistinctBy(proof => proof.EvidenceId)

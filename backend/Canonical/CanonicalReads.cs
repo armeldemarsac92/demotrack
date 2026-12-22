@@ -39,6 +39,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         CanonicalGraph.Map(routes);
         CanonicalLobbyingReads.Map(app, routes);
         CanonicalSearch.Map(app, routes);
+        CanonicalSharedEmployers.Map(app, routes);
         DecisionEndpoints.Map(app, routes);
         MapProfiles(app);
         CanonicalProcurementReads.Map(app, routes);
@@ -1141,12 +1142,16 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         FROM observation_key AS key
         LEFT JOIN ingestion.observation_document AS linked ON linked.observation_id = key.id
         WHERE EXISTS (
-            SELECT FROM read_model.declared_parliamentary_employment AS employment
+            -- Resolve the two people only for episodes attested by this observation.
+            SELECT FROM (
+                SELECT person_id, employer_person_id
+                FROM read_model.declared_parliamentary_employment
+                WHERE key.id IN (observation_id, employer_observation_id, employer_position_observation_id)
+                OFFSET 0
+            ) AS employment
             CROSS JOIN LATERAL read_model.resolve_public_graph_node(employment.person_id) AS worker
             CROSS JOIN LATERAL read_model.resolve_public_graph_node(employment.employer_person_id) AS elected
-            WHERE key.id IN (employment.observation_id, employment.employer_observation_id,
-                            employment.employer_position_observation_id)
-              AND worker.kind = 'person' AND elected.kind = 'person' AND worker.entity_id <> elected.entity_id
+            WHERE worker.kind = 'person' AND elected.kind = 'person' AND worker.entity_id <> elected.entity_id
         )
         """;
 

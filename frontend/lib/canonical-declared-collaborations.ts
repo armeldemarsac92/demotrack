@@ -14,9 +14,11 @@ type DeclaredCollaboration = {
   evidence: CanonicalFact[];
   declarationUrl: string | null;
   filedAt: string | null;
+  declarationKey: string;
+  declarationVersion: string;
 };
 
-type DeclaredCollaborationRow = Omit<DeclaredCollaboration, "id" | "chamber" | "declarationUrl" | "filedAt" | "employee" | "employer" | "evidence"> & {
+type DeclaredCollaborationRow = Omit<DeclaredCollaboration, "id" | "chamber" | "declarationUrl" | "filedAt" | "declarationKey" | "declarationVersion" | "employee" | "employer" | "evidence"> & {
   id: string | number;
   chamber?: string;
   employee?: Entity | null;
@@ -45,18 +47,20 @@ async function readCanonicalPage(endpoint: string, filters: { q?: string; after?
     withQuery(endpoint, filters), DECLARED_COLLABORATIONS_TIMEOUT_MS,
   );
   return page && {
-    items: page.items.map(({ evidence, declarationUrl, filedAt, ...item }) => ({
+    items: page.items.map(({ evidence, declarationUrl, filedAt, declarationKey, declarationVersion, ...item }) => ({
       ...item,
-      sources: evidence.map((proof) => proof.source === "hatvp"
-        ? { ...canonicalEvidence(proof), recordUrl: declarationUrl, filedAt }
+      sources: evidence.map((proof) => proof.assertionKind === "declaration"
+        ? canonicalEvidence({ ...proof, recordUrl: declarationUrl, filedAt, declarationKey, declarationVersion })
         : { ...canonicalEvidence(proof), nature: "parliamentary-record" }),
     })),
     next: page.next === null ? null : String(page.next),
   };
 }
 
-export function searchDeclaredCollaborations(q: string, after?: string) {
-  return readCanonicalPage("/api/canonical/declared-collaborations", { q, after });
+export async function searchDeclaredCollaborations(q: string, after?: string) {
+  const page = await readCanonicalPage("/api/canonical/declared-collaborations", { q, after });
+  if (page || after) return page;
+  return readNumberedDeclaredCollaborations("/api/collaborations", { q, mode: "declared", page: 1 });
 }
 
 export function readDeclaredCollaborations(id: string, after?: string) {
