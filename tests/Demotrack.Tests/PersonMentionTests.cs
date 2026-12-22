@@ -109,6 +109,11 @@ public sealed class PersonMentionTests
                 Assert.Equal(ids.Order(), (await db.QueryAsync<Guid>("""
                     SELECT entity_id FROM read_model.published_identity WHERE kind = 'person' AND display_name = @name
                     """, new { name })).Order());
+                var entities = await http.GetFromJsonAsync<JsonElement>("/api/canonical/entities?kind=person");
+                var mentions = entities.GetProperty("items").EnumerateArray()
+                    .Where(item => item.GetProperty("name").GetString() == name).ToArray();
+                Assert.Equal(ids.Order(), mentions.Select(item => item.GetProperty("id").GetGuid()).Order());
+                Assert.All(mentions, item => Assert.Equal("provisional", item.GetProperty("identityState").GetString()));
                 var directory = await http.GetFromJsonAsync<JsonElement>("/api/canonical/directory?kind=person");
                 Assert.Equal(ids.Order(), directory.GetProperty("items").EnumerateArray()
                     .Where(item => item.GetProperty("name").GetString() == name)

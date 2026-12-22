@@ -262,4 +262,6 @@ dépôt a pris 4,8 s sur le premier passage mobile, 1,4 s sur le second passage
 La concordance d’un dépôt avec une fonction de notice et la conservation de
 cette fonction après retrait de la pièce restent à démontrer sur le parcours
 S52 complet. L’essai des quatre déposants ne mesure pas la résolution
-d’organisations sans numéro commun.
+d’organisations sans numéro commun. Le [contrôle de l’annuaire et du
+répertoire](qualification-organisations-sans-numero.md) couvre ce cas
+sur deux producteurs, avec une confirmation et deux positifs non réunis.
