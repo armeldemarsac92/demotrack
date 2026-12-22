@@ -221,6 +221,31 @@ de l’établissement, les versions du premier marché et la fiche d’une parti
 Le contrôle du second producteur de marchés utilise des données fictives.
 Aucune seconde collecte réelle de marchés n’est déduite de ce scénario.
 
+## K01, K04, K16 et S52 · reprise du stock de #299
+
+Avant l’ajout des dépôts, la comparaison avec l’archive de #299 porte sur la
+même base, copiée avant la migration. Pour chaque ligne du tableau, les clés
+et les champs comparés ont gardé la même empreinte.
+
+| Contenu comparé | Nombre |
+| --- | ---: |
+| Relations de clients et leurs observations d’appui | 312 |
+| Preuves de SIREN des clients | 22 145 |
+| Correspondances actives des unités légales | 140 |
+| Contributions à l’annuaire et leurs droits | 332 686 |
+| Travail de réexamen en attente | 1 |
+
+Les 907 reçus, les 840 tentatives d’analyse, le budget et les 24 retraits
+sont inchangés. Aucun lot IA en attente. La reprise conserve les 149 unités
+vérifiées et les 3 282 appuis de publication.
+
+Le nombre de fonctions applicatives passe de 238 à 223 sur base neuve et de
+504 à 488 sur l’archive. La mesure utilise `pg_proc` dans les schémas
+`ingestion`, `knowledge`, `read_model`, `events` et `operations`. Aucune fonction
+SQL n’est ajoutée. La sélection des appuis, le réexamen des concurrents et les
+transitions d’identité sont en C#. Les lectures vérifient les pièces courantes
+dans leur transaction.
+
 ## Limites de la reprise
 
 La reprise directe de l’archive de 588 à 599 migrations a pris 49,4 s,
