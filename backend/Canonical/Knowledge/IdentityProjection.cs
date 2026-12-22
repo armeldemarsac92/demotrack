@@ -185,6 +185,8 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         await connection.ExecuteAsync(new CommandDefinition(
             "SELECT set_config('demotrack.fact_origin', 'batch_rebuild', true)",
             transaction: transaction, cancellationToken: token));
+        if (scope is null)
+            await new FilingNoticeReview(connection, transaction, token).RecheckSourceAsync(source, "rebuild_repair");
         var editions = (await connection.QueryAsync<PublishedEdition>(new CommandDefinition("""
             SELECT live.id AS "ImportId", live.source AS "Source", live.revision AS "Revision", live.scope AS "Scope",
                    live.id AS "PreviousImport"

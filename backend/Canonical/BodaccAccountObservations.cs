@@ -127,6 +127,7 @@ internal sealed class BodaccAccountObservations(IHttpClientFactory clients, Time
             { IdentifierOrigin = new($"declarant:siren:{account.Siren}", reference.Id, IsOriginal: true) };
             return new(document, observation, reference.Revision)
             {
+                UniqueNotice = officialUrl,
                 Closure = new(account.ClosingDate!.Value, "day", account.ClosingRaw!, "$.results[0].depot.dateCloture"),
                 DepositType = account.DepositType
             };
