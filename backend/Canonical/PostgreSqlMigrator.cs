@@ -11,6 +11,7 @@ internal sealed class PostgreSqlMigrator(NpgsqlDataSource dataSource)
 {
     private const string ResourcePrefix = "Canonical.Migrations.";
     private const string BirthAttestations = "524za_birth_attestations.sql";
+    private const string FilingEditions = "524zja_filing_editions.sql";
 
     public async Task ApplyAsync(CancellationToken cancellationToken)
     {
@@ -42,6 +43,9 @@ internal sealed class PostgreSqlMigrator(NpgsqlDataSource dataSource)
             "SELECT to_regclass('knowledge.identity_publication_proof_adapter') IS NOT NULL",
             transaction: transaction, cancellationToken: cancellationToken));
         var otherSchema = hasCatalogue ? ".fresh.sql" : ".legacy.sql";
+        var installed = (await connection.QueryAsync<(string Filename, string Sha256)>(new CommandDefinition(
+            "SELECT filename, sha256 FROM operations.schema_migration", transaction: transaction,
+            cancellationToken: cancellationToken))).ToDictionary(row => row.Filename, row => row.Sha256, StringComparer.Ordinal);
         var applied = new HashSet<string>(StringComparer.Ordinal);
         foreach (var resource in resources)
         {
@@ -51,32 +55,19 @@ internal sealed class PostgreSqlMigrator(NpgsqlDataSource dataSource)
             using var reader = new StreamReader(assembly.GetManifestResourceStream(resource)!);
             var sql = await reader.ReadToEndAsync(cancellationToken);
             var sha256 = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sql)));
-            var current = await connection.QuerySingleOrDefaultAsync<string>(new CommandDefinition(
-                "SELECT sha256 FROM operations.schema_migration WHERE filename = @filename",
-                new { filename }, transaction, cancellationToken: cancellationToken));
-
-            if (current == sha256)
+            if (installed.TryGetValue(filename, out var current))
             {
+                if (current != sha256)
+                    throw new InvalidOperationException($"La migration {filename} déjà appliquée a été modifiée.");
+
                 continue;
             }
 
-            if (current is not null)
-            {
-                throw new InvalidOperationException($"La migration {filename} déjà appliquée a été modifiée.");
-            }
-
-            // Projectors take the resolution lock before writing decisions.
-            // Keep the same order before DDL and in-transaction repairs.
             if (applied.Count == 0)
-                await connection.ExecuteAsync(new CommandDefinition(IdentityOperations.ResolutionLock,
-                    transaction: transaction, cancellationToken: cancellationToken));
+                await AcquireLocksAsync(connection, transaction, installed, cancellationToken);
 
-            var command = new CommandDefinition(sql, transaction: transaction, commandTimeout: 120,
-                cancellationToken: cancellationToken);
-            if (filename == BirthAttestations)
-                await BirthAttestationMigration.ApplySchemaAsync(connection, transaction, command, cancellationToken);
-            else
-                await connection.ExecuteAsync(command);
+            await connection.ExecuteAsync(new CommandDefinition(sql, transaction: transaction, commandTimeout: 120,
+                cancellationToken: cancellationToken));
             if (filename == "524za_organization_identifiers.sql")
                 await OrganizationIdentifiers.BackfillAsync(connection, transaction, cancellationToken);
             if (filename == "524zab_client_identifiers.sql")
@@ -93,7 +84,7 @@ internal sealed class PostgreSqlMigrator(NpgsqlDataSource dataSource)
             await BirthAttestationMigration.RestoreAsync(connection, transaction, cancellationToken);
         if (applied.Any(name => name.StartsWith("524zd_legal_unit_links.", StringComparison.Ordinal)))
             await new LegalUnitProjection(connection, transaction, cancellationToken).BackfillAsync();
-        if (applied.Contains("524zja_filing_editions.sql"))
+        if (applied.Contains(FilingEditions))
             await new FilingMigration(connection, transaction, cancellationToken).ApplyAsync(
                 AssociationAccountObservations.Source, "account-deposits-v1",
                 AssociationAccountObservations.NativeRevision);
@@ -101,5 +92,41 @@ internal sealed class PostgreSqlMigrator(NpgsqlDataSource dataSource)
             await new RegisterIdentities(connection, transaction, cancellationToken).RecheckExistingPresenceAsync();
 
         await transaction.CommitAsync(cancellationToken);
+    }
+
+    private static async Task AcquireLocksAsync(NpgsqlConnection db, NpgsqlTransaction tx,
+        IReadOnlyDictionary<string, string> installed, CancellationToken token)
+    {
+        // A withdrawal or correction can write these tables before resolution.
+        // Lock only existing tables that this upgrade will alter.
+        var tables = "";
+        if (installed.ContainsKey("524f_person_birth_dates.sql") && !installed.ContainsKey(BirthAttestations))
+            tables += "LOCK TABLE ingestion.person_birth_date IN ACCESS EXCLUSIVE MODE; ";
+        if (installed.ContainsKey(FilingEditions) &&
+            (!installed.ContainsKey("524zjd_filing_closure.sql") || !installed.ContainsKey("524zje_filing_notice.sql")))
+            tables += "LOCK TABLE ingestion.filing_edition IN ACCESS EXCLUSIVE MODE; ";
+
+        if (tables.Length == 0)
+        {
+            await db.ExecuteAsync(new CommandDefinition(IdentityOperations.ResolutionLock, transaction: tx,
+                cancellationToken: token));
+            return;
+        }
+
+        // A projector holding resolution may need a table. Release the table
+        // before waiting, then release resolution before taking the table again.
+        const string point = "migration_locks";
+        await tx.SaveAsync(point, token);
+        var resolution = new CommandDefinition(IdentityOperations.ResolutionLock, transaction: tx,
+            commandTimeout: 120, cancellationToken: token);
+        var acquire = new CommandDefinition(tables + IdentityOperations.TryResolutionLock,
+            transaction: tx, commandTimeout: 120, cancellationToken: token);
+        while (!await db.ExecuteScalarAsync<bool>(acquire))
+        {
+            await tx.RollbackAsync(point, token);
+            await db.ExecuteAsync(resolution);
+            await tx.RollbackAsync(point, token);
+        }
+        await tx.ReleaseAsync(point, token);
     }
 }

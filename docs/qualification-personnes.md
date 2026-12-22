@@ -24,6 +24,23 @@ La migration 524za demande à chaque adaptateur concerné de reconnaître les pi
 
 Le parcours réel vérifié dans Chrome à 390 et 1 280 pixels regroupe trois fiches, donne accès aux trois pièces des deux rapprochements et présente deux fonctions simultanées pendant 838 jours. Deux homonymes témoins gardent chacun leur entrée. Les 16 lectures API contrôlées répondent en HTTP 200 sans valeur de naissance détectée. Ces contrôles de stabilité ne mesurent pas la précision ni le rappel de l’ensemble du stock. Les contrôles indépendants et leurs limites sont détaillés plus bas.
 
+### Concurrence pendant les mises à niveau du 22 décembre 2026
+
+Le [signalement sur #305](https://github.com/armeldemarsac92/demotrack/pull/305#issuecomment-7957914846) est reproductible sur PostgreSQL 18. Le binaire intégré a terminé la migration, mais PostgreSQL a annulé la transaction concurrente avec `40P01`. Le même ordre échoue avec la table des dépôts. Attendre la seule création de l’index multisite pour prendre la résolution échoue également si une vue de réconciliation a déjà été renommée dans la transaction.
+
+Le migrateur lit le journal sous le verrou des migrations. Avant le premier changement, il prend la résolution et, si nécessaire, les tables existantes que les retraits ou corrections peuvent avoir réservées en premier. Dans ce cas un point de sauvegarde permet de libérer les tables avant d’attendre la résolution, puis de relâcher la résolution avant une nouvelle tentative conjointe. Toute nouvelle modification exclusive d’une telle table doit être examinée à ce même endroit. Les migrations appliquées et les délais restent inchangés.
+
+**Contrôle reproductible sur copies isolées.** Dans une première transaction, prendre le verrou de résolution avec `SELECT pg_advisory_xact_lock(501794120947239668)`. Lancer `canonical migrate` dans une autre session. Après constat de l’attente dans `pg_locks`, lire la relation indiquée et valider la première transaction. Sur une copie neuve, inverser le scénario pour chaque table en commençant par `DELETE FROM <table> WHERE false`, puis demander la résolution une fois la migration en attente. Exiger les deux validations et rejouer la migration.
+
+| Départ | Relation et ordre | Résultat après reprise et rejeu |
+|---|---|---|
+| 211 migrations, sauvegarde de #298 | `ingestion.person_birth_date`, les deux ordres | 231 migrations, empreintes inchangées des 8 579 fiches, 6 442 dates et localisateurs, 802 décisions, 795 liens et 809 transitions |
+| 211 migrations, retrait local effectué avec #298 | Reprise après retrait d’une observation corroborante | 6 441 dates, 794 liens, 802 décisions, 810 transitions et deux marqueurs de retrait identiques au témoin retiré |
+| 224 migrations, copie de #301 | `ingestion.filing_edition`, les deux ordres, puis `knowledge.registration_review_key` sous résolution sur une troisième copie | 231 migrations, trois éditions publiques, quatre reçus et trois transitions pour chaque copie |
+| 230 migrations, scénario multisite fictif de #304 | Retenir la résolution, attendre successivement la reconstruction `canonical rebuild recueil` de #304 et la migration, puis libérer le verrou | Les deux commandes aboutissent. Les deux confirmations passent chacune une fois en ambiguïté. Aucun doublon après rejeu |
+
+Ces contrôles de concurrence portent sur le vrai migrateur et des entrelacements provoqués en laboratoire. Ils ne mesurent ni la charge de production ni la qualité des rapprochements.
+
 ## Résolution des carrières après la revue de #295
 
 La [nouvelle consigne](https://github.com/armeldemarsac92/demotrack/pull/295#issuecomment-7923222055) remplace le repli visuel expérimenté en #293. L’annuaire affiche une entrée par personne résolue. Deux homonymes distincts gardent chacun leur ligne. Les observations, les exercices et les pièces restent consultables après un rapprochement.
