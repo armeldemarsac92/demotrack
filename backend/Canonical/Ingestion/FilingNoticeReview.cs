@@ -32,14 +32,21 @@ internal sealed class FilingNoticeReview(NpgsqlConnection db, NpgsqlTransaction 
         await RecheckAsync(source, null, [], origin);
     }
 
+    internal async Task RecheckDeliveryAsync(string source, Guid batch, string origin)
+    {
+        await LockAsync();
+        foreach (var key in await _notices.SharedKeysAsync(batch))
+            await RecheckAsync(source, key, [], origin);
+    }
+
     internal async Task RecheckAsync(string? source, string? key, HashSet<Guid> changed, string origin)
     {
         var editions = (await _notices.ClaimsAsync(source, key)).ToArray();
-        var disputed = DisputedEditions(editions);
-        foreach (var group in editions.Where(e => e.Latest && e.Disputed != disputed.Contains(e.Id))
-            .GroupBy(e => disputed.Contains(e.Id)))
+        var decision = new FilingNoticeDecision(editions);
+        foreach (var group in editions.Where(e => e.Latest && (e.Disputed, e.Copy) != decision.Status(e))
+            .GroupBy(decision.Status))
         {
-            await _notices.SetDisputedAsync(group.Select(claim => claim.Id).ToArray(), group.Key);
+            await _notices.SetStatusAsync(group.Select(claim => claim.Id).ToArray(), group.Key.Disputed, group.Key.Copy);
             changed.UnionWith(group.Select(claim => claim.BatchId).OfType<Guid>());
         }
 
@@ -51,33 +58,5 @@ internal sealed class FilingNoticeReview(NpgsqlConnection db, NpgsqlTransaction 
         await new FilingIdentityProjection(db, tx, token).RefreshAsync(batches);
         await new RegisterIdentities(db, tx, token).RefreshAsync(new ProjectionChange(batches), origin);
         await new LegalUnitProjection(db, tx, token).RecheckFilingsAsync(batches);
-    }
-
-    private static HashSet<long> DisputedEditions(FilingNoticeRepository.Claim[] editions)
-    {
-        var holders = new Dictionary<string, HashSet<long>>(StringComparer.Ordinal);
-        foreach (var record in editions.GroupBy(e => (e.Source, e.RecordKey)))
-        {
-            var current = record.SingleOrDefault(e => e.Latest);
-            if (current is null || current.Revoked && current.DocumentAvailable)
-                continue;
-
-            // An admissible correction can identify a different notice.
-            // Neither silence nor a withdrawn edition releases a prior claim.
-            IEnumerable<FilingNoticeRepository.Claim> claims =
-                current.DocumentAvailable && current.EvidenceAvailable && current.Fingerprint is not null
-                    ? [current] : record;
-            foreach (var claim in claims)
-            {
-                if (claim.Fingerprint is null)
-                    continue;
-
-                var notice = Convert.ToHexString(claim.Fingerprint);
-                if (!holders.TryGetValue(notice, out var ids))
-                    holders.Add(notice, ids = []);
-                ids.Add(current.Id);
-            }
-        }
-        return holders.Values.Where(ids => ids.Count > 1).SelectMany(ids => ids).ToHashSet();
     }
 }

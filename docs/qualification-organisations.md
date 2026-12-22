@@ -294,9 +294,22 @@ Les douze événements ont leurs reçus. Trois identités et quatre liens
 ont donné 17 réponses HTTP 200, graphes, pièces et relectures inclus.
 À 390 et 1 280 pixels, les quatre preuves s’ouvrent depuis les trois fiches
 avec leur clôture distincte de la publication, sans débordement ni erreur.
-Les deux éditions publiables liées au dernier SIREN attendent encore
-la vérification. Il n’y a eu ni nouvelle analyse payante ni manipulation
-de la date de reprise sur cette base.
+À 15 h 58 UTC, le worker a repris de lui-même la quatrième recherche.
+Une nouvelle série d’échecs temporaires s’est terminée à 16 h 09 UTC.
+La tentative de 17 h 09 UTC a abouti. Les quatre demandes portent désormais
+l’état `checked`. Nous n’avons pas modifié les échéances, réarmé la demande
+ou relancé la collecte des dépôts. Les neuf éditions ont conservé leurs
+identifiants, empreintes et heures de confirmation. Le journal contient
+13 événements et 13 reçus. Aucune analyse payante n’a été déclenchée.
+
+Les quatre fiches mènent aux six dépôts courants. Les 24 lectures HTTP
+ont répondu 200, dont les relectures via Redis, les preuves et les graphes.
+À 390 et 1 280 pixels, les six pièces s’ouvrent depuis leurs fiches avec
+la date brute, sa valeur au jour près, son repère et une date distincte
+de publication. Les trois pièces BODACC C indiquent aussi le type de
+dépôt. Nous n’avons relevé aucune erreur de page ni débordement.
+Ces résultats portent sur la sélection planifiée du laboratoire et sur
+des réponses réelles du registre.
 
 Sur copie de V, 23 638 entrées de recherche d’employeurs étaient disponibles.
 Dans une transaction annulée, l’ancienne fonction de planification a servi

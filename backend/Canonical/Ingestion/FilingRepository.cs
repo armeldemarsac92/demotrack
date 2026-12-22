@@ -17,7 +17,7 @@ internal sealed class FilingRepository(NpgsqlConnection db, NpgsqlTransaction tx
             FROM ingestion.filing_edition f
             LEFT JOIN ingestion.document d ON d.id = f.document_id
             LEFT JOIN ingestion.batch b ON b.id = f.batch_id
-            WHERE f.source = @source AND f.record_key = @key AND (f.active OR f.notice_disputed)
+            WHERE f.source = @source AND f.record_key = @key AND (f.active OR f.notice_disputed OR f.notice_copy)
             """, new { source, key }));
 
     internal Task CompleteAsync(string source, string key) =>
@@ -64,26 +64,26 @@ internal sealed class FilingRepository(NpgsqlConnection db, NpgsqlTransaction tx
             """, args)) > 0;
     }
 
-    internal async Task ConfirmAsync(string source, OrganizationFiling item)
+    internal async Task<bool> ConfirmAsync(string source, OrganizationFiling item)
     {
         var key = item.Document.ExternalId;
         await db.ExecuteAsync(Command("""
             UPDATE ingestion.filing_edition SET confirmed_at = @collectedAt
-            WHERE source = @source AND record_key = @key AND (active OR notice_disputed) AND confirmed_at < @collectedAt
+            WHERE source = @source AND record_key = @key AND (active OR notice_disputed OR notice_copy) AND confirmed_at < @collectedAt
             """, new { source, key, collectedAt = item.Document.CollectedAt.ToUniversalTime() }));
 
-        await RecoverClosureAsync(source, item);
+        return await RecoverClosureAsync(source, item);
     }
 
-    internal async Task RecoverClosureAsync(string source, OrganizationFiling item)
+    internal async Task<bool> RecoverClosureAsync(string source, OrganizationFiling item)
     {
         var key = item.Document.ExternalId;
         // Older receipts did not retain the closure. Only an identical, still
         // admissible native document may complete its own retained edition.
         if (item.Revoked || item.Closure is not { } closure)
-            return;
+            return false;
 
-        await db.ExecuteAsync(Command("""
+        return await db.ExecuteAsync(Command("""
             UPDATE ingestion.filing_edition f
             SET closing_date = CAST(@date AS date), closing_precision = @Precision,
                 closing_raw = @Raw, closing_locator = @Locator, deposit_type = @DepositType
@@ -112,7 +112,7 @@ internal sealed class FilingRepository(NpgsqlConnection db, NpgsqlTransaction tx
             closure.Raw,
             closure.Locator,
             item.DepositType
-        }));
+        })) != 0;
     }
 
     internal Task RecordAsync(string source, OrganizationFiling item, Guid? batchId)
@@ -120,8 +120,8 @@ internal sealed class FilingRepository(NpgsqlConnection db, NpgsqlTransaction tx
         var retained = batchId is not null && !item.Revoked;
         var closure = retained ? item.Closure : null;
         return db.ExecuteAsync(Command("""
-            UPDATE ingestion.filing_edition SET active = false, notice_disputed = false
-            WHERE source = @source AND record_key = @key AND (active OR notice_disputed);
+            UPDATE ingestion.filing_edition SET active = false, notice_disputed = false, notice_copy = false
+            WHERE source = @source AND record_key = @key AND (active OR notice_disputed OR notice_copy);
             INSERT INTO ingestion.filing_edition
                 (source, record_key, native_revision, document_id, batch_id, active, revoked, confirmed_at,
                  closing_date, closing_precision, closing_raw, closing_locator, deposit_type, notice_fingerprint)

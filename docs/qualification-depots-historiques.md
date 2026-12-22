@@ -236,6 +236,58 @@ Le conflit et la correction ont été provoqués en laboratoire. Aucun conflit
 de ce type n’a été observé sur les deux lots publics contrôlés. Les durées
 mesurent ces parcours locaux et ne qualifient pas la tenue en charge.
 
+## Deux lecteurs d’un même dépôt
+
+Le [signalement sur #307](https://github.com/armeldemarsac92/demotrack/pull/307#issuecomment-7959931108)
+est reproductible. Avec deux lecteurs de la même pièce, la seconde admission
+faisait disparaître le dépôt et retirait la demande au registre, quel que soit
+l’ordre. Il s’agit d’un cas construit en laboratoire.
+
+Le moteur C# sépare le reçu de collecte de l’assertion native. Pour un même
+avis, il vérifie l’autorité et la référence d’origine, la clé stable, la
+révision et la référence d’édition, le titulaire attesté, la pièce, la
+publication, la clôture avec sa précision et le type de dépôt. Sans origine
+établie ou en cas de divergence non résolue, les revendications restent
+suspendues. Un autre lecteur fournit les mêmes observations typées.
+
+Une seule copie admissible fournit l’appui. La projection déjà disponible
+reste consultable pendant la livraison. À droits égaux, l’original est
+prioritaire puis la clé technique départage les exemplaires équivalents.
+Chaque lecteur garde son échéance et son dernier reçu. La migration
+`524zo` distingue les copies dans l’historique des éditions et dans le
+journal des transitions. Elle réexamine les litiges sans réimport.
+
+Un rectificatif attesté remplace aussi les copies identifiées de l’édition
+antérieure. Une ancienne copie ne reprend donc pas la place d’une correction
+retirée. Le retrait d’un lecteur garde les réservations pour les avis
+antérieurs. Pour chaque avis, la comparaison porte sur la dernière
+révision connue de ce lecteur. Le retrait du document et celui de
+l’observation restent vérifiés avant tout usage d’une autre preuve.
+
+### Contrôles sur bases neuve et restaurée
+
+- En partant du binaire intégré de #307 et des deux ordres d’arrivée, les
+  deux reçus étaient en litige. Les passages de 232 à 233 migrations et de
+  608 à 609, suivis d’une seconde exécution, ont laissé une seule preuve
+  visible, deux reçus et une demande de registre. Les empreintes des
+  documents, observations, origines, lots, événements et reçus sont
+  inchangées. Un lecteur tenant le verrou de résolution et un écrivain
+  tenant celui des éditions ont chacun pu terminer pendant la mise à niveau.
+- Chaque lecteur utilise le même contrat avec une pièce de test du JO.
+  Les recherches, fiches, pièces et graphes suivent le rectificatif puis
+  l’exemplaire encore autorisé. Les relectures de la recherche, de la fiche
+  et du graphe passent par Redis. Après retrait du dernier exemplaire,
+  les accès précédents à la fiche, à la pièce et au graphe répondent 404,
+  y compris après rejeu et reconstruction. Quatre événements livrés et une
+  demande retirée par base. Retirer une copie en retard sur le rectificatif
+  conserve la version corrigée.
+- Deux dépôts de titulaires différents restent en litige. Un tiers reste
+  visible dans chaque base. Une origine inconnue interdit la convergence.
+- Sur les collectes réelles de trois et neuf éditions, aucun nouveau
+  litige. Les cinq preuves encore admissibles de la copie avec retrait
+  s’ouvrent depuis quatre fiches. Les 22 lectures HTTP ont répondu 200.
+  Ces stocks ne contiennent pas de republication concordante constatée.
+
 ## Reproduire sur une base de qualification
 
 1. Renseigner les tableaux de configuration `AssociationAccounts:Deposits`

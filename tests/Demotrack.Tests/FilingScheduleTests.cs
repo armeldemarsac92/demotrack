@@ -170,6 +170,134 @@ public sealed class FilingScheduleTests
     });
 
     [PostgreSqlFact]
+    public Task ConcordantReadersKeepTheFilingWhenBulletinAArrivesFirst() =>
+        ConcordantReadersKeepTheFiling("bulletin-a", "bulletin-b");
+
+    [PostgreSqlFact]
+    public Task ConcordantReadersKeepTheFilingWhenBulletinBArrivesFirst() =>
+        ConcordantReadersKeepTheFiling("bulletin-b", "bulletin-a");
+
+    private static Task ConcordantReadersKeepTheFiling(string first, string second) => WithDatabase(async (dataSource, db) =>
+    {
+        const string key = "000000018-2025", notice = "https://registre.test/avis-1";
+        var filing = Filing(key, 'a', DateTimeOffset.UtcNow, notice);
+        var projection = new IdentityProjection(dataSource);
+        await using var services = new ServiceCollection().AddSingleton(dataSource)
+            .AddSingleton(TimeProvider.System).BuildServiceProvider();
+
+        async Task Collect(string source)
+        {
+            await FilingSchedule.CollectAsync(services, source, new Ledger(filing), TimeSpan.FromDays(1), null, default);
+            await FilingResponses.DeliverAsync(projection, db, source);
+        }
+
+        Task<IEnumerable<string>> Requests() => db.QueryAsync<string>("""
+            SELECT request_key FROM knowledge.enrichment_request
+            WHERE kind = 'entreprises' AND outcome IS DISTINCT FROM 'withdrawn'
+            """);
+
+        async Task AssertKnown()
+        {
+            Assert.Equal([key], await db.QueryAsync<string>("SELECT record_key FROM knowledge.current_filing"));
+            Assert.Equal(["000000018"], await Requests());
+        }
+
+        await Collect(first);
+        await AssertKnown();
+        await Collect(second);
+        await AssertKnown();
+
+        await Collect(second);
+        await Collect(first);
+        Assert.True(await projection.RebuildAsync(first, default));
+        Assert.True(await projection.RebuildAsync(second, default));
+        await AssertKnown();
+        Assert.Equal(["bulletin-a", "bulletin-b"], await db.QueryAsync<string>("""
+            SELECT source FROM ingestion.filing_edition WHERE record_key = @key ORDER BY source
+            """, new { key }));
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM events.consumer_receipts"));
+        Assert.Empty(await db.QueryAsync<long>("SELECT edition_id FROM knowledge.filing_notice_transition WHERE disputed"));
+
+        var snapshots = new SnapshotStore(dataSource);
+        await snapshots.WithdrawAsync(first, "document", key, default);
+        await AssertKnown();
+        Assert.True(await projection.RebuildAsync(second, default));
+        Assert.Equal(second, await db.QuerySingleAsync<string>("SELECT source FROM knowledge.current_filing"));
+        await AssertKnown();
+
+        await snapshots.WithdrawAsync(second, "document", key, default);
+        Assert.Empty(await db.QueryAsync<string>("SELECT record_key FROM knowledge.current_filing"));
+        Assert.Empty(await Requests());
+    });
+
+    [PostgreSqlFact]
+    public Task ACorrectionSupersedesVerifiedCopiesOfTheEarlierNotice() => WithDatabase(async (dataSource, db) =>
+    {
+        const string first = "bulletin-a", second = "bulletin-b";
+        const string key = "000000018-2025", notice = "https://registre.test/avis-1";
+        var now = DateTimeOffset.UtcNow;
+        var earlier = Filing(key, 'a', now, notice);
+        var correction = Filing(key, 'b', now, notice, revision: 1);
+        var projection = new IdentityProjection(dataSource);
+
+        async Task Deliver(string source, OrganizationFiling edition)
+        {
+            await HistoricalFilings.AcceptAsync(dataSource, source, [edition], default);
+            await FilingResponses.DeliverAsync(projection, db, source);
+        }
+
+        Task<string> PublishedDigest() => db.QuerySingleAsync<string>("""
+            SELECT doc.sha256 FROM knowledge.current_filing f JOIN ingestion.document doc ON doc.id = f.document_id
+            """);
+
+        const string third = "bulletin-c";
+        await Deliver(third, earlier);
+        await Deliver(second, earlier);
+        await HistoricalFilings.AcceptAsync(dataSource, first, [earlier], default);
+        Assert.Equal(earlier.Document.Sha256, await PublishedDigest());
+        await FilingResponses.DeliverAsync(projection, db, first);
+        await Deliver(first, correction);
+        Assert.Equal(correction.Document.Sha256, await PublishedDigest());
+        var snapshots = new SnapshotStore(dataSource);
+        await snapshots.WithdrawAsync(third, "observation", earlier.Observation.Evidence.ExternalId, default);
+        Assert.Equal(correction.Document.Sha256, await PublishedDigest());
+        await Deliver(second, earlier);
+        Assert.True(await projection.RebuildAsync(second, default));
+        Assert.Equal(correction.Document.Sha256, await PublishedDigest());
+        await snapshots.WithdrawAsync(first, "document", key, default);
+        Assert.Empty(await db.QueryAsync<string>("SELECT record_key FROM knowledge.current_filing"));
+        await Deliver(second, correction);
+        Assert.Equal(correction.Document.Sha256, await PublishedDigest());
+    });
+
+    [PostgreSqlFact]
+    public Task EqualFilingsWithoutACommonIdentifierOriginRemainDisputed() => WithDatabase(async (dataSource, db) =>
+    {
+        const string first = "bulletin-a", second = "bulletin-b";
+        const string key = "000000018-2025", notice = "https://registre.test/avis-1";
+        var filing = Filing(key, 'a', DateTimeOffset.UtcNow, notice);
+        var ambiguous = filing with { Observation = filing.Observation with { IdentifierOrigin = null } };
+        var projection = new IdentityProjection(dataSource);
+
+        await HistoricalFilings.AcceptAsync(dataSource, first, [filing], default);
+        await FilingResponses.DeliverAsync(projection, db, first);
+        Assert.Equal(key, await db.QuerySingleAsync<string>("SELECT record_key FROM knowledge.current_filing"));
+        await HistoricalFilings.AcceptAsync(dataSource, second, [ambiguous], default);
+        await FilingResponses.DeliverAsync(projection, db, second);
+        Assert.Empty(await db.QueryAsync<string>("SELECT record_key FROM knowledge.current_filing"));
+
+        Assert.True(await projection.RebuildAsync(first, default));
+        Assert.Empty(await db.QueryAsync<string>("SELECT record_key FROM knowledge.current_filing"));
+        Assert.Equal([first, second], await db.QueryAsync<string>("""
+            SELECT source FROM ingestion.filing_edition WHERE notice_disputed ORDER BY source
+            """));
+        Assert.Empty(await db.QueryAsync<string>("""
+            SELECT request_key FROM knowledge.enrichment_request
+            WHERE kind = 'entreprises' AND outcome IS DISTINCT FROM 'withdrawn'
+            """));
+    });
+
+    [PostgreSqlFact]
     public Task AWithheldCorrectionCannotReleaseAPreviouslyClaimedNotice() => WithDatabase(async (dataSource, db) =>
     {
         const string source = "public-ledger", left = "000000018-2025", right = "000000026-2025";

@@ -25,7 +25,7 @@ internal static class FilingSchedule
             SELECT k.key, f.confirmed_at AS ConfirmedAt, p.record_key IS NOT NULL AS Pending
             FROM unnest(@keys::text[]) WITH ORDINALITY AS k(key, ordinal)
             LEFT JOIN ingestion.filing_edition f ON f.source = @source AND f.record_key = k.key
-                AND (f.active OR f.notice_disputed)
+                AND (f.active OR f.notice_disputed OR f.notice_copy)
             LEFT JOIN ingestion.pending_filing p ON p.source = @source AND p.record_key = k.key
             ORDER BY k.ordinal
             """, new { source, keys }, cancellationToken: token));
