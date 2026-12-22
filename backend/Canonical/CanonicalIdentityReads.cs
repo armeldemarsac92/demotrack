@@ -104,7 +104,58 @@ internal static partial class CanonicalIdentityReads
             p.AssignmentId, p.AppointmentId, p.MandateId, p.FilingId, p.AffiliationClaimId, p.AffiliationDecisionId))
         .Select(group => Link(group.ToArray()));
 
-    private const string IdentityProofs = """
+    internal sealed record MemberProof(long EvidenceId, string Source, long? Revision, string Key, string AssertionKind,
+        string Producer, string Title, string Url, string DocumentKey, string Version, string Sha256, string License,
+        string Locator, string[] References, string? PublishedOn, DateTime CollectedAt, string? SourceReference);
+
+    // Reuse the same published links and citations as the profile. A job and
+    // the public responsibility may each be attached to a different member.
+    internal static async Task<ILookup<(Guid, Guid), MemberProof>> MemberProofsAsync(NpgsqlConnection connection,
+        NpgsqlTransaction transaction, IEnumerable<(Guid Holder, Guid Member)> links, CancellationToken token)
+    {
+        var pairs = links.ToHashSet();
+        if (pairs.Count == 0)
+            return Enumerable.Empty<MemberProof>().ToLookup(_ => (Guid.Empty, Guid.Empty));
+
+        const string sql = "SELECT entry.* FROM unnest(@holders::uuid[]) requested_subject(id) "
+            + IdentityRows + "\n" + """
+            WHERE entry.CanonicalId = requested_subject.id AND entry.AliasId = ANY(@members)
+              AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document WHERE id = entry.DocumentId)
+            """;
+        var rows = await connection.QueryAsync<Piece>(new CommandDefinition(sql, new
+        {
+            holders = pairs.Select(pair => pair.Holder).Distinct().ToArray(),
+            members = pairs.Select(pair => pair.Member).Distinct().ToArray()
+        }, transaction, commandTimeout: 25, cancellationToken: token));
+
+        var documents = new List<((Guid, Guid) Pair, MemberProof Proof)>();
+        foreach (var piece in rows)
+        {
+            if (piece.CanonicalId is not { } holder || piece.AliasId is not { } member || !pairs.Contains((holder, member))
+                || !piece.IsEvidenceSource || piece.DocumentId is not { } documentId || piece.Dataset is null
+                || piece.Title is null || piece.Producer is null || piece.Url is null || piece.DocumentKey is null
+                || piece.Version is null || piece.Sha256 is null || piece.License is null
+                || piece.CollectedAt is not { } collected || piece.Locator is null)
+                continue;
+
+            var source = piece.Evidence();
+            var id = piece.ObservationId ?? (piece.Role == "actor" ? piece.ActorEvidenceId
+                : piece.Role == "filing" ? piece.AliasEvidenceId : null) ?? documentId;
+            var kind = piece.AssertionKind ?? (piece.Role == "xml" ? "declaration" : "official_record");
+            var locator = !source.PublicReference && source.Locators is { Length: > 1 } lines
+                ? string.Join(" · ", lines) : piece.Locator;
+            documents.Add(((holder, member), new MemberProof(id, piece.ObservationSource ?? piece.Dataset, piece.Revision,
+                piece.ObservationKey ?? piece.ReferenceId ?? piece.DocumentKey, kind, piece.Producer, piece.Title, piece.Url,
+                piece.DocumentKey, piece.Version, piece.Sha256, piece.License, locator, source.Locators ?? [],
+                piece.PublishedOn, collected, source.PublicReference ? source.Id : null)));
+        }
+        return documents.ToLookup(item => item.Pair, item => item.Proof);
+    }
+
+    private const string IdentityProofs = "SELECT entry.* FROM (VALUES (@id::uuid)) requested_subject(id) " + IdentityRows;
+
+    private const string IdentityRows = """
+            CROSS JOIN LATERAL (
             WITH requested AS MATERIALIZED (
                 SELECT person.entity_id, person.display_name, person.source_entity_id, person.source,
                        EXISTS (SELECT FROM knowledge.identity_candidate AS d WHERE d.state = 'ambiguous'
@@ -113,7 +164,7 @@ internal static partial class CanonicalIdentityReads
                                   AND person.entity_id IN (g.canonical_id, g.appointed_id, g.declarant_id))
                        OR EXISTS (SELECT FROM read_model.disputed_filing AS disputed
                                   WHERE disputed.entity_id = person.entity_id) AS ambiguous
-                FROM read_model.detailed_identity(@id) AS person WHERE person.kind = 'person'
+                FROM read_model.detailed_identity(requested_subject.id) AS person WHERE person.kind = 'person'
             ), root AS MATERIALIZED (
                 SELECT requested.*, coalesce(anchor.unique_id, requested.entity_id) AS canonical_id, anchor.conflict
                 FROM requested CROSS JOIN LATERAL (
@@ -268,7 +319,7 @@ internal static partial class CanonicalIdentityReads
                    CASE WHEN p.method = 'official_position_affiliation' THEN p.support_ids[1] END AS AffiliationClaimId,
                    CASE WHEN p.method = 'official_position_affiliation' THEN p.support_ids[2] END AS AffiliationDecisionId,
                    CASE WHEN p.method = 'official_position_affiliation' AND p.supported_hearing AND piece.role = 'hearing_organization'
-                        THEN p.support_ids[2] END AS SupportObservationId
+                        THEN p.support_ids[2] END AS SupportObservationId, doc.published_on::text AS PublishedOn
             FROM root LEFT JOIN pairs AS p ON true
             LEFT JOIN ingestion.observation AS filing ON filing.id = p.declaration_observation_id
             LEFT JOIN LATERAL (
@@ -355,6 +406,7 @@ internal static partial class CanonicalIdentityReads
             WHERE p.is_documentary IS NOT TRUE OR doc.id IS NOT NULL
             ORDER BY p.is_documentary, p.starts_on NULLS FIRST, p.alias_id, p.filing_authority, p.checked_id, p.reference_id,
                      p.assignment_id, p.appointment_id, p.mandate_id, p.filing_id, piece.ordinal, doc.id
+            ) entry
             """;
 
     private static object Link(Piece[] rows)
@@ -426,7 +478,7 @@ internal static partial class CanonicalIdentityReads
         string? ContextLocator, string? RecordUrl, string? Excerpt, string? ContextExcerpt,
         string? SignatureExcerpt, string? CitationLocator, DateOnly? ComparisonDate, bool? UsesSignature, Array? SilentActArticles,
         long? AssignmentId, long? AppointmentId, long? MandateId, long? FilingId,
-        long? AffiliationClaimId, long? AffiliationDecisionId, long? SupportObservationId)
+        long? AffiliationClaimId, long? AffiliationDecisionId, long? SupportObservationId, string? PublishedOn)
     {
         public bool IsEndpoint => Role is "actor" or "filing";
         public bool HolderLink => Method == "official_holder_attestation";

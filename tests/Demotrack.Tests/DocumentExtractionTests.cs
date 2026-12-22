@@ -1599,6 +1599,10 @@ public sealed class DocumentExtractionTests
                 Assert.Equal(expectedKey, proof.GetProperty("proof").GetProperty("observationKey").GetString());
                 if (parliamentary)
                 {
+                    var readings = position.TryGetProperty("factEvidence", out var peers)
+                        ? peers.EnumerateArray().Select(piece => piece.GetProperty("observationKey").GetString()).Order().ToArray()
+                        : [];
+                    Assert.Equal(expectedKey == nativeKey ? new[] { retired.Key, survivor.Key }.Order().ToArray() : [], readings);
                     var jobs = await http.GetFromJsonAsync<JsonElement>("/api/canonical/declared-collaborations?q=Sureau", token);
                     var job = Assert.Single(jobs.GetProperty("items").EnumerateArray());
                     var activity = job.GetProperty("evidence")[0];

@@ -52,6 +52,24 @@ internal static class PositionPublication
         ) THEN true ELSE read_model.observation_is_published(position.observation_id) END
         """;
 
+    // A re-reading may have its own organization key. Follow the attested episode
+    // and validate each supporting observation against its own public participants.
+    internal static async Task<ILookup<long, long>> VisibleSupportsAsync(NpgsqlConnection connection,
+        NpgsqlTransaction transaction, (long Primary, long Member)[] members, CancellationToken token)
+    {
+        var secondary = (await connection.QueryAsync<(long Primary, long Support)>(new CommandDefinition("""
+            SELECT primary_observation_id, observation_id FROM read_model.secondary_document_position
+            WHERE primary_observation_id = ANY(@owners)
+            """, new { owners = members.Select(item => item.Member).Distinct().ToArray() },
+            transaction, commandTimeout: 2, cancellationToken: token))).ToLookup(link => link.Primary, link => link.Support);
+        var pairs = members.SelectMany(link => secondary[link.Member].Prepend(link.Member)
+                .Where(id => id != link.Primary).Select(id => (link.Primary, Support: id)))
+            .Distinct().ToArray();
+        var witnesses = pairs.Select(pair => pair.Support).Distinct().ToArray();
+        var visible = witnesses.Length == 0 ? [] : await VisibleObservationIdsAsync(connection, transaction, witnesses, token, includeSecondary: true);
+        return pairs.Where(pair => visible.Contains(pair.Support)).ToLookup(pair => pair.Primary, pair => pair.Support);
+    }
+
     internal static async Task<HashSet<long>> VisibleObservationIdsAsync(NpgsqlConnection connection,
         NpgsqlTransaction transaction, long[] ids, CancellationToken token, bool includeSecondary = false)
     {
