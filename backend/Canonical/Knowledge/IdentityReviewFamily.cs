@@ -7,6 +7,18 @@ internal sealed record IdentityReviewSession(NpgsqlConnection Db, NpgsqlTransact
 {
     internal IdentityReconciliationRepository Repository { get; } = new(Db, Tx, Token);
 
+    // Dependents observe changed_in for this transaction only.
+    internal async Task<bool> RecheckDependentsAsync(string origin)
+    {
+        if (!await Repository.ChangedAsync())
+            return false;
+
+        await Repository.RecheckAffectedCareersAsync();
+        await IdentityProjection.RecheckDocumentaryLinksAsync(Db, Tx, ProjectionChange.Anchors,
+            origin, Token);
+        return true;
+    }
+
     internal CommandDefinition Command(string sql, object? args = null) =>
         new(sql, args, Tx, cancellationToken: Token);
 }

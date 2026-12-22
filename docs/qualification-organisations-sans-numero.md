@@ -107,3 +107,68 @@ paires. Il reste à qualifier un corpus indépendant. Aucun appel IA.
    noms et états de la requête intégrale, dont 12 corroborés. Les sept
    contrôles HTTP passent, dont la page par défaut en 2,63 s à froid.
    Les obligations de charge et de parité restent ouvertes.
+
+## Plusieurs sites et inscriptions concurrentes
+
+La [revue de #302](https://github.com/armeldemarsac92/demotrack/pull/302#issuecomment-7953843956)
+a signalé un cas où chaque hôte désignait une paire unique. Un organisme
+numéroté A publiait deux sites. Deux inscriptions B et C d’un même
+annuaire correspondaient chacune à l’un des sites. Les fonctions de B
+et C apparaissaient alors sur A sans preuve de leur équivalence.
+
+La stratégie Organisation compare tous les rapprochements proposés pour
+une même identité. Une inscription reste rattachée à sa propre autorité
+et à sa référence originale. Seuls les liens établis indépendamment des
+sites peuvent réunir les détenteurs de ces inscriptions avant le contrôle.
+Une seconde direction possible pour B laisse la concurrence B/C entière.
+Les alias issus d’autorités compatibles restent admissibles.
+
+Sur les hôtes où un nom complet est commun, vérifier toutes les présences
+pour détecter les portails partagés. Pour les sites annexes, lire seulement
+les observations des membres concernés. À la mise à niveau, le moteur C#
+réexamine les décisions actives par site et leurs dépendances.
+
+### Contrôles sur cas construits
+
+- Reproduire sur la version précédente les deux confirmations, dans
+  les ordres B-C-A et B-A-C. La mise à niveau des copies neuve et
+  restaurée (230 → 231 et 606 → 607) ajoute dans chaque cas deux
+  transitions de confirmation à ambiguïté. Un deuxième passage ne
+  modifie ni les décisions ni leur historique.
+- Avec `LegalUnitTests.MultipleSites`, vérifier les trois fiches, la
+  recherche avec et sans filtre, les quatre sens de consultation des
+  deux paires, les pièces et la fonction propre à chaque organisme.
+  Après retrait de C, A et B se rejoignent. Le lien tient après
+  reconstruction. Une troisième autorité indépendante peut alors
+  corroborer la même identité sur le second site.
+- Dans `OrganizationPresenceResolutionTests`, vérifier aussi les familles
+  déjà établies indépendamment et le conflit de directions sur un
+  troisième site.
+
+### Contrôles sur les documents réels
+
+Les deux stocks DILA et HATVP utilisent les mêmes documents dans des
+ordres différents. Parmi les 2 992 observations d’organismes entiers,
+trois ont deux hôtes. Aucune ne reproduit le conflit entre deux
+inscriptions sur des sites différents.
+
+Après migration et `canonical identity reconcile` sur les copies neuve
+et restaurée, les deux producteurs donnent les mêmes décisions qu’avant
+la correction. Les 23 requêtes par copie retrouvent les mêmes pièces,
+références et graphes. Chambres d’agriculture France réunit toujours
+28 relations, dont cinq issues de la DILA et 23 de la HATVP. Les
+28 pièces ont été vérifiées par leur URL, leur empreinte et leur
+localisation. Expertise France reste ambiguë. Les deux parcours ont
+aussi été ouverts à 390 et 1 280 pixels avec leurs justificatifs.
+
+La migration de la copie complète de V donne 606 → 607 → 607, avec les
+mêmes empreintes pour les décisions, demandes de suivi, contributions
+au registre, relations de clientèle et numéros associés. Aucune nouvelle
+collecte externe dans ce contrôle.
+
+Deux lectures ont renvoyé HTTP 500 pendant les tests simultanés. La lecture
+des preuves d’inscription a encore échoué isolément. L’analyse sur trois
+organismes a mesuré 465 ms de planification et 1 586 ms d’exécution.
+En limitant le réordonnancement des jointures pour cette requête, le test
+des deux ordres passe sans relever le délai de deux secondes. L’autre
+cas passe isolément. La tenue en charge reste à qualifier.

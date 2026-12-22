@@ -65,6 +65,12 @@ internal sealed class PostgreSqlMigrator(NpgsqlDataSource dataSource)
                 throw new InvalidOperationException($"La migration {filename} déjà appliquée a été modifiée.");
             }
 
+            // Projectors take the resolution lock before writing decisions.
+            // Keep the same order before DDL and in-transaction repairs.
+            if (applied.Count == 0)
+                await connection.ExecuteAsync(new CommandDefinition(IdentityOperations.ResolutionLock,
+                    transaction: transaction, cancellationToken: cancellationToken));
+
             var command = new CommandDefinition(sql, transaction: transaction, commandTimeout: 120,
                 cancellationToken: cancellationToken);
             if (filename == BirthAttestations)
@@ -91,6 +97,8 @@ internal sealed class PostgreSqlMigrator(NpgsqlDataSource dataSource)
             await new FilingMigration(connection, transaction, cancellationToken).ApplyAsync(
                 AssociationAccountObservations.Source, "account-deposits-v1",
                 AssociationAccountObservations.NativeRevision);
+        if (applied.Contains("524zm_presence_review.sql"))
+            await new RegisterIdentities(connection, transaction, cancellationToken).RecheckExistingPresenceAsync();
 
         await transaction.CommitAsync(cancellationToken);
     }

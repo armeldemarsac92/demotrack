@@ -9,6 +9,12 @@ internal sealed class RegistrationRepository(NpgsqlConnection db, NpgsqlTransact
     private CommandDefinition Command(string sql, object? args = null) =>
         new(sql, args, tx, cancellationToken: token);
 
+    internal async Task<string[]> ActivePresenceKeysAsync() =>
+        (await db.QueryAsync<string>(Command("""
+            SELECT DISTINCT reference_id FROM knowledge.identity_candidate
+            WHERE method = @method AND rule_version = 1 AND state <> 'superseded'
+            """, new { method = Presence }))).ToArray();
+
     internal async Task<string[]> ChangedKeysAsync(ProjectionChange change)
     {
         const string query = """
@@ -57,19 +63,45 @@ internal sealed class RegistrationRepository(NpgsqlConnection db, NpgsqlTransact
             WHERE method = ANY(@methods) AND rule_version = 1 AND state <> 'superseded' AND reference_id = ANY(@keys)
             """, new { keys, Methods }));
 
-    internal async Task<OrganizationPresenceResolution.Entry[]> ContactsAsync(string[] keys)
+    internal async Task<OrganizationPresenceResolution.Entry[]> ContactsAsync(string[] keys, IdentityDirections registrations)
     {
         var sites = keys.Where(key => key.StartsWith("site:", StringComparison.Ordinal)).ToArray();
         if (sites.Length == 0)
             return [];
 
+        // Read participants only for shared whole-organization names on affected hosts.
+        var candidates = (await db.QueryAsync<(string Site, Guid Holder)>(Command("""
+            WITH pairs AS (
+                SELECT p.reference_id, o.normalized_name
+                FROM ingestion.organization_presence p
+                JOIN ingestion.organization_observation o USING (observation_id)
+                WHERE p.reference_id = ANY(@sites) AND p.extent = @whole
+                GROUP BY p.reference_id, o.normalized_name HAVING count(*) > 1
+            )
+            SELECT DISTINCT p.reference_id, owner.entity_id
+            FROM pairs JOIN ingestion.organization_presence p USING (reference_id)
+            JOIN ingestion.organization_observation o ON o.observation_id = p.observation_id
+                AND o.normalized_name = pairs.normalized_name
+            JOIN knowledge.identity_evidence owner ON owner.observation_id = p.observation_id
+            """, new { sites, whole = nameof(OrganizationExtent.Whole) }))).ToArray();
+        if (candidates.Length == 0)
+            return [];
+
+        // An independently linked member can have an inscription on an unshared host.
+        var roots = candidates.Select(c => registrations.Root(c.Holder)).ToHashSet();
+        var members = registrations.Links.Where(link => roots.Contains(link.Root)).Select(link => link.Alias)
+            .Concat(candidates.Select(c => c.Holder)).Concat(roots.OfType<Guid>()).Distinct().ToArray();
+        var shared = candidates.Select(c => c.Site).Distinct().ToArray();
         var rows = await db.QueryAsync<OrganizationPresenceResolution.Entry, AttestationOrigin, OrganizationPresenceResolution.Entry>(
             Command("""
-                WITH sites AS MATERIALIZED (
-                    SELECT DISTINCT p.reference_id FROM ingestion.organization_presence p
-                    JOIN ingestion.organization_observation o USING (observation_id)
-                    WHERE p.reference_id = ANY(@sites) AND p.extent = @whole
-                    GROUP BY p.reference_id, o.normalized_name HAVING count(*) > 1
+                WITH observations AS MATERIALIZED (
+                    SELECT observation_id, reference_id
+                    FROM ingestion.organization_presence WHERE reference_id = ANY(@shared)
+                    UNION
+                    SELECT p.observation_id, p.reference_id
+                    FROM knowledge.identity_evidence owner
+                    JOIN ingestion.organization_presence p USING (observation_id)
+                    WHERE owner.entity_id = ANY(@members) AND p.reference_id = ANY(@sites)
                 )
                 SELECT record.entity_id AS "Id", record.observation_id AS "Observation", record.reference_id AS "Site",
                        record.normalized_name AS "Name", record.homepage AS "Homepage",
@@ -79,12 +111,12 @@ internal sealed class RegistrationRepository(NpgsqlConnection db, NpgsqlTransact
                        record.sha256 AS "DocumentSha256", record.url AS "Url",
                        record.original_authority AS "Authority", record.original_reference AS "Reference",
                        record.is_original AS "IsOriginal"
-                FROM sites
+                FROM observations o
                 CROSS JOIN LATERAL (
                     SELECT * FROM read_model.current_organization_presence
-                    WHERE reference_id = sites.reference_id OFFSET 0
+                    WHERE (observation_id, reference_id) = (o.observation_id, o.reference_id) OFFSET 0
                 ) record
-                """, new { sites, whole = nameof(OrganizationExtent.Whole) }), (record, origin) => record with { Origin = origin }, splitOn: nameof(AttestationOrigin.Authority));
+                """, new { shared, members, sites }), (record, origin) => record with { Origin = origin }, splitOn: nameof(AttestationOrigin.Authority));
         return rows.ToArray();
     }
 

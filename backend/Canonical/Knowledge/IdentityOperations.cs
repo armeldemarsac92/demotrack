@@ -78,14 +78,8 @@ internal sealed class IdentityOperations(NpgsqlDataSource dataSource, ILogger<Id
         var acquired = Stopwatch.GetTimestamp();
         await repository.StartAsync();
         var more = await family.AdvanceAsync(session, sweep);
-        // Dependents observe changed_in for this transaction only.
-        if (await repository.ChangedAsync())
-        {
-            await repository.RecheckAffectedCareersAsync();
-            await IdentityProjection.RecheckDocumentaryLinksAsync(db, tx, ProjectionChange.Anchors,
-                "deferred_recheck", token);
+        if (await session.RecheckDependentsAsync("deferred_recheck"))
             sweep.Changed = true;
-        }
 
         if (scheduled && more)
             await repository.SaveAsync(family, sweep);
