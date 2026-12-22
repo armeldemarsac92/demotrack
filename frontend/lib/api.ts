@@ -508,13 +508,20 @@ export type OrganizationIdentity = {
   canonicalId: string;
   state: "source_identity" | "ambiguous" | "corroborated";
   identities: (Entity & { kind: "organization"; source: string })[];
+  candidates?: {
+    id: string;
+    name: string;
+    source: string;
+    method: "organization_presence";
+    sources: [Evidence, Evidence];
+  }[];
   links: {
-    method: "official_organization_registration" | "exact_regional_council" | "exact_legal_unit_siren";
+    method: "official_organization_registration" | "exact_regional_council" | "exact_legal_unit_siren" | "organization_presence";
     canonicalId: string;
     aliasId: string;
     ruleVersion: number;
     referenceId: string;
-    authority: string;
+    authority: string | null;
     identifier: string;
     sources: [Evidence, Evidence];
   }[];

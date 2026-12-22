@@ -8,7 +8,11 @@ namespace Demotrack.Canonical;
 
 internal sealed class DilaObservations(DilaConnector connector, SnapshotStore store, NpgsqlDataSource dataSource)
 {
-    internal const string MappingVersion = "rules:2:";
+    internal const string MappingVersion = "rules:3:";
+
+    internal static int MappingRevision(string version) =>
+        version.Split(':', 3) is ["rules", var number, _] &&
+        int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out var revision) ? revision : 0;
 
     private static readonly IReadOnlyDictionary<string, int> MinimumCoverage = new Dictionary<string, int>
     {
@@ -100,6 +104,7 @@ internal sealed class DilaObservations(DilaConnector connector, SnapshotStore st
                 organization.InvalidSiret, Acronym: organization.Acronym, Mission: organization.Mission,
                 Website: organization.Website)
             {
+                Presence = organization.Presence,
                 IdentifierOrigin = organization is { IsDirectory: false, Siren: not null, InvalidSiret: false }
                     ? ServiceOrigin(organization.Id) : null
             });

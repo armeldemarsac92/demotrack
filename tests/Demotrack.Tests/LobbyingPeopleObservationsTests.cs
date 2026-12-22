@@ -26,7 +26,7 @@ public sealed class LobbyingPeopleObservationsTests
 
         var snapshot = await ReadAsync(export);
 
-        Assert.EndsWith(":lobbying-facts-v6", snapshot.Document.Version);
+        Assert.EndsWith(":lobbying-facts-v7", snapshot.Document.Version);
         var organization = Assert.IsType<OrganizationObservation>(Assert.Single(snapshot.Observations));
         Assert.Equal(expected, organization.UsageName);
         Assert.Equal("Organisation Démo", organization.DisplayName);
@@ -139,6 +139,128 @@ public sealed class LobbyingPeopleObservationsTests
         Assert.Equal(0, snapshot.Rejected);
     }
 
+    [Theory]
+    [InlineData("https://example.test/", true)]
+    [InlineData("https://example.test/institution", false)]
+    public async Task MapsDirectInstitutionalPresenceFromTheRegistration(string website, bool homepage)
+    {
+        var snapshot = await ReadAsync($$"""
+            {"publications":[{
+                "typeIdentifiantNational":"SIREN","identifiantNational":"123456782",
+                "denomination":"Collectif fictif","categorieOrganisation":{"label":"Association"},
+                "lienSiteWeb":"{{website}}","publierMonAdressePhysique":true,
+                "adresse":"1 voie fictive","codePostal":"00000","ville":"Ville fictive","pays":"France"
+            }]}
+            """);
+
+        var organization = Assert.Single(snapshot.Observations.OfType<OrganizationObservation>());
+        var presence = Assert.IsType<OrganizationPresence>(organization.Presence);
+        Assert.Equal(organization.IdentifierOrigin, presence.Origin);
+        Assert.Equal(OrganizationExtent.Whole, presence.Extent);
+        Assert.Equal(new OrganizationSite("example.test", homepage), Assert.Single(presence.Websites));
+        Assert.Equal(OrganizationAddress.From("1 voie fictive", "00000", "Ville fictive", "FR"), presence.Address);
+        Assert.Equal("https://example.test", Assert.Single(organization.Evidence.References));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(",\"publierMonAdressePhysique\":false")]
+    [InlineData(",\"publierMonAdressePhysique\":\"true\"")]
+    public async Task WithholdsAddressesWithoutExplicitPublicationPermission(string permission)
+    {
+        var snapshot = await ReadAsync($$"""
+            {"publications":[{
+                "typeIdentifiantNational":"SIREN","identifiantNational":"123456782",
+                "denomination":"Collectif fictif","categorieOrganisation":{"label":"Association"},
+                "lienSiteWeb":"https://example.test",
+                "adresse":"1 voie fictive","codePostal":"00000","ville":"Ville fictive","pays":"France"{{permission}}
+            }]}
+            """);
+
+        var presence = Assert.IsType<OrganizationPresence>(Assert.Single(snapshot.Observations.OfType<OrganizationObservation>()).Presence);
+        Assert.Null(presence.Address);
+    }
+
+    [Fact]
+    public async Task ChecksAllPublicationsBeforeAttestingPresence()
+    {
+        var snapshot = await ReadAsync("""
+            {"publications":[{
+                "typeIdentifiantNational":"SIREN","identifiantNational":"123456782",
+                "denomination":"Collectif fictif","categorieOrganisation":{"label":"Association"},
+                "lienSiteWeb":"https://example.test/section","publierMonAdressePhysique":true,
+                "adresse":"1 voie fictive","codePostal":"00000","ville":"Ville fictive","pays":"France"
+            },{
+                "typeIdentifiantNational":"SIREN","identifiantNational":"123456782",
+                "denomination":"Collectif fictif","categorieOrganisation":{"label":"Association"},
+                "lienSiteWeb":"https://example.test/","publierMonAdressePhysique":true,
+                "adresse":"1 voie fictive","codePostal":"00000","ville":"Ville fictive","pays":"France"
+            }]}
+            """);
+
+        var organization = Assert.Single(snapshot.Observations.OfType<OrganizationObservation>());
+        var presence = Assert.IsType<OrganizationPresence>(organization.Presence);
+        Assert.Equal(OrganizationExtent.Unspecified, presence.Extent);
+        Assert.Equal(new OrganizationSite("example.test", false), Assert.Single(presence.Websites));
+        Assert.Null(presence.Address);
+        Assert.Equal(2, organization.LobbyingLocators!.Length);
+    }
+
+    [Fact]
+    public async Task ReservesHostDeclaredOnlyInALaterPublicationWithoutAttestingHomepage()
+    {
+        var snapshot = await ReadAsync("""
+            {"publications":[{
+                "typeIdentifiantNational":"SIREN","identifiantNational":"123456782",
+                "denomination":"Collectif fictif","categorieOrganisation":{"label":"Association"},
+                "publierMonAdressePhysique":true,
+                "adresse":"1 voie fictive","codePostal":"00000","ville":"Ville fictive","pays":"France"
+            },{
+                "typeIdentifiantNational":"SIREN","identifiantNational":"123456782",
+                "denomination":"Collectif fictif","categorieOrganisation":{"label":"Association"},
+                "lienSiteWeb":"https://example.test/","publierMonAdressePhysique":true,
+                "adresse":"1 voie fictive","codePostal":"00000","ville":"Ville fictive","pays":"France"
+            }]}
+            """);
+
+        var organization = Assert.Single(snapshot.Observations.OfType<OrganizationObservation>());
+        var presence = Assert.IsType<OrganizationPresence>(organization.Presence);
+        Assert.Equal("$.publications[0]", organization.Evidence.Locator);
+        Assert.Empty(organization.Evidence.References);
+        Assert.Equal(OrganizationExtent.Unspecified, presence.Extent);
+        Assert.Equal(new OrganizationSite("example.test", false), Assert.Single(presence.Websites));
+        Assert.Null(presence.Address);
+    }
+
+    [Theory]
+    [InlineData("https://example.test/?token=fiction", "Association", true)]
+    [InlineData("https://example.test/#section", "Association", true)]
+    [InlineData("https://user@example.test/", "Association", false)]
+    [InlineData("https://example.test", "Travailleur indépendant", true)]
+    public async Task WithholdsUnsafeOrNonInstitutionalAttestationsAndAddressesWithoutCountry(string website, string category, bool reservesHost)
+    {
+        var snapshot = await ReadAsync($$"""
+            {"publications":[{
+                "typeIdentifiantNational":"SIREN","identifiantNational":"123456782",
+                "denomination":"Collectif fictif","categorieOrganisation":{"label":"{{category}}"},
+                "lienSiteWeb":"{{website}}","publierMonAdressePhysique":true,
+                "adresse":"1 voie fictive","codePostal":"00000","ville":"Ville fictive"
+            }]}
+            """);
+
+        var presence = Assert.Single(snapshot.Observations.OfType<OrganizationObservation>()).Presence;
+        if (reservesHost)
+        {
+            Assert.NotNull(presence);
+            Assert.Equal(new OrganizationSite("example.test", false), Assert.Single(presence.Websites));
+            Assert.Null(presence.Address);
+        }
+        else
+        {
+            Assert.Null(presence);
+        }
+    }
+
     [PostgreSqlTest.PostgreSqlFact]
     public Task ReplayingTheSameClientEditionAddsDatesAndPreservesWithdrawals() =>
         PostgreSqlTest.WithDatabase(async (dataSource, db) =>
@@ -206,6 +328,11 @@ public sealed class LobbyingPeopleObservationsTests
             Assert.Equal("accepted", (await store.AcceptAsync(At(first, now), default)).Outcome);
             Assert.Equal("accepted", (await store.AcceptAsync(At(second, now.AddDays(1)), default)).Outcome);
             Assert.Equal("unchanged", (await store.AcceptAsync(At(first, now.AddDays(2)), default)).Outcome);
+            var nextReader = first with
+            {
+                Document = first.Document with { Version = "agora_repertoire_opendata.json:lobbying-facts-v8" }
+            };
+            Assert.Equal("unchanged", (await store.AcceptAsync(At(nextReader, now.AddDays(3)), default)).Outcome);
             Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT revision FROM ingestion.source WHERE key = 'lobbying'"));
         });
 

@@ -73,16 +73,23 @@ internal sealed class LegalUnitRequestRepository(NpgsqlConnection db, NpgsqlTran
 
         // The sponsor view supplies current evidence for every supported
         // family. A retired observation or party cannot revive its lease.
-        var sponsorQuery = requests.Length == 1 ? """
-            SELECT siren FROM knowledge.directory_sponsor
-            WHERE siren = @siren AND registry_identifiers @> ARRAY['siren:' || @siren]
-            LIMIT 1
-            """ : """
-            SELECT DISTINCT siren FROM knowledge.directory_sponsor WHERE siren = ANY(@requests)
-                AND registry_identifiers @> ARRAY['siren:' || siren]
-            """;
-        var sponsored = (await db.QueryAsync<string>(Command(sponsorQuery, new { requests, siren = requests[0] })))
-            .ToHashSet(StringComparer.Ordinal);
+        // Read a single live witness per number. A large ANY predicate pushed
+        // through every producer's joins can exhaust the projection timeout.
+        var sponsored = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var numbers in requests.Chunk(2048))
+        {
+            sponsored.UnionWith(await db.QueryAsync<string>(Command("""
+                SELECT requested.siren
+                FROM unnest(@numbers::text[]) requested(siren)
+                CROSS JOIN LATERAL (
+                    SELECT FROM knowledge.directory_sponsor support
+                    WHERE support.siren = requested.siren
+                      AND support.registry_identifiers @> ARRAY['siren:' || requested.siren]
+                    LIMIT 1
+                ) present
+                """, new { numbers })));
+        }
+
         var stockKeys = requests.Intersect(withdrawnUnits).ToArray();
         var evidence = await _stockEvidence.ReadAsync(stockKeys);
         var retired = evidence.Where(item => IsWithdrawn(item.Value)).Select(item => item.Key);

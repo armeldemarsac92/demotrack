@@ -1,3 +1,5 @@
+using Demotrack.Canonical;
+
 namespace Demotrack.Ingestion;
 
 internal sealed record SourceDocument(
@@ -12,7 +14,10 @@ internal sealed record DilaSnapshot(
 internal sealed record DilaOrganization(
     string Id, string ExternalId, string Name, string? Type, string? Acronym,
     string? Mission, string? Website, string? Siren, string? Siret, bool InvalidSiret, string[] FormerNames, string? RecordUrl,
-    string Locator, bool IsDirectory);
+    string Locator, bool IsDirectory)
+{
+    internal OrganizationPresence? Presence { get; init; }
+}
 
 internal sealed record DilaPosition(
     string Id, string PersonId, string GivenName, string FamilyName, string Title,

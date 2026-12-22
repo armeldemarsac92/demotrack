@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Demotrack.Canonical;
 
 namespace Demotrack.Ingestion;
 
@@ -194,7 +195,12 @@ internal sealed class LobbyingConnector(IHttpClientFactory clients, TimeProvider
             RequireText(item, "identifiantNational"), RequireText(item, "denomination"),
             ReadText(category, "label"), sectors, clients, exercises, locator, namedRoles,
             includeNamedRoles ? ReadWebsiteOrigin(item) : null,
-            includeNamedRoles ? ReadText(item, "nomUsage", preserveWhitespace: true) : null);
+            includeNamedRoles ? ReadText(item, "nomUsage", preserveWhitespace: true) : null)
+        {
+            Website = includeNamedRoles ? OrganizationSite.From(ReadText(item, "lienSiteWeb")) : null,
+            HasWebsite = includeNamedRoles && ReadText(item, "lienSiteWeb") is not null,
+            Address = includeNamedRoles ? ReadPublicAddress(item) : null
+        };
     }
 
     private static string? ReadWebsiteOrigin(JsonElement item) =>
@@ -203,6 +209,25 @@ internal sealed class LobbyingConnector(IHttpClientFactory clients, TimeProvider
         && website.HostNameType == UriHostNameType.Dns && website.IdnHost.Contains('.')
             ? website.GetLeftPart(UriPartial.Authority)
             : null;
+
+    private static OrganizationAddress? ReadPublicAddress(JsonElement item)
+    {
+        if (ReadBoolean(item, "publierMonAdressePhysique") != true)
+            return null;
+
+        return OrganizationAddress.From(ReadPresenceText(item, "adresse"), ReadPresenceText(item, "codePostal"),
+            ReadPresenceText(item, "ville"), CountryCode(ReadPresenceText(item, "pays")));
+    }
+
+    private static string? ReadPresenceText(JsonElement item, string name) =>
+        item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private static string? CountryCode(string? country) => country is null ? null : ObservationNames.Normalize(country) switch
+    {
+        "fr" or "france" => "FR",
+        { Length: 2 } code when code.All(char.IsAsciiLetter) => code.ToUpperInvariant(),
+        _ => null
+    };
 
     private static LobbyingNamedRole ReadNamedRole(JsonElement row, string locator, LobbyingRoleKind kind)
     {
@@ -318,7 +343,12 @@ internal sealed record LobbyingSnapshot(
 internal sealed record LobbyingOrganization(
     string IdentifierType, string Identifier, string Name, string? Category, string[] Sectors,
     IReadOnlyList<LobbyingClient> Clients, IReadOnlyList<LobbyingExercise> Exercises, string Locator,
-    IReadOnlyList<LobbyingNamedRole>? NamedRoles = null, string? WebsiteOrigin = null, string? UsageName = null);
+    IReadOnlyList<LobbyingNamedRole>? NamedRoles = null, string? WebsiteOrigin = null, string? UsageName = null)
+{
+    internal OrganizationSite? Website { get; init; }
+    internal bool HasWebsite { get; init; }
+    internal OrganizationAddress? Address { get; init; }
+}
 
 internal enum LobbyingRoleKind { Management, Representation }
 

@@ -1,3 +1,4 @@
+using Demotrack.Canonical.Knowledge;
 using Npgsql;
 
 namespace Demotrack.Canonical;
@@ -6,13 +7,14 @@ internal static partial class CanonicalIdentityReads
 {
     private static async Task<IResult> ReadOrganizationAsync(NpgsqlDataSource dataSource, Guid id, CancellationToken token)
     {
-        var rows = await CanonicalDirectoryReads.ReadRowsAsync<OrganizationPiece>(dataSource, OrganizationProofs, new { id }, token);
+        var rows = await CanonicalDirectoryReads.ReadRowsAsync<OrganizationPiece>(dataSource, OrganizationProofs,
+            new { id, methods = RegisterIdentities.RegistryMethods }, token);
         if (rows.Count == 0)
             return Results.NotFound();
 
         var head = rows[0];
-        var links = rows.Where(p => p.AliasId.HasValue)
-            .GroupBy(p => (p.AliasId, p.Method, p.RuleVersion, p.ReferenceId, p.Authority, p.Identifier,
+        var pairs = rows.Where(p => p.AliasId.HasValue)
+            .GroupBy(p => (p.Pending, p.AliasId, p.Method, p.RuleVersion, p.ReferenceId, p.Authority, p.Identifier,
                 p.CanonicalObservationId, p.AliasObservationId))
             .Select(group => group.OrderBy(p => p.Side).ToArray())
             .Where(pair => pair.Length == 2 && pair[0].Side == 1 && pair[1].Side == 2
@@ -22,12 +24,22 @@ internal static partial class CanonicalIdentityReads
             .ThenBy(pair => pair[0].ExternalId, StringComparer.Ordinal)
             .ThenBy(pair => pair[1].ExternalId, StringComparer.Ordinal)
             .ToArray();
+        var links = pairs.Where(pair => pair[0].Pending == false).ToArray();
+        var candidates = pairs.Where(pair => pair[0].Pending == true).Select(pair => new
+        {
+            id = pair[0].AliasId!.Value,
+            name = pair[0].AliasName,
+            source = pair[0].AliasSource,
+            pair[0].Method,
+            sources = pair.Select(p => p.Evidence())
+        }).ToArray();
         if (links.Length == 0 || (head.CanonicalId != id && !links.Any(pair => pair[0].AliasId == id)))
             return Results.Ok(new
             {
                 id,
                 canonicalId = id,
-                state = head.Ambiguous ? "ambiguous" : "source_identity",
+                state = head.Ambiguous || candidates.Length != 0 ? "ambiguous" : "source_identity",
+                candidates,
                 identities = new[] { new { id, name = head.RequestedName, source = head.RequestedSource, kind = "organization" } },
                 links = Array.Empty<object>()
             });
@@ -38,6 +50,7 @@ internal static partial class CanonicalIdentityReads
             id,
             canonicalId = canonical.CanonicalId,
             state = "corroborated",
+            candidates,
             identities = links.Select(pair => new
             {
                 id = pair[0].AliasId!.Value,
@@ -70,7 +83,7 @@ internal static partial class CanonicalIdentityReads
             SELECT entry.entity_id, entry.display_name, entry.source,
                    EXISTS (
                        SELECT FROM knowledge.identity_candidate candidate
-                       WHERE candidate.method IN ('official_organization_registration', 'exact_regional_council', 'exact_legal_unit_siren')
+                       WHERE candidate.method = ANY(@methods)
                          AND candidate.state = 'ambiguous'
                          AND ((candidate.claimant_id, candidate.claim_observation_id) = (entry.entity_id, entry.observation_id)
                            OR (candidate.subject_id, candidate.decision_observation_id) = (entry.entity_id, entry.observation_id))
@@ -87,16 +100,27 @@ internal static partial class CanonicalIdentityReads
             SELECT requested.*, coalesce(read_model.equivalent_organization_anchor(requested.entity_id), requested.entity_id) AS canonical_id
             FROM requested
         ), links AS MATERIALIZED (
-            SELECT link.* FROM root
+            SELECT link.*, false AS pending FROM root
             CROSS JOIN LATERAL (
                 SELECT * FROM read_model.organization_registration_links
                 WHERE canonical_id = root.canonical_id OFFSET 0
             ) link
+            UNION ALL
+            SELECT side.requested, side.candidate, p.method, p.rule_version, p.reference_id,
+                   side.requested_proof, side.candidate_proof, NULL, NULL, true
+            FROM root
+            JOIN read_model.organization_presence_pair p ON root.canonical_id IN (p.canonical_id, p.alias_id)
+            CROSS JOIN LATERAL (VALUES
+                (p.canonical_id, p.alias_id, p.canonical_observation_id, p.alias_observation_id),
+                (p.alias_id, p.canonical_id, p.alias_observation_id, p.canonical_observation_id)
+            ) side(requested, candidate, requested_proof, candidate_proof)
+            WHERE p.state = 'ambiguous' AND side.requested = root.canonical_id
+              AND NOT read_model.identity_link_excluded(p.canonical_id, p.alias_id)
         )
         SELECT root.display_name AS RequestedName, root.source AS RequestedSource, root.ambiguous,
                root.canonical_id AS CanonicalId, piece.CanonicalName, piece.CanonicalSource,
                piece.AliasId, piece.AliasName, piece.AliasSource,
-               piece.Method, piece.RuleVersion, piece.ReferenceId, piece.Authority, piece.Identifier,
+               piece.Pending, piece.Method, piece.RuleVersion, piece.ReferenceId, piece.Authority, piece.Identifier,
                piece.CanonicalObservationId, piece.AliasObservationId, piece.Side,
                piece.Dataset, piece.Producer, piece.ExternalId, piece.Title, piece.Url, piece.License,
                piece.CollectedAt, piece.PublishedAt, piece.ObservedAt, piece.Locator, piece.Version,
@@ -105,7 +129,7 @@ internal static partial class CanonicalIdentityReads
         LEFT JOIN LATERAL (
             SELECT anchor.display_name AS CanonicalName, anchor.source AS CanonicalSource,
                    link.alias_id AS AliasId, alias.display_name AS AliasName, alias.source AS AliasSource,
-                   link.method, link.rule_version AS RuleVersion, link.reference_id AS ReferenceId, link.authority, link.identifier,
+                   link.pending, link.method, link.rule_version AS RuleVersion, link.reference_id AS ReferenceId, link.authority, link.identifier,
                    link.canonical_observation_id AS CanonicalObservationId, link.alias_observation_id AS AliasObservationId,
                    side.ordinal AS Side, batch.source AS Dataset, doc.producer, doc.external_id AS ExternalId,
                    doc.title, doc.url, doc.license, doc.collected_at AS CollectedAt, doc.published_on::text AS PublishedAt,
@@ -142,7 +166,7 @@ internal static partial class CanonicalIdentityReads
 
     private sealed record OrganizationPiece(string RequestedName, string RequestedSource, bool Ambiguous,
         Guid CanonicalId, string? CanonicalName, string? CanonicalSource, Guid? AliasId, string? AliasName, string? AliasSource,
-        string? Method, int? RuleVersion, string? ReferenceId, string? Authority, string? Identifier,
+        bool? Pending, string? Method, int? RuleVersion, string? ReferenceId, string? Authority, string? Identifier,
         long? CanonicalObservationId, long? AliasObservationId, int? Side, string? Dataset, string? Producer,
         string? ExternalId, string? Title, string? Url, string? License, DateTime? CollectedAt, string? PublishedAt,
         string? ObservedAt, string? Locator, string? Version, string? Sha256, long? Revision, string? ObservationKey,

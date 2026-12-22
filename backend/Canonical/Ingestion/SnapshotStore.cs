@@ -70,7 +70,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
 
         var nextRevision = revision + 1;
         var document = snapshot.Document;
-        var lobbying = snapshot.Source == LobbyingConnector.Source;
+        var readMapping = scope.Length == 0 ? SourceCatalog.Find(snapshot.Source)?.ReadMappingRevision : null;
         var isCapture = scope.Length != 0 && amendments is null && contracts is null && !overlapping;
         if (isCapture && filing is null)
             document = document with { Version = FormattableString.Invariant($"{document.Version}:capture:{nextRevision}") };
@@ -154,12 +154,12 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                   OR (@TrackDocumentCorrections AND starts_with(document.version, @Version || ':correction:')))
               AND batch.contract_version = @ContractVersion AND batch.publication_scope = @scope
               AND (batch.publication_mode = 'overlapping') = @overlapping
-              AND (@lobbying OR NOT EXISTS (
+              AND (@versionedMapping OR NOT EXISTS (
                   SELECT FROM ingestion.batch newer
                   WHERE newer.source = batch.source AND newer.publication_scope = batch.publication_scope
                     AND newer.revision > batch.revision
               ))
-            """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256, snapshot.ReviewOnly, snapshot.TrackDocumentCorrections, ObservationSnapshot.ContractVersion, scope, lobbying, overlapping }));
+            """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256, snapshot.ReviewOnly, snapshot.TrackDocumentCorrections, ObservationSnapshot.ContractVersion, scope, versionedMapping = readMapping is not null, overlapping }));
         if (existing is not null)
         {
             if (!snapshot.TrackDocumentCorrections || !await PositionChangedAsync(existing.BatchId!.Value))
@@ -217,6 +217,43 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
         if (privateAdmission is not null && previous.FirstOrDefault()?.Revision != correctedRevision)
             return new SnapshotResult(null, revision, "superseded", 0);
 
+        // Remapping identical bytes must not lower the publisher's last known timestamp.
+        int? mappingChange = null;
+        if (readMapping is not null && previous.FirstOrDefault() is { } former)
+        {
+            // The same versioned input can be replayed by another mapping.
+            // A later download timestamp cannot revive a superseded payload.
+            if (document.Sha256 != former.Sha256 || document.ExternalId != former.ExternalId)
+            {
+                var superseded = await connection.QueryFirstOrDefaultAsync<SnapshotResult>(Command("""
+                    SELECT batch.id AS "BatchId", batch.revision AS "Revision", 'unchanged' AS "Outcome", 0 AS "Observations"
+                    FROM ingestion.snapshot_receipt batch JOIN ingestion.document doc ON doc.id = batch.document_id
+                    WHERE batch.source = @Source AND batch.publication_scope = @scope AND batch.revision < @Revision
+                      AND (doc.external_id, doc.sha256) = (@ExternalId, @Sha256)
+                      AND batch.contract_version = @ContractVersion
+                    ORDER BY batch.revision DESC LIMIT 1
+                    """, new
+                {
+                    snapshot.Source,
+                    scope,
+                    former.Revision,
+                    document.ExternalId,
+                    document.Sha256,
+                    ObservationSnapshot.ContractVersion
+                }));
+                if (superseded is not null)
+                    return superseded;
+            }
+
+            mappingChange = readMapping(document.Version).CompareTo(readMapping(former.Version));
+            if (mappingChange > 0 && RemapsSameEdition(document, former) && former.ProviderUpdatedAt is { } updated &&
+                (document.ProviderUpdatedAt is null || document.ProviderUpdatedAt.Value.UtcDateTime < updated))
+            {
+                document = document with { ProviderUpdatedAt = new DateTimeOffset(updated, TimeSpan.Zero) };
+                snapshot = snapshot with { Document = document };
+            }
+        }
+
         var counts = new Dictionary<string, int>();
         // A publisher can replace or revoke a document without publishing a new fact.
         // The adapter records the cited objects in this transaction.
@@ -246,7 +283,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             if (category is not null && category != kind && snapshot.MinimumCoverage.ContainsKey(category))
                 counts[category] = counts.GetValueOrDefault(category) + 1;
         }
-        if (!streamed && EditionError(snapshot, previous, counts, correctedRevision, privateAdmission, filing) is { } error)
+        if (!streamed && EditionError(snapshot, previous, counts, correctedRevision, privateAdmission, filing, mappingChange) is { } error)
         {
             if (correctedRevision is null)
                 throw new InvalidDataException(error);
@@ -295,13 +332,6 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                 (source, external_id, version, sha256) = (@Source, @ExternalId, @Version, @Sha256))
             """, new { snapshot.Source, document.ExternalId, document.Version, document.Sha256 })))
             document = document with { Version = FormattableString.Invariant($"{document.Version}:correction:{nextRevision}") };
-
-        if (lobbying && previous.FirstOrDefault() is { } former && RemapsSameEdition(document, former)
-            && former.ProviderUpdatedAt is { } knownUpdate
-            && (document.ProviderUpdatedAt is null || document.ProviderUpdatedAt.Value.UtcDateTime < knownUpdate))
-        {
-            document = document with { ProviderUpdatedAt = new DateTimeOffset(knownUpdate, TimeSpan.Zero) };
-        }
 
         // A caller can accept several captures, or finish a queue item, in one
         // transaction. The withdrawal check below also sees the keys of rows
@@ -376,7 +406,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                 (counts["ballot"], counts["vote"], count) = await ParliamentBallots.WriteAsync(
                     connection, transaction, batchId, snapshot.Source, ballots!, cancellationToken);
             }
-            if (EditionError(snapshot, previous, counts, correctedRevision) is { } rejected)
+            if (EditionError(snapshot, previous, counts, correctedRevision, mappingChange: mappingChange) is { } rejected)
                 throw new InvalidDataException(rejected);
             await connection.ExecuteAsync(Command("""
                 INSERT INTO ingestion.batch_coverage (batch_id, kind, observed)
@@ -443,6 +473,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
         }
 
         await OrganizationIdentifiers.SaveAsync(connection, transaction, batchId, snapshot, scope, cancellationToken);
+        await OrganizationPresenceStore.SaveAsync(connection, transaction, batchId, snapshot, cancellationToken);
         await LobbyingClientIdentifiers.SaveAsync(connection, transaction, batchId, snapshot, cancellationToken);
         if (snapshot.RegisterCheck is { } check)
             await new LegalUnitProjection(connection, transaction, cancellationToken).RecheckBuyerAsync(check.Siren);
@@ -523,7 +554,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
 
     private static string? EditionError(ObservationSnapshot snapshot, IReadOnlyList<PreviousCoverage> previous,
         IReadOnlyDictionary<string, int> counts, long? correctedRevision, PrivateAdmission? privateAdmission = null,
-        OrganizationFiling? filing = null)
+        OrganizationFiling? filing = null, int? mappingChange = null)
     {
         if (filing is not null)
         {
@@ -555,12 +586,10 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             var providerUpdate = incoming.ProviderUpdatedAt?.UtcDateTime;
             var providerAdvanced = providerUpdate is { } updated &&
                 (current.ProviderUpdatedAt is null || updated > current.ProviderUpdatedAt);
-            var lobbying = snapshot.Source == LobbyingConnector.Source;
-            if (lobbying &&
-                LobbyingPeopleObservations.MappingRevision(incoming.Version) < LobbyingPeopleObservations.MappingRevision(current.Version))
+            if (mappingChange < 0)
                 return "La dernière édition a été collectée par une version plus récente du lecteur.";
             var remapsSameEdition = RemapsSameEdition(incoming, current) &&
-                (lobbying || current.ProviderUpdatedAt is null || providerUpdate >= current.ProviderUpdatedAt);
+                (current.ProviderUpdatedAt is null || providerUpdate >= current.ProviderUpdatedAt);
             var correctsEdition = current.Revision == correctedRevision && current.ExternalId == incoming.ExternalId;
             var laterReview = snapshot.ReviewOnly && incoming.CollectedAt.UtcDateTime > current.CollectedAt;
             var laterCollection = snapshot.TrackDocumentCorrections && incoming.ExternalId == current.ExternalId &&

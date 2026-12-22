@@ -102,9 +102,90 @@ internal static partial class CanonicalDirectoryReads
         var query = Entities(kind is not null, prefix.Length > 0, after is not null);
         if (kind == "organization" && prefix.Length > 0)
             query = OrganizationProofPlan + query;
-        var rows = await ReadRowsAsync<EntityRow>(dataSource, query,
-            new { kind, prefix, after, limit = size + 1 }, token);
+        var rows = kind == "person"
+            ? await ReadPersonEntitiesAsync(dataSource, query, prefix, after, size + 1, token)
+            : await ReadRowsAsync<EntityRow>(dataSource, query, new { kind, prefix, after, limit = size + 1 }, token);
         return Results.Ok(new { items = rows.Take(size), next = rows.Count > size ? rows[size - 1].Id : (Guid?)null });
+    }
+
+    private static async Task<List<EntityRow>> ReadPersonEntitiesAsync(NpgsqlDataSource dataSource, string query,
+        string prefix, Guid? after, int limit, CancellationToken token)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, token);
+        CommandDefinition Command(string sql, object? values = null) =>
+            new(sql, values, transaction, commandTimeout: 2, cancellationToken: token);
+
+        await connection.ExecuteAsync(Command("SET LOCAL jit = off"));
+        const string kind = "person";
+        // The restored schema resolves identity through its registered proof readers.
+        // The clean schema exposes the links and provisional mentions directly.
+        if (await connection.ExecuteScalarAsync<bool>(Command(
+            "SELECT to_regclass('knowledge.identity_publication_link') IS NOT NULL")))
+        {
+            var restored = (await connection.QueryAsync<EntityRow>(Command(query, new { kind, prefix, after, limit }))).AsList();
+            await transaction.CommitAsync(token);
+            return restored;
+        }
+
+        await connection.ExecuteAsync(Command(OrganizationProofPlan));
+        var page = new List<EntityCandidate>();
+        while (page.Count < limit)
+        {
+            // Read enough candidates to account for redirected identities, while
+            // keeping the proof reads bounded even for the largest requested page.
+            var batchSize = Math.Min(101, (limit - page.Count) * 2);
+            var candidates = (await connection.QueryAsync<EntityCandidate>(Command(
+                Entities(true, prefix.Length > 0, after is not null, readPersonCandidates: true),
+                new { kind, prefix, after, limit = batchSize }))).AsList();
+            if (candidates.Count == 0)
+                break;
+
+            var ids = candidates.Select(row => row.Id).ToArray();
+            var aliases = (await connection.QueryAsync<Guid>(Command("""
+                SELECT DISTINCT alias_id FROM read_model.directory_alias_candidate
+                WHERE alias_id = ANY(@ids)
+                """, new { ids }))).ToArray();
+            var hidden = new HashSet<Guid>();
+            if (aliases.Length > 0)
+            {
+                var links = await connection.QueryAsync<(Guid Alias, Guid Canonical)>(Command("""
+                    SELECT alias_id, canonical_id FROM read_model.current_person_link
+                    WHERE alias_id = ANY(@aliases)
+                    """, new { aliases }));
+                foreach (var group in links.GroupBy(link => link.Alias))
+                {
+                    var anchors = group.Select(link => link.Canonical).Distinct().ToArray();
+                    if (anchors.Length == 1 && anchors[0] != group.Key)
+                        hidden.Add(group.Key);
+                }
+            }
+            page.AddRange(candidates.Where(row => !hidden.Contains(row.Id)).Take(limit - page.Count));
+            if (candidates.Count < batchSize)
+                break;
+            after = candidates[^1].Id;
+        }
+
+        if (page.Count == 0)
+        {
+            await transaction.CommitAsync(token);
+            return [];
+        }
+        var pageIds = page.Select(row => row.Id).ToArray();
+        var provisional = (await connection.QueryAsync<Guid>(Command("""
+            SELECT entry.entity_id FROM read_model.projected_identity entry
+            JOIN ingestion.person_mention mention USING (observation_id)
+            WHERE entry.entity_id = ANY(@pageIds)
+            """, new { pageIds }))).ToHashSet();
+        var corroborated = (await connection.QueryAsync<Guid>(Command("""
+            SELECT DISTINCT canonical_id FROM read_model.current_person_link
+            WHERE canonical_id = ANY(@pageIds)
+            """, new { pageIds }))).ToHashSet();
+        var rows = page.Select(row => new EntityRow(row.Id, row.Kind, row.Name,
+            provisional.Contains(row.Id) ? "provisional" :
+            corroborated.Contains(row.Id) ? "corroborated" : "source_identity")).ToList();
+        await transaction.CommitAsync(token);
+        return rows;
     }
 
     internal static async Task<Guid[]> ReadOrganizationRootIdsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
@@ -117,7 +198,7 @@ internal static partial class CanonicalDirectoryReads
     }
 
     // The nested proof views have many possible join orders. Limit planning to
-    // small groups on targeted organization reads, inside the read transaction.
+    // small groups on targeted directory reads, inside the read transaction.
     internal const string OrganizationProofPlan = "SET LOCAL join_collapse_limit = 4; SET LOCAL from_collapse_limit = 4;\n";
 
     internal static async Task<List<T>> ReadRowsAsync<T>(NpgsqlDataSource dataSource, string sql, object parameters,
@@ -284,7 +365,7 @@ internal static partial class CanonicalDirectoryReads
         ORDER BY entry.normalized_name COLLATE "C", entry.entity_id
         """;
 
-    private static string Entities(bool filterKind, bool filterName, bool hasCursor)
+    private static string Entities(bool filterKind, bool filterName, bool hasCursor, bool readPersonCandidates = false)
     {
         var kind = filterKind ? "AND entry.kind = @kind" : "";
         var cursor = hasCursor ? "AND entry.entity_id > @after" : "";
@@ -305,17 +386,20 @@ internal static partial class CanonicalDirectoryReads
         var candidates = filterName
             ? "FROM (SELECT entity_id FROM matches ORDER BY entity_id OFFSET 0) AS matched JOIN read_model.projected_identity AS entry USING (entity_id)"
             : "FROM read_model.projected_identity AS entry";
+        var canonical = readPersonCandidates ? "" : $$"""
+            AND CASE WHEN entry.kind = 'organization' THEN {{CanonicalOrganizationEntry}}
+                     ELSE {{CanonicalPersonEntry}} END
+            """;
+        var state = readPersonCandidates ? "" : ", read_model.directory_identity_state(entry.entity_id) AS IdentityState";
         return $$"""
             {{CurrentDirectoryRevisions}}{{matches}}, page AS MATERIALIZED (
                 SELECT entry.entity_id, entry.kind, entry.display_name
                 {{candidates}}
                 WHERE {{PublicDirectoryEntry}} {{kind}} {{cursor}}
-                  AND CASE WHEN entry.kind = 'organization' THEN {{CanonicalOrganizationEntry}}
-                           ELSE {{CanonicalPersonEntry}} END
+                  {{canonical}}
                 ORDER BY entry.entity_id LIMIT @limit
             )
-            SELECT entry.entity_id AS Id, entry.kind, entry.display_name AS Name,
-                   read_model.directory_identity_state(entry.entity_id) AS IdentityState
+            SELECT entry.entity_id AS Id, entry.kind, entry.display_name AS Name{{state}}
             FROM page AS entry
             ORDER BY entry.entity_id
             """;
@@ -323,5 +407,6 @@ internal static partial class CanonicalDirectoryReads
 
     private sealed record DirectoryCursor(string Name, Guid Id);
     private sealed record DirectoryRow(Guid Id, string Kind, string Name, string? Subtitle, string SortName);
+    private sealed record EntityCandidate(Guid Id, string Kind, string Name);
     private sealed record EntityRow(Guid Id, string Kind, string Name, string IdentityState);
 }

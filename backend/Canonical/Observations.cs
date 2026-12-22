@@ -240,6 +240,7 @@ internal sealed record OrganizationObservation(
     bool RegistryAuthority = false, RegisterEntry? OfficialId = null)
     : Observation(Evidence)
 {
+    internal OrganizationPresence? Presence { get; init; }
     internal AttestationOrigin? IdentifierOrigin { get; init; }
 }
 

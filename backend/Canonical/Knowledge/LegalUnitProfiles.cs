@@ -8,7 +8,7 @@ namespace Demotrack.Canonical.Knowledge;
 // are confirmed, the common unit represents them all, in any delivery order.
 internal sealed class LegalUnitProfiles(NpgsqlConnection db, NpgsqlTransaction tx, CancellationToken token)
 {
-    internal Task RefreshAsync(string[] numbers, IdentityDecision[] decisions)
+    internal async Task<IEnumerable<(Guid Root, Guid Alias)>> RefreshAsync(string[] numbers, IdentityDecision[] decisions)
     {
         var links = new List<Profile>();
         foreach (var group in decisions.Where(d => d.State == "confirmed").GroupBy(d => d.ClaimantId))
@@ -20,7 +20,7 @@ internal sealed class LegalUnitProfiles(NpgsqlConnection db, NpgsqlTransaction t
                     : new Profile(d, d.ClaimantId, d.SubjectId, d.ClaimObservationId, d.DecisionObservationId));
         }
 
-        return db.ExecuteAsync(new CommandDefinition("""
+        await db.ExecuteAsync(new CommandDefinition("""
             WITH desired AS MATERIALIZED (
                 SELECT * FROM unnest(@claims::bigint[], @proofs::bigint[], @sirens::text[], @roots::uuid[], @aliases::uuid[],
                                      @rootProofs::bigint[], @aliasProofs::bigint[])
@@ -50,6 +50,7 @@ internal sealed class LegalUnitProfiles(NpgsqlConnection db, NpgsqlTransaction t
             rootProofs = links.Select(p => p.RootProof).ToArray(),
             aliasProofs = links.Select(p => p.AliasProof).ToArray()
         }, tx, cancellationToken: token));
+        return links.Select(link => (link.Root, link.Alias));
     }
 
     private sealed record Profile(IdentityDecision Decision, Guid Root, Guid Alias, long RootProof, long AliasProof);

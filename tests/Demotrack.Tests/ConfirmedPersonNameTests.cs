@@ -244,12 +244,24 @@ public sealed class ConfirmedPersonNameTests
             var positions = await ReadPublic(http, $"/api/canonical/entities/{root}/positions");
             Assert.Equal(2, positions.GetProperty("items").GetArrayLength());
             await AssertDirectory(http, (root, await Matches(http, root)));
+            const string page = "/api/canonical/entities?kind=person&name=jeanne&limit=1";
+            var linked = await ReadPublic(http, page);
+            var representative = Assert.Single(linked.GetProperty("items").EnumerateArray());
+            Assert.Equal(root, representative.GetProperty("id").GetGuid());
+            Assert.Equal("corroborated", representative.GetProperty("identityState").GetString());
+            Assert.Equal(JsonValueKind.Null, linked.GetProperty("next").ValueKind);
 
             var correction = Peer("Jeanne", "Dumontel", DifferentBirth);
             await PublishEdition(dataSource, PeerSource, 2, WithPosition(correction, "Conservation du patrimoine"));
             Assert.Equal(registered, Assert.Single(await Links(db)));
             await AssertPosition(http, root, "Direction scientifique");
             await AssertPosition(http, alias, "Conservation du patrimoine");
+            var first = await ReadPublic(http, page);
+            var next = first.GetProperty("next").GetGuid();
+            var last = await ReadPublic(http, $"{page}&after={next}");
+            Assert.Equal(new[] { root, alias }.Order(), new[] { first, last }
+                .Select(p => Assert.Single(p.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid()).Order());
+
             await PublishEdition(dataSource, PeerSource, 3, WithPosition(peer, "Conservation du patrimoine"));
             Assert.Contains((root, alias), await Links(db));
             var projection = new IdentityProjection(dataSource);
