@@ -14,6 +14,16 @@ internal sealed class RegisterIdentities(NpgsqlConnection db, NpgsqlTransaction 
 
     private readonly RegistrationRepository _registrations = new(db, tx, token);
 
+    internal async Task RecheckExistingPresenceAsync()
+    {
+        var keys = await _registrations.ActivePresenceKeysAsync();
+        if (keys.Length == 0)
+            return;
+
+        await RecheckAsync(keys, "rebuild_repair");
+        await new IdentityReviewSession(db, tx, token).RecheckDependentsAsync("rebuild_repair");
+    }
+
     internal async Task RefreshAsync(ProjectionChange change, string origin) =>
         await RecheckAsync(await _registrations.ChangedKeysAsync(change), origin);
 
@@ -50,8 +60,9 @@ internal sealed class RegisterIdentities(NpgsqlConnection db, NpgsqlTransaction 
 
         // A contact may extend an existing profile, never change the direction
         // or the eligibility of a stronger registration.
-        var contacts = await _registrations.ContactsAsync(related);
-        await SaveAsync(Presence, OrganizationPresenceResolution.Resolve(contacts, new IdentityDirections(anchors)));
+        var registrations = new IdentityDirections(anchors);
+        var contacts = await _registrations.ContactsAsync(related, registrations);
+        await SaveAsync(Presence, OrganizationPresenceResolution.Resolve(contacts, registrations));
 
         async Task SaveAsync(string method, IdentityDecision[] decisions)
         {
@@ -71,7 +82,9 @@ internal sealed class RegisterIdentities(NpgsqlConnection db, NpgsqlTransaction 
             foreach (var anchor in primary)
             {
                 var peers = copies.Where(anchor.CanCompare).ToList();
-                var byAuthority = peers.ToLookup(w => w.Scope, StringComparer.OrdinalIgnoreCase);
+                var contested = anchor.Method == Council
+                    ? AttestationOrigin.Contested(peers.Select(p => (p.EntityId, p.Origin!)))
+                    : [];
                 foreach (var peer in peers)
                 {
                     // A council code describes a territory. Two bodies
@@ -80,7 +93,7 @@ internal sealed class RegisterIdentities(NpgsqlConnection db, NpgsqlTransaction 
                     // another witness of the very same organization.
                     var unique = anchor.Method switch
                     {
-                        Council => byAuthority[peer.Scope].All(item => item.EntityId == peer.EntityId),
+                        Council => peer.Origin is { } origin && !contested.Contains(origin),
                         Person => copies.Length == 1,
                         _ => true
                     };

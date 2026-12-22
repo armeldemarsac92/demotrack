@@ -6,6 +6,15 @@ internal sealed record AttestationOrigin(string Authority, string Reference, boo
 {
     internal bool IsDirect => IsOriginal && !string.IsNullOrWhiteSpace(Authority) && !string.IsNullOrWhiteSpace(Reference);
 
+    // Group original inscriptions by the authority that issued them. Repetition of an
+    // inscription is harmless on one established identity, but cannot resolve two holders.
+    internal static HashSet<AttestationOrigin> Contested(IEnumerable<(Guid Holder, AttestationOrigin Origin)> records) =>
+        records.Distinct()
+            .GroupBy(record => record.Origin.Authority.Trim(), StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Select(record => record.Holder).Distinct().Skip(1).Any())
+            .SelectMany(group => group.Select(record => record.Origin))
+            .ToHashSet();
+
     internal static bool Independent(IEnumerable<AttestationOrigin?> origins)
     {
         var authorities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

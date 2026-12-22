@@ -78,7 +78,11 @@ internal static partial class CanonicalIdentityReads
         });
     }
 
-    private const string OrganizationProofs = CanonicalDirectoryReads.OrganizationProofPlan + """
+    // Keep each proof lookup attached to its selected observation. Flattening
+    // both sides into the directory plan can exhaust the cold-read deadline.
+    private const string OrganizationProofs = """
+        SET LOCAL join_collapse_limit = 2;
+        SET LOCAL from_collapse_limit = 2;
         WITH requested AS MATERIALIZED (
             SELECT entry.entity_id, entry.display_name, entry.source,
                    EXISTS (

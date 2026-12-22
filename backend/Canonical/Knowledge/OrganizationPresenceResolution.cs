@@ -13,11 +13,33 @@ internal static class OrganizationPresenceResolution
                 .ThenBy(d => d.ReferenceId, StringComparer.Ordinal).First())
             .ToArray();
 
-        // A body can list several websites. Do not chain matches through it.
-        var directions = new IdentityDirections(proposals.Where(d => d.State == "confirmed")
-            .Select(d => (d.ClaimantId, d.SubjectId)).ToHashSet());
-        return proposals.Select(d => directions.Conflicts(d.ClaimantId, d.SubjectId)
+        // Apply both vetoes to the same proposals. A disputed direction
+        // does not make an authority's second inscription unique.
+        var candidates = proposals.Where(d => d.State == "confirmed").ToArray();
+        var directions = new IdentityDirections(candidates.Select(d => (d.ClaimantId, d.SubjectId)).ToHashSet());
+        var contested = CompetingAliases(entries, candidates, registrations);
+        return proposals.Select(d => directions.Conflicts(d.ClaimantId, d.SubjectId) || contested.Contains(d.SubjectId)
             ? d with { State = "ambiguous" } : d).ToArray();
+    }
+
+    private static HashSet<Guid> CompetingAliases(Entry[] entries, IEnumerable<IdentityDecision> eligible,
+        IdentityDirections registrations)
+    {
+        // Only independent registrations can establish equivalence before this decision.
+        // Using the links proposed by the sites themselves would hide every conflict.
+        var evidence = entries.Where(e => e.Whole && e.Origin is { IsDirect: true })
+            .ToLookup(e => registrations.Root(e.Id), e => e.Origin!);
+        var contested = new HashSet<Guid>();
+        foreach (var group in eligible.GroupBy(d => d.ClaimantId))
+        {
+            var aliases = group.Select(d => d.SubjectId).Distinct().Where(id => registrations.Root(id) == id).ToArray();
+            var competing = AttestationOrigin.Contested(aliases.Append(group.Key)
+                .SelectMany(id => evidence[id].Select(origin => (id, origin))));
+            foreach (var alias in aliases)
+                if (evidence[alias].Any(competing.Contains))
+                    contested.Add(alias);
+        }
+        return contested;
     }
 
     private static IEnumerable<IdentityDecision> Compare(IGrouping<string, Entry> site, IdentityDirections registrations)
@@ -34,9 +56,11 @@ internal static class OrganizationPresenceResolution
 
             if (b.Numbered || !a.Numbered && b.Id.CompareTo(a.Id) < 0)
                 (a, b) = (b, a);
+            var direction = registrations.Orient(a.Id, b.Id, reciprocal: false);
+            if (direction?.Root == b.Id)
+                (a, b) = (b, a);
             var confirmed = dedicated && a.Homepage is not null && a.Homepage == b.Homepage &&
-                a.Fingerprint is not null && a.Fingerprint == b.Fingerprint &&
-                !registrations.Conflicts(a.Id, b.Id);
+                a.Fingerprint is not null && a.Fingerprint == b.Fingerprint && direction.HasValue;
             yield return new IdentityDecision(a.Id, b.Id, a.Observation, b.Observation,
                 site.Key, confirmed ? "confirmed" : "ambiguous");
         }
