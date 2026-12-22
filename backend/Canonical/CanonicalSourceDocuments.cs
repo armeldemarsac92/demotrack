@@ -83,6 +83,9 @@ internal static class CanonicalSourceDocuments
                 SELECT projected.observation_id FROM read_model.source_document_projected_proof AS projected
                 WHERE projected.document_id = document.id
                 UNION ALL
+                SELECT filing.observation_id FROM knowledge.current_filing AS filing
+                WHERE filing.document_id = document.id
+                UNION ALL
                 SELECT linked.observation_id FROM ingestion.observation_document AS linked
                 JOIN ingestion.observation AS observed ON observed.id = linked.observation_id
                 WHERE linked.document_id = document.id AND observed.kind NOT IN ('recusal', 'ethics_opinion')

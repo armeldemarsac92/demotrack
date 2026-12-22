@@ -49,16 +49,11 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
         ObservationSnapshot snapshot, string scope, long? correctedRevision, CancellationToken cancellationToken,
         IAsyncEnumerator<ParliamentaryBallot>? ballots = null, IAsyncEnumerator<ParliamentaryAmendment>? amendments = null,
         PublicContracts? contracts = null, PrivateAdmission? privateAdmission = null,
-        IReadOnlyDictionary<string, ObservationDocument>? proofs = null)
+        OrganizationFiling? filing = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(snapshot.Source);
         var streamed = ballots is not null || amendments is not null || contracts is not null;
         PositionHistory.Validate(snapshot, scope, streamed);
-        if (proofs is not null && (streamed || privateAdmission is not null || snapshot.ReviewOnly ||
-            snapshot.RetainPositionHistory || proofs.Count != snapshot.Observations.Count ||
-            snapshot.Observations.Any(o => !o.Evidence.IsPublic || o.Evidence.Capture is not null ||
-                !proofs.ContainsKey(o.Evidence.ExternalId))))
-            throw new InvalidDataException("Chaque observation publique doit être liée à sa pièce d’origine.");
         if (privateAdmission != PrivateAdmission.Review && snapshot.Observations.Any(o => o is DocumentaryReviewObservation))
             throw new InvalidDataException("Une proposition documentaire exige une admission en revue interne.");
         var overlapping = snapshot.Overlapping;
@@ -77,7 +72,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
         var document = snapshot.Document;
         var lobbying = snapshot.Source == LobbyingConnector.Source;
         var isCapture = scope.Length != 0 && amendments is null && contracts is null && !overlapping;
-        if (isCapture)
+        if (isCapture && filing is null)
             document = document with { Version = FormattableString.Invariant($"{document.Version}:capture:{nextRevision}") };
 
         // The adapter verifies private access in this transaction. A restriction can only carry a decision, never facts.
@@ -251,7 +246,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             if (category is not null && category != kind && snapshot.MinimumCoverage.ContainsKey(category))
                 counts[category] = counts.GetValueOrDefault(category) + 1;
         }
-        if (!streamed && EditionError(snapshot, previous, counts, correctedRevision, privateAdmission) is { } error)
+        if (!streamed && EditionError(snapshot, previous, counts, correctedRevision, privateAdmission, filing) is { } error)
         {
             if (correctedRevision is null)
                 throw new InvalidDataException(error);
@@ -317,7 +312,6 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
         await withdrawals.RememberAsync();
         var documents = new SnapshotDocuments(connection, transaction, snapshot.Source, cancellationToken);
         var documentId = await documents.SaveAsync(document, aliases);
-        var linkedDocuments = proofs is null ? null : await documents.SaveProofsAsync(proofs);
 
         var history = snapshot.RetainPositionHistory || !streamed && PositionHistory.TracksDirectoryEvidence(snapshot, scope)
             ? new PositionHistoryRepository(connection, transaction, cancellationToken) : null;
@@ -336,7 +330,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             INSERT INTO ingestion.batch (id, source, revision, document_id, contract_version, received, rejected,
                                          publication_scope, publication_mode, native_publication, reference_format)
             VALUES (@BatchId, @Source, @Revision, @DocumentId, @ContractVersion, @Received, @Rejected,
-                    @scope, @mode, @overlapping, @ReferenceFormat);
+                    @scope, @mode, @nativePublication, @ReferenceFormat);
 
             INSERT INTO ingestion.source_scope (source, scope, revision)
             SELECT @Source, @scope, @Revision WHERE @scope <> ''
@@ -350,7 +344,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             BatchId = batchId,
             scope,
             mode,
-            overlapping,
+            nativePublication = overlapping || filing is not null,
             snapshot.Source,
             Revision = nextRevision,
             DocumentId = batchDocument,
@@ -424,7 +418,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             {
                 var types = await PositionTypeCatalog.ResolveAsync(connection, transaction,
                     group.OfType<PositionObservation>().Where(IsPublic), cancellationToken);
-                var rows = new { BatchId = batchId, snapshot.Source, Rows = SerializeObservations(group, types, linkedDocuments) };
+                var rows = new { BatchId = batchId, snapshot.Source, Rows = SerializeObservations(group, types) };
                 if (group.Any(item => item.Evidence.WithdrawalGroup is not null))
                     await connection.ExecuteAsync(Command("""
                         SELECT ingestion.restrict_members(@Source, NULL, CAST(@Rows AS jsonb))
@@ -528,8 +522,19 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
             """, new { source }, transaction, cancellationToken: token));
 
     private static string? EditionError(ObservationSnapshot snapshot, IReadOnlyList<PreviousCoverage> previous,
-        IReadOnlyDictionary<string, int> counts, long? correctedRevision, PrivateAdmission? privateAdmission = null)
+        IReadOnlyDictionary<string, int> counts, long? correctedRevision, PrivateAdmission? privateAdmission = null,
+        OrganizationFiling? filing = null)
     {
+        if (filing is not null)
+        {
+            // Ordered by the publisher's correction number in HistoricalFilings.
+            // A revocation is an explicit document with no public assertion.
+            return filing.Document == snapshot.Document && (filing.Revoked
+                ? snapshot.Observations.Count == 0
+                : snapshot.Observations is [var observation] && observation == filing.Observation)
+                ? null : "Le contenu ne correspond pas à la version du dépôt.";
+        }
+
         if (snapshot.ReviewOnly && (snapshot.Received <= 0 || counts.Count != 0))
             return "Une revue interne exige des lignes reçues et aucune observation à publier.";
         if (counts.Count == 0 && !snapshot.ReviewOnly &&
@@ -614,8 +619,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
         observation.Evidence.IsPublic && observation is not PositionObservation { TemporalStatus: "planned" } &&
         (observation is not PositionObservation { TemporalConflict: true } || observation.Evidence.AssertionKind == "declaration");
 
-    private static string SerializeObservations(IReadOnlyList<Observation> observations, IReadOnlyDictionary<string, string> types,
-        IReadOnlyDictionary<string, long>? linkedDocuments) =>
+    private static string SerializeObservations(IReadOnlyList<Observation> observations, IReadOnlyDictionary<string, string> types) =>
         JsonSerializer.Serialize(observations.Select(observation =>
         {
             var evidence = observation.Evidence;
@@ -669,8 +673,7 @@ internal sealed partial class SnapshotStore(NpgsqlDataSource dataSource, IConfig
                 cited_acts = named?.Citations.Select(act => act.Key).Distinct().ToArray(),
                 registered_url = registration?.Url,
                 needs_registration = named?.RequiresRegistration,
-                proof_id = linkedDocuments is not null && linkedDocuments.TryGetValue(evidence.ExternalId, out var linkedDocument)
-                    ? linkedDocument : evidence.Capture?.Approval.DocumentId,
+                proof_id = evidence.Capture?.Approval.DocumentId,
                 recusal = observation is RecusalObservation item ? RecusalFields(item) : null,
                 withdrawal_aliases = HasProjectionKey(observation)
                     ? (evidence.WithdrawalAliases ?? []).Append(evidence.SourceRecordId!).Distinct()

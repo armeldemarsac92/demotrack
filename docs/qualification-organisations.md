@@ -46,10 +46,12 @@ aussi être l’auteur du document de contrôle. La DILA a renvoyé une réponse
 Chaque observation cite son propre document avec son URL, sa localisation
 et son empreinte. Les quatre contrôles du registre ont aussi chacun leur
 pièce. Les huit observations portent huit empreintes de documents différentes.
-Le manifeste de collecte associe les quatre références et leurs empreintes
-dans un ordre stable. Il sert au rejeu interne sans se substituer à la pièce
-citée. Le numéro de rectificatif est propre au dépôt. Une version antérieure
-ne remplace pas une correction, même après un changement de sélection.
+À la révision [#300](https://github.com/armeldemarsac92/demotrack/pull/300),
+un manifeste de collecte associait les quatre références et leurs empreintes
+dans un ordre stable. Une sélection partielle masquait des appuis encore
+valables. La [qualification des dépôts historiques](qualification-depots-historiques.md)
+décrit la reprise des pièces, le suivi des rectificatifs par dépôt et
+l’accès aux preuves de plusieurs exercices.
 
 ### Comparaison du 22 décembre 2026
 

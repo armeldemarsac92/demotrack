@@ -17,6 +17,10 @@ internal static partial class CanonicalIdentityReads
             .Select(group => group.OrderBy(p => p.Side).ToArray())
             .Where(pair => pair.Length == 2 && pair[0].Side == 1 && pair[1].Side == 2
                 && pair.All(p => p.SourceReference is not null))
+            .OrderBy(pair => pair[0].AliasId)
+            .ThenBy(pair => pair[0].ReferenceId, StringComparer.Ordinal)
+            .ThenBy(pair => pair[0].ExternalId, StringComparer.Ordinal)
+            .ThenBy(pair => pair[1].ExternalId, StringComparer.Ordinal)
             .ToArray();
         if (links.Length == 0 || (head.CanonicalId != id && !links.Any(pair => pair[0].AliasId == id)))
             return Results.Ok(new
@@ -61,7 +65,7 @@ internal static partial class CanonicalIdentityReads
         });
     }
 
-    private const string OrganizationProofs = """
+    private const string OrganizationProofs = CanonicalDirectoryReads.OrganizationProofPlan + """
         WITH requested AS MATERIALIZED (
             SELECT entry.entity_id, entry.display_name, entry.source,
                    EXISTS (
@@ -108,24 +112,32 @@ internal static partial class CanonicalIdentityReads
                    observation.observed_on::text AS ObservedAt, observation.locator, doc.version, doc.sha256,
                    batch.revision, observation.external_id AS ObservationKey, observation.assertion_kind AS AssertionKind
             FROM links link
-            -- Keep both publication checks scoped to the attested observations.
+            -- The link checks its exact observations. A different filing can supply the public name.
             CROSS JOIN LATERAL (
                 SELECT display_name, source FROM read_model.published_identity
-                WHERE (entity_id, observation_id) = (link.canonical_id, link.canonical_observation_id) LIMIT 1
+                WHERE entity_id = link.canonical_id AND (observation_id = link.canonical_observation_id OR EXISTS (
+                    SELECT FROM knowledge.current_filing proof
+                    WHERE (proof.entity_id, proof.observation_id) = (link.canonical_id, link.canonical_observation_id)
+                )) LIMIT 1
             ) anchor
             CROSS JOIN LATERAL (
                 SELECT display_name, source FROM read_model.published_identity
-                WHERE (entity_id, observation_id) = (link.alias_id, link.alias_observation_id) LIMIT 1
+                WHERE entity_id = link.alias_id AND (observation_id = link.alias_observation_id OR EXISTS (
+                    SELECT FROM knowledge.current_filing proof
+                    WHERE (proof.entity_id, proof.observation_id) = (link.alias_id, link.alias_observation_id)
+                )) LIMIT 1
             ) alias
             CROSS JOIN LATERAL (VALUES (1, link.canonical_observation_id), (2, link.alias_observation_id)) side(ordinal, observation_id)
-            JOIN ingestion.public_observation observation ON observation.id = side.observation_id
+            CROSS JOIN LATERAL (
+                SELECT id, batch_id, observed_on, locator, external_id, assertion_kind
+                FROM ingestion.public_observation WHERE id = side.observation_id LIMIT 1
+            ) observation
             JOIN ingestion.batch batch ON batch.id = observation.batch_id
             LEFT JOIN ingestion.observation_document linked ON linked.observation_id = observation.id
             JOIN ingestion.document doc ON doc.id = coalesce(linked.document_id, batch.document_id)
             WHERE link.canonical_id = root.canonical_id
               AND NOT EXISTS (SELECT FROM ingestion.withdrawn_document withdrawn WHERE withdrawn.id = doc.id)
         ) piece ON true
-        ORDER BY piece.AliasId, piece.ReferenceId, piece.CanonicalObservationId, piece.AliasObservationId, piece.Side
         """;
 
     private sealed record OrganizationPiece(string RequestedName, string RequestedSource, bool Ambiguous,

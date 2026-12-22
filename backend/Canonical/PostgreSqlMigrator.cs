@@ -10,6 +10,7 @@ namespace Demotrack.Canonical;
 internal sealed class PostgreSqlMigrator(NpgsqlDataSource dataSource)
 {
     private const string ResourcePrefix = "Canonical.Migrations.";
+    private const string BirthAttestations = "524za_birth_attestations.sql";
 
     public async Task ApplyAsync(CancellationToken cancellationToken)
     {
@@ -41,6 +42,7 @@ internal sealed class PostgreSqlMigrator(NpgsqlDataSource dataSource)
             "SELECT to_regclass('knowledge.identity_publication_proof_adapter') IS NOT NULL",
             transaction: transaction, cancellationToken: cancellationToken));
         var otherSchema = hasCatalogue ? ".fresh.sql" : ".legacy.sql";
+        var applied = new HashSet<string>(StringComparer.Ordinal);
         foreach (var resource in resources)
         {
             if (resource.EndsWith(otherSchema, StringComparison.Ordinal))
@@ -65,20 +67,30 @@ internal sealed class PostgreSqlMigrator(NpgsqlDataSource dataSource)
 
             var command = new CommandDefinition(sql, transaction: transaction, commandTimeout: 120,
                 cancellationToken: cancellationToken);
-            if (filename == "524za_birth_attestations.sql")
-                await Ingestion.BirthAttestationMigration.ApplyAsync(connection, transaction, command, cancellationToken);
+            if (filename == BirthAttestations)
+                await BirthAttestationMigration.ApplySchemaAsync(connection, transaction, command, cancellationToken);
             else
                 await connection.ExecuteAsync(command);
             if (filename == "524za_organization_identifiers.sql")
                 await OrganizationIdentifiers.BackfillAsync(connection, transaction, cancellationToken);
             if (filename == "524zab_client_identifiers.sql")
                 await LobbyingClientIdentifiers.BackfillAsync(connection, transaction, cancellationToken);
-            if (filename.StartsWith("524zd_legal_unit_links.", StringComparison.Ordinal))
-                await new LegalUnitProjection(connection, transaction, cancellationToken).BackfillAsync();
+            applied.Add(filename);
             await connection.ExecuteAsync(new CommandDefinition(
                 "INSERT INTO operations.schema_migration (filename, sha256) VALUES (@filename, @sha256)",
                 new { filename, sha256 }, transaction, cancellationToken: cancellationToken));
         }
+
+        // Current projectors read the complete schema, even when upgrading
+        // several releases in one transaction. Reconcile only after its views exist.
+        if (applied.Contains(BirthAttestations))
+            await BirthAttestationMigration.RestoreAsync(connection, transaction, cancellationToken);
+        if (applied.Any(name => name.StartsWith("524zd_legal_unit_links.", StringComparison.Ordinal)))
+            await new LegalUnitProjection(connection, transaction, cancellationToken).BackfillAsync();
+        if (applied.Contains("524zja_filing_editions.sql"))
+            await new FilingMigration(connection, transaction, cancellationToken).ApplyAsync(
+                AssociationAccountObservations.Source, "account-deposits-v1",
+                AssociationAccountObservations.NativeRevision);
 
         await transaction.CommitAsync(cancellationToken);
     }

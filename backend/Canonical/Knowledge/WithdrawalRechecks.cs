@@ -36,6 +36,9 @@ internal sealed class WithdrawalRechecks(NpgsqlConnection db, NpgsqlTransaction 
         }
 
         await _repository.DisableJitAsync();
+        var affected = (await _repository.AffectedBatchesAsync(removals))
+            .Select(i => (i.BatchId, Scope: i.IsArchive ? "document" : i.Scope, i.Key)).ToHashSet();
+        await new FilingIdentityProjection(db, tx, token).RefreshAsync(affected.Select(i => i.BatchId).Distinct().ToArray());
         var biographies = (await _repository.AffectedBiographiesAsync(removals)).ToArray();
         var change = requested ?? ProjectionChange.Anchors;
         if (biographies.Length == 0)
@@ -49,8 +52,6 @@ internal sealed class WithdrawalRechecks(NpgsqlConnection db, NpgsqlTransaction 
         }
 
         var legalUnits = new LegalUnitProjection(db, tx, token);
-        var affected = (await _repository.AffectedBatchesAsync(removals))
-            .Select(i => (i.BatchId, Scope: i.IsArchive ? "document" : i.Scope, i.Key)).ToHashSet();
         foreach (var group in affected.GroupBy(i => (i.Scope, i.Key))
             .OrderBy(g => g.Key.Scope, StringComparer.Ordinal).ThenBy(g => g.Key.Key, StringComparer.Ordinal))
         {

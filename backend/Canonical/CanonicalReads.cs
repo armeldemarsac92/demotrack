@@ -1050,10 +1050,15 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
     private const string VisibleIdentity = VisibleObservation + "\n" + """
         AND EXISTS (
             SELECT FROM knowledge.identity_evidence AS binding
-            JOIN read_model.identity AS identity ON identity.entity_id = binding.entity_id
+            CROSS JOIN LATERAL (
+                SELECT entity_id, observation_id, source, kind
+                FROM read_model.identity WHERE entity_id = binding.entity_id OFFSET 0
+            ) AS identity
             WHERE binding.observation_id = key.id AND identity.source = key.source
               AND (identity.kind = @Kind OR @Kind = 'entity')
               AND (identity.observation_id = key.id
+                  OR EXISTS (SELECT FROM knowledge.current_filing f
+                             WHERE (f.entity_id, f.observation_id) = (identity.entity_id, key.id))
                   OR (@Kind = 'entity' AND key.publication_scope <> '' AND NOT EXISTS (
                       SELECT FROM ingestion.organization_observation AS unit
                       WHERE unit.observation_id = identity.observation_id AND unit.organization_kind = 'legal_unit'
@@ -1090,6 +1095,26 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
               AND (i.kind = @Kind OR @Kind = 'entity') OFFSET 0
         )
           AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = original.id)
+        """;
+
+    private const string DuplicateFilingProof = ObservationKey + "\n" + """
+        -- Two legacy selections may contain exactly the same document. Retain
+        -- both permalinks while counting the active attachment only once.
+        SELECT original.id, duplicate.document_id
+        FROM observation_key original
+        JOIN ingestion.observation_document duplicate ON duplicate.observation_id = original.id
+        JOIN knowledge.identity_evidence owner ON owner.observation_id = original.id
+        JOIN ingestion.observation evidence ON evidence.id = original.id
+        JOIN ingestion.filing_edition previous ON (previous.batch_id, previous.document_id) =
+            (evidence.batch_id, duplicate.document_id)
+        JOIN knowledge.current_filing current ON (current.entity_id, current.document_id) =
+            (owner.entity_id, duplicate.document_id)
+        JOIN ingestion.observation active ON active.id = current.observation_id
+        WHERE NOT previous.active AND NOT previous.revoked
+          AND EXISTS (SELECT FROM ingestion.public_observation WHERE id = original.id OFFSET 0)
+          AND (active.external_id, active.locator) = (evidence.external_id, evidence.locator)
+          AND EXISTS (SELECT FROM read_model.legal_unit_directory d
+                      WHERE d.observation_id = current.observation_id OFFSET 0)
         """;
 
     private const string RelationshipObservationKey = ObservationKey + """
@@ -1239,7 +1264,8 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         if (evidence is null && reference.EdgeId is null && reference.Kind is "person" or "organization" or "position")
             evidence = await ReadAsync(DirectoryReference, reference);
         if (evidence is null && reference.EdgeId is null && reference.Kind is "organization" or "entity")
-            evidence = await ReadAsync(legalUnitKey + "\n" + selectProof + VisibleLegalUnit, reference);
+            evidence = await ReadAsync(DuplicateFilingProof, reference) ??
+                await ReadAsync(legalUnitKey + "\n" + selectProof + VisibleLegalUnit, reference);
 
         if (evidence is null && (reference.EdgeId is not null || reference.Kind is "person" or "organization" or "entity" or "position"))
         {
@@ -1337,7 +1363,18 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
         var predicate = id is not null ? "reference.entity_id = @id" :
             "reference.purpose = 'register' AND reference.siren = @siren";
         var rows = (await ReadRegistrationsAsync(connection, transaction, predicate, new { id, siren }, token)).AsList();
-        return rows.Count == 1 ? rows[0] : null;
+        if (rows.Count < 2)
+            return rows.SingleOrDefault();
+
+        // Separate filings can attest the same registered unit. Do not select
+        // a representative when the registry evidence itself is ambiguous.
+        var unit = rows[0].LegalUnit;
+        if (rows.Any(r => r.IdentifierProof.Relation != "identity" || r.LegalUnit.EntityId != unit.EntityId ||
+                r.LegalUnit.Siren != unit.Siren || r.LegalUnit.Proof.EvidenceId != unit.Proof.EvidenceId))
+            return null;
+
+        return rows.OrderByDescending(r => r.IdentifierProof.PublishedOn)
+            .ThenBy(r => r.IdentifierProof.DocumentKey, StringComparer.Ordinal).First();
     }
 
     private static Task<IEnumerable<OrganizationLegalUnit>> ReadRegistrationsAsync(NpgsqlConnection connection,
@@ -1365,7 +1402,7 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
                        document.external_id AS DocumentKey, document.version AS DocumentVersion, document.url AS DocumentUrl,
                        document.sha256 AS DocumentSha256, document.collected_at AS CollectedAt,
                        evidence.document_references AS OtherReferences, detail.usage_name AS UsageName, entry.purpose AS Relation,
-                       document.title AS Document, document.license
+                       document.title AS Document, document.license, document.published_on::timestamp AS PublishedOn
                 """ + "\n" + VisibleLegalUnit, parameters, transaction, commandTimeout: 2, cancellationToken: token),
             (unit, proof) => new OrganizationLegalUnit(unit.ToEntry(), proof), splitOn: "OrganizationId");
 
@@ -1447,7 +1484,8 @@ internal sealed partial class CanonicalReads(NpgsqlDataSource canonicalDataSourc
     private sealed record OrganizationIdentifierProof(Guid OrganizationId, string OrganizationKind, Array RegistryIdentifiers,
         long EvidenceId, string Source, long Revision, string ObservationKey, string Locator, string Producer, string DocumentKey,
         string DocumentVersion, string DocumentUrl, string DocumentSha256, DateTime CollectedAt, Array OtherReferences,
-        string? UsageName, string Relation, [property: JsonIgnore] string Document, [property: JsonIgnore] string License)
+        string? UsageName, string Relation, [property: JsonIgnore] string Document, [property: JsonIgnore] string License,
+        [property: JsonIgnore] DateTime? PublishedOn)
     {
         public string? SourceReference => Reference("organization", Source, Revision, ObservationKey);
     }

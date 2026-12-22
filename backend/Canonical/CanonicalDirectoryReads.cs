@@ -99,8 +99,10 @@ internal static partial class CanonicalDirectoryReads
 
         var size = limit ?? 25;
         var prefix = name is null ? "" : ObservationNames.Normalize(name);
-        var rows = await ReadRowsAsync<EntityRow>(dataSource,
-            Entities(kind is not null, prefix.Length > 0, after is not null),
+        var query = Entities(kind is not null, prefix.Length > 0, after is not null);
+        if (kind == "organization" && prefix.Length > 0)
+            query = OrganizationProofPlan + query;
+        var rows = await ReadRowsAsync<EntityRow>(dataSource, query,
             new { kind, prefix, after, limit = size + 1 }, token);
         return Results.Ok(new { items = rows.Take(size), next = rows.Count > size ? rows[size - 1].Id : (Guid?)null });
     }
@@ -113,6 +115,10 @@ internal static partial class CanonicalDirectoryReads
             transaction, commandTimeout: 2, cancellationToken: token));
         return rows.Select(row => row.Id).ToArray();
     }
+
+    // The nested proof views have many possible join orders. Limit planning to
+    // small groups on targeted organization reads, inside the read transaction.
+    internal const string OrganizationProofPlan = "SET LOCAL join_collapse_limit = 4; SET LOCAL from_collapse_limit = 4;\n";
 
     internal static async Task<List<T>> ReadRowsAsync<T>(NpgsqlDataSource dataSource, string sql, object parameters,
         CancellationToken token)

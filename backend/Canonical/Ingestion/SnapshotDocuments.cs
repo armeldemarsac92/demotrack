@@ -41,12 +41,4 @@ internal sealed class SnapshotDocuments(NpgsqlConnection connection, NpgsqlTrans
             document.Sha256,
             ProviderUpdatedAt = document.ProviderUpdatedAt?.ToUniversalTime()
         }, transaction, cancellationToken: token));
-
-    internal async Task<Dictionary<string, long>> SaveProofsAsync(IReadOnlyDictionary<string, ObservationDocument> documents)
-    {
-        var links = new Dictionary<string, long>(StringComparer.Ordinal);
-        foreach (var (externalId, document) in documents)
-            links.Add(externalId, await SaveAsync(document, WithdrawalKeys(document)));
-        return links;
-    }
 }

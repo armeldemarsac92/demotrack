@@ -230,7 +230,18 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         PublishedEdition edition, string origin, CancellationToken token)
     {
         // Keep the receipt and all writes atomic. Each set operation has its own ordinary command timeout.
-        foreach (var sql in Projection)
+        foreach (var sql in PrepareProjection)
+            await connection.ExecuteAsync(new CommandDefinition(sql, edition, transaction, cancellationToken: token));
+
+        if (await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+                "SELECT EXISTS (SELECT FROM ingestion.filing_edition WHERE batch_id = @ImportId)",
+                edition, transaction, cancellationToken: token)))
+            await new FilingIdentityProjection(connection, transaction, token).RefreshAsync([edition.ImportId]);
+        else
+            await connection.ExecuteAsync(new CommandDefinition("SELECT read_model.project_identities(@ImportId)",
+                edition, transaction, cancellationToken: token));
+
+        foreach (var sql in ProjectDetails)
             await connection.ExecuteAsync(new CommandDefinition(sql, edition, transaction, cancellationToken: token));
 
         // The replacement revision and its candidate blocks need statistics before reconciliation.
@@ -281,7 +292,7 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         connection.ExecuteAsync(new CommandDefinition("SELECT knowledge.reconcile_mandates(@batches, @scope, @key)",
             new { batches, scope, key }, transaction, cancellationToken: token));
 
-    private static readonly string[] Projection =
+    private static readonly string[] PrepareProjection =
     [
         """
         INSERT INTO knowledge.identity (id, source, kind, source_entity_id)
@@ -427,9 +438,12 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         INSERT INTO knowledge.scope_projection (source, scope, revision)
         SELECT @Source, @Scope, @Revision WHERE @Scope <> ''
         ON CONFLICT (source, scope) DO UPDATE SET revision = EXCLUDED.revision;
-        """,
         """
-        SELECT read_model.project_identities(@ImportId);
+    ];
+
+    private static readonly string[] ProjectDetails =
+    [
+        """
         SELECT read_model.project_historical_participants(@ImportId)
         WHERE EXISTS (SELECT FROM ingestion.position_history WHERE batch_id = @ImportId);
         SELECT read_model.project_nominal_decisions(@ImportId)

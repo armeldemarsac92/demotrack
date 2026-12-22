@@ -1,17 +1,13 @@
 using System.Globalization;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
-using Dapper;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Ingestion;
-using Npgsql;
 
 namespace Demotrack.Canonical;
 
-internal sealed record AssociationAccountReading(ObservationDocument Document, OrganizationObservation Observation, int Revision);
-
 internal sealed class AssociationAccountObservations(IHttpClientFactory clients, TimeProvider clock, IConfiguration configuration)
+    : IFilingReader
 {
     public const string Source = "jo-associations";
     public const string MappingVersion = "account-deposits-v1";
@@ -27,8 +23,8 @@ internal sealed class AssociationAccountObservations(IHttpClientFactory clients,
             throw new InvalidDataException("Configurer de 1 à 100 références de dépôts de comptes au format SIREN_jjMMyyyy.");
 
         var references = deposits.OfType<AssociationAccountReference>().OrderBy(deposit => deposit.Id, StringComparer.Ordinal).ToArray();
-        if (references.Select(deposit => deposit.Siren).Distinct(StringComparer.Ordinal).Count() != references.Length)
-            throw new InvalidDataException("La sélection exige un seul dépôt de comptes par SIREN.");
+        if (references.Select(deposit => deposit.Id).Distinct(StringComparer.Ordinal).Count() != references.Length)
+            throw new InvalidDataException("La sélection contient deux fois le même dépôt de comptes.");
         return references;
     }
 
@@ -38,25 +34,29 @@ internal sealed class AssociationAccountObservations(IHttpClientFactory clients,
         return $"{AssociationAccountDeposit.DilaRecords}?where={filter}&select={AssociationAccountDeposit.Fields}&limit=2";
     }
 
-    public async Task<SnapshotResult> ImportAsync(NpgsqlDataSource dataSource, CancellationToken token)
+    public async Task<IReadOnlyList<OrganizationFiling>> ReadAsync(CancellationToken token)
     {
         var selection = Selection(configuration);
         using var client = clients.CreateClient(Source);
-        var readings = new List<AssociationAccountReading>(selection.Length);
+        var readings = new List<OrganizationFiling>(selection.Length);
         foreach (var reference in selection)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromSeconds(10));
             using var response = await client.GetAsync(RequestUrl(reference), HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            PublicationRateLimitedException.ThrowIfLimited(response, clock);
             response.EnsureSuccessStatusCode();
             await response.Content.LoadIntoBufferAsync(MaxResponseBytes, timeout.Token);
             var bytes = await response.Content.ReadAsByteArrayAsync(timeout.Token);
             readings.Add(ReadJson(bytes, reference, clock.GetUtcNow()));
         }
-        return await AcceptAsync(dataSource, readings, token);
+        if (readings.Select(item => item.Observation.Evidence.References.Single())
+            .Distinct(StringComparer.OrdinalIgnoreCase).Count() != readings.Count)
+            throw new InvalidDataException("Plusieurs dépôts citent le même avis de publication.");
+        return readings;
     }
 
-    internal static AssociationAccountReading ReadJson(byte[] bytes, AssociationAccountReference reference,
+    internal static OrganizationFiling ReadJson(byte[] bytes, AssociationAccountReference reference,
         DateTimeOffset collectedAt)
     {
         try
@@ -96,69 +96,12 @@ internal sealed class AssociationAccountObservations(IHttpClientFactory clients,
         }
     }
 
-    private static int NativeRevision(string version)
+    internal static int NativeRevision(string version)
     {
         var separator = version.LastIndexOf(':');
         if (separator <= 0 || !int.TryParse(version.AsSpan(separator + 1), NumberStyles.None,
                 CultureInfo.InvariantCulture, out var revision))
             throw new InvalidDataException("La version historique du dépôt de comptes est illisible.");
         return revision;
-    }
-
-    internal static async Task<SnapshotResult> AcceptAsync(NpgsqlDataSource dataSource,
-        IReadOnlyList<AssociationAccountReading> readings, CancellationToken token)
-    {
-        if (readings.Count == 0 || readings.Select(item => item.Observation.Evidence.References.Single())
-                .Distinct(StringComparer.OrdinalIgnoreCase).Count() != readings.Count)
-            throw new InvalidDataException("La sélection de dépôts de comptes est vide ou ambiguë.");
-
-        await using var db = await dataSource.OpenConnectionAsync(token);
-        await using var tx = await db.BeginTransactionAsync(token);
-        CommandDefinition Command(string sql, object args) => new(sql, args, tx, cancellationToken: token);
-        var revision = await SnapshotStore.LockSourceAsync(db, tx, Source, token);
-
-        // The native correction belongs to the deposit, not the current selection
-        // or the time we happened to collect it. Include previously omitted deposits.
-        var history = (await db.QueryAsync<(string ExternalId, string Version, string Sha256)>(Command("""
-            SELECT external_id, version, sha256 FROM ingestion.document
-            WHERE source = @Source AND external_id = ANY(@ids)
-            """, new { Source, ids = readings.Select(item => item.Document.ExternalId).ToArray() })))
-            .ToLookup(item => item.ExternalId, StringComparer.Ordinal);
-        foreach (var item in readings)
-        {
-            var previous = history[item.Document.ExternalId].Select(former =>
-                (Revision: NativeRevision(former.Version), former.Sha256))
-                .OrderByDescending(former => former.Revision).FirstOrDefault();
-            if (previous.Sha256 is null)
-                continue;
-            if (item.Revision < previous.Revision)
-                return new(null, revision, "preserved-current-edition", 0);
-            if (item.Revision == previous.Revision && item.Document.Sha256 != previous.Sha256)
-                throw new InvalidDataException("Deux lectures du même rectificatif portent des contenus différents.");
-        }
-
-        var documents = readings.ToDictionary(item => item.Observation.Evidence.ExternalId, item => item.Document,
-            StringComparer.Ordinal);
-
-        // The batch is a complete explicit selection, not a document cited by its observations.
-        // Its digest identifies a deterministic collection of individually verifiable documents.
-        var manifest = string.Join("\n", readings.OrderBy(item => item.Document.ExternalId, StringComparer.Ordinal)
-            .Select(item => $"{item.Document.ExternalId}:{item.Document.Sha256}"));
-        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(manifest)));
-        var receipt = new ObservationDocument("jo_associations", MappingVersion, AssociationAccountDeposit.Producer,
-            "Sélection de dépôts de comptes des associations", $"urn:demotrack:association-accounts:{hash}", "Licence Ouverte",
-            readings.Max(item => item.Document.CollectedAt), null, hash);
-        var snapshot = new ObservationSnapshot(Source, receipt, readings.Select(item => (Observation)item.Observation).ToArray(),
-            readings.Count, 0, new Dictionary<string, int>())
-        { TrackDocumentCorrections = true };
-        var result = await SnapshotStore.AcceptAsync(db, tx, snapshot, "", revision, token, proofs: documents);
-        if (result.Outcome == "unchanged")
-            await db.ExecuteAsync(Command("""
-                UPDATE ingestion.batch SET last_confirmed_at = @CollectedAt
-                WHERE id = @BatchId AND greatest(accepted_at, last_confirmed_at) < @CollectedAt
-                """, new { result.BatchId, CollectedAt = receipt.CollectedAt.ToUniversalTime() }));
-        if (result.Outcome is "accepted" or "unchanged")
-            await tx.CommitAsync(token);
-        return result;
     }
 }
