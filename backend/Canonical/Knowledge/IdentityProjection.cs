@@ -238,7 +238,11 @@ internal sealed class IdentityProjection(NpgsqlDataSource dataSource)
         if (await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
                 "SELECT EXISTS (SELECT FROM ingestion.filing_edition WHERE batch_id = @ImportId)",
                 edition, transaction, cancellationToken: token)))
+        {
+            await new FilingNoticeReview(connection, transaction, token)
+                .RecheckDeliveryAsync(edition.Source, edition.ImportId, origin);
             await new FilingIdentityProjection(connection, transaction, token).RefreshAsync([edition.ImportId]);
+        }
         else
             await connection.ExecuteAsync(new CommandDefinition("SELECT read_model.project_identities(@ImportId)",
                 edition, transaction, cancellationToken: token));

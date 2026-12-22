@@ -75,7 +75,7 @@ internal static class HistoricalFilings
                 if (item.Revision < prior.NativeRevision)
                 {
                     reassess |= await repository.RecoverNoticeAsync(source, item);
-                    await repository.RecoverClosureAsync(source, item);
+                    reassess |= await repository.RecoverClosureAsync(source, item);
                     if (result.Outcome == "unchanged" && latest < prior.NativeRevision)
                         result = new(null, revision, "preserved-current-edition", 0);
                     continue;
@@ -86,7 +86,7 @@ internal static class HistoricalFilings
 
                 if (prior.NoticeFingerprint is null)
                     reassess |= await repository.RecoverNoticeAsync(source, item);
-                await repository.ConfirmAsync(source, item);
+                reassess |= await repository.ConfirmAsync(source, item);
                 if (prior.BatchId is null && result.Outcome != "accepted")
                     result = new(null, revision, "withdrawn", 0);
                 continue;
