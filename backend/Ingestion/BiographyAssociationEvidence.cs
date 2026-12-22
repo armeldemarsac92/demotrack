@@ -23,7 +23,6 @@ internal sealed record AssociationCorroboration(Uri NoticeUrl, string Organizati
 internal static class BiographyAssociationEvidence
 {
     private const string ManifestPath = "Data/biographies-associations.json";
-    private const string DilaRecords = "https://journal-officiel-datadila.opendatasoft.com/api/explore/v2.0/catalog/datasets/jo_associations/records";
     private const int MaxResponseBytes = 32 * 1024;
     private static readonly JsonSerializerOptions ManifestJson = new(JsonSerializerDefaults.Web)
     {
@@ -66,9 +65,8 @@ internal static class BiographyAssociationEvidence
     public static async Task<BiographyOrganizationAttestation?> ObserveAsync(
         HttpClient client, TimeProvider clock, AssociationCorroboration evidence, CancellationToken token, bool verifyAct = false)
     {
-        var fields = "id,source,titre,dca_siren,dca_datecloture,dca_rectificatif_version,dateparution";
         var filter = Uri.EscapeDataString($"id = '{evidence.DepositId}'");
-        var url = $"{DilaRecords}?where={filter}&select={fields}&limit=2";
+        var url = $"{AssociationAccountDeposit.DilaRecords}?where={filter}&select={AssociationAccountDeposit.Fields}&limit=2";
         using var activity = Telemetry.Activities.StartActivity("organization.resolve");
         activity?.SetTag("source", "comptes-associations");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -79,34 +77,25 @@ internal static class BiographyAssociationEvidence
 
         response.EnsureSuccessStatusCode();
         await response.Content.LoadIntoBufferAsync(MaxResponseBytes, timeout.Token);
-        using var json = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(timeout.Token));
+        using var json = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(timeout.Token),
+            new JsonDocumentOptions { AllowDuplicateProperties = false });
         var root = json.RootElement;
         if (root.GetProperty("total_count").GetInt32() != 1 || root.GetProperty("records").GetArrayLength() != 1)
             return null;
 
         var record = root.GetProperty("records")[0].GetProperty("record");
-        var recordId = record.GetProperty("id").GetString();
-        var entry = record.GetProperty("fields");
-        var closing = entry.GetProperty("dca_datecloture").GetString();
-        var publishedAt = entry.GetProperty("dateparution").GetString();
-        if (recordId is not { Length: 40 } || !recordId.All(char.IsAsciiHexDigit) ||
-            entry.GetProperty("id").GetString() != evidence.DepositId || entry.GetProperty("source").GetString() != "dca" ||
-            entry.GetProperty("dca_siren").GetString() != evidence.Siren ||
-            entry.GetProperty("titre").GetString() != evidence.LegalName ||
-            !DateTimeOffset.TryParse(closing, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ||
-            DateOnly.FromDateTime(date.Date) != evidence.ClosingDate ||
-            !DateOnly.TryParseExact(publishedAt, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ||
-            !entry.GetProperty("dca_rectificatif_version").TryGetInt32(out var revision) || revision < 0)
-        {
+        var account = AssociationAccountDeposit.Read(record);
+        if (account is null || account.Reference.Id != evidence.DepositId || account.Reference.Siren != evidence.Siren ||
+            account.Reference.ClosingDate != evidence.ClosingDate || account.Title != evidence.LegalName)
             return null;
-        }
 
+        var (recordId, _, _, closing, publishedAt, _, revision) = account;
         var facts = JsonSerializer.SerializeToUtf8Bytes(new { recordId, closing, publishedAt, revision });
         var hash = Convert.ToHexStringLower(SHA256.HashData(verifyAct ? Encoding.UTF8.GetBytes(record.GetRawText()) : facts));
         var observedAt = clock.GetUtcNow().ToString("O");
         var deposit = new SourceDocument($"comptes-associations:{recordId}:{hash}",
-            "Direction de l’information légale et administrative", "Comptes associations", evidence.DepositId,
-            $"{DilaRecords}/{recordId}", $"Dépôt des comptes de {evidence.LegalName}",
+            AssociationAccountDeposit.Producer, "Comptes associations", evidence.DepositId,
+            account.Url, $"Dépôt des comptes de {evidence.LegalName}",
             observedAt, publishedAt, "", "Licence Ouverte", hash);
         var act = evidence.Act;
         var actSha = verifyAct ? await VerifyActAsync(client, evidence, token) : "";
