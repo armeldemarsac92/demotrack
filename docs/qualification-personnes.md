@@ -109,6 +109,44 @@ Cette référence externe peut contenir des erreurs. Les deux panels se recoupen
 - **Révision.** Sur une copie isolée avec deux API et un cache Redis partagé, l’exclusion du premier couple fait passer la recherche d’une à deux identités, puis sa restauration rend la carrière commune. Un réexamen inchangé ne crée aucune transition. Le retrait de la personne de l’archive fait passer le graphe de sept à cinq arêtes. La pièce et la fiche retirées renvoient 404, y compris après reconstruction. Les tests contrôlés exercent aussi la correction d’une date et le maintien d’un appui indépendant. Le contrôle dans Chrome couvre 390 et 1 280 pixels, les deux fiches d’origine, les deux pièces et la chronologie.
 - **Archive V sans état civil structuré.** Les 85 713 fiches publiques présentent 43 917 noms normalisés, dont 14 887 répétés et 9 803 répétés chez un seul producteur. Parmi 12 165 nominations publiques, 2 604 noms reviennent dans plusieurs actes. Les dates d’effet couvrent au moins un an pour 692 noms, dont 34 avec au moins deux observations portant un titre extrait. Un renvoi à un acte collectif ne précise pas toujours la personne visée. Il manque alors une référence individuelle, une attestation indépendante de continuité ou une autre preuve discriminante. Rien ne permet d’assimiler les 189 904 paires possibles à autant de doublons. Les pistes de la qualification de #293 restent exploitables sans publier de fusion par simple ressemblance.
 
+### Vérifier les répétitions dans les nominations de V
+
+Le 22 décembre 2026, sur la copie de V à 609 migrations, la sélection retrouve 12 257 observations de nomination dans les éditions projetées. Parmi leurs personnes, 92 identifiants sont déjà rattachés à une autre racine publique. Il reste 12 165 entrées par identifiant et graphie. Elles se répartissent notamment entre 2 604 graphies présentes dans plusieurs textes, dont 692 avec au moins 365 jours entre deux dates d’effet et 34 avec au moins deux titres renseignés dans ce sous-ensemble.
+
+Cette mesure cible les nominations du Journal officiel. Elle complète le tri alphabétique de l’annuaire entier. Une graphie peut désigner des homonymes, un titre peut se répéter et deux fonctions peuvent être simultanées. Ces comptes servent à retrouver des dossiers à examiner. Aucune fusion n’en découle. La liste des candidats limite les lectures du graphe, seule la résolution publique permet de soustraire un membre déjà rattaché.
+
+```sql
+WITH aliases AS MATERIALIZED (
+    SELECT DISTINCT alias_id FROM knowledge.public_link_candidate
+), nominations AS MATERIALIZED (
+    SELECT p.entity_id, p.normalized_name, d.text_id, d.effective_on, d.extracted_role_title
+    FROM read_model.projected_identity p
+    JOIN read_model.directory_current_revision edition USING (source, revision)
+    JOIN ingestion.person_observation i ON i.observation_id = p.observation_id
+    JOIN ingestion.nominal_decision_observation d ON d.batch_id = i.batch_id
+        AND d.person_key = i.source_entity_id AND d.decision_kind = 'nomination'
+    WHERE p.kind = 'person' AND p.source = 'jorf'
+), remapped AS MATERIALIZED (
+    SELECT DISTINCT n.entity_id
+    FROM nominations n JOIN aliases a ON a.alias_id = n.entity_id
+    CROSS JOIN LATERAL read_model.resolve_public_graph_node(n.entity_id) node
+    WHERE node.entity_id <> n.entity_id
+), names AS (
+    SELECT normalized_name, count(DISTINCT entity_id) AS persons,
+           count(DISTINCT text_id) AS acts, count(extracted_role_title) AS titles,
+           max(effective_on) - min(effective_on) AS span
+    FROM nominations
+    WHERE NOT EXISTS (SELECT FROM remapped r WHERE r.entity_id = nominations.entity_id)
+    GROUP BY normalized_name
+)
+SELECT (SELECT count(*) FROM nominations) AS observations,
+       (SELECT count(*) FROM remapped) AS aliases, sum(persons) AS entries,
+       count(*) FILTER (WHERE acts >= 2) AS separate_acts,
+       count(*) FILTER (WHERE acts >= 2 AND span >= 365) AS at_least_one_year,
+       count(*) FILTER (WHERE acts >= 2 AND span >= 365 AND titles >= 2) AS with_titles
+FROM names;
+```
+
 ## Résultats historiques de #293
 
 L’essai de regroupement visuel décrit ci-dessous est archivé. Le comportement actif est celui de la [résolution des carrières](#résolution-des-carrières-après-la-revue-de-295).
