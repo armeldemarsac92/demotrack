@@ -395,6 +395,16 @@ public sealed class GovernmentIdentityTests
                 });
             });
         }
+        // A public job and its holder's office can belong to distinct members.
+        // The grouped read must supply the same dossier as the identity page.
+        async Task<ILookup<(Guid, Guid), CanonicalIdentityReads.MemberProof>> MemberProofs()
+        {
+            await using var tx = await db.BeginTransactionAsync();
+            return await CanonicalIdentityReads.MemberProofsAsync(db, tx, links, default);
+        }
+
+        var corroborations = await MemberProofs();
+        Assert.All(links, link => Assert.Equal(4, corroborations[link].Count()));
         var legacy = await client.GetFromJsonAsync<JsonElement>($"/api/persons/{links[0].Alias}/verified-identity");
         Assert.Equal(3, legacy.GetProperty("identities").GetArrayLength());
         Assert.Equal(2, legacy.GetProperty("links").GetArrayLength());
@@ -446,6 +456,7 @@ public sealed class GovernmentIdentityTests
 
         await store.WithdrawAsync("dossier", "observation", "filing", default);
         Assert.Empty(await Links());
+        Assert.Empty(await MemberProofs());
         Assert.Equal(0, await ResolutionCount("confirmed"));
         await Publish("new-dossier", 'f', Declaration(filing, professional: true));
         Assert.Equal(2, (await Links()).Count());
