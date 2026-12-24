@@ -38,6 +38,7 @@ internal sealed class Reader(NpgsqlDataSource database, FileStore files)
             string? error = null;
             try
             {
+                await ForgetOldVersionsAsync(source, token);
                 foreach (var (id, sha256, edition) in await PendingAsync(source, token))
                 {
                     foreach (var (kind, count) in await ReadAsync(source, id, sha256, edition, token))
@@ -53,6 +54,24 @@ internal sealed class Reader(NpgsqlDataSource database, FileStore files)
                 results.Add(new(source.Name, documents, counts, error));
         }
         return results;
+    }
+
+    private async Task ForgetOldVersionsAsync(Source source, CancellationToken token)
+    {
+        await using var db = await database.OpenConnectionAsync(token);
+        await using var transaction = await db.BeginTransactionAsync(token);
+        if (await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT EXISTS (SELECT FROM core.document WHERE source = @Name AND reader_version <> @ReaderVersion)
+            """, new { source.Name, source.ReaderVersion }, transaction, cancellationToken: token)))
+        {
+            foreach (var table in Tables.Reverse())
+                await db.ExecuteAsync(new CommandDefinition($"DELETE FROM core.{table.Name} WHERE source = @Name",
+                    new { source.Name }, transaction, commandTimeout: 0, cancellationToken: token));
+            await db.ExecuteAsync(new CommandDefinition(
+                "UPDATE core.document SET reader_version = NULL, reading = NULL WHERE source = @Name",
+                new { source.Name }, transaction, cancellationToken: token));
+        }
+        await transaction.CommitAsync(token);
     }
 
     private async Task<List<(Guid Id, string Sha256, Edition Edition)>> PendingAsync(Source source, CancellationToken token)

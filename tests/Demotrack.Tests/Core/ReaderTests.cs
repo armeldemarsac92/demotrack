@@ -7,6 +7,7 @@ namespace Demotrack.Tests.Core;
 public sealed class ReaderTests
 {
     private const string First = "1;Alix;Fictive;P1;Directrice;Service A;2020-03-01\n2;Jean;Exemple;;Chef de bureau;Service B;2019";
+    private const string Second = "1;Alix;Fictive;P1;Directrice;Service A;2020-03-01\nligne abîmée";
 
     [Fact]
     public async Task AFictionalReaderCrossesTheWholeChain()
@@ -25,6 +26,38 @@ public sealed class ReaderTests
         Assert.Equal(("Alix Fictive", """{"value": "P1", "authority": "essai"}""", "Directrice", "Service A", "2020-03-01", "day", "ligne 1 de essai"), row);
     }
 
+    [Fact]
+    public async Task ARowMissingFromANewEditionKeepsItsLastPresence()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.DeliverAsync("essai", new(2026, 12, 1), First);
+        var second = await fixture.DeliverAsync("essai", new(2026, 12, 8), Second);
+        Assert.Equal(1, second.Counts["rejet : ligne incomplète"]);
+
+        await using var db = await fixture.Database.Source.OpenConnectionAsync();
+        Assert.Equal([("1", "2026-12-01", "2026-12-08"), ("2", "2026-12-01", "2026-12-01")],
+            await db.QueryAsync<(string, string, string)>("SELECT record_key, first_seen::text, last_seen::text FROM core.claim ORDER BY 1"));
+    }
+
+    [Fact]
+    public async Task ReadingEveryFileAgainInAnyOrderGivesExactlyTheSameRows()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.DeliverAsync("essai", new(2026, 12, 1), First);
+        await fixture.DeliverAsync("essai", new(2026, 12, 8), Second);
+        var expected = await DumpAsync(fixture);
+
+        // Nouvelle version du lecteur : les lignes sont effacées, les deux fichiers sont relus.
+        var again = Assert.Single(await fixture.ReadAsync(new FakeSource("essai") { Version = 2 }));
+        Assert.Equal((2, null), (again.Documents, again.Error));
+        Assert.Equal(expected, await DumpAsync(fixture));
+
+        await using var reversed = await Fixture.CreateAsync();
+        await reversed.DeliverAsync("essai", new(2026, 12, 8), Second);
+        await reversed.DeliverAsync("essai", new(2026, 12, 1), First);
+        Assert.Equal(expected, await DumpAsync(reversed));
+    }
+
     [Theory]
     [InlineData("2024-07-18T00:00:00.000+02:00", "2024-07-18", "day")]
     [InlineData("18/07/2024", "2024-07-18", "day")]
@@ -37,4 +70,13 @@ public sealed class ReaderTests
     [Fact]
     public void ABirthDateNeverReachesALog() =>
         Assert.DoesNotContain("1970", new PersonMention("1", "l", "e", "Alix Fictive", "Alix", "Fictive") { Birth = "1970-01-01" }.ToString());
+
+    private static async Task<string> DumpAsync(Fixture fixture)
+    {
+        await using var db = await fixture.Database.Source.OpenConnectionAsync();
+        var rows = new List<string>();
+        foreach (var table in new[] { "person_mention", "org_mention", "claim", "activity", "participation" })
+            rows.AddRange(await db.QueryAsync<string>($"SELECT '{table} ' || to_jsonb(t)::text FROM core.{table} t ORDER BY 1"));
+        return string.Join('\n', rows);
+    }
 }
