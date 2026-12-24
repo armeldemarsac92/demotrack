@@ -26,7 +26,7 @@ def repartir(liste, partie, parties):
     reglages = ET.SubElement(racine, "RunConfiguration")
     ET.SubElement(reglages, "TestCaseFilter").text = "|".join(f"FullyQualifiedName={m}" for m in choisies)
     # Au-delà, les requêtes de l'ancien moteur dépassent leurs propres délais.
-    ET.SubElement(ET.SubElement(racine, "xUnit"), "MaxParallelThreads").text = "3"
+    ET.SubElement(ET.SubElement(racine, "xUnit"), "MaxParallelThreads").text = "2"
     print(ET.tostring(racine, encoding="unicode"))
 
 
