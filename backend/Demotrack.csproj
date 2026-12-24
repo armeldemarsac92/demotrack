@@ -22,6 +22,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Demotrack.Tests" />
+    <EmbeddedResource Include="Core/schema.sql" LogicalName="Core.schema.sql" />
     <EmbeddedResource Include="Canonical/Migrations/*.sql" LogicalName="Canonical.Migrations.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Data/recusals-observation-keys.json" LogicalName="Recusals.ObservationKeys" />
     <Content Update="Data/biographies.json;Data/biographies-bodacc.json;Data/biographies-associations.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

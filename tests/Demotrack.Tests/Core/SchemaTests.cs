@@ -1,0 +1,68 @@
+using System.Text.RegularExpressions;
+using Dapper;
+using Demotrack.Core;
+using Xunit;
+
+namespace Demotrack.Tests.Core;
+
+public sealed class SchemaTests
+{
+    [Fact]
+    public async Task OneCommandPreparesAnEmptyDatabaseAndCanBeRepeated()
+    {
+        await using var database = await CoreDatabase.CreateAsync(prepare: false);
+        await Database.PrepareAsync(database.Source, default);
+        await Database.PrepareAsync(database.Source, default);
+
+        await using var db = await database.Source.OpenConnectionAsync();
+        var tables = (await db.QueryAsync<string>("""
+            SELECT table_schema || '.' || table_name FROM information_schema.tables
+            WHERE table_schema IN ('core', 'live') AND table_type = 'BASE TABLE' ORDER BY 1
+            """)).ToArray();
+        Assert.Equal([
+            "core.activity", "core.build", "core.claim", "core.document", "core.llm_answer", "core.org_mention",
+            "core.override", "core.participation", "core.person_mention", "core.withdrawal",
+            "live.edge", "live.episode", "live.episode_evidence", "live.org", "live.org_member", "live.org_redirect",
+            "live.person", "live.person_member", "live.person_redirect", "live.search_entry"], tables);
+    }
+
+    [Fact]
+    public async Task TheDatabaseHoldsNoFunctionTriggerOrView()
+    {
+        await using var database = await CoreDatabase.CreateAsync();
+        await using var db = await database.Source.OpenConnectionAsync();
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("""
+            SELECT (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname IN ('core', 'live'))
+                 + (SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal)
+                 + (SELECT count(*) FROM pg_views WHERE schemaname IN ('core', 'live'))
+            """));
+    }
+
+    [Fact]
+    public void TheCoreNeverRefersToTheOldEngine()
+    {
+        var files = Directory.GetFiles(Path.Combine(Root(), "backend", "Core"), "*.cs", SearchOption.AllDirectories);
+        Assert.NotEmpty(files);
+        Assert.Empty(files.SelectMany(file => ForbiddenReferences(File.ReadAllText(file)).Select(found => $"{Path.GetFileName(file)} : {found}")));
+    }
+
+    [Theory]
+    [InlineData("using Demotrack.Canonical;", true)]
+    [InlineData("using Demotrack.Canonical.Ingestion;", true)]
+    [InlineData("var store = new Graph.GraphStore();", true)]
+    [InlineData("// Copié de Canonical/OrganizationNames.cs", false)]
+    [InlineData("var canonical = 1;", false)]
+    public void AForbiddenReferenceIsDetected(string code, bool forbidden) =>
+        Assert.Equal(forbidden, ForbiddenReferences(code).Length > 0);
+
+    private static string[] ForbiddenReferences(string code) =>
+        [.. Regex.Matches(Regex.Replace(code, @"//[^\n]*", ""), @"\b(Canonical|Graph)\s*[.;]").Select(m => m.Value)];
+
+    internal static string Root()
+    {
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(folder!.FullName, "AGENTS.md")))
+            folder = folder.Parent;
+        return folder.FullName;
+    }
+}
