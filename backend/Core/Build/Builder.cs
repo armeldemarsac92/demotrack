@@ -109,20 +109,25 @@ internal sealed class Builder(NpgsqlDataSource database, TimeProvider clock)
         await db.ExecuteAsync(new CommandDefinition($"DROP SCHEMA IF EXISTS {Next} CASCADE", transaction: transaction, cancellationToken: token));
         await Database.CreateRebuiltAsync(db, transaction, Next, token);
 
+        var overrides = await Overrides.LoadAsync(db, token);
+        var touched = overrides.Touched();
+
         Step("personnes");
-        // Une fiche par mention, en attendant le rapprochement.
-        var people = inputs.People.Select(p => new[] { p }).ToArray();
+        // Une fiche par mention, sauf décision manuelle, en attendant le rapprochement.
+        var people = overrides.Join(inputs.People, p => p.Id);
         var personIds = await AddressAsync("person", [.. people.Select(card => card.Select(p => p.Id).ToArray())]);
-        await WriteAsync("person", ["id", "name", "given_names", "family_name", "usage_name", "level"],
-            people.Select((card, i) => new object?[] { personIds[i], card[0].RawName, card[0].GivenNames, card[0].FamilyName, card[0].UsageName, "établi" }));
+        await WriteAsync("person", ["id", "name", "given_names", "family_name", "usage_name", "level", "overridden"],
+            people.Select((card, i) => new object?[] { personIds[i], card[0].RawName, card[0].GivenNames, card[0].FamilyName, card[0].UsageName, "établi",
+                card.Any(p => touched.Contains(p.Id)) }));
         await WriteAsync("person_member", ["mention_id", "source", "record_key", "person_id", "level", "reasons"],
             people.SelectMany((card, i) => card.Select(p => new object?[] { p.Id, p.Source, p.Key, personIds[i], "établi", Array.Empty<string>() })));
 
         Step("organismes");
-        var organizations = inputs.Organizations.Select(o => new[] { o }).ToArray();
+        var organizations = overrides.Join(inputs.Organizations, o => o.Id);
         var orgIds = await AddressAsync("org", [.. organizations.Select(card => card.Select(o => o.Id).ToArray())]);
-        await WriteAsync("org", ["id", "name", "kind", "identified"],
-            organizations.Select((card, i) => new object?[] { orgIds[i], card[0].Label, card[0].Kind, card[0].Identifiers.Length > 0 }));
+        await WriteAsync("org", ["id", "name", "kind", "identified", "overridden"],
+            organizations.Select((card, i) => new object?[] { orgIds[i], card[0].Label, card[0].Kind, card[0].Identifiers.Length > 0,
+                card.Any(o => touched.Contains(o.Id)) }));
         await WriteAsync("org_member", ["mention_id", "source", "record_key", "org_id", "level", "reasons"],
             organizations.SelectMany((card, i) => card.Select(o => new object?[] { o.Id, o.Source, o.Key, orgIds[i], "établi", Array.Empty<string>() })));
 
