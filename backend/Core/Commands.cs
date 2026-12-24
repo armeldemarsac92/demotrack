@@ -1,9 +1,11 @@
+using Demotrack.Core.Collect;
+
 namespace Demotrack.Core;
 
 internal static class Commands
 {
     // « withdraw » existe aussi dans l'ancien moteur, avec deux arguments au lieu de trois.
-    internal static bool Handles(string[] args) => args is ["init"];
+    internal static bool Handles(string[] args) => args is ["init"] or ["fetch"] or ["fetch", _];
 
     internal static async Task<int> RunAsync(string[] args)
     {
@@ -16,7 +18,27 @@ internal static class Commands
         var configuration = new ConfigurationBuilder().AddEnvironmentVariables().Build();
         await using var database = Database.Open(configuration);
         await Database.PrepareAsync(database, stop.Token);
-        Console.WriteLine("La base est prête.");
-        return 0;
+        switch (args)
+        {
+            case ["fetch", ..]:
+                var chosen = Registry.Sources.Where(s => args.Length == 1 || s.Name == args[1]).ToArray();
+                if (args.Length == 2 && chosen.Length == 0)
+                {
+                    Console.Error.WriteLine($"Source inconnue : {args[1]}. Sources : {string.Join(", ", Registry.Sources.Select(s => s.Name))}.");
+                    return 2;
+                }
+                using (var client = Fetcher.Client())
+                {
+                    var fetcher = new Fetcher(database, FileStore.Open(configuration), client, TimeProvider.System);
+                    var results = await fetcher.RunAsync(chosen, force: args.Length == 2, stop.Token);
+                    foreach (var result in results)
+                        Console.WriteLine($"{result.Source} : {result.New} nouveau(x), {result.Unchanged} inchangé(s)" +
+                            (result.Error is null ? "." : $". ÉCHEC : {result.Error}"));
+                    return results.Any(r => r.Error is not null) ? 1 : 0;
+                }
+            default:
+                Console.WriteLine("La base est prête.");
+                return 0;
+        }
     }
 }
