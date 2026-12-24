@@ -13,12 +13,17 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  backend:
-    name: Backend
+  # Les tests de l'ancien moteur durent plusieurs heures en tout : dix machines se partagent la liste.
+  tests:
+    name: Tests ${{ matrix.partie }}/10
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        partie: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     env:
-      DEMOTRACK_TEST_ANALYSIS_POSTGRES: Host=127.0.0.1;Port=5432;Username=postgres;Password=verification;Database=postgres
+      DEMOTRACK_TEST_ANALYSIS_POSTGRES: Host=127.0.0.1;Port=5432;Username=postgres;Password=verification;Database=postgres;Command Timeout=300
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Une étape plutôt qu'un service : les services GitHub n'acceptent pas d'arguments pour postgres.
@@ -35,11 +40,37 @@ jobs:
           dotnet-version: 10.0.x
       - name: Compiler
         run: dotnet build tests/Demotrack.Tests
+      - name: Choisir les tests de cette machine
+        run: |
+          dotnet test tests/Demotrack.Tests --no-build --list-tests > liste.txt
+          python3 .github/scripts/tests.py repartir liste.txt ${{ matrix.partie }} 10 > tests.runsettings
       - name: Tester
-        run: dotnet test tests/Demotrack.Tests --no-build --logger "trx;LogFileName=tests.trx" --results-directory resultats
-      - name: Compter les tests ignorés
+        run: >-
+          dotnet test tests/Demotrack.Tests --no-build --settings tests.runsettings
+          --logger "trx;LogFileName=tests-${{ matrix.partie }}.trx" --results-directory resultats
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
-        run: python3 .github/scripts/bilan-tests.py resultats/tests.trx
+        with:
+          name: resultats-${{ matrix.partie }}
+          path: |
+            resultats/*.trx
+            liste.txt
+          retention-days: 7
+
+  # Seule vérification obligatoire côté backend : elle échoue si une partie échoue ou si un test manque.
+  backend:
+    name: Backend
+    needs: tests
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: parties
+      - run: python3 .github/scripts/tests.py bilan parties
+      - if: ${{ needs.tests.result != 'success' }}
+        run: exit 1
 
   frontend:
     name: Site
