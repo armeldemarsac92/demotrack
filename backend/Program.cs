@@ -8,6 +8,9 @@ using Neo4j.Driver;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 
+if (Demotrack.Core.Commands.Handles(args))
+    return await Demotrack.Core.Commands.RunAsync(args);
+
 if (args is ["canonical", .. var canonicalArgs])
     return await CanonicalHost.RunAsync(canonicalArgs);
 
