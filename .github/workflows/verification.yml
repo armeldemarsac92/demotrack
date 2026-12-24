@@ -102,3 +102,25 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run build
+
+  budget:
+    name: Budget de complexité
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: compter
+        run: python3 .github/scripts/budget.py
+      # Un état de commit s'affiche avec ses valeurs dans la liste des contrôles de la PR.
+      - name: Afficher les compteurs sur la PR
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          RESUME: ${{ steps.compter.outputs.resume }}
+          ETAT: ${{ steps.compter.outcome == 'success' && 'success' || 'failure' }}
+        run: >-
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f state="$ETAT" -f context="Compteurs du nouveau cœur"
+          -f description="$RESUME" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
