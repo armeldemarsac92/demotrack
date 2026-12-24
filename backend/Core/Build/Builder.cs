@@ -99,27 +99,40 @@ internal sealed class Builder(NpgsqlDataSource database, TimeProvider clock)
     {
         Step("lire");
         var inputs = await Inputs.LoadAsync(db, token);
+        var redirects = new Dictionary<string, (Guid Old, Guid Card)[]>();
         await using var transaction = await db.BeginTransactionAsync(token);
         await db.ExecuteAsync(new CommandDefinition($"DROP SCHEMA IF EXISTS {Next} CASCADE", transaction: transaction, cancellationToken: token));
         await Database.CreateRebuiltAsync(db, transaction, Next, token);
 
         Step("personnes");
         // Une fiche par mention, en attendant le rapprochement.
+        var people = inputs.People.Select(p => new[] { p }).ToArray();
+        var personIds = await AddressAsync("person", [.. people.Select(card => card.Select(p => p.Id).ToArray())]);
         await WriteAsync("person", ["id", "name", "given_names", "family_name", "usage_name", "level"],
-            inputs.People.Select(p => new object?[] { Card(p.Id), p.RawName, p.GivenNames, p.FamilyName, p.UsageName, "établi" }));
+            people.Select((card, i) => new object?[] { personIds[i], card[0].RawName, card[0].GivenNames, card[0].FamilyName, card[0].UsageName, "établi" }));
         await WriteAsync("person_member", ["mention_id", "person_id", "level", "reasons"],
-            inputs.People.Select(p => new object?[] { p.Id, Card(p.Id), "établi", Array.Empty<string>() }));
+            people.SelectMany((card, i) => card.Select(p => new object?[] { p.Id, personIds[i], "établi", Array.Empty<string>() })));
 
         Step("organismes");
+        var organizations = inputs.Organizations.Select(o => new[] { o }).ToArray();
+        var orgIds = await AddressAsync("org", [.. organizations.Select(card => card.Select(o => o.Id).ToArray())]);
         await WriteAsync("org", ["id", "name", "kind", "identified"],
-            inputs.Organizations.Select(o => new object?[] { Card(o.Id), o.Label, o.Kind, o.Identifiers.Length > 0 }));
+            organizations.Select((card, i) => new object?[] { orgIds[i], card[0].Label, card[0].Kind, card[0].Identifiers.Length > 0 }));
         await WriteAsync("org_member", ["mention_id", "org_id", "level", "reasons"],
-            inputs.Organizations.Select(o => new object?[] { o.Id, Card(o.Id), "établi", Array.Empty<string>() }));
+            organizations.SelectMany((card, i) => card.Select(o => new object?[] { o.Id, orgIds[i], "établi", Array.Empty<string>() })));
+
+        await WriteAsync("person_redirect", ["old_id", "person_id"], redirects["person"].Select(r => new object?[] { r.Old, r.Card }));
+        await WriteAsync("org_redirect", ["old_id", "org_id"], redirects["org"].Select(r => new object?[] { r.Old, r.Card }));
         await transaction.CommitAsync(token);
         return null;
 
+        async Task<Guid[]> AddressAsync(string kind, Guid[][] cards)
+        {
+            (var ids, redirects[kind]) = Addresses.Assign(cards, await Yesterday.LoadAsync(db, kind, token));
+            return ids;
+        }
+
         Task WriteAsync(string table, string[] columns, IEnumerable<object?[]> rows) =>
             Database.CopyAsync(db, $"{Next}.{table}", columns, rows, token);
-        static Guid Card(Guid mention) => Ids.From("fiche", mention.ToString());
     }
 }

@@ -1,0 +1,60 @@
+using Demotrack.Core.Build;
+using Xunit;
+
+namespace Demotrack.Tests.Core;
+
+public sealed class AddressesTests
+{
+    private static Guid Id(int number) => new($"00000000-0000-0000-0000-{number:000000000000}");
+    private static readonly Yesterday Nothing = new(new Dictionary<Guid, Guid>(), new Dictionary<Guid, Guid>());
+
+    private static Yesterday Next(IReadOnlyList<Guid[]> cards, (Guid[] Ids, (Guid Old, Guid Card)[] Redirects) result) => new(
+        cards.SelectMany((card, i) => card.Select(m => (m, result.Ids[i]))).ToDictionary(m => m.m, m => m.Item2),
+        result.Redirects.ToDictionary(r => r.Old, r => r.Card));
+
+    [Fact]
+    public void AfterAMergeTheOldAddressLeadsToTheNewCardAndKeepsDoingSo()
+    {
+        Guid[][] apart = [[Id(1), Id(2)], [Id(3)]];
+        var first = Addresses.Assign(apart, Nothing);
+        Guid[][] merged = [[Id(1), Id(2), Id(3)]];
+        var second = Addresses.Assign(merged, Next(apart, first));
+        Assert.Equal(first.Ids[0], second.Ids[0]);
+        Assert.Equal([(first.Ids[1], first.Ids[0])], second.Redirects);
+
+        var third = Addresses.Assign(merged, Next(merged, second));
+        Assert.Equal(second.Ids, third.Ids);
+        Assert.Equal(second.Redirects, third.Redirects);
+    }
+
+    [Fact]
+    public void AfterASplitTheLargestPartKeepsTheAddressAndTheOtherGetsANewOne()
+    {
+        Guid[][] whole = [[Id(1), Id(2), Id(3)]];
+        var first = Addresses.Assign(whole, Nothing);
+        var second = Addresses.Assign([[Id(1)], [Id(2), Id(3)]], Next(whole, first));
+        Assert.Equal(first.Ids[0], second.Ids[1]);
+        Assert.NotEqual(first.Ids[0], second.Ids[0]);
+        Assert.Empty(second.Redirects);
+    }
+
+    [Fact]
+    public void AtEqualSharesTheSmallestAddressWinsWhateverTheOrder()
+    {
+        var yesterday = new Yesterday(new Dictionary<Guid, Guid> { [Id(1)] = Id(92), [Id(2)] = Id(91) }, new Dictionary<Guid, Guid>());
+        Assert.Equal([Id(91)], Addresses.Assign([[Id(1), Id(2)]], yesterday).Ids);
+        Assert.Equal([Id(91)], Addresses.Assign([[Id(2), Id(1)]], yesterday).Ids);
+    }
+
+    [Fact]
+    public async Task TwoBuildsInARowAreIdenticalAddressesIncluded()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.DeliverAsync("essai", new(2026, 12, 1), "1;Alix;Fictive;P1;Directrice;Service A;2020\n2;Jean;Exemple;;Chef;Service B;2019");
+        await fixture.BuildAsync();
+        var first = await fixture.DumpAsync("live");
+        await fixture.BuildAsync();
+        Assert.NotEmpty(first);
+        Assert.Equal(first, await fixture.DumpAsync("live"));
+    }
+}
