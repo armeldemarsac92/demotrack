@@ -6,7 +6,11 @@ namespace Demotrack.Core.Build;
 // Le retrait d'une clé : effacée des données lues, puis des versions en ligne et précédente.
 internal static class Withdrawals
 {
-    private const string Withdrawn = "EXISTS (SELECT FROM core.withdrawal w WHERE w.source = t.source AND w.record_key = t.record_key)";
+    // Une clé retire aussi ses sous-clés : « a » retire « a:1 », les lignes d'une même déclaration par exemple.
+    private const string Withdrawn = """
+        EXISTS (SELECT FROM core.withdrawal w WHERE w.source = t.source
+            AND (w.record_key = t.record_key OR starts_with(t.record_key, w.record_key || ':')))
+        """;
 
     // Rend le nombre de preuves et de mentions retirées de la version en ligne.
     internal static async Task<int> WithdrawAsync(NpgsqlDataSource database, string source, string key, string reason, DateTimeOffset now,
