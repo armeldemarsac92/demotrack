@@ -1,0 +1,73 @@
+using System.Text;
+using System.Text.Json;
+using Dapper;
+using Npgsql;
+
+namespace Demotrack.Core.Build;
+
+// Les mesures d'un calcul, comparées à celles de la version en ligne avant de publier.
+internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long People, long Organizations, long Episodes,
+    double CardsPerName, double? Precision)
+{
+    private const double VolumeKept = 0.90;
+    private const double PrecisionFloor = 0.98;
+
+    // Volume d'une source : ce que contient la dernière édition lue de chacun de ses fichiers.
+    // L'historique conservé ne masque donc pas un fichier tronqué.
+    internal static async Task<Measures> TakeAsync(NpgsqlConnection db, string schema, double? precision, CancellationToken token)
+    {
+        var volumes = (await db.QueryAsync<(string Source, long Rows)>(new CommandDefinition("""
+            SELECT source, coalesce(sum(rows), 0)::bigint FROM (
+                SELECT DISTINCT ON (source, external_id) source,
+                    (SELECT sum(value::bigint) FROM jsonb_each_text(reading) WHERE key NOT LIKE 'rejet : %') AS rows
+                FROM core.document WHERE reader_version IS NOT NULL
+                ORDER BY source, external_id, checked_at DESC, published_on DESC NULLS LAST, id) latest
+            GROUP BY source ORDER BY source
+            """, cancellationToken: token))).ToDictionary(v => v.Source, v => v.Rows);
+        var (people, names, organizations, episodes) = await db.QuerySingleAsync<(long, long, long, long)>(new CommandDefinition($"""
+            SELECT (SELECT count(*) FROM {schema}.person),
+                (SELECT count(DISTINCT lower(public.unaccent(split_part(given_names, ' ', 1) || ' ' || family_name))) FROM {schema}.person),
+                (SELECT count(*) FROM {schema}.org), (SELECT count(*) FROM {schema}.episode)
+            """, commandTimeout: 0, cancellationToken: token));
+        return new(volumes, people, organizations, episodes, names == 0 ? 0 : Math.Round((double)people / names, 3), precision);
+    }
+
+    internal string[] Problems(Measures? previous)
+    {
+        var problems = new List<string>();
+        foreach (var (source, before) in previous?.Volumes.OrderBy(v => v.Key, StringComparer.Ordinal).ToArray() ?? [])
+            if (Volumes.GetValueOrDefault(source) is var now && now < before * VolumeKept)
+                problems.Add($"La source {source} passe de {before} à {now} lignes.");
+        if (Precision < PrecisionFloor)
+            problems.Add($"La précision du rapprochement est de {Precision:P1}, sous le seuil de {PrecisionFloor:P0}.");
+        return [.. problems];
+    }
+
+    // Tient sur un écran : les sources stables sont comptées, seules celles qui bougent sont nommées.
+    internal string Report(Measures? previous, TimeSpan duration)
+    {
+        var text = new StringBuilder();
+        Line("Personnes", People, previous?.People);
+        Line("Organismes", Organizations, previous?.Organizations);
+        Line("Épisodes", Episodes, previous?.Episodes);
+        text.AppendLine($"{"Fiches par nom distinct",-28}{CardsPerName,12:0.00}   avant : {previous?.CardsPerName.ToString("0.00") ?? "—"}");
+        text.AppendLine($"{"Précision",-28}{Precision?.ToString("P1") ?? "non mesurée",12}   avant : {previous?.Precision?.ToString("P1") ?? "—"}");
+        text.AppendLine($"{"Durée",-28}{duration.ToString(@"hh\:mm\:ss"),12}");
+        var sources = Volumes.Keys.Union(previous?.Volumes.Keys ?? []).ToArray();
+        var moved = sources.Select(s => (Source: s, Now: Volumes.GetValueOrDefault(s), Before: previous?.Volumes.GetValueOrDefault(s) ?? 0))
+            .Where(s => s.Now != s.Before).OrderBy(s => s.Before == 0 ? 1 : (double)s.Now / s.Before).ThenBy(s => s.Source, StringComparer.Ordinal).ToArray();
+        text.AppendLine($"Sources : {sources.Length}, dont {moved.Length} avec un volume différent.");
+        foreach (var (source, now, before) in moved.Take(10))
+            Line("  " + source, now, before);
+        if (moved.Length > 10)
+            text.AppendLine($"  … et {moved.Length - 10} autre(s), voir core.build.");
+        return text.ToString();
+
+        void Line(string name, long now, long? before) =>
+            text.AppendLine($"{name,-28}{now,12}   avant : {before?.ToString() ?? "—"}");
+    }
+
+    internal string ToJson() => JsonSerializer.Serialize(this, Options);
+    internal static Measures? FromJson(string? json) => json is null ? null : JsonSerializer.Deserialize<Measures>(json, Options);
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
+}

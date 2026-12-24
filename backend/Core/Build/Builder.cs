@@ -5,6 +5,8 @@ namespace Demotrack.Core.Build;
 
 internal sealed class BuildInProgressException() : Exception("Un calcul est déjà en cours. Attendre sa fin avant d'en lancer un autre.");
 
+internal sealed class BuildBlockedException(string[] problems) : Exception(string.Join(" ", problems));
+
 // Recalcule tout dans un schéma neuf, puis le met en ligne d'un bloc. En cas d'échec, la version en ligne ne change pas.
 internal sealed class Builder(NpgsqlDataSource database, TimeProvider clock)
 {
@@ -15,16 +17,32 @@ internal sealed class Builder(NpgsqlDataSource database, TimeProvider clock)
     // Appelé au début de chaque étape.
     internal Action<string> Step { get; init; } = _ => { };
 
-    internal async Task<long> RunAsync(CancellationToken token)
+    // Le rapport du calcul, écrit avant de publier ou de bloquer.
+    internal Action<string> Report { get; init; } = _ => { };
+
+    // force : motif pour publier malgré une mesure dégradée. Il est enregistré avec le calcul.
+    internal async Task<long> RunAsync(CancellationToken token, string? force = null)
     {
+        var started = clock.GetUtcNow();
         await using var db = await LockAsync(token);
         var id = await db.ExecuteScalarAsync<long>(new CommandDefinition("""
             UPDATE core.build SET state = 'échoué', message = 'Calcul interrompu.' WHERE state = 'en cours';
             INSERT INTO core.build (started_at, state) VALUES (@now, 'en cours') RETURNING id
-            """, new { now = clock.GetUtcNow() }, cancellationToken: token));
+            """, new { now = started }, cancellationToken: token));
         try
         {
-            await ComputeAsync(db, token);
+            var precision = await ComputeAsync(db, token);
+            Step("mesurer");
+            var previous = Measures.FromJson(await db.ExecuteScalarAsync<string?>(new CommandDefinition(
+                "SELECT measures::text FROM core.build WHERE state = 'publié'", cancellationToken: token)));
+            var measures = await Measures.TakeAsync(db, Next, precision, token);
+            await db.ExecuteAsync(new CommandDefinition("UPDATE core.build SET measures = @measures::jsonb WHERE id = @id",
+                new { id, measures = measures.ToJson() }, cancellationToken: token));
+            Report(measures.Report(previous, clock.GetUtcNow() - started));
+            var problems = measures.Problems(previous);
+            if (problems.Length > 0 && force is null)
+                throw new BuildBlockedException(problems);
+
             Step("publier");
             await using var transaction = await db.BeginTransactionAsync(token);
             await db.ExecuteAsync(new CommandDefinition($"""
@@ -32,8 +50,9 @@ internal sealed class Builder(NpgsqlDataSource database, TimeProvider clock)
                 ALTER SCHEMA {Database.Live} RENAME TO {Previous};
                 ALTER SCHEMA {Next} RENAME TO {Database.Live};
                 UPDATE core.build SET state = CASE state WHEN 'publié' THEN 'précédent' ELSE 'remplacé' END WHERE state IN ('publié', 'précédent');
-                UPDATE core.build SET state = 'publié', finished_at = @now WHERE id = @id;
-                """, new { id, now = clock.GetUtcNow() }, transaction, cancellationToken: token));
+                UPDATE core.build SET state = 'publié', finished_at = @now, message = @message WHERE id = @id;
+                """, new { id, now = clock.GetUtcNow(), message = problems.Length == 0 ? null : $"Publication forcée : {force} ({string.Join(" ", problems)})" },
+                transaction, cancellationToken: token));
             await transaction.CommitAsync(token);
             return id;
         }
@@ -41,8 +60,8 @@ internal sealed class Builder(NpgsqlDataSource database, TimeProvider clock)
         {
             // La connexion peut être perdue ou annulée : noter l'échec sur une autre.
             await using var other = await database.OpenConnectionAsync(CancellationToken.None);
-            await other.ExecuteAsync("UPDATE core.build SET state = 'échoué', finished_at = @now, message = @message WHERE id = @id",
-                new { id, now = clock.GetUtcNow(), message = failure.Message });
+            await other.ExecuteAsync("UPDATE core.build SET state = @state, finished_at = @now, message = @message WHERE id = @id",
+                new { id, state = failure is BuildBlockedException ? "bloqué" : "échoué", now = clock.GetUtcNow(), message = failure.Message });
             throw;
         }
     }
@@ -75,7 +94,8 @@ internal sealed class Builder(NpgsqlDataSource database, TimeProvider clock)
         throw new BuildInProgressException();
     }
 
-    private async Task ComputeAsync(NpgsqlConnection db, CancellationToken token)
+    // Rend la précision mesurée du rapprochement, quand elle peut l'être.
+    private async Task<double?> ComputeAsync(NpgsqlConnection db, CancellationToken token)
     {
         Step("lire");
         var inputs = await Inputs.LoadAsync(db, token);
@@ -96,6 +116,7 @@ internal sealed class Builder(NpgsqlDataSource database, TimeProvider clock)
         await WriteAsync("org_member", ["mention_id", "org_id", "level", "reasons"],
             inputs.Organizations.Select(o => new object?[] { o.Id, Card(o.Id), "établi", Array.Empty<string>() }));
         await transaction.CommitAsync(token);
+        return null;
 
         Task WriteAsync(string table, string[] columns, IEnumerable<object?[]> rows) =>
             Database.CopyAsync(db, $"{Next}.{table}", columns, rows, token);
