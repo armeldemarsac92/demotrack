@@ -59,8 +59,14 @@ public sealed class BuilderTests
         var builder = new Builder(fixture.Database.Source, fixture.Clock);
         await builder.RestoreAsync(default);
         Assert.Equal(new[] { 1 }, await fixture.ReadAsync<int>("SELECT count(*)::int FROM live.person"));
-        Assert.Equal(["publié", "remplacé"], await fixture.ReadAsync<string>("SELECT state FROM core.build ORDER BY id"));
+        Assert.Equal(["publié", "précédent"], await fixture.ReadAsync<string>("SELECT state FROM core.build ORDER BY id"));
         await builder.RestoreAsync(default);
         Assert.Equal(new[] { 2 }, await fixture.ReadAsync<int>("SELECT count(*)::int FROM live.person"));
+
+        // Retour au premier, troisième calcul, retour : c'est de nouveau le premier qui est en ligne.
+        await builder.RestoreAsync(default);
+        await fixture.BuildAsync();
+        await builder.RestoreAsync(default);
+        Assert.Equal(["publié", "remplacé", "précédent"], await fixture.ReadAsync<string>("SELECT state FROM core.build ORDER BY id"));
     }
 }

@@ -31,7 +31,7 @@ internal sealed class Builder(NpgsqlDataSource database, TimeProvider clock)
                 DROP SCHEMA IF EXISTS {Previous} CASCADE;
                 ALTER SCHEMA {Database.Live} RENAME TO {Previous};
                 ALTER SCHEMA {Next} RENAME TO {Database.Live};
-                UPDATE core.build SET state = 'remplacé' WHERE state = 'publié';
+                UPDATE core.build SET state = CASE state WHEN 'publié' THEN 'précédent' ELSE 'remplacé' END WHERE state IN ('publié', 'précédent');
                 UPDATE core.build SET state = 'publié', finished_at = @now WHERE id = @id;
                 """, new { id, now = clock.GetUtcNow() }, transaction, cancellationToken: token));
             await transaction.CommitAsync(token);
@@ -60,8 +60,7 @@ internal sealed class Builder(NpgsqlDataSource database, TimeProvider clock)
             ALTER SCHEMA {Database.Live} RENAME TO {Next};
             ALTER SCHEMA {Previous} RENAME TO {Database.Live};
             ALTER SCHEMA {Next} RENAME TO {Previous};
-            UPDATE core.build SET state = CASE state WHEN 'publié' THEN 'remplacé' ELSE 'publié' END
-            WHERE id IN (SELECT id FROM core.build WHERE state IN ('publié', 'remplacé') ORDER BY id DESC LIMIT 2);
+            UPDATE core.build SET state = CASE state WHEN 'publié' THEN 'précédent' ELSE 'publié' END WHERE state IN ('publié', 'précédent');
             """, transaction: transaction, cancellationToken: token));
         await transaction.CommitAsync(token);
     }
