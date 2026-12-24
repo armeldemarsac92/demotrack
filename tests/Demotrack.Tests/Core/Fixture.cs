@@ -1,0 +1,41 @@
+using Demotrack.Core.Collect;
+using Demotrack.Core.Reading;
+using Xunit;
+
+namespace Demotrack.Tests.Core;
+
+internal sealed class Fixture : IAsyncDisposable
+{
+    private readonly string folder = Directory.CreateTempSubdirectory("demotrack-").FullName;
+    internal required CoreDatabase Database { get; init; }
+    internal FakeWeb Web { get; } = new();
+    internal Clock Clock { get; } = new(new DateTimeOffset(2026, 12, 1, 3, 0, 0, TimeSpan.Zero));
+    internal FileStore Files => new(folder);
+
+    internal static async Task<Fixture> CreateAsync() => new() { Database = await CoreDatabase.CreateAsync() };
+
+    internal async Task<IReadOnlyList<FetchResult>> FetchAsync(bool force, params Source[] sources)
+    {
+        using var client = new HttpClient(Web, disposeHandler: false);
+        return await new Fetcher(Database.Source, Files, client, Clock).RunAsync(sources, force, default);
+    }
+
+    internal Task<IReadOnlyList<ReadResult>> ReadAsync(params Source[] sources) =>
+        new Reader(Database.Source, Files).RunAsync(sources, default);
+
+    // Publie une édition datée, puis la collecte et la lit.
+    internal async Task<ReadResult> DeliverAsync(string source, DateOnly date, string content, int version = 1)
+    {
+        var url = $"https://exemple.test/{source}/{date:yyyy-MM-dd}";
+        Web.Pages[url] = content;
+        var connector = new FakeSource(source, new RemoteFile(source, url, date)) { Version = version };
+        Assert.Null(Assert.Single(await FetchAsync(true, connector)).Error);
+        return Assert.Single(await ReadAsync(connector));
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Directory.Delete(folder, recursive: true);
+        await Database.DisposeAsync();
+    }
+}

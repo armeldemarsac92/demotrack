@@ -58,27 +58,4 @@ public sealed class FetcherTests
         Assert.Equal(new("essai", 0, 1, null), Assert.Single(await fixture.FetchAsync(false, source)));
         Assert.Single(fixture.Web.Requests);
     }
-
-    internal sealed class Fixture : IAsyncDisposable
-    {
-        private readonly string folder = Directory.CreateTempSubdirectory("demotrack-").FullName;
-        internal required CoreDatabase Database { get; init; }
-        internal FakeWeb Web { get; } = new();
-        internal Clock Clock { get; } = new(new DateTimeOffset(2026, 12, 1, 3, 0, 0, TimeSpan.Zero));
-        internal FileStore Files => new(folder);
-
-        internal static async Task<Fixture> CreateAsync() => new() { Database = await CoreDatabase.CreateAsync() };
-
-        internal async Task<IReadOnlyList<FetchResult>> FetchAsync(bool force, params Source[] sources)
-        {
-            using var client = new HttpClient(Web, disposeHandler: false);
-            return await new Fetcher(Database.Source, Files, client, Clock).RunAsync(sources, force, default);
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            Directory.Delete(folder, recursive: true);
-            await Database.DisposeAsync();
-        }
-    }
 }

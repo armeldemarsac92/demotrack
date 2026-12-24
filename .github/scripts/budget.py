@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 # Tout le C# du cœur compte, sauf la collecte, la lecture des sources, l'API et le LLM.
-HORS_BUDGET = {"Collect", "Sources", "Api", "Llm"}
+HORS_BUDGET = {"Collect", "Reading", "Sources", "Api", "Llm"}
 NOM = r'(?:IF\s+NOT\s+EXISTS\s+)?((?:"[^"]+"|[\w{}]+)(?:\.(?:"[^"]+"|[\w{}]+))*)'
 
 

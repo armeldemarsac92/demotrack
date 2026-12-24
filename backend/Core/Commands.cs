@@ -1,4 +1,5 @@
 using Demotrack.Core.Collect;
+using Demotrack.Core.Reading;
 
 namespace Demotrack.Core;
 
@@ -29,12 +30,18 @@ internal static class Commands
                 }
                 using (var client = Fetcher.Client())
                 {
-                    var fetcher = new Fetcher(database, FileStore.Open(configuration), client, TimeProvider.System);
-                    var results = await fetcher.RunAsync(chosen, force: args.Length == 2, stop.Token);
+                    var files = FileStore.Open(configuration);
+                    var results = await new Fetcher(database, files, client, TimeProvider.System)
+                        .RunAsync(chosen, force: args.Length == 2, stop.Token);
                     foreach (var result in results)
                         Console.WriteLine($"{result.Source} : {result.New} nouveau(x), {result.Unchanged} inchangé(s)" +
                             (result.Error is null ? "." : $". ÉCHEC : {result.Error}"));
-                    return results.Any(r => r.Error is not null) ? 1 : 0;
+                    var readings = await new Reader(database, files).RunAsync(chosen, stop.Token);
+                    foreach (var reading in readings)
+                        Console.WriteLine($"{reading.Source} : {reading.Documents} fichier(s) lu(s). " +
+                            string.Join(", ", reading.Counts.Select(c => $"{c.Key} {c.Value}")) +
+                            (reading.Error is null ? "" : $". ÉCHEC : {reading.Error}"));
+                    return results.Any(r => r.Error is not null) || readings.Any(r => r.Error is not null) ? 1 : 0;
                 }
             default:
                 Console.WriteLine("La base est prête.");

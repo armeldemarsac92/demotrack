@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS core.document (
     fetched_at     timestamptz NOT NULL,
     checked_at     timestamptz NOT NULL,        -- dernier contrôle où ce contenu était encore en ligne
     reader_version integer,                     -- version du lecteur qui l'a lu, vide si non lu
+    reading        jsonb,                       -- nombre de lignes par type et de rejets par raison
     UNIQUE (source, external_id, sha256)
 );
 
