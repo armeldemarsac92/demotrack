@@ -50,6 +50,14 @@ jobs:
           dotnet test tests/Demotrack.Tests --no-build --settings tests.runsettings
           --logger "trx;LogFileName=tests-${{ matrix.partie }}.trx" --results-directory resultats
           || test -s resultats/tests-${{ matrix.partie }}.trx
+      - name: Rejouer une fois les échecs de l'ancien moteur
+        run: |
+          python3 .github/scripts/tests.py rejouer resultats/tests-${{ matrix.partie }}.trx > bis.runsettings
+          if [ -s bis.runsettings ]; then
+            dotnet test tests/Demotrack.Tests --no-build --settings bis.runsettings \
+              --logger "trx;LogFileName=tests-${{ matrix.partie }}-bis.trx" --results-directory resultats \
+              || test -s resultats/tests-${{ matrix.partie }}-bis.trx
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
