@@ -89,6 +89,10 @@ internal sealed class Builder(NpgsqlDataSource database, TimeProvider clock)
         await transaction.CommitAsync(token);
     }
 
+    internal static async Task<bool> IsRunningAsync(NpgsqlConnection db, CancellationToken token) =>
+        !await db.ExecuteScalarAsync<bool>(new CommandDefinition(
+            "SELECT pg_try_advisory_lock(@Lock) AND pg_advisory_unlock(@Lock)", new { Lock }, cancellationToken: token));
+
     // Le verrou tient à la connexion : un programme tué le libère.
     private async Task<NpgsqlConnection> LockAsync(CancellationToken token)
     {

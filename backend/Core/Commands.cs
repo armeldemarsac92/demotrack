@@ -1,3 +1,4 @@
+using Demotrack.Core.Api;
 using Demotrack.Core.Build;
 using Demotrack.Core.Collect;
 using Demotrack.Core.Reading;
@@ -7,7 +8,7 @@ namespace Demotrack.Core;
 internal static class Commands
 {
     // « withdraw » existe aussi dans l'ancien moteur, avec deux arguments au lieu de trois.
-    internal static bool Handles(string[] args) => args is ["init"] or ["fetch"] or ["fetch", _]
+    internal static bool Handles(string[] args) => args is ["init"] or ["serve"] or ["fetch"] or ["fetch", _]
         or ["build"] or ["build", "précédent"] or ["build", "forcer", _]
         or ["withdraw", _, _, _] or ["override", "réunir" or "séparer", _, _, _];
 
@@ -46,6 +47,10 @@ internal static class Commands
                             (reading.Error is null ? "" : $". ÉCHEC : {reading.Error}"));
                     return results.Any(r => r.Error is not null) || readings.Any(r => r.Error is not null) ? 1 : 0;
                 }
+            case ["serve"]:
+                await using (var server = Server.Create([], database, Registry.Sources, TimeProvider.System))
+                    await server.RunAsync(stop.Token);
+                return 0;
             case ["withdraw", var source, var key, var reason]:
                 var removed = await Withdrawals.WithdrawAsync(database, source, key, reason, DateTimeOffset.UtcNow, stop.Token);
                 Console.WriteLine(removed == 0
