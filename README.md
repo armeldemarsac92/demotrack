@@ -1,5 +1,7 @@
 # Demotrack
 
+> **Refonte en cours.** Le but, l’architecture, les règles et l’ordre de travail sont dans [AGENTS.md](AGENTS.md). La suite de ce document décrit l’ancienne version, encore en place.
+
 Demotrack permet de parcourir l’organisation de l’État français et de retrouver le document qui établit chaque fonction publiée. Le référentiel DILA fournit une photographie des services et des fonctions qui y sont observées. Les dates de début et de fin sont affichées seulement lorsqu’un document les établit.
 
 ## Démarrer en local
