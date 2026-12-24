@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text.Json;
 using Demotrack.Core.Reading;
 using Demotrack.Core.Sources;
@@ -29,6 +30,19 @@ internal abstract class Source
     // Date d'édition écrite dans le fichier, quand l'adresse ne la donne pas.
     internal virtual DateOnly? PublishedOn(Stream content) => null;
 
+    protected static ZipArchive OpenZip(Stream content)
+    {
+        var copy = new MemoryStream();
+        content.CopyTo(copy);
+        return new(copy, ZipArchiveMode.Read);
+    }
+
+    protected static JsonDocument Parse(ZipArchiveEntry entry)
+    {
+        using var stream = entry.Open();
+        return JsonDocument.Parse(stream);
+    }
+
     // Lecture du JSON : une valeur absente ou vide vaut null.
     protected static string? Text(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value)
@@ -54,5 +68,5 @@ internal abstract class Source
 
 internal static class Registry
 {
-    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp()];
+    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp(), new Assemblee()];
 }

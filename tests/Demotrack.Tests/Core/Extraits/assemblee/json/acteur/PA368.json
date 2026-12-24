@@ -1,0 +1,115 @@
+{
+ "acteur": {
+  "@xmlns": "http://schemas.assemblee-nationale.fr/referentiel",
+  "uid": {
+   "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
+   "@xsi:type": "IdActeur_type",
+   "#text": "PA368"
+  },
+  "etatCivil": {
+   "ident": {
+    "civ": "M.",
+    "prenom": "Michel",
+    "nom": "Barnier",
+    "alpha": "Barnier",
+    "trigramme": "MBAR"
+   },
+   "infoNaissance": {
+    "dateNais": "1900-01-01"
+   },
+   "dateDeces": {
+    "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
+    "@xsi:nil": "true"
+   }
+  },
+  "profession": {
+   "libelleCourant": "Ancien Premier ministre",
+   "socProcINSEE": {
+    "catSocPro": "Cadres administratifs et techniques de la fonction publique",
+    "famSocPro": "Cadres et professions intellectuelles supérieures"
+   }
+  },
+  "uri_hatvp": "https://www.hatvp.fr/pages_nominatives/barnier-michel-27734",
+  "mandats": {
+   "mandat": [
+    {
+     "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
+     "@xsi:type": "MandatParlementaire_type",
+     "uid": "PM873126",
+     "acteurRef": "PA368",
+     "legislature": "17",
+     "typeOrgane": "ASSEMBLEE",
+     "dateDebut": "2025-09-28",
+     "datePublication": null,
+     "dateFin": null,
+     "preseance": "50",
+     "nominPrincipale": "1",
+     "infosQualite": {
+      "codeQualite": "membre",
+      "libQualite": "membre",
+      "libQualiteSex": "membre"
+     },
+     "organes": {
+      "organeRef": "PO838901"
+     },
+     "suppleants": {
+      "suppleant": {
+       "dateDebut": "2025-09-28",
+       "dateFin": null,
+       "suppleantRef": "PA873132"
+      }
+     },
+     "chambre": null,
+     "election": {
+      "lieu": {
+       "region": "Ile-de-France",
+       "regionType": "Métropolitain",
+       "departement": "Paris",
+       "numDepartement": "75",
+       "numCirco": "2"
+      },
+      "causeMandat": "élection partielle, remplacement d'un député démissionnaire d'office",
+      "refCirconscription": "PO839821"
+     },
+     "mandature": {
+      "datePriseFonction": "2025-09-29",
+      "causeFin": null,
+      "premiereElection": "1",
+      "placeHemicycle": "180",
+      "mandatRemplaceRef": null
+     },
+     "collaborateurs": {
+      "collaborateur": {
+       "qualite": "M.",
+       "prenom": "Guillaume",
+       "nom": "Lamidon",
+       "dateDebut": null,
+       "dateFin": null
+      }
+     }
+    },
+    {
+     "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
+     "@xsi:type": "MandatSimple_Type",
+     "uid": "PM847741",
+     "acteurRef": "PA368",
+     "legislature": null,
+     "typeOrgane": "MINISTERE",
+     "dateDebut": "2024-09-06",
+     "datePublication": "2024-09-06",
+     "dateFin": "2024-12-13",
+     "preseance": "1",
+     "nominPrincipale": "1",
+     "infosQualite": {
+      "codeQualite": "Premier ministre",
+      "libQualite": "Premier ministre",
+      "libQualiteSex": "Premier ministre"
+     },
+     "organes": {
+      "organeRef": "PO847640"
+     }
+    }
+   ]
+  }
+ }
+}

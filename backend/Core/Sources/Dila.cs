@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Demotrack.Core.Collect;
@@ -25,11 +24,8 @@ internal sealed partial class Dila : Source
 
     internal override IEnumerable<Row> Read(Stream content, Edition edition)
     {
-        using var copy = new MemoryStream();
-        content.CopyTo(copy);
-        using var zip = new ZipArchive(copy, ZipArchiveMode.Read);
-        using var file = zip.Entries.Single(e => e.Name.EndsWith(".json", StringComparison.Ordinal)).Open();
-        using var json = JsonDocument.Parse(file);
+        using var zip = OpenZip(content);
+        using var json = Parse(zip.Entries.Single(e => e.Name.EndsWith(".json", StringComparison.Ordinal)));
         var services = json.RootElement.GetProperty("service").EnumerateArray().ToArray();
 
         var organizations = new Dictionary<string, OrgMention>(StringComparer.Ordinal);
