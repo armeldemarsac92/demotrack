@@ -11,6 +11,8 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+CONNUS = Path(__file__).parent.parent / "echecs-connus.txt"
+
 
 def lister(chemin):
     lignes = Path(chemin).read_text(encoding="utf-8").splitlines()
@@ -39,15 +41,21 @@ def bilan(dossier):
     attendus = len(lister(listes[0])) if listes else 0
     ignores = sorted(nom for nom, issue in resultats if issue == "NotExecuted")
     coeur = [nom for nom in ignores if nom.startswith("Demotrack.Tests.Core.")]
+    connus = {ligne for ligne in CONNUS.read_text(encoding="utf-8").splitlines() if ligne and not ligne.startswith("#")}
+    if any(nom.startswith("Demotrack.Tests.Core.") for nom in connus):
+        sys.exit("Un test du nouveau cœur ne peut pas être un échec connu.")
+    echecs = sorted(nom for nom, issue in resultats if issue not in ("Passed", "NotExecuted"))
+    nouveaux = [nom for nom in echecs if nom not in connus]
     lignes = [
         "### Tests",
         "",
-        "| Prévus | Réussis | Échoués | Ignorés | Ignorés dans le nouveau cœur |",
-        "| --- | --- | --- | --- | --- |",
-        f"| {attendus} | {sum(i == 'Passed' for _, i in resultats)} | {sum(i == 'Failed' for _, i in resultats)}"
-        f" | {len(ignores)} | {len(coeur)} |",
+        "| Prévus | Réussis | Échecs nouveaux | Échecs connus | Ignorés | Ignorés dans le nouveau cœur |",
+        "| --- | --- | --- | --- | --- | --- |",
+        f"| {attendus} | {sum(i == 'Passed' for _, i in resultats)} | {len(nouveaux)}"
+        f" | {len(echecs) - len(nouveaux)} | {len(ignores)} | {len(coeur)} |",
         "",
-        *(f"- échoué : `{nom}`" for nom, issue in sorted(resultats) if issue == "Failed"),
+        *(f"- échec nouveau : `{nom}`" for nom in nouveaux),
+        *(f"- échec connu : `{nom}`" for nom in echecs if nom in connus),
         *(f"- ignoré : `{nom}`" for nom in ignores),
     ]
     print("\n".join(lignes))
@@ -56,6 +64,8 @@ def bilan(dossier):
             resume.write("\n".join(lignes) + "\n")
     if not attendus or len(resultats) != attendus:
         sys.exit(f"{len(resultats)} résultats pour {attendus} tests prévus.")
+    if nouveaux:
+        sys.exit(f"{len(nouveaux)} test(s) en échec.")
     if coeur:
         sys.exit("Un test du nouveau cœur est ignoré.")
 
