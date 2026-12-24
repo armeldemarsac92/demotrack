@@ -1,0 +1,63 @@
+name: Vérification
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verification-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  backend:
+    name: Backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      DEMOTRACK_TEST_ANALYSIS_POSTGRES: Host=127.0.0.1;Port=5432;Username=postgres;Password=verification;Database=postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Une étape plutôt qu'un service : les services GitHub n'acceptent pas d'arguments pour postgres.
+      # Chaque test crée sa base et applique toutes les migrations : il faut beaucoup de verrous.
+      - name: Démarrer PostgreSQL 18
+        run: |
+          docker run -d --name postgres --shm-size 1g --tmpfs /var/lib/postgresql:size=6g \
+            -e POSTGRES_PASSWORD=verification -p 127.0.0.1:5432:5432 postgres:18-alpine \
+            -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
+            -c max_connections=300 -c max_locks_per_transaction=1024
+          timeout 60 sh -c 'until docker exec postgres pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done'
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - name: Compiler
+        run: dotnet build tests/Demotrack.Tests
+      - name: Tester
+        run: dotnet test tests/Demotrack.Tests --no-build --logger "trx;LogFileName=tests.trx" --results-directory resultats
+      - name: Compter les tests ignorés
+        if: ${{ !cancelled() }}
+        run: python3 .github/scripts/bilan-tests.py resultats/tests.trx
+
+  frontend:
+    name: Site
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      NEXT_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run build
