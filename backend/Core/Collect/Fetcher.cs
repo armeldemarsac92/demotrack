@@ -53,8 +53,8 @@ internal sealed class Fetcher(NpgsqlDataSource database, FileStore files, HttpCl
     {
         await using var db = await database.OpenConnectionAsync(token);
         if (file.Archived && await db.ExecuteAsync(new CommandDefinition("""
-            UPDATE core.document SET checked_at = @now WHERE source = @Name AND external_id = @ExternalId
-            """, new { source.Name, file.ExternalId, now = clock.GetUtcNow() }, cancellationToken: token)) > 0)
+            UPDATE core.document SET checked_at = @now WHERE source = @Name AND external_id = @ExternalId AND url = @Url
+            """, new { source.Name, file.ExternalId, file.Url, now = clock.GetUtcNow() }, cancellationToken: token)) > 0)
             return false;
 
         using var response = await client.GetAsync(file.Url, HttpCompletionOption.ResponseHeadersRead, token);
