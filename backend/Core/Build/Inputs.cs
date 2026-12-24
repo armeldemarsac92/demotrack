@@ -6,50 +6,44 @@ namespace Demotrack.Core.Build;
 
 internal sealed record MentionIdentifier(string Authority, string Value);
 
-// Une mention de personne telle que le calcul la reçoit. Source ne sert qu'à relier la preuve, jamais à rapprocher.
-internal sealed record Person(Guid Id, string Source, string RawName, string GivenNames, string FamilyName, string? UsageName,
+// Une mention de personne telle que le calcul la reçoit. Source et Key ne servent qu'à relier la preuve, jamais à rapprocher.
+internal sealed record Person(Guid Id, string Source, string Key, string RawName, string GivenNames, string FamilyName, string? UsageName,
     string? Civility, string? Birth, MentionIdentifier[] Identifiers, IReadOnlyDictionary<string, string> Attributes,
     DateOnly FirstSeen, DateOnly LastSeen)
 {
     public override string ToString() => $"Person {Id}";
 }
 
-internal sealed record Organization(Guid Id, string Label, string? Kind, MentionIdentifier[] Identifiers,
+internal sealed record Organization(Guid Id, string Source, string Key, string Label, string? Kind, MentionIdentifier[] Identifiers,
     IReadOnlyDictionary<string, string> Attributes);
 
-internal sealed record Fact(Guid Id, string Kind, Guid? PersonId, Guid? OrgId, Guid? OtherPersonId, Guid? OtherOrgId, string? Title,
+internal sealed record Fact(Guid Id, string Source, string Key, string Kind, Guid? PersonId, Guid? OrgId, Guid? OtherPersonId, Guid? OtherOrgId, string? Title,
     string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision, string? EndsRaw, DateOnly? EndsOn, string? EndsPrecision,
     IReadOnlyDictionary<string, string> Attributes, DateOnly FirstSeen, DateOnly LastSeen);
 
-// Tout ce que le calcul lit, dans un ordre fixe. Les clés retirées sont écartées ici.
+// Tout ce que le calcul lit, dans un ordre fixe. Les clés retirées n'y sont plus.
 internal sealed record Inputs(IReadOnlyList<Person> People, IReadOnlyList<Organization> Organizations, IReadOnlyList<Fact> Facts)
 {
     // Une ligne de la dernière édition est encore présente à la date du dernier contrôle du fichier.
     private const string LastSeen = "greatest(m.last_seen, (d.checked_at AT TIME ZONE 'UTC')::date)";
-    private const string From = """
-        m JOIN core.document d ON d.id = m.document_id
-        WHERE NOT EXISTS (SELECT FROM core.withdrawal w WHERE w.source = m.source AND w.record_key = m.record_key) ORDER BY m.id
-        """;
+    private const string From = "m JOIN core.document d ON d.id = m.document_id ORDER BY m.id";
 
     internal static async Task<Inputs> LoadAsync(NpgsqlConnection db, CancellationToken token)
     {
         var people = await ReadAsync(db, $"""
-            SELECT m.id, m.source, raw_name, given_names, family_name, usage_name, civility, birth_raw, identifiers, attributes,
+            SELECT m.id, m.source, record_key, raw_name, given_names, family_name, usage_name, civility, birth_raw, identifiers, attributes,
                 first_seen, {LastSeen} FROM core.person_mention {From}
-            """, r => new Person(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), Text(r, 5), Text(r, 6),
-                Text(r, 7), Identifiers(r, 8), Attributes(r, 9), Date(r, 10)!.Value, Date(r, 11)!.Value), token);
-        var organizations = await ReadAsync(db, $"SELECT m.id, label, kind, identifiers, attributes FROM core.org_mention {From}",
-            r => new Organization(r.GetGuid(0), r.GetString(1), Text(r, 2), Identifiers(r, 3), Attributes(r, 4)), token);
+            """, r => new Person(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), Text(r, 6),
+                Text(r, 7), Text(r, 8), Identifiers(r, 9), Attributes(r, 10), Date(r, 11)!.Value, Date(r, 12)!.Value), token);
+        var organizations = await ReadAsync(db, $"SELECT m.id, m.source, record_key, label, kind, identifiers, attributes FROM core.org_mention {From}",
+            r => new Organization(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), Text(r, 4), Identifiers(r, 5), Attributes(r, 6)), token);
         var facts = await ReadAsync(db, $"""
-            SELECT m.id, kind, person_id, org_id, other_person_id, other_org_id, title, starts_raw, starts_on, starts_precision,
+            SELECT m.id, m.source, record_key, kind, person_id, org_id, other_person_id, other_org_id, title, starts_raw, starts_on, starts_precision,
                 ends_raw, ends_on, ends_precision, attributes, first_seen, {LastSeen} FROM core.claim {From}
-            """, r => new Fact(r.GetGuid(0), r.GetString(1), Id(r, 2), Id(r, 3), Id(r, 4), Id(r, 5), Text(r, 6), Text(r, 7), Date(r, 8),
-                Text(r, 9), Text(r, 10), Date(r, 11), Text(r, 12), Attributes(r, 13), Date(r, 14)!.Value, Date(r, 15)!.Value), token);
-
-        // Un fait dont la personne ou l'organisme est retiré disparaît avec lui.
-        var known = people.Select(p => p.Id).Concat(organizations.Select(o => o.Id)).ToHashSet();
-        return new(people, organizations, [.. facts.Where(f =>
-            new[] { f.PersonId, f.OrgId, f.OtherPersonId, f.OtherOrgId }.All(id => id is null || known.Contains(id.Value)))]);
+            """, r => new Fact(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), Id(r, 4), Id(r, 5), Id(r, 6), Id(r, 7), Text(r, 8),
+                Text(r, 9), Date(r, 10), Text(r, 11), Text(r, 12), Date(r, 13), Text(r, 14), Attributes(r, 15), Date(r, 16)!.Value,
+                Date(r, 17)!.Value), token);
+        return new(people, organizations, facts);
     }
 
     private static async Task<List<T>> ReadAsync<T>(NpgsqlConnection db, string sql, Func<NpgsqlDataReader, T> map, CancellationToken token)

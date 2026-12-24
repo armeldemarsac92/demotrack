@@ -8,7 +8,8 @@ internal static class Commands
 {
     // « withdraw » existe aussi dans l'ancien moteur, avec deux arguments au lieu de trois.
     internal static bool Handles(string[] args) => args is ["init"] or ["fetch"] or ["fetch", _]
-        or ["build"] or ["build", "précédent"] or ["build", "forcer", _];
+        or ["build"] or ["build", "précédent"] or ["build", "forcer", _]
+        or ["withdraw", _, _, _];
 
     internal static async Task<int> RunAsync(string[] args)
     {
@@ -45,6 +46,12 @@ internal static class Commands
                             (reading.Error is null ? "" : $". ÉCHEC : {reading.Error}"));
                     return results.Any(r => r.Error is not null) || readings.Any(r => r.Error is not null) ? 1 : 0;
                 }
+            case ["withdraw", var source, var key, var reason]:
+                var removed = await Withdrawals.WithdrawAsync(database, source, key, reason, DateTimeOffset.UtcNow, stop.Token);
+                Console.WriteLine(removed == 0
+                    ? "Retrait enregistré. Cette clé n'était pas en ligne : vérifier la source et la clé."
+                    : $"Retrait enregistré. {removed} ligne(s) retirée(s) du site.");
+                return 0;
             case ["build", ..]:
                 var builder = new Builder(database, TimeProvider.System) { Step = step => Console.WriteLine($"{DateTime.Now:HH:mm:ss} {step}"), Report = Console.WriteLine };
                 try
