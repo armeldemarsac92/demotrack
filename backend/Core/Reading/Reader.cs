@@ -2,7 +2,6 @@ using System.Text.Json;
 using Dapper;
 using Demotrack.Core.Collect;
 using Npgsql;
-using NpgsqlTypes;
 
 namespace Demotrack.Core.Reading;
 
@@ -12,6 +11,9 @@ internal sealed record ReadResult(string Source, int Documents, IReadOnlyDiction
 // avec la dernière date où elle a été vue. Le résultat ne dépend pas de l'ordre de lecture des fichiers.
 internal sealed class Reader(NpgsqlDataSource database, FileStore files)
 {
+    private static readonly string[] SharedColumns =
+        ["id", "source", "record_key", "content_hash", "document_id", "locator", "excerpt", "first_seen", "last_seen"];
+
     private static readonly Table[] Tables =
     [
         new("person_mention", typeof(PersonMention),
@@ -105,13 +107,17 @@ internal sealed class Reader(NpgsqlDataSource database, FileStore files)
                     if (rows.Length == 0)
                         continue;
                     Count(table.Name, rows.Length);
-                    await CopyAsync(db, table, rows, source.Name, document, edition.Date, token);
+                    await Database.CopyAsync(db, $"pg_temp.{table.Name}", [.. SharedColumns, .. table.Columns], rows.Select(row => (object?[])
+                    [
+                        row.Id(source.Name), source.Name, row.Key, row.Hash(source.Name), document, row.Locator, row.Excerpt, edition.Date, edition.Date,
+                        .. Values(row, source.Name)
+                    ]), token);
                 }
             }
 
         foreach (var table in Tables)
         {
-            var columns = $"id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, {string.Join(", ", table.Columns)}";
+            var columns = string.Join(", ", [.. SharedColumns, .. table.Columns]);
             // La preuve gardée est celle de l'édition la plus récente. À date égale, la plus petite l'emporte.
             await db.ExecuteAsync(new CommandDefinition($"""
                 INSERT INTO core.{table.Name} AS kept ({columns})
@@ -127,50 +133,22 @@ internal sealed class Reader(NpgsqlDataSource database, FileStore files)
         }
         await db.ExecuteAsync(new CommandDefinition(
             "UPDATE core.document SET reader_version = @ReaderVersion, reading = @reading::jsonb WHERE id = @document",
-            new { source.ReaderVersion, reading = JsonSerializer.Serialize(counts, Row.Json), document }, transaction, cancellationToken: token));
+            new { source.ReaderVersion, reading = JsonSerializer.Serialize(counts, Row.JsonOptions), document }, transaction, cancellationToken: token));
         await transaction.CommitAsync(token);
         return counts;
 
         void Count(string kind, int count) => counts[kind] = counts.GetValueOrDefault(kind) + count;
     }
 
-    private static async Task CopyAsync(NpgsqlConnection db, Table table, Row[] rows, string source, Guid document, DateOnly seen,
-        CancellationToken token)
-    {
-        await using var writer = await db.BeginBinaryImportAsync($"""
-            COPY pg_temp.{table.Name} (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen,
-            {string.Join(", ", table.Columns)}) FROM STDIN (FORMAT binary)
-            """, token);
-        foreach (var row in rows)
-        {
-            await writer.StartRowAsync(token);
-            object?[] shared = [row.Id(source), source, row.Key, row.Hash(source), document, row.Locator, row.Excerpt, seen, seen];
-            foreach (var value in shared.Concat(Values(row, source)))
-                await (value switch
-                {
-                    null => writer.WriteNullAsync(token),
-                    JsonText json => writer.WriteAsync(json.Value, NpgsqlDbType.Jsonb, token),
-                    string text => writer.WriteAsync(text.Replace("\0", ""), NpgsqlDbType.Text, token),
-                    Guid id => writer.WriteAsync(id, NpgsqlDbType.Uuid, token),
-                    DateOnly date => writer.WriteAsync(date, NpgsqlDbType.Date, token),
-                    decimal amount => writer.WriteAsync(amount, NpgsqlDbType.Numeric, token),
-                    _ => throw new InvalidOperationException($"Type inattendu : {value.GetType()}.")
-                });
-        }
-        await writer.CompleteAsync(token);
-    }
-
-    private sealed record JsonText(string Value);
-
     // Même ordre que les colonnes de Tables.
     private static object?[] Values(Row row, string source) => row switch
     {
-        PersonMention p => [p.RawName, p.GivenNames, p.FamilyName, p.UsageName, p.Civility, p.Birth, new JsonText(p.IdentifiersJson), new JsonText(p.AttributesJson)],
-        OrgMention o => [o.Label, o.Kind, new JsonText(o.IdentifiersJson), new JsonText(o.AttributesJson)],
+        PersonMention p => [p.RawName, p.GivenNames, p.FamilyName, p.UsageName, p.Civility, p.Birth, new Json(p.IdentifiersJson), new Json(p.AttributesJson)],
+        OrgMention o => [o.Label, o.Kind, new Json(o.IdentifiersJson), new Json(o.AttributesJson)],
         Claim c => [c.Kind, c.Person?.Id(source), c.Org?.Id(source), c.OtherPerson?.Id(source), c.OtherOrg?.Id(source), c.Title,
-            c.Starts?.Raw, c.Starts?.Value, c.Starts?.Precision, c.Ends?.Raw, c.Ends?.Value, c.Ends?.Precision, new JsonText(c.AttributesJson)],
+            c.Starts?.Raw, c.Starts?.Value, c.Starts?.Precision, c.Ends?.Raw, c.Ends?.Value, c.Ends?.Precision, new Json(c.AttributesJson)],
         Activity a => [a.Kind, a.Title, a.Starts?.Raw, a.Starts?.Value, a.Starts?.Precision, a.Ends?.Raw, a.Ends?.Value, a.Ends?.Precision,
-            a.Status, a.Amount, a.Parent?.Id(source), new JsonText(a.DetailsJson)],
+            a.Status, a.Amount, a.Parent?.Id(source), new Json(a.DetailsJson)],
         Participation p => [p.Activity.Id(source), p.Person?.Id(source), p.Org?.Id(source), p.Role, p.Value],
         _ => throw new InvalidOperationException()
     };
