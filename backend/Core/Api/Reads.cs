@@ -133,7 +133,7 @@ internal static class Reads
         var org = await db.QuerySingleAsync<OrgRow>(new CommandDefinition($"""
             SELECT name, kind, sector, siren, identified, overridden,
                 NOT EXISTS (SELECT FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id
-                    WHERE k.org_id = @id AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "siren")') AND (NOT m.attributes ? '{Organizations.Asked}' OR k.reasons::text LIKE '%même identifiant officiel%')) AS deduced, (SELECT count(*) FROM {Live}.episode WHERE org_id = @id) AS total,
+                    WHERE k.org_id = @id AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "siren" || @.authority == "insee:COMM")') AND NOT m.attributes ? '{Organizations.Asked}') AS deduced, (SELECT count(*) FROM {Live}.episode WHERE org_id = @id) AS total,
                 (SELECT array_agg(DISTINCT m.label) FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id WHERE k.org_id = @id) AS names
             FROM {Live}.org WHERE id = @id
             """, new { id }, cancellationToken: token));
