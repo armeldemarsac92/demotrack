@@ -79,3 +79,12 @@ test("Un scrutin montre qui a voté, et la fiche de chacun", async ({ page }) =>
   await absent.getByRole("link", { name: /Carlotti/i }).click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText(/Carlotti/i);
 });
+
+test("Un scrutin du Sénat dit quand le résultat et les noms diffèrent", async ({ page }) => {
+  await page.goto("/scrutins/senat-2024-93");
+  await expect(page.getByText("Pour : 114 dans le résultat, 115 dans la liste des noms.")).toBeVisible();
+  await expect(page.getByText("Contre : 206 dans le résultat, 205 dans la liste des noms.")).toBeVisible();
+  await page.goto("/scrutins/senat-2026-118");
+  await expect(page.getByText("ne donnent pas le même compte")).toHaveCount(0);
+  await fitsTheScreen(page);
+});

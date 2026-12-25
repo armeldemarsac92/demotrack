@@ -10,6 +10,7 @@ internal sealed class ScrutinsAssemblee : Source
 {
     internal const string Kind = "scrutin";
     internal const string Voter = "votant";
+    internal const string EveryName = "DecompteNominatif";
     internal const string NonVoter = "non-votant";
 
     // Ce que dit le décompte publié, et sous quels noms il range les votants.

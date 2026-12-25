@@ -27,7 +27,9 @@ internal sealed class Senat : Source
 
     internal override IEnumerable<Row> Read(Stream content, Edition edition)
     {
-        var tables = ReadTables(content);
+        var tables = Tables.ToDictionary(t => t, _ => new List<Line>());
+        foreach (var line in Lines(content, Tables))
+            tables[line.Table].Add(line);
         var people = new Dictionary<string, PersonMention>(StringComparer.Ordinal);
         foreach (var row in tables["sen"])
         {
@@ -141,31 +143,33 @@ internal sealed class Senat : Source
     private static Dictionary<string, Line> Index(List<Line> rows, string column) =>
         rows.Where(r => r[column] is not null).ToDictionary(r => r[column]!, StringComparer.Ordinal);
 
-    private static Dictionary<string, List<Line>> ReadTables(Stream content)
+    // Les lignes de ces tables, dans l'ordre du fichier.
+    internal static IEnumerable<Line> Lines(Stream content, HashSet<string> wanted)
     {
         using var zip = OpenZip(content);
         var entry = zip.Entries.Single();
         using var reader = new StreamReader(entry.Open(), new UTF8Encoding(false, true));
-        var tables = new Dictionary<string, List<Line>>(StringComparer.Ordinal);
+        var seen = new HashSet<string>();
         (string Name, Dictionary<string, int> Columns)? current = null;
         for (var number = 1; reader.ReadLine() is { } line; number++)
             if (current is null && line.StartsWith("COPY ", StringComparison.Ordinal) && line.EndsWith(" FROM stdin;", StringComparison.Ordinal))
             {
                 var (open, close) = (line.IndexOf('('), line.LastIndexOf(')'));
                 current = (line[5..open].Trim(), line[(open + 1)..close].Split(", ").Select((name, i) => (name, i)).ToDictionary(c => c.name, c => c.i));
-                if (Tables.Contains(current.Value.Name))
-                    tables.Add(current.Value.Name, []);
             }
             else if (line == @"\.")
                 current = null;
-            else if (current is { } table && tables.TryGetValue(table.Name, out var rows))
-                rows.Add(new(table.Name, $"{entry.Name}#L{number}", table.Columns, line.Split('\t')));
+            else if (current is { } table && wanted.Contains(table.Name) && line.Length > 0)
+            {
+                seen.Add(table.Name);
+                yield return new(table.Name, $"{entry.Name}#L{number}", table.Columns, line.Split('\t'));
+            }
         // Un fichier tronqué laisse un bloc ouvert ou une table absente.
-        return current is null && Tables.All(t => tables.TryGetValue(t, out var rows) && rows.Count > 0) ? tables
-            : throw new InvalidDataException("L'export du Sénat est incomplet.");
+        if (current is not null || !seen.SetEquals(wanted))
+            throw new InvalidDataException("L'export du Sénat est incomplet.");
     }
 
-    private sealed record Line(string Table, string Locator, Dictionary<string, int> Columns, string[] Fields)
+    internal sealed record Line(string Table, string Locator, Dictionary<string, int> Columns, string[] Fields)
     {
         internal string? this[string column] => Columns.TryGetValue(column, out var index) && Fields[index] is var field && field != @"\N"
             && field.Replace(@"\r", " ").Replace(@"\n", " ").Replace(@"\t", " ").Replace(@"\\", @"\").Trim() is { Length: > 0 } text ? text : null;

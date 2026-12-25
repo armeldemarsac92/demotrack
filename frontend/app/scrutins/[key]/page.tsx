@@ -58,7 +58,7 @@ export default async function BallotPage(props: Props) {
         ))}
         <section className="profile-section" aria-labelledby="document">
           <h2 id="document">Le document</h2>
-          <p>Un député qui ne figure dans aucune liste n’a pas de position publiée. Cela ne prouve pas son absence.</p>
+          <p>Un élu qui ne figure dans aucune liste n’a pas de position publiée. Cela ne prouve pas son absence.</p>
           <p><a className="text-link" href={ballot.url} rel="noreferrer">Page officielle<ArrowUpRight size={15} aria-hidden="true" /></a></p>
           <dl className="metadata">
             <div><dt>Source</dt><dd>{sourceNames[ballot.source] ?? ballot.source}</dd></div>
