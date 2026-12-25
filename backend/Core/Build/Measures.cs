@@ -20,6 +20,9 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
 
     public Lookup? Names { get; init; }
 
+    // Les fonctions qu'une annonce légale confirme.
+    public long? Confirmed { get; init; }
+
     private const double VolumeKept = 0.90;
     private const double PrecisionFloor = 0.98;
 
@@ -65,6 +68,7 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
             foreach (var (part, now, before) in new[] { ("rattachés", found.Linked, previous?.Names?.Linked), ("ambigus", found.Ambiguous, previous?.Names?.Ambiguous), ("introuvables", found.Unknown, previous?.Names?.Unknown) })
                 Line($"  noms {part} ({(double)now / all:P1})", now, before);
         Line("Épisodes", Episodes, previous?.Episodes);
+        Line("  confirmés au BODACC", Confirmed ?? 0, previous?.Confirmed);
         Line("Liens", Links ?? 0, previous?.Links);
         text.AppendLine($"{"Fiches par nom distinct",-28}{CardsPerName,12:0.00}   avant : {previous?.CardsPerName.ToString("0.00") ?? "—"}");
         text.AppendLine($"{"Précision",-28}{Matching?.Value.ToString("P2") ?? "non mesurée",12}   avant : {previous?.Matching?.Value.ToString("P2") ?? "—"}");

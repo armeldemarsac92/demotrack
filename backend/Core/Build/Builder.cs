@@ -38,13 +38,14 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
             """, new { now = started }, cancellationToken: token));
         try
         {
-            var (precision, lookup) = await ComputeAsync(db, token);
+            var (precision, lookup, confirmed) = await ComputeAsync(db, token);
             Step("mesurer");
             var previous = Measures.FromJson(await db.ExecuteScalarAsync<string?>(new CommandDefinition(
                 "SELECT measures::text FROM core.build WHERE state = 'publié'", cancellationToken: token)));
             var measures = await Measures.TakeAsync(db, Next, precision, token) with
             {
                 Names = lookup,
+                Confirmed = confirmed,
                 Manual = Pairs is null ? null : await Golden.TakeAsync(db, Next, Pairs, token),
                 Appointments = Expected is null ? null : await Appointments.TakeAsync(db, Expected, token)
             };
@@ -116,7 +117,7 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
     }
 
     // Rend la précision mesurée du rapprochement, quand le répertoire est là, et la part de noms d'organismes identifiés.
-    private async Task<(Precision?, Lookup)> ComputeAsync(NpgsqlConnection db, CancellationToken token)
+    private async Task<(Precision?, Lookup, long)> ComputeAsync(NpgsqlConnection db, CancellationToken token)
     {
         Step("lire");
         var inputs = await Inputs.LoadAsync(db, token);
@@ -163,6 +164,9 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
         var episodes = Episodes.Build(inputs.Facts.Where(f => f.PersonId is not null).Select(f => new Placed(f, people[f.PersonId!.Value].Card, people[f.PersonId.Value].Established,
             f.OrgId is { } org ? orgs[org].Card : null, f.OrgId is { } o ? orgs[o].Label : null, f.OtherPersonId is { } other ? people[other].Card : null,
             prepared[f.PersonId.Value].Acts, prepared[f.PersonId.Value].Ministry)));
+        var sirens = organizations.Select((card, i) => (card.Siren, i)).ToDictionary(x => orgIds[x.i], x => x.Siren);
+        var written = matching.Cards.SelectMany((card, i) => card.SelectMany(m => Notices.Names(mentions[m.Mention])).Select(name => (Card: personIds[i], name))).Distinct().ToLookup(x => x.Card, x => x.name);
+        episodes = Notices.Confirm(episodes, inputs.Facts, id => sirens[id], id => written[id]);
         await WriteAsync("episode", ["id", "person_id", "org_id", "kind", "title", "starts_raw", "starts_on", "starts_precision", "ends_raw", "ends_on", "ends_precision",
                 "first_seen", "last_seen", "level"],
             episodes.Select(e => new object?[] { e.Id, e.Person, e.Org, e.Kind, e.Title, e.Start?.Raw, e.Start?.On, e.Start?.Precision, e.End?.Raw, e.End?.On, e.End?.Precision,
@@ -199,7 +203,7 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
             .Select(table => $"{Next}.{table}")), transaction: transaction, commandTimeout: 0, cancellationToken: token));
         await transaction.CommitAsync(token);
         Step("précision");
-        return (Precision.Measure(population, rarity), OrganizationCard.Count(organizations));
+        return (Precision.Measure(population, rarity), OrganizationCard.Count(organizations), episodes.Count(e => e.Proofs.Any(p => p.Fact.Kind == Notices.Kind)));
 
         static IEnumerable<(string Kind, Guid Id, string Text, string Normalized, float Weight)> Texts(string kind, Guid id, float weight, params string?[] texts) =>
             texts.OfType<string>().Select(text => (kind, id, text, Names.Label(text), weight));

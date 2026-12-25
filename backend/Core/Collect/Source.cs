@@ -69,15 +69,21 @@ internal abstract class Source
     }
 }
 
-// Une source interrogée nom par nom, pour les organismes qu'aucune autre n'identifie.
+// Une source interrogée question par question, d'après ce que les autres ont donné.
 internal abstract class LookupSource : Source
 {
     internal sealed override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) => Task.FromResult<IReadOnlyList<RemoteFile>>([]);
 
-    internal abstract IEnumerable<RemoteFile> Lookups(IEnumerable<string> labels);
+    // Ce qu'il faut demander, lu en base.
+    internal virtual string Asking => "SELECT DISTINCT label FROM core.org_mention WHERE identifiers = '[]'";
+
+    // Au bout de combien de temps reposer la question. Vide : jamais.
+    internal virtual TimeSpan? Renew => null;
+
+    internal abstract IEnumerable<RemoteFile> Lookups(IEnumerable<string> asked);
 }
 
 internal static class Registry
 {
-    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp(), new Assemblee(), new Senat(), new Jorf(), new Rne(), new Communes(), new Entreprises()];
+    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp(), new Assemblee(), new Senat(), new Jorf(), new Rne(), new Communes(), new Entreprises(), new Bodacc()];
 }
