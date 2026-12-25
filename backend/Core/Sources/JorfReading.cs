@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Demotrack.Core.Build;
 using Demotrack.Core.Llm;
 
 namespace Demotrack.Core.Sources;
@@ -79,6 +80,7 @@ internal static partial class JorfReading
     {
         (title, lines) = WithoutBirth(title, lines, year);
         var whole = Plain(string.Join(' ', lines.Prepend(title)));
+        var agreed = $" {Agreed(string.Join(' ', lines.Prepend(title)))} ";
         foreach (var item in answer.GetProperty("mesures").EnumerateArray())
         {
             var line = item.GetProperty("ligne").GetInt32() - 1;
@@ -86,17 +88,44 @@ internal static partial class JorfReading
                 continue;
             // Le nom se trouve sur la ligne citée, pas ailleurs dans l'article.
             var here = Plain(lines[line]);
-            var organization = Text("organisme", whole);
+            var organization = Said("organisme", 1);
             var deduced = organization is null ? Value("organisme_deduit") : null;
             if (deduced is not null && !Proper().Matches(deduced).Select(m => Plain(m.Value)).ToArray().All(w => whole.Contains(w, StringComparison.Ordinal)))
                 deduced = null;
-            yield return new(line, item.GetProperty("mesure").GetString() == "fin", Text("civilite", whole), Text("prenoms", here), Text("nom", here), Text("qualite", whole),
-                Text("fonction", whole), organization ?? deduced, deduced is not null, Text("lieu", whole), Text("date", whole), Text("fonction_precedente", whole));
+            yield return new(line, item.GetProperty("mesure").GetString() == "fin", Text("civilite", whole), Text("prenoms", here), Text("nom", here), Said("qualite", 1),
+                Said("fonction", MostPassages), organization ?? deduced, deduced is not null, Text("lieu", whole), Text("date", whole), Said("fonction_precedente", 1));
 
             string? Value(string name) => item.GetProperty(name).GetString()?.Trim(' ', ',', ';', '.') is { Length: > 0 } value ? value : null;
             string? Text(string name, string within) => Value(name) is { } value && within.Contains(Plain(value), StringComparison.Ordinal) ? item.GetProperty(name).GetString()!.Trim(' ', ',', ';') : null;
+            string? Said(string name, int passages) => Value(name) is { } value && Passages(Agreed(value).Split(' '), agreed) <= passages ? item.GetProperty(name).GetString()!.Trim(' ', ',', ';') : null;
         }
     }
+
+    // « Sont nommés membres titulaires : » devient « membre titulaire ». Une fonction se lit souvent en plusieurs endroits : le titre, l'intertitre et la ligne.
+    private const int MostPassages = 3;
+
+    // En combien de passages du texte se lit cette valeur, aux accords près. Un seul mot absent suffit à l'écarter.
+    private static int Passages(string[] words, string text)
+    {
+        var count = 0;
+        for (var start = 0; start < words.Length; count++)
+        {
+            var end = words.Length;
+            while (end > start && !text.Contains($" {string.Join(' ', words[start..end])} ", StringComparison.Ordinal))
+                end--;
+            if (end == start)
+                return int.MaxValue;
+            start = end;
+        }
+        return count;
+    }
+
+    // Les mots sans leur accord en genre et en nombre : « directrices générales » et « directeur général » se valent.
+    private static string Agreed(string text) => string.Join(' ', Names.Label(text).Split(' ').Select(word => word.Length < 4 ? word : Endings().Replace(word, m =>
+        m.Groups["eur"].Success ? "eur" : m.Groups["al"].Success ? "al" : m.Groups["er"].Success ? "er" : m.Groups["if"].Success ? "if" : m.Groups["n"].Success ? "n" : "")));
+
+    [GeneratedRegex("(?:(?<eur>rice|eur|euse)s?|(?<al>aux|ales?|als?)|(?<er>eres?|ers?)|(?<if>ives?|ifs?)|(?<n>nnes?)|[esx]+)$")]
+    private static partial Regex Endings();
 
     // Une date de naissance n'est jamais envoyée. Le texte ne la signale pas toujours : « Fictif (Alix), 12 mars 1960, capitaine ».
     // Toute date trop ancienne pour être celle d'une mesure est donc retirée, même celle d'une loi.

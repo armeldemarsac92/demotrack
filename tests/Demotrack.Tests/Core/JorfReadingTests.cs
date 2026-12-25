@@ -57,6 +57,16 @@ public sealed class JorfReadingTests
         Assert.Null(Assert.Single(Check(["M. Alix Fictif est nommé préfet."], ("nom", "Fictif"), ("fonction", "préfet"), ("organisme_deduit", "Préfecture du Lot"))).Organization);
     }
 
+    [Theory]
+    [InlineData("membre titulaire du conseil d'administration", true)]
+    [InlineData("directeur général adjoint", true)]
+    // « président » n'est écrit nulle part. Les mots du texte dans un autre ordre ne font pas une fonction.
+    [InlineData("président du conseil d'administration", false)]
+    [InlineData("administration conseil titulaire générale", false)]
+    public void AFunctionIsReadAcrossTheHeadingWhateverItsAgreement(string title, bool kept) =>
+        Assert.Equal(kept ? title : null, Assert.Single(Check(["Alix Fictif", "Sont nommés au conseil d'administration, membres titulaires du conseil d'administration :", "Mmes Fictives, directrices générales adjointes."],
+            ("nom", "Fictif"), ("fonction", title))).Title);
+
     [Fact]
     public void ANameFromAnotherLineIsErased() =>
         Assert.False(Assert.Single(Check(["Est nommé préfet :", "M. Alix Fictif."], ("nom", "Fictif"), ("fonction", "préfet"))).Complete);
