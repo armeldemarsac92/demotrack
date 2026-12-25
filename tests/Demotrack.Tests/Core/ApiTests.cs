@@ -230,6 +230,25 @@ public sealed class ApiTests
         Assert.Equal(new[] { 1 }, await VersionsAsync());
         Assert.Equal(("Amendement n° CE198", "Rejeté", 1, 0), await ShowAsync());
 
+        // La source ne nomme plus cette personne : la signature part dès le calcul suivant, et revient avec la version précédente.
+        await DeliverAsync(new(2026, 12, 15), "Rejeté", "PA999");
+        Assert.Equal(1, await AuthoredAsync());
+        await site.Fixture.BuildAsync();
+        Assert.Equal(0, await AuthoredAsync());
+        await new Builder(site.Fixture.Database.Source, site.Fixture.Files, site.Fixture.Clock).RestoreAsync(default);
+        Assert.Equal(1, await AuthoredAsync());
+        // La source la nomme de nouveau.
+        await DeliverAsync(new(2026, 12, 22), "Tombé");
+        await site.Fixture.BuildAsync();
+        Assert.Equal(1, await AuthoredAsync());
+
+        // Deux corrections lues avant le même calcul : seule la dernière paraît.
+        await DeliverAsync(new(2026, 12, 23), "Non soutenu");
+        await DeliverAsync(new(2026, 12, 24), "Retiré");
+        await site.Fixture.BuildAsync();
+        Assert.Equal(("Amendement n° CE198", "Retiré", 1, 0), await ShowAsync());
+
+        async Task<int> AuthoredAsync() => (await site.GetAsync($"personnes/{id}/amendements")).GetProperty("data").GetProperty("authored").GetInt32();
         Task<int[]> VersionsAsync() => site.Fixture.ReadAsync<int>("SELECT count(*)::int FROM core.activity WHERE title = 'Amendement n° CE198'");
         async Task<(string, string Status, int, int)> ShowAsync()
         {
@@ -238,9 +257,9 @@ public sealed class ApiTests
             Assert.NotEqual("", item.GetProperty("bill").GetString());
             return (item.GetProperty("title").GetString()!, item.GetProperty("status").GetString()!, shown.GetProperty("authored").GetInt32(), shown.GetProperty("cosigned").GetInt32());
         }
-        async Task DeliverAsync(DateOnly date, string status)
+        async Task DeliverAsync(DateOnly date, string status, string author = "PA2940")
         {
-            site.Fixture.Web.Files[url] = ((MemoryStream)Extrait.ZipFolder("amendements", text => text.Replace("\"sort\": \"Adopt\\u00e9\"", $"\"sort\": \"{status}\"", StringComparison.Ordinal))).ToArray();
+            site.Fixture.Web.Files[url] = ((MemoryStream)Extrait.ZipFolder("amendements", text => text.Replace("\"sort\": \"Adopt\\u00e9\"", $"\"sort\": \"{status}\"", StringComparison.Ordinal).Replace("PA2940", author, StringComparison.Ordinal))).ToArray();
             var source = new Copy(new AmendementsAssemblee(), new("17", url, date));
             Assert.Null(Assert.Single(await site.Fixture.FetchAsync(true, source)).Error);
             Assert.Null(Assert.Single(await site.Fixture.ReadAsync(source)).Error);

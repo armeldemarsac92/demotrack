@@ -11,6 +11,7 @@ const natures: Record<string, string> = {
   "activité professionnelle": "Activité déclarée",
   "conseil": "Activité déclarée",
   "direction": "Activité déclarée",
+  "représentation d'intérêts": "Lobbying déclaré",
   "collaboration parlementaire": "Collaboration parlementaire",
 };
 

@@ -42,11 +42,18 @@ export type Ballot = {
   votes: { official: string; person: Reference | null; position: string; note: string | null }[];
   source: string; url: string; license: string; editionOn: string | null; checkedOn: string; locator: string; file: string; sha256: string;
 };
+export type FileRead = { source: string; license: string; editionOn: string | null; checkedOn: string; file: string; sha256: string };
 // authored et cosigned : les totaux. items : une page de la liste demandée.
 export type Amendments = {
   name: string; authored: number; cosigned: number;
   items: { key: string; title: string; place: string | null; date: PartialDate | null; status: string | null; url: string; bill: string | null; billUrl: string | null }[];
-  source: string; license: string; editionOn: string | null; checkedOn: string; file: string; sha256: string;
+  files: FileRead[];
+};
+// declared et served : les totaux. targets : des catégories de responsables, jamais des personnes.
+export type Lobbies = {
+  name: string; declared: number; served: number;
+  items: { key: string; subject: string; from: PartialDate | null; to: PartialDate | null; declarants: Reference[]; clients: Reference[]; own: boolean; targets: string[]; decisions: string[]; actions: string[]; url: string }[];
+  files: FileRead[];
 };
 export type Found = {
   kind: "personne" | "organisme"; id: string; name: string; match: string;
@@ -74,6 +81,8 @@ export const sourceNames: Record<string, string> = {
   "assemblee-amendements": "Amendements de l’Assemblée nationale",
   senat: "Sénat",
   "senat-scrutins": "Scrutins du Sénat",
+  lobbying: "Répertoire du lobbying (HATVP)",
+  "senat-amendements": "Amendements du Sénat",
   jorf: "Journal officiel",
   rne: "Répertoire national des élus",
 };
