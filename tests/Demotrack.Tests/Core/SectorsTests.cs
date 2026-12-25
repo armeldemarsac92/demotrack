@@ -15,17 +15,29 @@ public sealed class SectorsTests
     [InlineData("3205", "international")]
     [InlineData("8110", null)]            // Régime général de la Sécurité sociale : la forme ne suffit pas.
     public void TheLegalFormGivesTheSector(string nature, string? sector) =>
-        Assert.Equal(sector, Sectors.Read(Assert.Single(Build(Cited("Exemple"), Answer("111111118", nature)))).Sector);
+        Assert.Equal(sector, Sectors.Read(Assert.Single(Build(Cited("Exemple"), Answer("111111118", nature))))?.Name);
 
     [Fact]
     public void AServiceOfTheDirectoryIsPublicAndEstablished() =>
-        Assert.Equal(("public", true), Sectors.Read(Assert.Single(Build(Cited("Service exemple") with { Kind = "service", Identifiers = [new("dila", "a")] }))));
+        Assert.True(Sectors.Read(Assert.Single(Build(Cited("Service exemple") with { Kind = "service", Identifiers = [new("dila", "a")] }))) is { Name: "public", Established: true, Proof: not null });
 
     [Fact]
     public void CandidatesOfOneSectorGiveItWithoutChoosing()
     {
-        Assert.Equal(("privé", false), Sectors.Read(Assert.Single(Build(Cited("Exemple"), Answer("111111118", "5710"), Answer("222222226", "5499")))));
-        Assert.Null(Sectors.Read(Assert.Single(Build(Cited("Exemple"), Answer("111111118", "5710"), Answer("222222226", "9220")))).Sector);
+        var (first, second) = (Answer("111111118", "5710"), Answer("222222226", "5499"));
+        var read = Sectors.Read(Assert.Single(Build(Cited("Exemple"), first, second)))!;
+        Assert.Equal(("privé", false), (read.Name, read.Established));
+        Assert.Contains(read.Proof!.Value, new[] { first.Id, second.Id });
+        Assert.Null(Sectors.Read(Assert.Single(Build(Cited("Exemple"), Answer("111111118", "5710"), Answer("222222226", "9220")))));
+    }
+
+    // Un secteur déduit du nom n'a pas de pièce, et le dit.
+    [Fact]
+    public void ASectorReadFromTheNameSaysSo()
+    {
+        var card = Assert.Single(Build(Cited("Comité exemple") with { Sendable = true }));
+        Assert.Null(Sectors.Read(card, new Dictionary<string, string?>()));
+        Assert.Equal(new("associatif", false, "déduit du nom par un modèle de langage", null), Sectors.Read(card, new Dictionary<string, string?> { [Sectors.Ask(card)!.Sha256] = "associatif" }));
     }
 
     [Fact]

@@ -11,8 +11,7 @@ internal sealed record OrganizationCard(string Name, string? Kind, string? Siren
 {
     // Plusieurs organismes d'un répertoire portent ce nom.
     internal bool Ambiguous { get; init; }
-    // Leurs natures juridiques.
-    internal string[] Candidates { get; init; } = [];
+    internal Organization[] Candidates { get; init; } = [];
 
     // Les noms qu'aucune autre source n'identifie : combien le répertoire en rattache.
     internal static Lookup Count(IEnumerable<OrganizationCard> cards)
@@ -57,7 +56,7 @@ internal static class Organizations
             .SelectMany(g => g.Any(i => mentions[i].Identifiers[0].Authority == "insee:COMM") ? g.Where(i => mentions[i].Identifiers[0].Authority == "insee:COMM") : g)
             .ToLookup(i => mentions[i].Attributes[Asked]);
         var numbers = Enumerable.Range(0, mentions.Count).Where(i => mentions[i].Identifiers.Length > 0).ToLookup(i => mentions[i].Identifiers[0]);
-        var ambiguous = new Dictionary<int, string[]>();
+        var ambiguous = new Dictionary<int, Organization[]>();
         var index = mentions.Select((m, i) => (m.Id, i)).ToDictionary(m => m.Id, m => m.i);
         var of = mentions.Select((_, i) => new List<int> { i }).ToArray();
         var reasons = new string?[mentions.Count];
@@ -155,7 +154,7 @@ internal static class Organizations
             else if (Ask(same, found) is { } choice && found.Where(i => mentions[i].Identifiers[0].Value == choice).ToArray() is { Length: > 0 } chosen)
                 Join([.. chosen, .. same], Dilemma.Reason, false);
             else if (found.Length > 0)
-                ambiguous[same[0]] = [.. found.Select(i => mentions[i].Attributes.GetValueOrDefault("nature_juridique")).OfType<string>().Distinct()];
+                ambiguous[same[0]] = [.. found.Select(i => mentions[i])];
         }
 
         // Rien n'est demandé si la liste est incomplète, si l'envoi n'est pas autorisé, ou si un texte contient le nom d'une personne qui a cité cet organisme.

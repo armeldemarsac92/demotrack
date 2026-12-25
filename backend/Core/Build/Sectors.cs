@@ -3,6 +3,9 @@ using Demotrack.Core.Llm;
 
 namespace Demotrack.Core.Build;
 
+// Proof : la mention qui atteste le secteur. Vide quand il est déduit du nom.
+internal sealed record Sector(string Name, bool Established, string Reason, Guid? Proof);
+
 // Public, privé, associatif ou international, d'après la forme juridique. À défaut, d'après le nom, lu par le LLM : le secteur est alors probable.
 internal static class Sectors
 {
@@ -22,15 +25,18 @@ internal static class Sectors
     private static readonly string Schema = $$"""{"type":"object","properties":{"choix":{"type":"string","enum":{{JsonSerializer.Serialize(All.Append(Unknown))}} } },"required":["choix"],"additionalProperties":false}""";
 
     // La nature juridique d'abord, puis l'annuaire officiel qui décrit l'organisme. Plusieurs candidats du même secteur le donnent aussi.
-    internal static (string? Sector, bool Established) Read(OrganizationCard card)
+    internal static Sector? Read(OrganizationCard card)
     {
         foreach (var established in new[] { true, false })
-            if (Common(card.Members.Where(m => m.Established == established).Select(m => m.Mention.Attributes.GetValueOrDefault("nature_juridique")).OfType<string>()) is { } sector)
-                return (sector, established);
+            if (Common(card.Members.Where(m => m.Established == established).Select(m => m.Mention), established, "d’après sa forme juridique") is { } sector)
+                return sector;
         if (card.Members.FirstOrDefault(m => m.Mention.Kind is not null && m.Mention.Identifiers is [{ Authority: not "siren" }, ..] || m.Mention.Identifiers.Any(n => n.Authority.StartsWith("insee:", StringComparison.Ordinal))) is { } listed)
-            return ("public", listed.Established);
-        return (Common(card.Candidates), false);
+            return new("public", listed.Established, "service de l’État ou collectivité", listed.Mention.Id);
+        return Common(card.Candidates, false, "tous les organismes de ce nom au répertoire sont de ce secteur");
     }
+
+    internal static Sector? Read(OrganizationCard card, IReadOnlyDictionary<string, string?> answers) => Read(card)
+        ?? (Ask(card) is { } question && Valid(answers.GetValueOrDefault(question.Sha256)) is { } name ? new(name, false, "déduit du nom par un modèle de langage", null) : null);
 
     // Le nom à classer, si son envoi est permis.
     internal static Question? Ask(OrganizationCard card)
@@ -43,7 +49,12 @@ internal static class Sectors
 
     internal static string? Valid(string? answer) => All.Contains(answer) ? answer : null;
 
-    private static string? Common(IEnumerable<string> natures) => natures.Select(Of).Distinct().Take(2).ToArray() is [{ } only] ? only : null;
+    // Le secteur de toutes ces mentions, si elles n'en ont qu'un.
+    private static Sector? Common(IEnumerable<Organization> mentions, bool established, string reason)
+    {
+        var natures = mentions.Where(m => m.Attributes.ContainsKey("nature_juridique")).ToLookup(m => Of(m.Attributes["nature_juridique"]));
+        return natures.Count == 1 && natures.Single() is { Key: { } only } proofs ? new(only, established, reason, proofs.OrderByDescending(m => m.LastSeen).ThenBy(m => m.Id).First().Id) : null;
+    }
 
     // Les catégories juridiques de l'Insee, par leurs premiers chiffres. Les régimes de protection sociale et les formes étrangères rares restent sans réponse.
     private static string? Of(string nature) => nature switch

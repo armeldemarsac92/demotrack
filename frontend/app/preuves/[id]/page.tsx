@@ -14,7 +14,7 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
   const { id } = await params;
   const evidence = isId(id) ? await readCore<Evidence>(`preuves/${id}`) : null;
   if (!evidence) notFound();
-  const { proof, episode, statement, renaming, registration } = evidence;
+  const { proof, episode, statement, renaming, registration, listing } = evidence;
 
   return (
     <div className="frame standard-page narrow">
@@ -52,6 +52,15 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
             {" "}Rapprochement probable avec <Link className="text-link" href={`/organisations/${registration.organization.id}`} prefetch={false}>{registration.organization.name}</Link>.
           </p>
         )}
+        {listing && (
+          <>
+            <p>
+              « {listing.label} »{listing.siren && `, SIREN ${listing.siren}`}, figure dans cette source.
+              {listing.namesake ? " Plusieurs organismes portent ce nom, tous du même secteur. Fiche : " : proof.level === "probable" ? " Rapprochement probable avec " : " Fiche : "}<Link className="text-link" href={`/organisations/${listing.organization.id}`} prefetch={false}>{listing.organization.name}</Link>.
+            </p>
+            <p className="note">{listing.from === listing.to ? `Lu dans l’édition du ${showDay(listing.to)}.` : `Lu sans changement du ${showDay(listing.from)} au ${showDay(listing.to)}.`}</p>
+          </>
+        )}
         <h2>Le document</h2>
         <dl className="metadata">
           <div><dt>Édition</dt><dd>{proof.editionOn ? showDay(proof.editionOn) : "Non datée"}</dd></div>
@@ -60,6 +69,12 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
           <div className="metadata-full"><dt>Fichier lu</dt><dd><a className="source-url" href={evidence.file} rel="noreferrer">{evidence.file}</a></dd></div>
           <div className="metadata-full"><dt>Endroit dans le fichier</dt><dd><code>{proof.locator}</code></dd></div>
           <div className="metadata-full"><dt>Empreinte SHA-256 du fichier</dt><dd><code>{evidence.sha256}</code></dd></div>
+          {listing?.first && (
+            <>
+              <div className="metadata-full"><dt>Première édition lue, le {showDay(listing.first.on)}</dt><dd><a className="source-url" href={listing.first.file} rel="noreferrer">{listing.first.file}</a></dd></div>
+              <div className="metadata-full"><dt>Empreinte SHA-256 de cette édition</dt><dd><code>{listing.first.sha256}</code></dd></div>
+            </>
+          )}
         </dl>
       </div>
       <ReportError path={`/preuves/${id}`} />

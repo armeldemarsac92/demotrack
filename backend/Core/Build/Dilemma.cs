@@ -53,7 +53,7 @@ internal sealed record Dilemma(string[] Labels, Organization[] Candidates)
             questions.Add(dilemma.Question);
             return choose(dilemma);
         });
-        questions.AddRange(cards.Where(c => Sectors.Read(c).Sector is null).Select(Sectors.Ask).OfType<Question>());
+        questions.AddRange(cards.Where(c => Sectors.Read(c) is null).Select(Sectors.Ask).OfType<Question>());
         return await new Batches(database, provider, clock).AskAsync(questions, token);
     }
 }
