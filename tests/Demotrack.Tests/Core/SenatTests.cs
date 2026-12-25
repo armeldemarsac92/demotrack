@@ -10,6 +10,10 @@ public sealed class SenatTests
     private static readonly Row[] Rows = [.. new Senat().Read(Extrait.Zip("export_sens.sql"), new("export_sens", "https://exemple.test", new(2026, 12, 24)))];
 
     [Fact]
+    public void TheChamberCarriesItsDirectoryNumber() =>
+        Assert.Equal([Dila.Senate], Rows.OfType<Claim>().First(c => c.Kind == "mandat" && c.Org!.Key == "senat").Org!.Identifiers);
+
+    [Fact]
     public void ASenatorWhoBecameMinisterKeepsOneNumberAndBothOffices()
     {
         var senator = Assert.Single(Rows.OfType<PersonMention>());

@@ -12,7 +12,7 @@ internal sealed class Assemblee : Source
 
     internal override string Name => "assemblee";
     internal override string License => "Licence ouverte · Assemblée nationale";
-    internal override int ReaderVersion => 3;
+    internal override int ReaderVersion => 4;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) =>
         Task.FromResult<IReadOnlyList<RemoteFile>>(
@@ -55,8 +55,8 @@ internal sealed class Assemblee : Source
     // Chaque législature a sa propre « Assemblée nationale » : une seule fiche les réunit.
     private static OrgMention Body(string id, string? type, string label, string locator) => type switch
     {
-        "ASSEMBLEE" => new("assemblee-nationale", locator, "Assemblée nationale", "Assemblée nationale") { Kind = "assemblée" },
-        "SENAT" => new("senat", locator, "Sénat", "Sénat") { Kind = "assemblée" },
+        "ASSEMBLEE" => new("assemblee-nationale", locator, "Assemblée nationale", "Assemblée nationale") { Kind = "assemblée", Identifiers = [Dila.Assembly] },
+        "SENAT" => new("senat", locator, "Sénat", "Sénat") { Kind = "assemblée", Identifiers = [Dila.Senate] },
         _ => new(id, locator, label, label)
         {
             Kind = type == "MINISTERE" ? "ministère" : "organe parlementaire", Identifiers = [new("assemblee:organe", id)],

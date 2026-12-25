@@ -11,6 +11,10 @@ public sealed class AssembleeTests
     private static readonly Row[] Rows = Read("AMO20");
 
     [Fact]
+    public void TheChamberCarriesItsDirectoryNumber() =>
+        Assert.Equal([Dila.Assembly], Rows.OfType<Claim>().First(c => c.Kind == "mandat" && c.Org!.Key == "assemblee-nationale").Org!.Identifiers);
+
+    [Fact]
     public void ADeputyHasDatedMandatesAndNamedStaff()
     {
         var deputy = Rows.OfType<PersonMention>().Single(p => p.Key == "PA841605");
