@@ -306,7 +306,9 @@ CREATE TABLE search_entry (
     entity_id  uuid NOT NULL,
     text       text NOT NULL,                   -- ce qui est affiché
     normalized text NOT NULL,                   -- ce qui est comparé, sans accents
-    weight     real NOT NULL,
+    weight     real NOT NULL,                   -- 1 pour un nom, moins pour une fonction
     PRIMARY KEY (kind, entity_id, normalized)
 );
-CREATE INDEX ON search_entry USING gin (normalized public.gin_trgm_ops);
+-- Un nom se cherche à une faute près, une fonction par ses mots.
+CREATE INDEX ON search_entry USING gin (normalized public.gin_trgm_ops) WHERE weight = 1;
+CREATE INDEX ON search_entry USING gin (normalized public.gin_trgm_ops) WHERE weight < 1;
