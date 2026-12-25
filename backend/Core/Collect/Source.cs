@@ -1,8 +1,10 @@
+using System.Text.Json;
 using Demotrack.Core.Reading;
+using Demotrack.Core.Sources;
 
 namespace Demotrack.Core.Collect;
 
-// Un fichier proposé par un producteur. Archived : le nom désigne un contenu qui ne change plus,
+// Un fichier proposé par un producteur. Archived : l'adresse désigne un contenu qui ne change plus,
 // il n'est donc téléchargé qu'une fois.
 internal sealed record RemoteFile(string ExternalId, string Url, DateOnly? PublishedOn = null, bool Archived = false);
 
@@ -26,9 +28,31 @@ internal abstract class Source
 
     // Date d'édition écrite dans le fichier, quand l'adresse ne la donne pas.
     internal virtual DateOnly? PublishedOn(Stream content) => null;
+
+    // Lecture du JSON : une valeur absente ou vide vaut null.
+    protected static string? Text(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value)
+        && value.ValueKind is JsonValueKind.String or JsonValueKind.Number && value.ToString().Trim() is { Length: > 0 } text ? text : null;
+
+    protected static IEnumerable<(JsonElement Item, int Index)> Items(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Array
+            ? value.EnumerateArray().Select((item, index) => (item, index)) : [];
+
+    protected static IEnumerable<string> Strings(JsonElement element, string name) =>
+        Items(element, name).Select(i => i.Item.ToString().Trim()).Where(s => s.Length > 0);
+
+    // Seules les valeurs présentes sont gardées.
+    protected static IReadOnlyDictionary<string, string> Attributes(params ReadOnlySpan<(string Name, string? Value)> values)
+    {
+        var kept = new Dictionary<string, string>();
+        foreach (var (name, value) in values)
+            if (!string.IsNullOrWhiteSpace(value))
+                kept.Add(name, value);
+        return kept;
+    }
 }
 
 internal static class Registry
 {
-    internal static readonly IReadOnlyList<Source> Sources = [];
+    internal static readonly IReadOnlyList<Source> Sources = [new Dila()];
 }

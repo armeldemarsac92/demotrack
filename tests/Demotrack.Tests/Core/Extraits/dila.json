@@ -1,0 +1,109 @@
+{
+ "service": [
+  {
+   "id": "03041079-fa6d-45b6-9961-6c9103209bd3",
+   "nom": "Comités, conseils et commissions - Premier ministre",
+   "sigle": "",
+   "siren": "",
+   "siret": "",
+   "type_repertoire": "Répertoire",
+   "type_organisme": "",
+   "ancien_nom": [],
+   "url_service_public": "",
+   "date_modification": "12/05/2025 10:05:33",
+   "hierarchie": [
+    {
+     "type_hierarchie": "Service Fils",
+     "service": "f5ee5718-8c91-4075-a572-b3fb3fac3de7"
+    },
+    {
+     "type_hierarchie": "Service Fils",
+     "service": "9edad6de-22d3-4720-ac67-78a6acfa61bd"
+    }
+   ],
+   "affectation_personne": []
+  },
+  {
+   "id": "0001945a-3c57-4271-b3cd-38ce8ff2c696",
+   "nom": "Direction de l'information légale et administrative",
+   "sigle": "Dila",
+   "siren": "130009186",
+   "siret": "13000918600011",
+   "type_repertoire": "",
+   "type_organisme": "Administration centrale (ou Ministère)",
+   "ancien_nom": [],
+   "url_service_public": "https://lannuaire.service-public.gouv.fr/gouvernement/0001945a-3c57-4271-b3cd-38ce8ff2c696",
+   "date_modification": "31/08/2026 10:30:14",
+   "hierarchie": [
+    {
+     "type_hierarchie": "Service Fils",
+     "service": "68c54a12-2377-4d44-b170-c210312d37b6"
+    },
+    {
+     "type_hierarchie": "Service Fils",
+     "service": "53735d1c-3257-47ad-9197-63fd7edfac36"
+    }
+   ],
+   "affectation_personne": [
+    {
+     "personne": {
+      "nom": "LEHIDEUX",
+      "prenom": "Véronique",
+      "civilite": "Mme",
+      "grade": "ingénieure générale des ponts, des eaux et des forêts",
+      "texte_reference": [
+       {
+        "libelle": "JORF n°0205 du 4 septembre 2025",
+        "valeur": "https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000052184891"
+       }
+      ]
+     },
+     "fonction": "Directrice"
+    },
+    {
+     "personne": {},
+     "fonction": "Conseiller à la sécurité du numérique (CSN) et à la gestion des risques"
+    }
+   ]
+  },
+  {
+   "id": "68c54a12-2377-4d44-b170-c210312d37b6",
+   "nom": "Sous-direction des publics et des produits",
+   "sigle": "SDPP",
+   "siren": "",
+   "siret": "",
+   "type_repertoire": "",
+   "type_organisme": "Administration centrale (ou Ministère)",
+   "ancien_nom": [],
+   "url_service_public": "https://lannuaire.service-public.gouv.fr/gouvernement/68c54a12-2377-4d44-b170-c210312d37b6",
+   "date_modification": "21/10/2026 11:46:37",
+   "hierarchie": [
+    {
+     "type_hierarchie": "Service Fils",
+     "service": "1f3fd791-783b-44f3-ade7-3e9cad61ec6a"
+    },
+    {
+     "type_hierarchie": "Service Fils",
+     "service": "0c794bab-8254-4af2-91cd-f7f57d8ebef8"
+    }
+   ],
+   "affectation_personne": [
+    {
+     "personne": {
+      "nom": "JOSSE",
+      "prenom": "Lucile",
+      "civilite": "Mme",
+      "grade": "administratrice de l'État",
+      "texte_reference": [
+       {
+        "libelle": "JORF n°0203 du 1 septembre 2026",
+        "valeur": "https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000054782400"
+       }
+      ]
+     },
+     "fonction": "Sous-directrice"
+    }
+   ]
+  }
+ ]
+}
