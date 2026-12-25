@@ -151,7 +151,7 @@ internal static class Organizations
             if (Distinct(found) == 1 && !found.Any(i => mentions[i].Attributes.ContainsKey(Partial) || Contradicted(i)))
                 Join([.. found, .. same], name.Place is null ? "seul organisme de ce nom dans le répertoire" : "seul organisme de ce nom dans ce département", false);
             else if (Ask(same, found) is { } choice && found.Where(i => mentions[i].Identifiers[0].Value == choice).ToArray() is { Length: > 0 } chosen)
-                Join([.. chosen, .. same], "choisi par un modèle de langage entre des organismes du même nom", false);
+                Join([.. chosen, .. same], Dilemma.Reason, false);
             else if (found.Length > 0)
                 ambiguous.Add(same[0]);
         }

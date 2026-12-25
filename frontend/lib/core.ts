@@ -24,7 +24,7 @@ export type Person = {
   episodes: Episode[];
 };
 export type Organization = {
-  id: string; name: string; kind: string | null; sector: string | null; siren: string | null; sirenLevel: Level | null; sameLegalUnit: Reference[]; identified: boolean; overridden: boolean; names: string[];
+  id: string; name: string; kind: string | null; sector: string | null; siren: string | null; sirenLevel: Level | null; chosen: boolean; sameLegalUnit: Reference[]; identified: boolean; overridden: boolean; names: string[];
   parents: Link[]; children: Link[]; formerParents: FormerLink[]; formerChildren: FormerLink[]; association: { id: string; number: string; created: string | null; closed: string | null } | null; formerNames: { id: string; name: string; from: string | null; until: string }[]; replaces: Succession[]; replacedBy: Succession[];
   listed: { from: string; to: string; current: boolean } | null; total: number; episodes: Episode[];
 };
