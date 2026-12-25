@@ -6,6 +6,9 @@ namespace Demotrack.Core.Build;
 // Key : les mots qui comptent. Form : la forme juridique. Place : une précision de lieu entre parenthèses. Role : le poste, quand la déclaration mélange les deux.
 internal sealed record OrgName(string Key, string? Form, string? Acronym, string? Place, string? Role)
 {
+    // La question à poser à un répertoire : le nom, et le lieu s'il est précisé.
+    internal string Asked => Place is null ? Key : $"{Key}|{Place}";
+
     // Le nom que ce sigle abrège, forme comprise : « société nationale des chemins de fer français ».
     internal bool Explains => Acronym is not null && Key.Contains(' ') && OrgNames.IsAcronym(Acronym, Long);
     internal required string Long { get; init; }
@@ -43,6 +46,21 @@ internal static partial class OrgNames
         text = Cut(text, FormLast(), m => form ??= Family(m.Groups["form"].Value));
         return new(Words(text), form, acronym, place, role) { Long = whole };
     }
+
+    // Une forme écrite et une nature juridique SIRENE se contredisent-elles ? Une coopérative peut avoir plusieurs natures.
+    internal static bool Fits(string? form, string nature) => form switch
+    {
+        "sas" or "selas" => nature.StartsWith("57", StringComparison.Ordinal),
+        "sarl" or "selarl" => nature.StartsWith("54", StringComparison.Ordinal),
+        "sa" or "sem" or "spl" => nature[..2] is "55" or "56",
+        "sci" => nature.StartsWith("65", StringComparison.Ordinal),
+        "snc" => nature.StartsWith("52", StringComparison.Ordinal),
+        "association" => nature.StartsWith("92", StringComparison.Ordinal),
+        "gip" => nature.StartsWith("74", StringComparison.Ordinal),
+        "epic" => nature.StartsWith("41", StringComparison.Ordinal),
+        "gie" => nature.StartsWith("62", StringComparison.Ordinal),
+        _ => true
+    };
 
     // Les sigles que les libellés expliquent eux-mêmes : « Agence française de développement (AFD) ». Un sigle à deux sens n'en a aucun.
     internal static IReadOnlyDictionary<string, string> Acronyms(IEnumerable<OrgName> names) =>

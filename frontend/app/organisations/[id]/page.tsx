@@ -44,7 +44,12 @@ export default async function OrganizationPage(props: Props) {
       <header className="page-heading">
         <div className="overline"><Building2 size={18} aria-hidden="true" /> {kind ?? "Organisme"}</div>
         <h1>{name}</h1>
-        {siren && <p>SIREN {siren}</p>}
+        {siren && (
+          <p>
+            <a className="text-link" href={`https://annuaire-entreprises.data.gouv.fr/entreprise/${siren}`} target="_blank" rel="noreferrer">SIREN {siren}</a>
+            {organization.sirenLevel === "probable" && ", probable : seul organisme de ce nom au répertoire SIRENE"}
+          </p>
+        )}
         {!organization.identified && <p>Nom cité dans une déclaration ou un acte. Cet organisme n’est pas encore rattaché à un référentiel officiel.</p>}
       </header>
       <div className="profile-columns">
@@ -72,10 +77,11 @@ export default async function OrganizationPage(props: Props) {
           )}
           <ReportError path={`/organisations/${id}`} />
         </div>
-        {(parents.length > 0 || children.length > 0 || names.length > 0) && (
+        {(parents.length > 0 || children.length > 0 || names.length > 0 || organization.sameLegalUnit.length > 0) && (
           <aside className="profile-sidebar" aria-label="Organisation">
             {parents.length > 0 && <><h3>Rattaché à</h3><Links items={parents} /></>}
             {children.length > 0 && <><h3>Services rattachés ({children.length})</h3><Links items={children} /></>}
+            {organization.sameLegalUnit.length > 0 && <><h3>Même personne morale</h3><Links items={organization.sameLegalUnit} /></>}
             {names.length > 0 && <><h3>Autres écritures</h3><ul className="hierarchy">{names.map((other) => <li key={other}>{other}</li>)}</ul></>}
           </aside>
         )}

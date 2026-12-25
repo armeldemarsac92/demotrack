@@ -16,6 +16,8 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
 
     public long? Links { get; init; }
 
+    public Lookup? Names { get; init; }
+
     private const double VolumeKept = 0.90;
     private const double PrecisionFloor = 0.98;
 
@@ -57,6 +59,9 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
         Line("Personnes", People, previous?.People);
         Line("Organismes", Organizations, previous?.Organizations);
         Line("Organismes non identifiés", Unidentified ?? 0, previous?.Unidentified);
+        if (Names is { } found && found.Linked + found.Ambiguous + found.Unknown is > 0 and var all)
+            foreach (var (part, now, before) in new[] { ("rattachés", found.Linked, previous?.Names?.Linked), ("ambigus", found.Ambiguous, previous?.Names?.Ambiguous), ("introuvables", found.Unknown, previous?.Names?.Unknown) })
+                Line($"  noms {part} ({(double)now / all:P1})", now, before);
         Line("Épisodes", Episodes, previous?.Episodes);
         Line("Liens", Links ?? 0, previous?.Links);
         text.AppendLine($"{"Fiches par nom distinct",-28}{CardsPerName,12:0.00}   avant : {previous?.CardsPerName.ToString("0.00") ?? "—"}");

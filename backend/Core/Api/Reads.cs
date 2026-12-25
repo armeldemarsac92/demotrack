@@ -23,7 +23,7 @@ internal sealed record MatchShown(string Source, string Name, string Level, stri
 internal sealed record HomonymShown(Guid Id, string Name, EpisodeShown? Latest);
 internal sealed record PersonShown(Guid Id, string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden,
     MatchShown[] Matches, HomonymShown[] Homonyms, EpisodeShown[] Episodes);
-internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? Siren, bool Identified, string[] Names,
+internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? Siren, string? SirenLevel, Reference[] SameLegalUnit, bool Identified, string[] Names,
     Reference[] Parents, Reference[] Children, long Total, EpisodeShown[] Episodes);
 // File et Sha256 : le fichier lu, que le repère situe. Son empreinte prouve qu'il n'a pas changé.
 internal sealed record EvidenceShown(ProofShown Proof, string File, string Sha256, EpisodeShown Episode);
@@ -66,7 +66,7 @@ internal static class Reads
         internal ProofShown Shown => new(Id, Source, Url, Exact, License, EditionOn, CheckedOn, Locator, Excerpt, (string[])Proves, Level) { Reasons = (string[]?)Reasons };
     }
     private sealed record PersonRow(string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden);
-    private sealed record OrgRow(string Name, string? Kind, string? Sector, string? Siren, bool Identified, long Total, Array? Names);
+    private sealed record OrgRow(string Name, string? Kind, string? Sector, string? Siren, bool Identified, bool Deduced, long Total, Array? Names);
 
     // La fiche actuelle, même quand l'adresse demandée est une ancienne.
     private static Task<Guid?> CurrentAsync(NpgsqlConnection db, string kind, Guid id, CancellationToken token) => db.ExecuteScalarAsync<Guid?>(new CommandDefinition($"""
@@ -106,7 +106,9 @@ internal static class Reads
         if (await CurrentAsync(db, "org", asked, token) is not { } id)
             return null;
         var org = await db.QuerySingleAsync<OrgRow>(new CommandDefinition($"""
-            SELECT name, kind, sector, siren, identified, (SELECT count(*) FROM {Live}.episode WHERE org_id = @id) AS total,
+            SELECT name, kind, sector, siren, identified,
+                NOT EXISTS (SELECT FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id
+                    WHERE k.org_id = @id AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "siren")') AND NOT m.attributes ? '{Organizations.Asked}') AS deduced, (SELECT count(*) FROM {Live}.episode WHERE org_id = @id) AS total,
                 (SELECT array_agg(DISTINCT m.label) FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id WHERE k.org_id = @id) AS names
             FROM {Live}.org WHERE id = @id
             """, new { id }, cancellationToken: token));
@@ -114,7 +116,9 @@ internal static class Reads
             SELECT e.from_id = @id, o.id, o.name FROM {Live}.edge e JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
             WHERE e.kind IN ('rattachement', 'classement') AND (e.from_id = @id OR e.to_id = @id) ORDER BY o.name, o.id
             """, new { id }, cancellationToken: token))).ToArray();
-        return new(id, org.Name, org.Kind, org.Sector, org.Siren, org.Identified, (string[]?)org.Names ?? [],
+        var same = org.Siren is null ? [] : await db.QueryAsync<(Guid Id, string Name)>(new CommandDefinition(
+            $"SELECT id, name FROM {Live}.org WHERE siren = @Siren AND id <> @id ORDER BY name, id LIMIT {PageSize}", new { org.Siren, id }, cancellationToken: token));
+        return new(id, org.Name, org.Kind, org.Sector, org.Siren, org.Siren is null ? null : org.Deduced ? "probable" : "établi", [.. same.Select(s => new Reference(s.Id, s.Name))], org.Identified, (string[]?)org.Names ?? [],
             [.. links.Where(l => l.Parent).Select(l => new Reference(l.Id, l.Name))], [.. links.Where(l => !l.Parent).Select(l => new Reference(l.Id, l.Name))], org.Total,
             await EpisodesAsync(db, $"""
                 WHERE e.org_id = @id ORDER BY s.state NOT IN ('en cours', 'à venir'),

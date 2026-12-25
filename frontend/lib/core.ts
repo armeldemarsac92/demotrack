@@ -20,7 +20,7 @@ export type Person = {
   episodes: Episode[];
 };
 export type Organization = {
-  id: string; name: string; kind: string | null; sector: string | null; siren: string | null; identified: boolean; names: string[];
+  id: string; name: string; kind: string | null; sector: string | null; siren: string | null; sirenLevel: Level | null; sameLegalUnit: Reference[]; identified: boolean; names: string[];
   parents: Reference[]; children: Reference[]; total: number; episodes: Episode[];
 };
 export type Evidence = { proof: Proof; file: string; sha256: string; episode: Episode };
@@ -37,6 +37,7 @@ export type State = {
 export const PAGE_SIZE = 100;
 
 export const sourceNames: Record<string, string> = {
+  entreprises: "Répertoire SIRENE des entreprises",
   dila: "Annuaire de l’administration",
   hatvp: "Déclaration à la HATVP",
   assemblee: "Assemblée nationale",

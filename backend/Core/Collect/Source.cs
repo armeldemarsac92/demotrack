@@ -19,6 +19,9 @@ internal abstract class Source
     internal abstract string License { get; }
     internal virtual TimeSpan Every => TimeSpan.FromDays(1);
 
+    // Le temps laissé au producteur avant chaque requête.
+    internal virtual TimeSpan Pause => TimeSpan.Zero;
+
     internal abstract Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token);
 
     // À augmenter quand la lecture change : les lignes sont effacées et les fichiers conservés sont relus.
@@ -66,7 +69,15 @@ internal abstract class Source
     }
 }
 
+// Une source interrogée nom par nom, pour les organismes qu'aucune autre n'identifie.
+internal abstract class LookupSource : Source
+{
+    internal sealed override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) => Task.FromResult<IReadOnlyList<RemoteFile>>([]);
+
+    internal abstract IEnumerable<RemoteFile> Lookups(IEnumerable<string> labels);
+}
+
 internal static class Registry
 {
-    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp(), new Assemblee(), new Senat(), new Jorf(), new Rne()];
+    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp(), new Assemblee(), new Senat(), new Jorf(), new Rne(), new Entreprises()];
 }

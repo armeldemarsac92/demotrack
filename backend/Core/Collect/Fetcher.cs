@@ -1,3 +1,4 @@
+using System.Net;
 using Dapper;
 using Npgsql;
 
@@ -11,7 +12,7 @@ internal sealed class Fetcher(NpgsqlDataSource database, FileStore files, HttpCl
     internal static HttpClient Client(IConfiguration configuration) => new(configuration["Demotrack:Sample"] is { Length: > 0 } sample ? new Sample(sample) : new SocketsHttpHandler())
     {
         Timeout = TimeSpan.FromMinutes(60),
-        DefaultRequestHeaders = { { "User-Agent", "Demotrack/1.0" } }
+        DefaultRequestHeaders = { { "User-Agent", "open-data-client/1.0" } }
     };
 
     // Une source en échec est signalée et n'arrête pas les autres.
@@ -26,7 +27,7 @@ internal sealed class Fetcher(NpgsqlDataSource database, FileStore files, HttpCl
             string? error = null;
             try
             {
-                foreach (var file in await source.ListAsync(client, token))
+                foreach (var file in source is LookupSource lookup ? await UnknownAsync(lookup, token) : await source.ListAsync(client, token))
                     if (await FetchAsync(source, file, token))
                         added++;
                     else
@@ -50,6 +51,33 @@ internal sealed class Fetcher(NpgsqlDataSource database, FileStore files, HttpCl
         return last is null || clock.GetUtcNow() - last.Value >= source.Every - TimeSpan.FromHours(1);
     }
 
+    // Les noms lus la veille et jamais demandés. Une collecte interrompue reprend où elle s'est arrêtée.
+    private async Task<IReadOnlyList<RemoteFile>> UnknownAsync(LookupSource source, CancellationToken token)
+    {
+        await using var db = await database.OpenConnectionAsync(token);
+        var labels = await db.QueryAsync<string>(new CommandDefinition(
+            "SELECT DISTINCT label FROM core.org_mention WHERE identifiers = '[]'", cancellationToken: token));
+        var known = (await db.QueryAsync<string>(new CommandDefinition(
+            "SELECT external_id FROM core.document WHERE source = @Name", new { source.Name }, cancellationToken: token))).ToHashSet();
+        return [.. source.Lookups(labels).Where(f => !known.Contains(f.ExternalId))];
+    }
+
+    // Un producteur saturé dit quand revenir. Au-delà d'une minute, la collecte reprendra la nuit suivante.
+    private async Task<HttpResponseMessage> GetAsync(Source source, string url, CancellationToken token)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            await Task.Delay(source.Pause, clock, token);
+            var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
+            var wait = response.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(2 * attempt);
+            if (response.StatusCode is not (HttpStatusCode.TooManyRequests or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout)
+                || attempt == 5 || wait > TimeSpan.FromMinutes(1))
+                return response;
+            response.Dispose();
+            await Task.Delay(wait, clock, token);
+        }
+    }
+
     private async Task<bool> FetchAsync(Source source, RemoteFile file, CancellationToken token)
     {
         await using var db = await database.OpenConnectionAsync(token);
@@ -58,7 +86,7 @@ internal sealed class Fetcher(NpgsqlDataSource database, FileStore files, HttpCl
             """, new { source.Name, file.ExternalId, file.Url, now = clock.GetUtcNow() }, cancellationToken: token)) > 0)
             return false;
 
-        using var response = await client.GetAsync(file.Url, HttpCompletionOption.ResponseHeadersRead, token);
+        using var response = await GetAsync(source, file.Url, token);
         response.EnsureSuccessStatusCode();
         await using var content = await response.Content.ReadAsStreamAsync(token);
         var (sha256, bytes) = await files.SaveAsync(source.Name, content, token);
