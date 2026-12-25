@@ -490,3 +490,6 @@ h3, h4 { line-height: 1.28; }
 .more { margin-top: 14px; }
 .more > summary { cursor: pointer; padding-block: 8px; color: var(--link); font-weight: 650; }
 .profile-sidebar > h3:first-child { margin-top: 0; }
+.search-with-filters { flex-wrap: wrap; }
+.search-filters { flex-basis: 100%; margin: 14px 0 0; }
+.search-more { margin-top: 14px; }

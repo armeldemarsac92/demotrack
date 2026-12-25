@@ -86,6 +86,13 @@ internal static class Reads
             await EpisodesAsync(db, "WHERE e.person_id = @id ORDER BY coalesce(e.starts_on, e.last_seen) DESC, e.title, e.id", new { id }, token));
     }
 
+    // La fonction exercée en dernier par chaque personne. Un groupe parlementaire ou une participation ne dit pas qui elle est.
+    internal static async Task<Dictionary<Guid, EpisodeShown>> LatestAsync(NpgsqlConnection db, Guid[] people, CancellationToken token) =>
+        (await EpisodesAsync(db, $"""
+            WHERE e.id IN (SELECT DISTINCT ON (person_id) id FROM {Live}.episode WHERE person_id = ANY(@people)
+                ORDER BY person_id, kind IN ('fonction parlementaire', 'participation financière'), coalesce(ends_on, last_seen) DESC, starts_on DESC NULLS LAST, id)
+            """, new { people }, token)).ToDictionary(e => e.Person.Id);
+
     // Les personnes en fonction d'abord, une présidence avant les membres : l'intitulé le plus rare, puis le plus court, passe devant. Puis les plus récentes.
     internal static async Task<OrganizationShown?> OrganizationAsync(NpgsqlConnection db, Guid asked, int page, CancellationToken token)
     {
