@@ -8,11 +8,11 @@ namespace Demotrack.Tests.Core;
 
 internal sealed class Fixture : IAsyncDisposable
 {
-    private readonly string folder = Directory.CreateTempSubdirectory("demotrack-").FullName;
+    internal string Folder { get; } = Directory.CreateTempSubdirectory("demotrack-").FullName;
     internal required CoreDatabase Database { get; init; }
     internal FakeWeb Web { get; } = new();
     internal Clock Clock { get; } = new(new DateTimeOffset(2026, 12, 1, 3, 0, 0, TimeSpan.Zero));
-    internal FileStore Files => new(folder);
+    internal FileStore Files => new(Folder);
 
     internal static async Task<Fixture> CreateAsync() => new() { Database = await CoreDatabase.CreateAsync() };
 
@@ -54,7 +54,7 @@ internal sealed class Fixture : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        Directory.Delete(folder, recursive: true);
+        Directory.Delete(Folder, recursive: true);
         await Database.DisposeAsync();
     }
 }
