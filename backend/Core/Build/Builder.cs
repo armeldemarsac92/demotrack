@@ -1,5 +1,6 @@
 using Dapper;
 using Demotrack.Core.Collect;
+using Demotrack.Core.Sources;
 using Npgsql;
 
 namespace Demotrack.Core.Build;
@@ -156,6 +157,7 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
             f.OrgId is { } org ? orgs[org].Card : null, f.OrgId is { } o ? orgs[o].Label : null, f.OtherPersonId is { } other ? people[other].Card : null,
             prepared[f.PersonId.Value].Acts, prepared[f.PersonId.Value].Ministry)));
         var sirens = organizations.Select((card, i) => (card.Siren, i)).ToDictionary(x => orgIds[x.i], x => x.Siren);
+        var bySiren = sirens.Where(o => o.Value is not null).ToLookup(o => o.Value!, o => o.Key);
         var written = matching.Cards.SelectMany((card, i) => card.SelectMany(m => Notices.Names(mentions[m.Mention])).Select(name => (Card: personIds[i], name))).Distinct().ToLookup(x => x.Card, x => x.name);
         episodes = Notices.Confirm(episodes, inputs.Facts, id => sirens[id], id => written[id]);
         await WriteAsync("episode", ["id", "person_id", "org_id", "kind", "title", "starts_raw", "starts_on", "starts_precision", "ends_raw", "ends_on", "ends_precision",
@@ -172,7 +174,7 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
         Step("liens");
         await WriteAsync("edge", ["id", "kind", "from_kind", "from_id", "to_kind", "to_id", "label", "starts_on", "ends_on", "last_seen", "episode_id",
                 "claim_id", "source", "record_key", "document_id", "locator", "excerpt"],
-            Edges.Build(episodes, inputs.Facts.Where(f => (f.OrgId is not { } a || orgs.ContainsKey(a)) && (f.OtherOrgId is not { } b || orgs.ContainsKey(b))), id => orgs[id].Card).Select(e => new object?[] { e.Id, e.Kind, e.FromPerson ? "personne" : "organisme", e.From,
+            Edges.Build(episodes, inputs.Facts.Where(f => (f.OrgId is not { } a || orgs.ContainsKey(a)) && (f.OtherOrgId is not { } b || orgs.ContainsKey(b))), id => orgs[id].Card, number => bySiren[number].Take(2).ToArray() is [var only] ? only : null).Select(e => new object?[] { e.Id, e.Kind, e.FromPerson ? "personne" : "organisme", e.From,
                 e.ToPerson ? "personne" : "organisme", e.To, e.Label, e.Start, e.End, e.Fact?.LastSeen, e.Episode, e.Fact?.Id, e.Fact?.Source, e.Fact?.Key, e.Fact?.Document, e.Fact?.Locator, e.Fact?.Excerpt }));
 
         Step("recherche");
@@ -180,7 +182,8 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
         var names = matching.Cards.SelectMany((card, i) => card.Select(m => mentions[m.Mention]).SelectMany(p => Texts("personne", personIds[i], 1f,
                 p.RawName, $"{p.GivenNames} {p.FamilyName}", p.UsageName is null ? null : $"{p.GivenNames} {p.UsageName}")))
             .Concat(organizations.SelectMany((card, i) => card.Members.SelectMany(m => Texts("organisme", orgIds[i], 1f,
-                m.Mention.Label, m.Mention.Attributes.GetValueOrDefault("sigle"), m.Mention.Attributes.GetValueOrDefault("anciens_noms")))));
+                m.Mention.Label, m.Mention.Attributes.GetValueOrDefault("sigle"), m.Mention.Attributes.GetValueOrDefault("anciens_noms")))))
+            .Concat(inputs.Facts.Where(f => f.Kind == SireneHistorique.Renaming).SelectMany(f => bySiren[f.Attributes["siren"]].SelectMany(card => Texts("organisme", card, 0.9f, f.Title))));
         var offices = episodes.SelectMany(e => Texts("personne", e.Person, 0.5f, e.Org is { } org ? $"{e.Title}, {shownOrgs[org]}" : e.Title));
         await WriteAsync("search_entry", ["kind", "entity_id", "text", "normalized", "weight"],
             names.Concat(offices).Where(e => e.Normalized != "").GroupBy(e => (e.Kind, e.Id, e.Normalized))

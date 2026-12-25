@@ -24,7 +24,7 @@ export type Person = {
 };
 export type Organization = {
   id: string; name: string; kind: string | null; sector: string | null; siren: string | null; sirenLevel: Level | null; sameLegalUnit: Reference[]; identified: boolean; names: string[];
-  parents: Reference[]; children: Reference[]; formerParents: FormerLink[]; formerChildren: FormerLink[]; replaces: Succession[]; replacedBy: Succession[];
+  parents: Reference[]; children: Reference[]; formerParents: FormerLink[]; formerChildren: FormerLink[]; formerNames: { name: string; from: string | null; until: string }[]; replaces: Succession[]; replacedBy: Succession[];
   listed: { from: string; to: string; current: boolean } | null; total: number; episodes: Episode[];
 };
 export type Evidence = { proof: Proof; file: string; sha256: string; episode: Episode };
@@ -42,6 +42,7 @@ export const PAGE_SIZE = 100;
 
 export const sourceNames: Record<string, string> = {
   entreprises: "Répertoire SIRENE des entreprises",
+  "sirene-historique": "Historique SIRENE (Insee)",
   communes: "Répertoire des communes (INSEE et DGCL)",
   operateurs: "Opérateurs de l’État (Direction du budget)",
   bodacc: "Annonces commerciales (BODACC)",

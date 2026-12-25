@@ -14,6 +14,7 @@ const percent = (value: number) => `${number.format(Math.floor(value * 1000) / 1
 const uses: Record<string, string> = {
   dila: "Les services de l’État, leur hiérarchie et leurs responsables. Une édition par mois est lue pour le passé. Les responsables n’y sont nommés que depuis août 2023.",
   entreprises: "Le numéro officiel des organismes cités par leur seul nom, quand un seul organisme porte ce nom.",
+  "sirene-historique": "Les anciens noms des organismes et les sociétés reprises par une autre.",
   communes: "Le numéro officiel des communes, leurs fusions depuis 1943 et leurs intercommunalités.",
   operateurs: "Les opérateurs de l’État, leur programme budgétaire et le ministère qui le porte.",
   bodacc: "Les dirigeants publiés par les entreprises, pour confirmer une fonction déclarée.",

@@ -13,7 +13,7 @@ public sealed class EdgesTests
     public void AnEpisodeLinksThePersonToTheOrganizationAndToTheEmployer()
     {
         var episode = new Episode(Guid.NewGuid(), Alix, Service, Sam, "collaboration parlementaire", "Collaboratrice", new("2024", new(2024, 1, 1), "year"), null, Day, Day, true, []);
-        var edges = Edges.Build([episode, episode with { Id = Guid.NewGuid(), Org = null, Other = null }], [], id => id);
+        var edges = Edges.Build([episode, episode with { Id = Guid.NewGuid(), Org = null, Other = null }], [], id => id, _ => null);
         Assert.Equal([("collaboration parlementaire", Service, false), ("travaille pour", Sam, true)], edges.Select(e => (e.Kind, e.To, e.ToPerson)));
         Assert.All(edges, e => Assert.Equal((Alix, episode.Id, "Collaboratrice", new DateOnly(2024, 1, 1), null), (e.From, e.Episode!.Value, e.Label, e.Start!.Value, e.End)));
     }
@@ -25,7 +25,7 @@ public sealed class EdgesTests
         var recent = old with { Id = Guid.NewGuid(), Key = "2", LastSeen = Day.AddDays(7) };
         // Deux libellés réunis dans une même fiche ne donnent pas un organisme rattaché à lui-même.
         var loop = old with { Id = Guid.NewGuid(), OtherOrgId = Service };
-        var edge = Assert.Single(Edges.Build([], [old, recent, loop], id => id));
+        var edge = Assert.Single(Edges.Build([], [old, recent, loop], id => id, _ => null));
         Assert.Equal((Service, Parent, "2"), (edge.From, edge.To, edge.Fact!.Key));
     }
 

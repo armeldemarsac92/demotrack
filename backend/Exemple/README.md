@@ -10,4 +10,5 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Opérateurs de l'État : quatre organismes.
 - Communes : seulement celles que citent ces déclarations.
 - Fusions et intercommunalités : trois exemples.
+- Historique SIRENE : douze organismes, dont Orange, Engie et le Crédit du Nord.
 - `records` : la réponse vide du BODACC.

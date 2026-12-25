@@ -80,11 +80,14 @@ internal sealed class Reader(NpgsqlDataSource database, FileStore files)
     private async Task<List<(Guid Id, string Sha256, Edition Edition)>> PendingAsync(Source source, CancellationToken token)
     {
         await using var db = await database.OpenConnectionAsync(token);
+        var kept = source.Keeping is { } asked ? (await db.QueryAsync<string>(new CommandDefinition(asked, commandTimeout: 0, cancellationToken: token))).ToHashSet() : [];
         return [.. (await db.QueryAsync<(Guid, string, string, string, DateOnly)>(new CommandDefinition("""
             SELECT id, sha256, external_id, url, coalesce(published_on, (fetched_at AT TIME ZONE 'UTC')::date)
-            FROM core.document WHERE source = @Name AND reader_version IS NULL ORDER BY 5, external_id, sha256
-            """, new { source.Name }, cancellationToken: token)))
-            .Select(row => (row.Item1, row.Item2, new Edition(row.Item3, row.Item4, row.Item5)))];
+            FROM core.document d WHERE source = @Name AND (reader_version IS NULL
+                OR @again AND NOT EXISTS (SELECT FROM core.document n WHERE n.source = d.source AND n.external_id = d.external_id AND n.published_on > d.published_on))
+            ORDER BY 5, external_id, sha256
+            """, new { source.Name, again = source.Keeping is not null }, cancellationToken: token)))
+            .Select(row => (row.Item1, row.Item2, new Edition(row.Item3, row.Item4, row.Item5) { Kept = kept }))];
     }
 
     private async Task<SortedDictionary<string, int>> ReadAsync(Source source, Guid document, string sha256, Edition edition, CancellationToken token)

@@ -32,7 +32,7 @@ function Links({ items }: { items: (Reference | FormerLink | Succession)[] }) {
 
 export default async function OrganizationPage(props: Props) {
   const { organization, page } = await read(props);
-  const { id, name, kind, siren, parents, children, formerParents, formerChildren, replaces, replacedBy, listed, episodes, total } = organization;
+  const { id, name, kind, siren, parents, children, formerParents, formerChildren, formerNames, replaces, replacedBy, listed, episodes, total } = organization;
   const current = episodes.filter(isActive);
   const past = episodes.filter((e) => !isActive(e));
   // Deux écritures qui ne diffèrent que par la casse ou les accents n'apprennent rien.
@@ -78,8 +78,9 @@ export default async function OrganizationPage(props: Props) {
           )}
           <ReportError path={`/organisations/${id}`} />
         </div>
-        {(parents.length + children.length + formerParents.length + formerChildren.length + replaces.length + replacedBy.length > 0 || names.length > 0 || organization.sameLegalUnit.length > 0) && (
+        {(parents.length + children.length + formerParents.length + formerChildren.length + formerNames.length + replaces.length + replacedBy.length > 0 || names.length > 0 || organization.sameLegalUnit.length > 0) && (
           <aside className="profile-sidebar" aria-label="Organisation">
+            {formerNames.length > 0 && <><h2>Anciens noms</h2><ul className="hierarchy">{formerNames.map((former) => <li key={former.until}>{former.name}<p className="note">{former.from ? `Du ${showDay(former.from)} au ${showDay(former.until)}` : `Jusqu’au ${showDay(former.until)}`}</p></li>)}</ul><p className="note"><a className="text-link" href={`https://annuaire-entreprises.data.gouv.fr/entreprise/${siren}`} rel="noreferrer">Base SIRENE, Insee</a></p></>}
             {replacedBy.length > 0 && <><h2>Remplacée par</h2><Links items={replacedBy} /></>}
             {replaces.length > 0 && <><h2>Remplace</h2><Links items={replaces} /></>}
             {parents.length > 0 && <><h2>Rattaché à</h2><Links items={parents} /></>}
