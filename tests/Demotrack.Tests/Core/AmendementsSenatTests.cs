@@ -35,7 +35,7 @@ public sealed class AmendementsSenatTests
     [Fact]
     public void AnAmendmentWithdrawnBeforeTheSittingIsNotAttributed()
     {
-        Assert.DoesNotContain(Rows.OfType<Activity>(), a => a.Title.StartsWith("Amendement n° 52", StringComparison.Ordinal));
+        Assert.Equal("Retiré avant la séance", Amendment("Amendement n° 52 rectifié").Status);
         Assert.DoesNotContain(Rows.OfType<Participation>(), p => p.Person!.Key == "19569H");
     }
 

@@ -81,12 +81,6 @@ internal sealed class AmendementsSenat : Source
         foreach (var amendment in filed.Values)
         {
             var id = $"senat-{amendment.Text}-{amendment.Number}";
-            // Le Sénat efface lui-même l'auteur d'un amendement retiré avant la séance.
-            if (amendment.Depositor == Nobody)
-            {
-                yield return new Rejection(id, amendment.Locator, "amendement retiré avant la séance, sans auteur publié");
-                continue;
-            }
             if (!texts.TryGetValue(amendment.Text, out var text))
             {
                 yield return new Rejection(id, amendment.Locator, "amendement d'un texte absent du fichier");
@@ -94,26 +88,25 @@ internal sealed class AmendementsSenat : Source
             }
             var place = places.GetValueOrDefault(amendment.Place ?? "");
             var title = $"Amendement n° {amendment.Number}{(amendment.Revision > 0 ? " rectifié" : "")}";
+            // Le premier signataire est l'auteur. Sans liste, le déposant l'est s'il est sénateur : le Gouvernement, un groupe ou une commission ne sont pas des personnes.
+            // Le Sénat efface lui-même l'auteur d'un amendement retiré avant la séance.
+            var signed = (signatures.GetValueOrDefault(amendment.Id) ?? [new(amendment.Depositor, 0, amendment.Locator)]).Where(s => senators.ContainsKey(s.Senator)).OrderBy(s => s.Rank)
+                .Select(s => (Signature: s, Senator: senators[s.Senator], Role: s.Rank == 0 ? AmendementsAssemblee.Author : AmendementsAssemblee.Cosigner)).ToArray();
             var activity = new Activity(id, amendment.Locator, $"{title}{(place is null ? "" : $", {place}")}", AmendementsAssemblee.Kind, title)
             {
                 Starts = SourceDate.Parse(amendment.On),
-                Status = outcomes.GetValueOrDefault(amendment.Outcome ?? "") ?? (amendment.Refused ? "Irrecevable" : null),
-                Details = Attributes((AmendementsAssemblee.BillKey, text.Bill.Key), ("article", place), ("page", $"https://www.senat.fr/amendements/{text.Folder}/Amdt_{amendment.Number}.html"))
+                Status = amendment.Depositor == Nobody ? "Retiré avant la séance" : outcomes.GetValueOrDefault(amendment.Outcome ?? "") ?? (amendment.Refused ? "Irrecevable" : null),
+                Details = Attributes((AmendementsAssemblee.BillKey, text.Bill.Key), ("article", place), (AmendementsAssemblee.Signed, AmendementsAssemblee.Digest(signed.Select(s => (s.Senator.Matricule, s.Role)))),
+                    ("page", $"https://www.senat.fr/amendements/{text.Folder}/Amdt_{amendment.Number}.html"))
             };
             yield return activity;
-
-            // Le premier signataire est l'auteur. Sans liste, le déposant l'est s'il est sénateur : le Gouvernement, un groupe ou une commission ne sont pas des personnes.
-            var signed = signatures.GetValueOrDefault(amendment.Id) ?? [new(amendment.Depositor, 0, amendment.Locator)];
-            foreach (var signature in signed.OrderBy(s => s.Rank))
+            foreach (var (signature, senator, role) in signed)
             {
-                if (!senators.TryGetValue(signature.Senator, out var senator))
-                    continue;
                 if (!signers.TryGetValue(senator.Matricule, out var person))
                 {
                     signers.Add(senator.Matricule, person = new(senator.Matricule, senator.Locator, senator.Matricule, "", "", "") { Identifiers = [new("senat", senator.Matricule)] });
                     yield return person;
                 }
-                var role = signature.Rank == 0 ? AmendementsAssemblee.Author : AmendementsAssemblee.Cosigner;
                 yield return new Participation($"{id}:{senator.Matricule}", signature.Locator, role, activity, role) { Person = person };
             }
         }

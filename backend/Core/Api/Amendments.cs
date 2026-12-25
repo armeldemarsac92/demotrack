@@ -22,9 +22,8 @@ internal static class Amendments
             return null;
         // Un amendement corrigé garde sa clé : sa version la plus récente l'emporte.
         var rows = (await db.QueryAsync<Row>(new CommandDefinition($"""
-            WITH signed AS MATERIALIZED (SELECT DISTINCT ON (t.record_key) t.activity_id, t.role, t.document_id FROM core.participation t
-                WHERE t.person_id = ANY (ARRAY(SELECT mention_id FROM {Database.Live}.person_member WHERE person_id = @id)) AND t.role IN ('{AmendementsAssemblee.Author}', '{AmendementsAssemblee.Cosigner}') AND t.{Ballots.Published}
-                ORDER BY t.record_key, t.last_seen DESC, t.id),
+            WITH signed AS MATERIALIZED (SELECT t.activity_id, t.role, t.document_id FROM core.participation t
+                WHERE t.person_id = ANY (ARRAY(SELECT mention_id FROM {Database.Live}.person_member WHERE person_id = @id)) AND t.role IN ('{AmendementsAssemblee.Author}', '{AmendementsAssemblee.Cosigner}') AND t.{Ballots.Published}),
             listed AS (SELECT a.* FROM signed s JOIN core.activity a ON a.id = s.activity_id WHERE s.role = @role ORDER BY a.starts_on DESC NULLS LAST, a.record_key DESC LIMIT @size OFFSET @skip)
             SELECT n.authored, n.cosigned, n.documents, a.record_key AS key, a.title, a.details->>'article' AS place, a.starts_raw AS startsRaw, a.starts_on AS startsOn, a.starts_precision AS startsPrecision, a.status, a.details->>'page' AS url, b.title AS bill, b.details->>'page' AS billUrl
             FROM (SELECT count(*) FILTER (WHERE role = '{AmendementsAssemblee.Author}') AS authored, count(*) FILTER (WHERE role = '{AmendementsAssemblee.Cosigner}') AS cosigned, array_agg(DISTINCT document_id) AS documents FROM signed) n LEFT JOIN listed a ON true
