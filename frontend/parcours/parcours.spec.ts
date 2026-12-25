@@ -94,6 +94,25 @@ test("Un scrutin montre qui a voté, et la fiche de chacun", async ({ page }) =>
   await expect(page.getByRole("heading", { level: 1 })).toContainText(/Carlotti/i);
 });
 
+test("une loi se suit de son dépôt à sa promulgation, avec ceux qui l'ont portée", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Textes de loi" }).click();
+  await page.getByRole("searchbox", { name: "Sujet ou numéro de loi" }).fill("2025-379");
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await page.getByRole("link", { name: /sûreté dans les transports/ }).click();
+  await expect(page.getByText("Loi n° 2025-379 du 28 avril 2025")).toBeVisible();
+  const path = page.getByRole("region", { name: "Le parcours du texte" });
+  await expect(path.getByRole("heading", { level: 3 })).toHaveText(["1ère lecture · Sénat", "1ère lecture · Assemblée nationale", "Commission Mixte Paritaire", "Conseil constitutionnel", "Promulgation de la loi"]);
+  await expect(path.getByText("Partiellement conforme")).toBeVisible();
+  // En commission mixte paritaire, chaque vote dit sa chambre.
+  await expect(path.getByText("18 mars 2025 · Assemblée nationale")).toBeVisible();
+  await fitsTheScreen(page);
+  await expect(page.getByText("Présenté par")).toContainText("Philippe Tabarot");
+  await path.getByRole("link", { name: "Nadine Bellurot" }).first().click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Nadine Bellurot");
+  expect((await page.goto("/textes/inconnu"))?.status()).toBe(404);
+});
+
 test("Un scrutin du Sénat dit quand le résultat et les noms diffèrent", async ({ page }) => {
   await page.goto("/scrutins/senat-2024-93");
   await expect(page.getByText("Pour : 114 dans le résultat, 115 dans la liste des noms.")).toBeVisible();

@@ -10,7 +10,7 @@ internal sealed record Tally(string Position, int? Published, int Named);
 // Person est vide quand aucune fiche ne porte l'identifiant du votant.
 internal sealed record VoteShown(string Official, Reference? Person, string Position, string? Note);
 internal sealed record BallotShown(string Key, string Number, string Title, DateShown? Date, string? Outcome, string? Type, bool EveryVoteNamed, Tally[] Tallies, VoteShown[] Votes,
-    string Source, string Url, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string File, string Sha256);
+    string Source, string Url, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string File, string Sha256, BillListed? Bill);
 
 // Un scrutin, désigné par son numéro officiel, avec la position de chacun.
 internal static class Ballots
@@ -42,6 +42,6 @@ internal static class Ballots
         return new(ballot.Key, details["numéro"], ballot.Title, ballot.StartsOn is { } on ? new(ballot.StartsRaw, on, ballot.StartsPrecision!) : null, ballot.Status, details.GetValueOrDefault("type"),
             details.GetValueOrDefault("publication") == ScrutinsAssemblee.EveryName,
             [.. ScrutinsAssemblee.Positions.Select(p => new Tally(p.Position, int.TryParse(details.GetValueOrDefault(p.Position), out var published) ? published : null, votes.Count(v => v.Position == p.Position)))],
-            votes, ballot.Source, details["page"], ballot.License, ballot.EditionOn, ballot.CheckedOn, ballot.Locator, ballot.File, ballot.Sha256);
+            votes, ballot.Source, details["page"], ballot.License, ballot.EditionOn, ballot.CheckedOn, ballot.Locator, ballot.File, ballot.Sha256, await Bills.OfAsync(db, details.GetValueOrDefault(DossiersLegislatifs.Key), token));
     }
 }

@@ -145,6 +145,10 @@ CREATE INDEX IF NOT EXISTS claim_org ON core.claim (org_id);
 CREATE INDEX IF NOT EXISTS claim_other_person ON core.claim (other_person_id) WHERE other_person_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS claim_other_org ON core.claim (other_org_id) WHERE other_org_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS activity_parent ON core.activity (parent_id) WHERE parent_id IS NOT NULL;
+-- Les scrutins d'un dossier, les amendements d'un texte, les textes d'un dossier du Sénat.
+CREATE INDEX IF NOT EXISTS activity_dossier ON core.activity ((details->>'dossier')) WHERE details->>'dossier' IS NOT NULL;
+CREATE INDEX IF NOT EXISTS activity_text ON core.activity ((details->>'texte')) WHERE kind = 'amendement';
+CREATE INDEX IF NOT EXISTS activity_page ON core.activity ((details->>'page')) WHERE kind = 'texte';
 CREATE INDEX IF NOT EXISTS participation_activity ON core.participation (activity_id);
 CREATE INDEX IF NOT EXISTS participation_person ON core.participation (person_id) WHERE person_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS participation_org ON core.participation (org_id) WHERE org_id IS NOT NULL;
