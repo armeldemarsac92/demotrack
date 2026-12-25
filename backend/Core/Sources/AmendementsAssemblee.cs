@@ -16,6 +16,7 @@ internal sealed partial class AmendementsAssemblee : Source
     internal const string Cosigner = "cosignataire";
     // Sous cette clé, l'amendement garde le numéro officiel du texte qu'il modifie.
     internal const string BillKey = "texte";
+    internal const string Signed = "signataires";
 
     private const string Site = "https://www.assemblee-nationale.fr/dyn/";
 
@@ -23,7 +24,7 @@ internal sealed partial class AmendementsAssemblee : Source
     internal override string License => "Licence ouverte · Assemblée nationale";
     // Quatre millions de signatures : une lecture par semaine suffit.
     internal override TimeSpan Every => TimeSpan.FromDays(7);
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 2;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
     {
@@ -83,18 +84,17 @@ internal sealed partial class AmendementsAssemblee : Source
         var page = Amended().Match(bill) is { Success: true } numbered && Text(named, "prefixeOrganeExamen") is { } scope
             ? $"{Site}{Text(amendment, "legislature")}/amendements/{int.Parse(numbered.Groups["number"].Value):D4}/{scope}/{number.Split(' ')[0]}" : $"{Site}opendata/{id}.json";
         var signer = Text(author, "typeAuteur");
+        // Le Gouvernement signe en son nom : aucune personne n'en est l'auteur.
+        var actors = signer == "Gouvernement" ? [] : (Text(author, "acteurRef") is { } first ? new[] { (Actor: first, Role: Author) } : [])
+            .Concat(Assemblee.Each(Assemblee.Child(signed, "cosignataires", "acteurRef"), "").Select(c => (Actor: c.Item.ToString(), Role: Cosigner))).DistinctBy(s => s.Actor).ToArray();
         var activity = new Activity(id, file, $"Amendement n° {number}{(place is null ? "" : $", {place}")}", Kind, $"Amendement n° {number}")
         {
             Starts = SourceDate.Parse(Text(life, "dateDepot")), Status = status,
-            Details = Attributes((BillKey, bill), ("article", place), ("déposé_par", signer), ("page", page))
+            Details = Attributes((BillKey, bill), ("article", place), ("déposé_par", signer), (Signed, Digest(actors)), ("page", page))
         };
         yield return activity;
 
-        // Le Gouvernement signe en son nom : aucune personne n'en est l'auteur.
-        if (signer == "Gouvernement")
-            yield break;
-        var actors = Text(author, "acteurRef") is { } first ? new[] { (Actor: first, Role: Author) } : [];
-        foreach (var (actor, role) in actors.Concat(Assemblee.Each(Assemblee.Child(signed, "cosignataires", "acteurRef"), "").Select(c => (Actor: c.Item.ToString(), Role: Cosigner))).DistinctBy(s => s.Actor))
+        foreach (var (actor, role) in actors)
         {
             if (!signers.TryGetValue(actor, out var person))
             {
@@ -104,6 +104,9 @@ internal sealed partial class AmendementsAssemblee : Source
             yield return new Participation($"{id}:{actor}", "signataires", role, activity, role) { Person = person };
         }
     }
+
+    // Un signataire de plus ou de moins fait une nouvelle version de l'amendement, qui remplace l'ancienne et ses signatures.
+    internal static string? Digest(IEnumerable<(string Actor, string Role)> signers) => string.Join(' ', signers.Order().Select(s => $"{s.Role}:{s.Actor}")) is { Length: > 0 } list ? $"{Ids.From(list):N}" : null;
 
     // « PRJLANR5L17B0772 », « PIONANR5L17BTC2200 » : un texte de loi ou de résolution, et son numéro.
     [GeneratedRegex(@"^(?:PRJL|PION|PNRE)ANR5L\d+B(?:TC|TA)?(?<number>\d+)$")]

@@ -126,7 +126,9 @@ internal sealed class Reader(NpgsqlDataSource database, FileStore files)
         {
             var columns = string.Join(", ", [.. SharedColumns, .. table.Columns]);
             // Le site lit ces deux tables sans copie : une ligne nouvelle attend le calcul suivant pour y paraître.
-            var (since, next) = table.Name is "activity" or "participation" ? (", since_build", ", (SELECT coalesce(max(id), 0) + 1 FROM core.build)") : ("", "");
+            // Une ligne remplacée que la source rétablit redevient nouvelle.
+            var (since, next, again) = table.Name is "activity" or "participation" ? (", since_build", ", (SELECT coalesce(max(id), 0) + 1 FROM core.build)",
+                ", since_build = CASE WHEN kept.until_build IS NULL THEN kept.since_build ELSE excluded.since_build END, until_build = NULL") : ("", "", "");
             // La preuve gardée est celle de l'édition la plus récente. À date égale, la plus petite l'emporte.
             await db.ExecuteAsync(new CommandDefinition($"""
                 INSERT INTO core.{table.Name} AS kept ({columns}{since})
@@ -137,7 +139,7 @@ internal sealed class Reader(NpgsqlDataSource database, FileStore files)
                     (document_id, locator, excerpt) = (SELECT v.document_id, v.locator, v.excerpt FROM (VALUES
                         (kept.last_seen, kept.document_id, kept.locator, kept.excerpt),
                         (excluded.last_seen, excluded.document_id, excluded.locator, excluded.excerpt)) AS v (seen, document_id, locator, excerpt)
-                        ORDER BY v.seen DESC, v.document_id LIMIT 1)
+                        ORDER BY v.seen DESC, v.document_id LIMIT 1){again}
                 """, transaction: transaction, commandTimeout: 0, cancellationToken: token));
         }
         await db.ExecuteAsync(new CommandDefinition(
