@@ -21,6 +21,8 @@ internal sealed partial class AmendementsAssemblee : Source
 
     internal override string Name => Id;
     internal override string License => "Licence ouverte · Assemblée nationale";
+    // Quatre millions de signatures : une lecture par semaine suffit.
+    internal override TimeSpan Every => TimeSpan.FromDays(7);
     internal override int ReaderVersion => 1;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
