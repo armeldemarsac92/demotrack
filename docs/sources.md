@@ -6,21 +6,21 @@ Le [catalogue des schémas et jointures](catalogue-des-sources.md) décrit les c
 
 Le connecteur lit le dernier export JSON complet du Référentiel de l’organisation administrative de l’État. Le producteur est Service-Public.gouv.fr / DILA. La Licence ouverte Etalab 2.0 et les conditions du jeu de données demandent le nom du fichier, sa date et son URL longue de téléchargement. Les preuves conservent ces éléments et le chemin JSON de l’enregistrement.
 
-Les liens hiérarchiques publiés proviennent de `type_hierarchie = "Service Fils"`. Les rubriques sont identifiées avec `type_repertoire` et leurs liens sont affichés comme classement dans l’annuaire. `Autre hiérarchie` ne suffit pas à établir une relation parent–enfant. Les affectations sans identité et fonction explicites ne donnent pas de fiche. La date de modification d’un service ne date pas la prise de poste d’une personne. Les annuaires locaux et l’historique des versions sont hors de la photographie courante. [Référentiel DILA](https://www.data.gouv.fr/datasets/referentiel-de-lorganisation-administrative-de-letat)
+Les liens hiérarchiques publiés proviennent de `type_hierarchie = "Service Fils"`. Les rubriques sont identifiées avec `type_repertoire` et leurs liens sont affichés comme classement dans l’annuaire. `Autre hiérarchie` ne suffit pas à établir une relation parent–enfant. Les affectations sans identité et fonction explicites ne donnent pas de fiche. La date de modification d’un service ne date pas la prise de poste d’une personne. Les annuaires locaux ne sont pas lus. D’anciennes éditions de l’annuaire national le sont, pour dater les fonctions passées. [Référentiel DILA](https://www.data.gouv.fr/datasets/referentiel-de-lorganisation-administrative-de-letat)
 
 ## Déclarations HATVP
 
-Le connecteur lit le XML global en flux et conserve uniquement des champs professionnels sélectionnés. Les activités professionnelles, les fonctions dirigeantes et le conseil sont extraits des rubriques d’intérêts. Les relations à un employeur sont publiées lorsque son libellé est renseigné. Une fonction HATVP demeure déclarative. Les couples UUID et version désignent des déclarations et ne servent pas à fusionner des personnes.
+Le connecteur lit le fichier XML global et garde les seules rubriques professionnelles : mandats, activités, fonctions dirigeantes, conseil, participations. Une fonction reste une déclaration de la personne. Le numéro d'une déclaration n'identifie pas une personne.
 
-Une photographie valide remplace la photographie publique précédente. Un export incomplet ou dont la taille est anormale ne déclenche pas ce remplacement. Les déclarations retirées de l’export n’apparaissent plus dans les vues courantes après le prochain import réussi. La référence au chemin XML et à l’empreinte désigne la version collectée. L’accès à l’export courant ne garantit pas la disponibilité permanente d’une déclaration précédente. [Modalités de publication HATVP](https://www.hatvp.fr/consulter-les-declarations/?anchor=open-data)
+Une déclaration retirée du fichier ne termine pas les fonctions qu'elle attestait : le site montre la dernière date où elle a été vue. [Modalités de publication HATVP](https://www.hatvp.fr/consulter-les-declarations/?anchor=open-data)
 
 ## Journal officiel
 
-La première intégration commence par un stock officiel couvrant au moins les trente jours précédant sa date. Le connecteur lit un stock en flux et peut sélectionner un intervalle complet depuis 1990 en une lecture. Le worker rattrape ensuite les incréments manquants et traite les corrections anciennes lorsque l’incrément contient les pièces permettant de rattacher le contenu à l’acte. Les dates de signature, de publication et d’effet sont conservées lorsqu’elles sont établies. La couverture décrit la période parcourue pour les formats et mesures reconnus par l’importateur. [Notice JORF](https://echanges.dila.gouv.fr/OPENDATA/JORF/DILA_JORF_Presentation_20170824.pdf)
+Le stock officiel couvre les textes depuis 1990. Les fichiers quotidiens le complètent et corrigent parfois d'anciens actes. Les dates de signature, de publication et d'effet restent distinctes. [Notice JORF](https://echanges.dila.gouv.fr/OPENDATA/JORF/DILA_JORF_Presentation_20170824.pdf)
 
 ## Sources étudiées
 
-Les lignes suivantes documentent l’accès et les limites observées. Les volumes effectivement publiés sont fournis par `/api/statistics` et la fraîcheur par `/api/data-freshness`.
+Les lignes suivantes documentent l’accès et les limites observées. Les volumes publiés et les dates de vérification sont sur la page Méthode du site et dans `/api/etat`.
 
 | Source | Données et conditions |
 |---|---|
