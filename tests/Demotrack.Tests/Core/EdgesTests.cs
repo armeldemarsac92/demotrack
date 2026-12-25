@@ -1,0 +1,50 @@
+using Dapper;
+using Demotrack.Core.Build;
+using Xunit;
+
+namespace Demotrack.Tests.Core;
+
+public sealed class EdgesTests
+{
+    private static readonly Guid Alix = Guid.NewGuid(), Sam = Guid.NewGuid(), Parent = Guid.NewGuid(), Service = Guid.NewGuid();
+    private static readonly DateOnly Day = new(2026, 12, 1);
+
+    [Fact]
+    public void AnEpisodeLinksThePersonToTheOrganizationAndToTheEmployer()
+    {
+        var episode = new Episode(Guid.NewGuid(), Alix, Service, Sam, "collaboration parlementaire", "Collaboratrice", new("2024", new(2024, 1, 1), "year"), null, Day, Day, true, []);
+        var edges = Edges.Build([episode, episode with { Id = Guid.NewGuid(), Org = null, Other = null }], [], id => id);
+        Assert.Equal([("collaboration parlementaire", Service, false), ("travaille pour", Sam, true)], edges.Select(e => (e.Kind, e.To, e.ToPerson)));
+        Assert.All(edges, e => Assert.Equal((Alix, episode.Id, "Collaboratrice", new DateOnly(2024, 1, 1), null), (e.From, e.Episode!.Value, e.Label, e.Start!.Value, e.End)));
+    }
+
+    [Fact]
+    public void AServiceIsLinkedOnceToTheOneItDependsOnByItsLatestProof()
+    {
+        var old = new Fact(Guid.NewGuid(), "source", "1", "rattachement", null, Service, null, Parent, null, null, null, null, null, null, null, new Dictionary<string, string>(), Day, Day);
+        var recent = old with { Id = Guid.NewGuid(), Key = "2", LastSeen = Day.AddDays(7) };
+        // Deux libellés réunis dans une même fiche ne donnent pas un organisme rattaché à lui-même.
+        var loop = old with { Id = Guid.NewGuid(), OtherOrgId = Service };
+        var edge = Assert.Single(Edges.Build([], [old, recent, loop], id => id));
+        Assert.Equal((Service, Parent, "2"), (edge.From, edge.To, edge.Fact!.Key));
+    }
+
+    [Fact]
+    public async Task ALinkFallsWithItsProof()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.DeliverAsync("essai", new(2026, 12, 1), "1;Alix;Fictive;P1;Directrice;Service A;2020\n2;Jean;Exemple;;Chef;Service B;2019");
+        await fixture.BuildAsync();
+        await using (var db = await fixture.Database.Source.OpenConnectionAsync())
+            await db.ExecuteAsync("""
+                INSERT INTO live.edge (id, kind, from_kind, from_id, to_kind, to_id, claim_id, source, record_key, document_id, locator, excerpt)
+                SELECT gen_random_uuid(), 'rattachement', 'organisme', id, 'organisme', id, gen_random_uuid(), 'essai', k, gen_random_uuid(), 'ligne', 'extrait'
+                FROM live.org, (VALUES ('1'), ('9')) v (k) WHERE name = 'Service B'
+                """);
+        Assert.Equal(["Alix Fictive 1", "Jean Exemple 1"], await fixture.ReadAsync<string>("""
+            SELECT p.name || ' ' || count(v.*) FROM live.edge e JOIN live.person p ON p.id = e.from_id JOIN live.episode_evidence v ON v.episode_id = e.episode_id GROUP BY p.name ORDER BY 1
+            """));
+        await Withdrawals.WithdrawAsync(fixture.Database.Source, "essai", "1", "Demande reçue.", fixture.Clock.Now, default);
+        Assert.Equal(["fonction ", "rattachement 9"], await fixture.ReadAsync<string>("SELECT kind || ' ' || coalesce(record_key, '') FROM live.edge ORDER BY 1"));
+    }
+}
