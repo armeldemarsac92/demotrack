@@ -117,14 +117,17 @@ internal sealed class Builder(NpgsqlDataSource database, TimeProvider clock)
         var touched = overrides.Touched();
 
         Step("personnes");
-        // Une fiche par mention, sauf décision manuelle, en attendant le rapprochement.
-        var people = overrides.Join(inputs.People, p => p.Id);
-        var personIds = await AddressAsync("person", [.. people.Select(card => card.Select(p => p.Id).ToArray())]);
+        // Les liens certains seulement, en attendant le score.
+        var candidates = Candidate.Prepare(inputs);
+        var groups = new Groups(candidates, overrides);
+        var people = groups.All().ToArray();
+        var personIds = await AddressAsync("person", [.. people.Select(card => card.Select(i => candidates[i].Id).ToArray())]);
         await WriteAsync("person", ["id", "name", "given_names", "family_name", "usage_name", "level", "overridden"],
-            people.Select((card, i) => new object?[] { personIds[i], card[0].RawName, card[0].GivenNames, card[0].FamilyName, card[0].UsageName, "établi",
-                card.Any(p => touched.Contains(p.Id)) }));
+            people.Select((card, i) => (Person: inputs.People[card[0]], card, i)).Select(c => new object?[] { personIds[c.i], c.Person.RawName, c.Person.GivenNames,
+                c.Person.FamilyName, c.Person.UsageName, "établi", c.card.Any(m => touched.Contains(candidates[m].Id)) }));
         await WriteAsync("person_member", ["mention_id", "source", "record_key", "person_id", "level", "reasons"],
-            people.SelectMany((card, i) => card.Select(p => new object?[] { p.Id, p.Source, p.Key, personIds[i], "établi", Array.Empty<string>() })));
+            people.SelectMany((card, i) => card.Select(m => (Person: inputs.People[m], Reason: groups.Reason(m))).Select(m => new object?[] { m.Person.Id, m.Person.Source,
+                m.Person.Key, personIds[i], "établi", m.Reason is null ? Array.Empty<string>() : [m.Reason] })));
 
         Step("organismes");
         var organizations = overrides.Join(inputs.Organizations, o => o.Id);
