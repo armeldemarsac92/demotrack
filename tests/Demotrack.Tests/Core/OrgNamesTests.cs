@@ -6,13 +6,13 @@ namespace Demotrack.Tests.Core;
 
 public sealed class OrgNamesTests
 {
-    // Des libellés déclarés à la HATVP. « autre » : deux organismes que leur nom rapproche à tort.
+    // 127 libellés déclarés à la HATVP et 6 composés (« S.N.C.F. », « CNR »…). « autre » : deux organismes que leur nom rapproche à tort.
     private static readonly string[][] Pairs = [.. Encoding.UTF8.GetString(Extrait.Bytes("organismes.csv")).Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim('\r').Split(';'))];
 
     [Fact]
     public void RealLabelsAreComparedAsAReaderWould()
     {
-        Assert.True(Pairs.Length >= 50 && Pairs.Count(p => p[0] == "autre") >= 30);
+        Assert.True(Pairs.SelectMany(p => p.Skip(1)).Distinct().Count() >= 100 && Pairs.Count(p => p[0] == "autre") >= 30);
         var acronyms = OrgNames.Acronyms(Pairs.SelectMany(p => p.Skip(1)).Select(OrgNames.Read));
         Assert.Empty(Pairs.Where(p => Resolve(p[1]).Allows(Resolve(p[2])) != (p[0] == "même")).Select(p => string.Join(" ; ", p)));
 

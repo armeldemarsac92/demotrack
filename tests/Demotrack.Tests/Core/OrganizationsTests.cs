@@ -39,6 +39,13 @@ public sealed class OrganizationsTests
     public void ANumberIsPartOfTheLabel(string first, string second, int cards) => Assert.Equal(cards, Build(Mention(first), Mention(second)).Length);
 
     [Fact]
+    public void TheNameShownIsTheOneThatWasWritten() =>
+        Assert.Equal("SEM Haute-Marne Immobail", Assert.Single(Build(Mention("SEM Haute-Marne Immobail"), Mention("SEM Haute-Marne Immobail"), Mention("HAUTE-MARNE IMMOBAIL"))).Name);
+
+    [Fact]
+    public void ANameWithTwoLegalFormsIsNotJoined() => Assert.Equal(3, Build(Mention("GIP DU CAMPUS"), Mention("SPL Le Campus"), Mention("Campus")).Length);
+
+    [Fact]
     public void ASirenAloneMakesOneCard() => Assert.Single(Build(Mention("Exemple SA", null, ("siren", "552100554")), Mention("EXEMPLE", null, ("siren", "552100554"))));
 
     [Fact]

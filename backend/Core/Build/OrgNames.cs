@@ -23,7 +23,7 @@ internal static partial class OrgNames
         ["st"] = "saint", ["ste"] = "sainte", ["cie"] = "compagnie", ["ets"] = "etablissement", ["etablissements"] = "etablissement",
         ["assoc"] = "association", ["asso"] = "association", ["ass"] = "association", ["dept"] = "departement", ["univ"] = "universite"
     };
-    private const string FormWords = @"S\.?A\.?S\.?U|S\.?A\.?S|S\.?A\.?R\.?L|S\.?A|S\.?C\.?I|S\.?N\.?C|E\.?U\.?R\.?L|S\.?C\.?P|S\.?E\.?L\.?A\.?R\.?L|SELAS|SCCV|SCEA|GAEC|EARL|SCOP|SCIC|SEML|SEM|SPL|SPLA|EPIC|GIE|GIP|asso?c?\.?"
+    private const string FormWords = @"S\.?A\.?S\.?U|S\.?A\.?S|S\.?A\.?R\.?L|S\.?A|S\.?C\.?I|S\.?N\.?C|E\.?U\.?R\.?L|S\.?C\.?P|S\.?E\.?L\.?A\.?R\.?L|SELAS|SCCV|SCEA|GAEC|EARL|SCOP|SCIC|SAEML|SAEM|SEML|SEM|SPLA|SPL|EPIC|GIE|GIP|asso?c?\.?"
         + "|société anonyme|société par actions simplifiée|société à responsabilité limitée|société civile immobilière|société en nom collectif|société d['’]économie mixte|société publique locale|société|association";
 
     internal static OrgName Read(string label)
@@ -86,7 +86,7 @@ internal static partial class OrgNames
         "societearesponsabilitelimitee" or "eurl" => "sarl",
         "societecivileimmobiliere" => "sci",
         "societeennomcollectif" => "snc",
-        "societedeconomiemixte" or "seml" => "sem",
+        "societedeconomiemixte" or "seml" or "saem" or "saeml" => "sem",
         "societepubliquelocale" or "spla" => "spl",
         var other => other
     };
