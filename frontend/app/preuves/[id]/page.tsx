@@ -14,7 +14,7 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
   const { id } = await params;
   const evidence = isId(id) ? await readCore<Evidence>(`preuves/${id}`) : null;
   if (!evidence) notFound();
-  const { proof, episode, statement, renaming } = evidence;
+  const { proof, episode, statement, renaming, registration } = evidence;
 
   return (
     <div className="frame standard-page narrow">
@@ -46,6 +46,12 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
           </p>
         )}
         {renaming && <p>« {renaming.name} » est devenu <strong>{renaming.next}</strong> après le {showDay(renaming.until)}.</p>}
+        {registration && (
+          <p>
+            Association n° {registration.association.number}{registration.association.created && `, créée le ${showDay(registration.association.created)}`}{registration.association.closed && `, dissoute le ${showDay(registration.association.closed)}`}.
+            {" "}Rapprochement probable avec <Link className="text-link" href={`/organisations/${registration.organization.id}`} prefetch={false}>{registration.organization.name}</Link>.
+          </p>
+        )}
         <h2>Le document</h2>
         <dl className="metadata">
           <div><dt>Édition</dt><dd>{proof.editionOn ? showDay(proof.editionOn) : "Non datée"}</dd></div>

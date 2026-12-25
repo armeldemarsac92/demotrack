@@ -67,6 +67,7 @@ export default async function OrganizationPage(props: Props) {
           <p>
             Association n° {association.number}{association.created && `, créée le ${showDay(association.created)}`}{association.closed && `, dissoute le ${showDay(association.closed)}`}.
             {" "}Rapprochement probable : seule association de ce titre au répertoire national.
+            {" "}<Link className="text-link" href={`/preuves/${association.id}`} prefetch={false}>Pièce<span className="visually-hidden"> : inscription au répertoire</span></Link>
           </p>
         )}
         {listed && !listed.current && <p>L’annuaire de l’administration ne donne plus de service de ce nom. {listed.from === listed.to ? `Il y était le ${showDay(listed.to)}.` : `Il y était du ${showDay(listed.from)} au ${showDay(listed.to)}, d’après les éditions que nous avons lues.`}</p>}
