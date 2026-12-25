@@ -109,4 +109,18 @@ public sealed class HatvpTests
         Assert.Contains(claims, c => c is { Kind: "mandat", Starts: null } && c.Person!.Birth == birth);
         Assert.All(claims.Where(c => c.Person!.Birth == birth), c => Assert.DoesNotContain(birth, c.Excerpt, StringComparison.Ordinal));
     }
+
+    // L'extrait porte la date de naissance 01/01/1900.
+    [Theory]
+    [InlineData("07/07/0202", true)]
+    [InlineData("31/12/1913", true)]
+    [InlineData("01/01/1914", false)]
+    public void AStartBeforeFourteenIsUnknownAndStaysQuoted(string typed, bool unknown)
+    {
+        var text = System.Text.RegularExpressions.Regex.Replace(System.Text.Encoding.UTF8.GetString(Extrait.Bytes("hatvp.xml")),
+            "<dateDebutMandat>.*?</dateDebutMandat>", $"<dateDebutMandat>{typed}</dateDebutMandat>");
+        var mandate = new Hatvp().Read(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text)), new("declarations.xml", "", new(2026, 12, 24))).OfType<Claim>().First(c => c.Kind == "mandat");
+        Assert.Equal((typed, unknown), (mandate.Starts!.Raw, mandate.Starts.Value is null));
+        Assert.Contains(typed, mandate.Excerpt, StringComparison.Ordinal);
+    }
 }
