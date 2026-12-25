@@ -81,6 +81,8 @@ export default async function MethodPage() {
               <div><dt>Établi</dt><dd>Un identifiant officiel, ou des indices qui laissent moins d’une chance sur cent de se tromper. Rien n’est signalé sur la fiche.</dd></div>
               <div><dt>Probable</dt><dd>Entre neuf chances sur dix et quatre-vingt-dix-neuf sur cent d’avoir raison. L’étape porte la marque « Probable » et dit pourquoi.</dd></div>
               <div><dt>Homonyme possible</dt><dd>En dessous, les fiches restent séparées. Chacune renvoie à l’autre.</dd></div>
+              <div><dt>Le secteur d’un organisme</dt><dd>Il suit la forme juridique inscrite au répertoire SIRENE. Une entreprise publique constituée en société est donc classée dans le privé. Sans forme connue, un modèle de langage le déduit du nom, et le secteur est « probable ».</dd></div>
+              <div><dt>Plusieurs organismes du même nom</dt><dd>Un modèle de langage peut choisir entre cinq candidats au plus, ou n’en choisir aucun. Ce choix est toujours « probable ».</dd></div>
             </dl>
           </section>
           <section id="precision">

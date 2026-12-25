@@ -63,6 +63,7 @@ export default async function OrganizationPage(props: Props) {
             {organization.sirenLevel === "probable" && (organization.chosen ? ", probable : choisi par un modèle de langage entre des organismes du même nom" : ", probable : seul organisme de ce nom au répertoire officiel")}
           </p>
         )}
+        {organization.sector && <p>Secteur {organization.sector}{organization.sectorLevel === "probable" && ", probable"}</p>}
         {association && (
           <p>
             Association n° {association.number}{association.created && `, créée le ${showDay(association.created)}`}{association.closed && `, dissoute le ${showDay(association.closed)}`}.

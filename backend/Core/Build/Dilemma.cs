@@ -1,6 +1,5 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using Dapper;
 using Demotrack.Core.Llm;
 using Npgsql;
 
@@ -38,22 +37,23 @@ internal sealed record Dilemma(string[] Labels, Organization[] Candidates)
     // Les réponses déjà payées. Le calcul ne pose aucune question : mêmes entrées, mêmes sorties.
     internal static async Task<Func<Dilemma, string?>> LoadAsync(NpgsqlConnection db, CancellationToken token)
     {
-        var known = (await db.QueryAsync<(string Sha, string? Choice)>(new CommandDefinition(
-            "SELECT DISTINCT ON (input_sha256) input_sha256, answer->>'choix' FROM core.llm_answer WHERE prompt_version = @Version AND state = 'répondu' ORDER BY input_sha256, answered_at DESC, model",
-            new { Version }, cancellationToken: token))).ToDictionary(r => r.Sha, r => r.Choice);
+        var known = await Batches.ChoicesAsync(db, Version, token);
         return dilemma => known.GetValueOrDefault(dilemma.Question.Sha256) is { } choice && choice != Nobody ? choice : null;
     }
 
+    // Toutes les questions sur les organismes : lequel est cité, puis le secteur de ceux dont la forme juridique est inconnue.
     internal static async Task<Asked> AskAsync(NpgsqlDataSource database, IBatchProvider provider, TimeProvider clock, CancellationToken token)
     {
         await using var db = await database.OpenConnectionAsync(token);
         var inputs = await Inputs.LoadAsync(db, token);
-        var found = new List<Dilemma>();
-        Organizations.Build(inputs.Organizations, await Overrides.LoadAsync(db, token), dilemma =>
+        var choose = await LoadAsync(db, token);
+        var questions = new List<Question>();
+        var cards = Organizations.Build(inputs.Organizations, await Overrides.LoadAsync(db, token), dilemma =>
         {
-            found.Add(dilemma);
-            return null;
+            questions.Add(dilemma.Question);
+            return choose(dilemma);
         });
-        return await new Batches(database, provider, clock).AskAsync([.. found.Select(d => d.Question)], token);
+        questions.AddRange(cards.Where(c => Sectors.Read(c).Sector is null).Select(Sectors.Ask).OfType<Question>());
+        return await new Batches(database, provider, clock).AskAsync(questions, token);
     }
 }

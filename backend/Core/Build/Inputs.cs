@@ -25,6 +25,13 @@ internal sealed record Organization(Guid Id, string Source, string Key, string L
     // L'accord d'envoi au LLM, et les noms de famille des personnes qui citent cet organisme : ils ne sont jamais envoyés.
     internal bool Sendable { get; init; }
     internal string[] Citing { get; init; } = [];
+
+    // Un de ces textes contient-il le nom d'une personne qui cite l'un de ces organismes ?
+    internal static bool Names(IEnumerable<Organization> cited, IEnumerable<string> texts)
+    {
+        var words = texts.SelectMany(t => Build.Names.Label(t).Split(' ')).ToHashSet();
+        return cited.SelectMany(m => m.Citing).Any(name => Build.Names.Label(name).Split(' ').All(words.Contains));
+    }
 }
 
 internal sealed record Fact(Guid Id, string Source, string Key, string Kind, Guid? PersonId, Guid? OrgId, Guid? OtherPersonId, Guid? OtherOrgId, string? Title,

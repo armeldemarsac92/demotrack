@@ -1,5 +1,6 @@
 using Dapper;
 using Demotrack.Core.Collect;
+using Demotrack.Core.Llm;
 using Demotrack.Core.Sources;
 using Npgsql;
 
@@ -151,9 +152,12 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
 
         Step("organismes");
         var organizations = Organizations.Build(inputs.Organizations, overrides, await Dilemma.LoadAsync(db, token));
+        var classified = await Batches.ChoicesAsync(db, Sectors.Version, token);
+        var sectors = organizations.Select(card => Sectors.Read(card) is { Sector: not null } read ? read
+            : (Sector: Sectors.Ask(card) is { } question ? Sectors.Valid(classified.GetValueOrDefault(question.Sha256)) : null, Established: false)).ToArray();
         var orgIds = await AddressAsync("org", [.. organizations.Select(card => card.Members.Select(m => m.Mention.Id).ToArray())]);
-        await WriteAsync("org", ["id", "name", "kind", "siren", "identified", "overridden"],
-            organizations.Select((card, i) => new object?[] { orgIds[i], card.Name, card.Kind, card.Siren, card.Identified, card.Members.Any(m => touched.Contains(m.Mention.Id)) }));
+        await WriteAsync("org", ["id", "name", "kind", "sector", "sector_level", "siren", "identified", "overridden"],
+            organizations.Select((card, i) => new object?[] { orgIds[i], card.Name, card.Kind, sectors[i].Sector, sectors[i].Sector is null ? null : Level(sectors[i].Established), card.Siren, card.Identified, card.Members.Any(m => touched.Contains(m.Mention.Id)) }));
         await WriteAsync("org_member", ["mention_id", "source", "record_key", "org_id", "level", "reasons"],
             organizations.SelectMany((card, i) => card.Members.Select(m => new object?[] { m.Mention.Id, m.Mention.Source, m.Mention.Key, orgIds[i], Level(m.Established), m.Reasons })));
 

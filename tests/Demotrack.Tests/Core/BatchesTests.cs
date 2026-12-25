@@ -77,7 +77,7 @@ public sealed partial class BatchesTests
         await using var db = await fixture.Database.Source.OpenConnectionAsync();
         await db.ExecuteAsync("""
             INSERT INTO core.org_mention (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, label, identifiers, attributes)
-            SELECT gen_random_uuid(), source, 'exemple:' || s, s, document_id, 'l', 'e', first_seen, last_seen, 'EXEMPLE', jsonb_build_array(jsonb_build_object('authority', 'siren', 'value', s)), '{"nom_demande":"exemple"}'
+            SELECT gen_random_uuid(), source, 'exemple:' || s, s, document_id, 'l', 'e', first_seen, last_seen, 'EXEMPLE', jsonb_build_array(jsonb_build_object('authority', 'siren', 'value', s)), '{"nom_demande":"exemple","nature_juridique":"5710"}'
             FROM core.org_mention, unnest(ARRAY['111111118', '222222226']) s WHERE source = 'entreprises'
             """);
         var provider = new FakeProvider();

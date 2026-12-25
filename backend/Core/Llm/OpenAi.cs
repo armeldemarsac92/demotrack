@@ -100,11 +100,13 @@ internal sealed class OpenAi(HttpClient client, string key, string project, bool
             Price(Count(usage, "input_tokens"), Count(details, "cached_tokens"), Count(details, "cache_write_tokens"), Count(usage, "output_tokens")));
     }
 
+    private static readonly JsonSerializerOptions NoNull = new() { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
+
     private string Body(Question question) => JsonSerializer.Serialize(new
     {
-        model = Model, instructions = question.Instructions, input = question.Input, store = false, max_output_tokens = question.MaxOutputTokens,
+        model = Model, instructions = question.Instructions, input = question.Input, store = false, max_output_tokens = question.MaxOutputTokens, reasoning = question.Effort is null ? null : new { effort = question.Effort },
         text = new { format = new { type = "json_schema", name = "reponse", strict = true, schema = JsonElement.Parse(question.Schema) } }
-    });
+    }, NoNull);
 
     private decimal Price(int input, int cached, int written, int output, bool dearest = false) =>
         ((input - cached - written) * (dearest ? CacheWritePrice : InputPrice) + cached * CachedPrice + written * CacheWritePrice + output * OutputPrice)
