@@ -108,15 +108,16 @@ internal static class Episodes
     }
 
     // Une pièce qui ne nomme pas l'organisme à part (« ministre de l'intérieur ») dit la même fonction que celle qui a commencé
-    // au même moment, si l'une et l'autre emploient les mêmes mots. Une seule candidate, sinon rien.
+    // au même moment, si l'une et l'autre emploient les mêmes mots. Entre plusieurs candidates
+    // du même organisme, celle au début le plus précis. Entre plusieurs organismes, aucune.
     private static void JoinSameStart(List<List<Placed>> episodes)
     {
         foreach (var bare in episodes.Where(e => e[0].Org is null).OrderBy(e => e.Min(f => f.Fact.Id)).ToArray())
         {
             var found = (from named in episodes where named[0].Org is not null && named.Any(n => bare.Any(b => StartTogether(n, b))) && !named.Any(n => bare.Any(b => Contradicts(n, b)))
                          let share = named[0].Function == bare[0].Function ? 1 : Covered(bare[0], named[0]) < 2 / 3.0 ? 0 : Share(named[0], bare[0]) where share >= 0.5 select (named, share)).ToArray();
-            if (found.Where(f => f.share == found.Max(o => o.share)).ToArray() is [var only])
-                Join(episodes, only.named, bare);
+            if (found.Where(f => f.share == found.Max(o => o.share)).GroupBy(f => f.named[0].Org).ToArray() is [var same])
+                Join(episodes, same.MinBy(f => (f.named.Min(n => n.Start?.Rank ?? 3), f.named.Min(n => n.Fact.Id))).named, bare);
         }
     }
 

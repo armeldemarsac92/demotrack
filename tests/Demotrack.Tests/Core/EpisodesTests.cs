@@ -93,6 +93,14 @@ public sealed class EpisodesTests
         Assert.Equal(episodes.Select(e => e.Id).Order(), Episodes.Build(facts.Reverse()).Select(e => e.Id));
     }
 
+    [Fact]
+    public void AmongTwoPeriodsOfTheSameOfficeTheMostPreciseTakesTheAct()
+    {
+        var episodes = Episodes.Build([Office("Ministre", "2024-12", "2025-10"), Office("Ministre", "2024-12-24", "2025-09-09"), Act("ministre de l'intérieur", "ACTE1", "2024-12-23")]);
+        Assert.Equal(["2024-12-24"], episodes.Where(e => e.Proofs.Length == 2).Select(e => e.Start!.Raw));
+        Assert.Equal(2, episodes.Length);
+    }
+
     [Theory]
     [InlineData("ministre de l'intérieur", "2022-05", "2024-01", 1)]
     [InlineData("ministre", "2022-05", "2024-01", 1)]
