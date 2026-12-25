@@ -25,13 +25,14 @@ export type Person = {
 };
 export type Organization = {
   id: string; name: string; kind: string | null; sector: string | null; siren: string | null; sirenLevel: Level | null; sameLegalUnit: Reference[]; identified: boolean; overridden: boolean; names: string[];
-  parents: Link[]; children: Link[]; formerParents: FormerLink[]; formerChildren: FormerLink[]; formerNames: { id: string; name: string; from: string | null; until: string }[]; replaces: Succession[]; replacedBy: Succession[];
+  parents: Link[]; children: Link[]; formerParents: FormerLink[]; formerChildren: FormerLink[]; association: { id: string; number: string; created: string | null; closed: string | null } | null; formerNames: { id: string; name: string; from: string | null; until: string }[]; replaces: Succession[]; replacedBy: Succession[];
   listed: { from: string; to: string; current: boolean } | null; total: number; episodes: Episode[];
 };
 export type Evidence = {
   proof: Proof; file: string; sha256: string; episode: Episode | null;
   statement: { kind: string; from: Reference; to: Reference; start: string | null } | null;
   renaming: { name: string; next: string; until: string } | null;
+  registration: { organization: { id: string; name: string }; association: { number: string; created: string | null; closed: string | null } } | null;
 };
 export type Found = {
   kind: "personne" | "organisme"; id: string; name: string; match: string;
@@ -47,6 +48,7 @@ export const PAGE_SIZE = 100;
 
 export const sourceNames: Record<string, string> = {
   entreprises: "Répertoire SIRENE des entreprises",
+  associations: "Répertoire national des associations",
   "sirene-historique": "Historique SIRENE (Insee)",
   communes: "Répertoire des communes (INSEE et DGCL)",
   operateurs: "Opérateurs de l’État (Direction du budget)",

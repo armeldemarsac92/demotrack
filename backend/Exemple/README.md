@@ -11,4 +11,5 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Communes : seulement celles que citent ces déclarations.
 - Fusions et intercommunalités : trois exemples.
 - Historique SIRENE : douze organismes, dont Orange, Engie et le Crédit du Nord.
+- Associations : neuf lignes du répertoire national, sans les adresses.
 - `records` : la réponse vide du BODACC.
