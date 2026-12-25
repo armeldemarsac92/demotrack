@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowUpRight, ChevronDown, FileText } from "lucide-react";
-import { showDay, showPeriod, sourceNames, type Episode, type Proof } from "@/lib/core";
+import { capital, showDay, showPeriod, sourceNames, type Episode, type Proof } from "@/lib/core";
 
 const states = { "en cours": "En cours", "à venir": "À venir", "terminée": "", "fin inconnue": "" };
 const natures: Record<string, string> = {
@@ -13,8 +13,6 @@ const natures: Record<string, string> = {
   "direction": "Activité déclarée",
   "collaboration parlementaire": "Collaboration parlementaire",
 };
-
-const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 export function Proofs({ proofs }: { proofs: Proof[] }) {
   return (

@@ -34,12 +34,28 @@ public sealed class SearchTests
     [InlineData("zzzzzz")]
     public async Task NothingIsFoundForNothing(string text) => Assert.Empty(await RunAsync(text));
 
-    private static async Task<Found[]> RunAsync(string text)
+    [Fact]
+    public async Task HomonymsAreToldApartByTheirLastOffice()
+    {
+        var found = Assert.Single(await RunAsync("jean francois fictif", new("personne")));
+        Assert.Equal(("Directeur des archives", "Service des essais (SDE)", "2020"), (found.Latest!.Title, found.Latest.Organization!.Name, found.Latest.Start!.Raw));
+        Assert.Equal(1, Assert.Single(await RunAsync("service essais", new("organisme"))).People);
+    }
+
+    [Theory]
+    [InlineData(null, 2018, new string[0])]
+    [InlineData(2019, 2019, new[] { "Jean Exemple" })]
+    [InlineData(null, 2019, new[] { "Jean Exemple" })]
+    [InlineData(2021, null, new[] { "Jean Exemple", "Jean-François Fictif" })]
+    public async Task ThePeriodKeepsWhoWasInOffice(int? from, int? to, string[] names) =>
+        Assert.Equal(names, (await RunAsync("jean", new("personne", from, to))).Select(f => f.Name).Order());
+
+    private static async Task<Found[]> RunAsync(string text, Filter? filter = null)
     {
         await using var fixture = await Fixture.CreateAsync();
         await fixture.DeliverAsync("essai", new(2026, 12, 1), Content);
         await fixture.BuildAsync();
         await using var db = await fixture.Database.Source.OpenConnectionAsync();
-        return await Search.RunAsync(db, text, 10, default);
+        return await Search.RunAsync(db, text, filter ?? new(), 10, default);
     }
 }

@@ -23,6 +23,10 @@ export type Organization = {
   id: string; name: string; kind: string | null; sector: string | null; siren: string | null; identified: boolean; names: string[];
   parents: Reference[]; children: Reference[]; total: number; episodes: Episode[];
 };
+export type Found = {
+  kind: "personne" | "organisme"; id: string; name: string; match: string;
+  type: string | null; parent: string | null; people: number | null; latest: Episode | null;
+};
 
 export const PAGE_SIZE = 100;
 
@@ -72,4 +76,4 @@ export function showPeriod({ start, end, state, seenOn }: Pick<Episode, "start" 
   return start ? `Début : ${showDate(start)}, fin inconnue` : `Attestée le ${showDay(seenOn)}, période inconnue`;
 }
 
-const capital = (text: string) => text[0].toUpperCase() + text.slice(1);
+export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
