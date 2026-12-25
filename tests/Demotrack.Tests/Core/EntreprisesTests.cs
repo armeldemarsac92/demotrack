@@ -59,6 +59,17 @@ public sealed class EntreprisesTests
         Assert.Equal(new Lookup(0, ambiguous, unknown), OrganizationCard.Count([card]));
     }
 
+    // « Bioforce » : administrateur à partir de 2019. La seule société de ce nom, à Colmar, a fermé en 1985.
+    [Theory]
+    [InlineData("2019-08-01", null)]
+    [InlineData("1984-01-01", "917120859")]
+    public void ACompanyClosedBeforeTheFunctionBeganIsNotTheOne(string held, string? siren)
+    {
+        var answer = Answer("bioforce", "917120859", "5499");
+        answer = answer with { Attributes = new Dictionary<string, string>(answer.Attributes) { [Organizations.Closed] = "1985-02-15" } };
+        Assert.Equal(siren, Assert.Single(Build(Label("Bioforce") with { Held = DateOnly.Parse(held) }, answer)).Siren);
+    }
+
     [Fact]
     public void TwoCompaniesOfTheSameNameAreAmbiguous()
     {
