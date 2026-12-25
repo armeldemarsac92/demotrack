@@ -8,7 +8,7 @@ internal static class Commands
 {
     // « withdraw » existe aussi dans l'ancien moteur, avec deux arguments au lieu de trois.
     internal static bool Handles(string[] args) => args is ["init"] or ["fetch"] or ["fetch", _]
-        or ["build"] or ["build", "précédent"];
+        or ["build"] or ["build", "précédent"] or ["build", "forcer", _];
 
     internal static async Task<int> RunAsync(string[] args)
     {
@@ -46,21 +46,22 @@ internal static class Commands
                     return results.Any(r => r.Error is not null) || readings.Any(r => r.Error is not null) ? 1 : 0;
                 }
             case ["build", ..]:
-                var builder = new Builder(database, TimeProvider.System) { Step = step => Console.WriteLine($"{DateTime.Now:HH:mm:ss} {step}") };
+                var builder = new Builder(database, TimeProvider.System) { Step = step => Console.WriteLine($"{DateTime.Now:HH:mm:ss} {step}"), Report = Console.WriteLine };
                 try
                 {
-                    if (args.Length == 2)
+                    if (args is [_, "précédent"])
                     {
                         await builder.RestoreAsync(stop.Token);
                         Console.WriteLine("La version précédente est en ligne.");
                     }
                     else
-                        Console.WriteLine($"Le calcul {await builder.RunAsync(stop.Token)} est en ligne.");
+                        Console.WriteLine($"Le calcul {await builder.RunAsync(stop.Token, args.ElementAtOrDefault(2))} est en ligne.");
                     return 0;
                 }
-                catch (Exception failure) when (failure is BuildInProgressException or InvalidOperationException)
+                catch (Exception failure) when (failure is BuildInProgressException or BuildBlockedException or InvalidOperationException)
                 {
-                    Console.Error.WriteLine(failure.Message);
+                    Console.Error.WriteLine(failure is BuildBlockedException
+                        ? $"Publication bloquée. {failure.Message} Pour publier quand même : build forcer <motif>." : failure.Message);
                     return 1;
                 }
             default:
