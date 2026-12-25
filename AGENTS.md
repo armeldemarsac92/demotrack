@@ -120,8 +120,8 @@ Exemple exécutable, sur population fictive : `docs/prototype-rapprochement.mjs`
 | Corps ou grade | +2,4 | −1,6 |
 | Ministère (préfixe du NOR) ou tutelle | +2,4 | −0,7 |
 | Même organisme | +3 | 0 |
-| Nom composé qui partage un composant, au lieu du même nom | −1,9 | |
-| Une lettre d'écart, au lieu du même nom | −6,6 | |
+| Nom composé qui partage un composant, au lieu du même nom | −2,0 | |
+| Une lettre d'écart, au lieu du même nom | −7,4 | |
 | Prénoms secondaires | +4 | −3 |
 | Fonction précédente citée, égale à la fonction d'un autre acte | +6 | 0 |
 | Civilité | 0 | −4 |
@@ -130,6 +130,8 @@ Exemple exécutable, sur population fictive : `docs/prototype-rapprochement.mjs`
 Une valeur absente vaut 0. Corps, ministère et date de naissance sont calculés sur les données réelles du 25 décembre 2026 (#365). Les autres poids restent ceux de départ, faute de paires suffisantes ou d'effet favorable. Les recalculer sur les paires déjà liées par identifiant : `ln(m/u)`, où `m` est la fréquence d'accord chez une même personne et `u` chez deux personnes différentes. Un nouvel indice doit améliorer une mesure.
 
 Exception faite une fois, dans #525, pour le corps, le ministère et la date de naissance : les paires liées par identifiant portaient trop peu de ministères (33 paires), et leur corps venait souvent du même acte. `m` a été compté sur les paires dont le nom, à lui seul, donne plus de 99,9 % de certitude, sans regarder les autres indices ni le regroupement. Ne pas l'étendre à un autre poids : le programme confirmerait ses propres choix.
+
+Les deux poids des noms proches (#583, recomptés dans #611) viennent d'une autre mesure, car les identifiants relient trop peu de noms différents. `m` est compté entre deux sources (élus, Assemblée, HATVP) sur les paires de même prénom et de même date de naissance : 5 211 au même nom, 143 au nom composé, 4 à une lettre d'écart. `u` est compté dans le Répertoire national des élus, entre personnes de même prénom et de naissances différentes : 0,194 paire au nom composé et 1,26 à une lettre d'écart pour une paire au même nom. D'où `ln(143 / 5 211 / 0,194)` = −2,0 et `ln(4 / 5 211 / 1,26)` = −7,4. La date de naissance choisit ces paires, jamais la décision du programme.
 
 6. **Regrouper** par lien moyen. Fusionner tant que le score moyen dépasse 2,2 (probabilité de 0,90) et qu'aucune fusion interdite n'est violée.
 7. **Niveau** : `p = 1 / (1 + e^-score)`. Établi à partir de 0,99 ou avec un lien certain. Probable en dessous. Dans une fiche, le plus grand groupe relié par des liens certains sert de référence, à défaut la mention la plus ancienne. Toute autre mention porte le niveau de son score moyen avec le reste de la fiche.
