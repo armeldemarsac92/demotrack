@@ -48,7 +48,7 @@ internal static partial class OrgNames
     }
 
     // Une forme écrite et une nature juridique SIRENE se contredisent-elles ? Une coopérative peut avoir plusieurs natures.
-    internal static bool Fits(string? form, string nature) => form switch
+    internal static bool Fits(string? form, string? nature) => nature is null || form switch
     {
         "sas" or "selas" => nature.StartsWith("57", StringComparison.Ordinal),
         "sarl" or "selarl" => nature.StartsWith("54", StringComparison.Ordinal),
@@ -93,7 +93,10 @@ internal static partial class OrgNames
         return rest;
     }
 
-    private static string Words(string text) => string.Join(' ', Spelled().Replace(Names.Label(text), m => m.Value.Replace(" ", "")).Split(' ').Where(w => w.Length > 0 && !Small.Contains(w)).Select(w => Short.GetValueOrDefault(w, w)));
+    // « Mairie de Cabestany » et « Ville de Cabestany » : la commune de Cabestany.
+    private static string Words(string text) => TownHall().Replace(Plain(text), "commune ");
+
+    private static string Plain(string text) => string.Join(' ', Spelled().Replace(Names.Label(text), m => m.Value.Replace(" ", "")).Split(' ').Where(w => w.Length > 0 && !Small.Contains(w)).Select(w => Short.GetValueOrDefault(w, w)));
 
     private static string? Family(string form) => Names.Label(form).Replace(" ", "") switch
     {
@@ -113,6 +116,9 @@ internal static partial class OrgNames
 
     [GeneratedRegex(@"(?<![\p{L}\d.])\p{Lu}\.(?: ?\p{Lu}\.)+(?: ?\p{Lu}(?![\p{L}\d]))?")]
     private static partial Regex Dotted();
+
+    [GeneratedRegex(@"\A(?:mairie|ville|municipalite)(?: commune| ville)? (?=\w)")]
+    private static partial Regex TownHall();
 
     // « S D I S » : un sigle épelé.
     [GeneratedRegex(@"\b(?:\p{L} ){2,}\p{L}\b")]

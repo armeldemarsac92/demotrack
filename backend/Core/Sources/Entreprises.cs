@@ -20,7 +20,8 @@ internal sealed class Entreprises : LookupSource
     internal override IEnumerable<RemoteFile> Lookups(IEnumerable<string> labels) =>
         from asked in labels.Select(l => OrgNames.Read(l).Asked).Distinct().Order(StringComparer.Ordinal)
         let words = asked.Replace("|", " ")
-        where words.Length is >= 3 and <= 200
+        // Les communes ont leur propre répertoire.
+        where words.Length is >= 3 and <= 200 && !words.StartsWith("commune ", StringComparison.Ordinal)
         // « minimal » écarte les dirigeants.
         select new RemoteFile(asked, $"https://recherche-entreprises.api.gouv.fr/search?q={Uri.EscapeDataString(words)}&per_page={PageSize}&minimal=true&include=siege", Archived: true);
 
