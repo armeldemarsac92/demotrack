@@ -73,6 +73,9 @@ internal sealed class Batches(NpgsqlDataSource database, IBatchProvider provider
             sent, sent + known.Values.Count(k => k.State == "envoyé"), refused, problems);
     }
 
+    // Relève les lots terminés, sans rien demander.
+    internal async Task CollectAsync(CancellationToken token) => await AskAsync([], token);
+
     // Relève les lots terminés. Une question restée sans réponse n'a pas été payée : elle pourra être reposée.
     private async Task<List<string>> CollectAsync(NpgsqlConnection db, CancellationToken token)
     {

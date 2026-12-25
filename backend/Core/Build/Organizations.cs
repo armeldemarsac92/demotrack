@@ -63,6 +63,8 @@ internal static class Organizations
     internal const string Asked = "nom_demande";
     internal const string Partial = "liste_partielle";
     internal const string Closed = "fermé_le";
+    // Un organisme que la pièce n'écrit pas : « Préfecture du Lot » pour un préfet du Lot. La valeur dit d'où il est déduit.
+    internal const string Guessed = "déduit_de";
 
     internal static OrganizationCard[] Build(IReadOnlyList<Organization> mentions, Overrides overrides, Func<Dilemma, string?>? choose = null)
     {
@@ -215,8 +217,8 @@ internal static class Organizations
                 .ThenByDescending(m => m.Identifiers.Length > 0).ThenByDescending(m => writings[m.Label]).ThenBy(m => m.Label, StringComparer.Ordinal).First();
             var sirens = members.SelectMany(i => mentions[i].Identifiers).Where(i => i.Authority == "siren").Select(i => i.Value).Distinct().Take(2).ToArray();
             return new(shown.Label, shown.Kind, sirens is [var siren] ? siren : null, members.Any(i => mentions[i].Identifiers.Length > 0),
-                [.. members.Order().Select(i => new OrganizationMember(mentions[i], members.Count == 1 || established[i] || mentions[i].Identifiers.Length > 0,
-                    reasons[i] is { } reason ? [reason] : []))]) { Ambiguous = members.Any(ambiguous.Contains) };
+                [.. members.Order().Select(i => new OrganizationMember(mentions[i], !mentions[i].Attributes.ContainsKey(Guessed) && (members.Count == 1 || established[i] || mentions[i].Identifiers.Length > 0),
+                    [.. new[] { reasons[i], mentions[i].Attributes.TryGetValue(Guessed, out var origin) ? $"déduit de la {origin}" : null }.OfType<string>()]))]) { Ambiguous = members.Any(ambiguous.Contains) };
         }
     }
 }
