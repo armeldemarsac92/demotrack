@@ -14,8 +14,11 @@ internal sealed class CoreDatabase : IAsyncDisposable
     {
         admin = Environment.GetEnvironmentVariable("DEMOTRACK_TEST_ANALYSIS_POSTGRES")
             ?? throw new InvalidOperationException("Configurer DEMOTRACK_TEST_ANALYSIS_POSTGRES.");
-        Source = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(admin) { Database = name, IncludeErrorDetail = true });
+        Source = Open();
     }
+
+    // Un réservoir de connexions à part, comme celui d'un second programme.
+    internal NpgsqlDataSource Open() => NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(admin) { Database = name, IncludeErrorDetail = true });
 
     internal static async Task<CoreDatabase> CreateAsync(bool prepare = true)
     {

@@ -94,7 +94,7 @@ public sealed partial class BatchesTests
     private static Question Ask(string input) => new("1", "Choisir.", input, """{"type":"object"}""", 200);
     private static (int, int, int) Counts(Asked asked) => (asked.Answers.Count, asked.Sent, asked.Waiting);
 
-    private sealed class FakeProvider : IBatchProvider
+    internal sealed class FakeProvider : IBatchProvider
     {
         internal Dictionary<Guid, Dictionary<string, Question>> Lots { get; } = [];
         private readonly Dictionary<string, Reply> replies = [];
