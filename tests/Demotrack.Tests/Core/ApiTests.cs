@@ -243,7 +243,7 @@ public sealed class ApiTests
         Assert.Equal(1, await AuthoredAsync());
 
         // Deux corrections lues avant le même calcul : seule la dernière paraît.
-        await DeliverAsync(new(2026, 12, 23), "Adopté");
+        await DeliverAsync(new(2026, 12, 23), "Non soutenu");
         await DeliverAsync(new(2026, 12, 24), "Retiré");
         await site.Fixture.BuildAsync();
         Assert.Equal(("Amendement n° CE198", "Retiré", 1, 0), await ShowAsync());
