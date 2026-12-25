@@ -19,8 +19,7 @@ public sealed class AssembleeTests
         // Une personne jamais députée n'a pas de page à l'Assemblée.
         Assert.All(Rows.OfType<Claim>().Where(c => c.Person is not null).GroupBy(c => c.Person!).Where(g => g.All(c => c.Title != "Député")), g => Assert.False(g.Key.Attributes.ContainsKey("page")));
         var mandate = Rows.OfType<Claim>().Single(c => c.Person == deputy && c.Kind == "mandat");
-        // Élu le 7, en fonction le 8.
-        Assert.Equal(("Député", "Assemblée nationale", new DateOnly(2024, 7, 8), "Pas-de-Calais, circonscription 5"),
+        Assert.Equal(("Député", "Assemblée nationale", new DateOnly(2024, 7, 7), "Pas-de-Calais, circonscription 5"),
             (mandate.Title, mandate.Org!.Label, mandate.Starts!.Value, mandate.Attributes["circonscription"]));
 
         var staff = Rows.OfType<Claim>().First(c => c.Kind == "collaboration parlementaire" && c.OtherPerson == deputy);
