@@ -52,4 +52,4 @@ dotnet run --project backend -- serve
 cd frontend && npm ci && npm run dev
 ```
 
-Avant une PR : `dotnet test tests/Demotrack.Tests`, puis `npm run typecheck`, `npm run lint` et `npm run build` dans `frontend`.
+Avant une PR : `dotnet test tests/Demotrack.Tests`, puis `npm run typecheck`, `npm run lint` et `npm run build` dans `frontend`. Les parcours au navigateur (`npm run parcours`, avec Chrome) se lancent sur le site démarré avec le jeu d'exemple.

@@ -1,0 +1,51 @@
+import { expect, test, type Page } from "@playwright/test";
+
+// Trois parcours d'AGENTS.md, sur le jeu d'exemple : une personne, un organisme, une preuve.
+
+async function search(page: Page, query: string, name: RegExp) {
+  await page.goto("/");
+  await page.getByRole("searchbox").fill(query);
+  await page.getByRole("button", { name: "Rechercher" }).click();
+  await page.getByRole("region", { name: "Résultats" }).getByRole("link").filter({ has: page.getByText(name) }).first().click();
+  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+}
+
+async function fitsTheScreen(page: Page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+}
+
+test("chercher une personne et lire sa carrière sur une seule fiche", async ({ page }) => {
+  await search(page, "lecornu", /S[eé]bastien Lecornu/i);
+  // Une étape de l'annuaire, une du Journal officiel, une du Sénat : la carrière vient de plusieurs sources.
+  const career = page.getByRole("main");
+  await expect(career.getByRole("heading", { level: 3, name: "Premier ministre" }).first()).toBeVisible();
+  await expect(career.getByRole("heading", { level: 3, name: "Sénateur" }).first()).toBeVisible();
+  for (const source of ["Annuaire de l’administration", "Journal officiel", "Sénat"])
+    await expect(career.locator("summary", { hasText: source }).first()).toBeVisible();
+  await fitsTheScreen(page);
+});
+
+test("chercher un organisme et voir qui y a exercé", async ({ page }) => {
+  await search(page, "sénat", /^Sénat$/);
+  const row = page.getByRole("listitem").filter({ hasText: /Gérard Larcher/i }).filter({ hasText: "Sénateur" }).first();
+  await expect(row).toContainText(/\d{4}/);
+  await fitsTheScreen(page);
+  await row.getByRole("link", { name: /Gérard Larcher/i }).click();
+  await expect(page.getByRole("heading", { level: 1, name: /Gérard Larcher/i })).toBeVisible();
+});
+
+test("ouvrir la pièce d'un fait, à l'endroit cité", async ({ page }) => {
+  await search(page, "retailleau", /Bruno Retailleau/i);
+  const step = page.locator("details").filter({ hasText: "Journal officiel" }).first();
+  await step.locator("summary").click();
+  const proof = step.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Journal officiel" }) }).first();
+  const excerpt = await proof.locator("blockquote").innerText();
+  expect(excerpt).toMatch(/Retailleau/i);
+  await proof.getByRole("link", { name: "Détail de la pièce" }).click();
+
+  await expect(page.getByRole("heading", { level: 1, name: "Journal officiel" })).toBeVisible();
+  await expect(page.locator("blockquote")).toHaveText(excerpt);
+  await expect(page.getByRole("link", { name: "Page officielle" })).toHaveAttribute("href", /legifrance\.gouv\.fr\/jorf\/article_jo\/JORFARTI\d+$/);
+  await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
+  await fitsTheScreen(page);
+});
