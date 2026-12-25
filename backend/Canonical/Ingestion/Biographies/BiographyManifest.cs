@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Security.Cryptography;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Knowledge;
 using Demotrack.Ingestion;
@@ -39,7 +41,7 @@ internal static class BiographyManifest
         foreach (var profile in collection.Profiles)
         {
             var document = profile.Document;
-            var legacyKey = BiographyImport.ProfileDocumentKey(source, profile);
+            var legacyKey = ProfileDocumentKey(source, profile);
             var aliases = new[] { profile.Id, document.Id, document.Url, document.ExternalId, legacyKey, document.Sha256 }.Distinct().ToArray();
             var id = await BiographyCaptureRepository.InsertDocumentAsync(db, tx, source, legacyKey, document, "manifest:" + document.Sha256,
                 aliases, null, token);
@@ -94,5 +96,33 @@ internal static class BiographyManifest
                 return result with { Outcome = "analysis-queued" };
         }
         return result;
+    }
+
+    private static string ProfileDocumentKey(string source, BiographyProfile profile)
+    {
+        var fingerprint = JsonSerializer.SerializeToUtf8Bytes(
+            new
+            {
+                projection = source == EcologieBiographyConnector.Source ? 6 : 4,
+                profile.Id,
+                profile.GivenName,
+                profile.FamilyName,
+                profile.UpdatedAt,
+                Positions = profile.Positions.Select(position => position.OrganizationAttestation is { } attestation
+                    ? position with
+                    {
+                        OrganizationAttestation = attestation with
+                        {
+                            Sources = attestation.Sources.Select(evidence => evidence with
+                            {
+                                Document = evidence.Document with { CollectedAt = "" }
+                            }).ToArray()
+                        }
+                    }
+                    : position),
+                Document = profile.Document with { Id = "", CollectedAt = "" }
+            });
+        var version = Convert.ToHexStringLower(SHA256.HashData(fingerprint));
+        return $"{source}:{version}";
     }
 }

@@ -1,3 +1,4 @@
+using System.Threading.RateLimiting;
 using System.Globalization;
 using System.Text.Json;
 using Dapper;
@@ -138,7 +139,15 @@ internal static class CanonicalHost
         var redis = publishReads ? builder.Configuration.GetConnectionString("Redis") : null;
         if (runApi)
         {
-            builder.Services.AddApiServices();
+            builder.Services.AddOpenApi();
+            builder.Services.AddProblemDetails();
+            builder.Services.AddRateLimiter(options =>
+            {
+                options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+                options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(_ =>
+                    RateLimitPartition.GetConcurrencyLimiter(
+                        "public-api", _ => new ConcurrencyLimiterOptions { PermitLimit = 16, QueueLimit = 4 }));
+            });
             builder.Services.AddSingleton<CanonicalReads>();
             if (!string.IsNullOrWhiteSpace(redis))
                 CanonicalOutputCache.Register(builder.Services, redis);

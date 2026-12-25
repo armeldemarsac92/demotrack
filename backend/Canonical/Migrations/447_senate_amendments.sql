@@ -1,4 +1,4 @@
--- Neo4j identified a Senate amendment by text and number, across all AMELI rectifications.
+-- The first graph identified a Senate amendment by text and number, across all AMELI rectifications.
 -- Keep its raw key for old links, separately from the URI-encoded observation key.
 CREATE FUNCTION read_model.legacy_amendment_keys(
     origin text, checksum text, act ingestion.parliament_amendment_observation)
