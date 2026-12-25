@@ -159,9 +159,12 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
                 "first_seen", "last_seen", "level"],
             episodes.Select(e => new object?[] { e.Id, e.Person, e.Org, e.Kind, e.Title, e.Start?.Raw, e.Start?.On, e.Start?.Precision, e.End?.Raw, e.End?.On, e.End?.Precision,
                 e.FirstSeen, e.LastSeen, Level(e.Established) }));
+        // La page exacte : celle du fait, sinon celle de la personne chez ce producteur, s'il n'en a qu'une.
+        var pages = matching.Cards.SelectMany((card, i) => card.Select(m => mentions[m.Mention]).Select(p => (Card: personIds[i], p.Source, Page: p.Attributes.GetValueOrDefault("page"))))
+            .Where(p => p.Page is not null).Distinct().GroupBy(p => (p.Card, p.Source)).Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single().Page);
         await WriteAsync("episode_evidence", ["episode_id", "claim_id", "source", "record_key", "document_id", "page", "locator", "excerpt", "proves", "level"],
             episodes.SelectMany(e => e.Proofs.Select(p => new object?[] { e.Id, p.Fact.Id, p.Fact.Source, p.Fact.Key, p.Fact.Document,
-                p.Fact.Attributes.GetValueOrDefault("page"), p.Fact.Locator, p.Fact.Excerpt, p.Proves, Level(p.Established) })));
+                p.Fact.Attributes.GetValueOrDefault("page") ?? pages.GetValueOrDefault((e.Person, p.Fact.Source)), p.Fact.Locator, p.Fact.Excerpt, p.Proves, Level(p.Established) })));
 
         Step("liens");
         await WriteAsync("edge", ["id", "kind", "from_kind", "from_id", "to_kind", "to_id", "label", "starts_on", "ends_on", "episode_id",

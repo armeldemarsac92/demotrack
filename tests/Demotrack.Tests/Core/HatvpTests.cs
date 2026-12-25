@@ -74,6 +74,7 @@ public sealed class HatvpTests
             new(link.ExternalId, link.Url, new(2026, 12, 25)))));
         Assert.Equal(Rows.OfType<PersonMention>().First().Key, linked.Key);
         Assert.Equal([new("hatvp:page", "lahmar-abdelkader-27452")], linked.Identifiers);
+        Assert.Equal("https://www.hatvp.fr/pages_nominatives/lahmar-abdelkader-27452", linked.Attributes["page"]);
     }
 
     [Fact]

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowUpRight, ChevronDown, FileText } from "lucide-react";
-import { capital, showDay, showPeriod, sourceNames, type Episode, type Proof } from "@/lib/core";
+import { capital, showPeriod, sourceNames, type Episode, type Proof } from "@/lib/core";
 
 const states = { "en cours": "En cours", "à venir": "À venir", "terminée": "", "fin inconnue": "" };
 const natures: Record<string, string> = {
@@ -14,22 +14,34 @@ const natures: Record<string, string> = {
   "collaboration parlementaire": "Collaboration parlementaire",
 };
 
-export function Proofs({ proofs }: { proofs: Proof[] }) {
+const producer = (proof: Proof) => sourceNames[proof.source] ?? proof.source;
+
+export function OfficialLink({ proof }: { proof: Proof }) {
+  return (
+    <a className="text-link" href={proof.url} rel="noreferrer">
+      {proof.exact ? "Page officielle" : "Fichier officiel"}<ArrowUpRight size={15} aria-hidden="true" />
+    </a>
+  );
+}
+
+function Proofs({ proofs }: { proofs: Proof[] }) {
   return (
     <details className="evidence">
       <summary>
         <FileText size={17} aria-hidden="true" />
         {proofs.length === 1 ? "Voir la preuve" : `Voir les ${proofs.length} preuves`}
-        <span className="evidence-sources">{[...new Set(proofs.map((proof) => sourceNames[proof.source] ?? proof.source))].join(" · ")}</span>
+        <span className="evidence-sources">{[...new Set(proofs.map(producer))].join(" · ")}</span>
         <ChevronDown className="evidence-chevron" size={17} aria-hidden="true" />
       </summary>
       <ul className="evidence-body evidence-list">
         {proofs.map((proof) => (
           <li key={proof.id}>
-            <h4>{sourceNames[proof.source] ?? proof.source}</h4>
+            <h4>{producer(proof)}</h4>
             <blockquote>{proof.excerpt}</blockquote>
-            <p className="note">Atteste : {proof.proves.join(", ")}. Vérifié le {showDay(proof.checkedOn)}.</p>
-            <a className="text-link" href={proof.url} rel="noreferrer">Source officielle<ArrowUpRight size={15} aria-hidden="true" /></a>
+            <p className="proof-links">
+              <OfficialLink proof={proof} />
+              <Link className="text-link" href={`/preuves/${proof.id}`} prefetch={false}>Détail de la pièce</Link>
+            </p>
           </li>
         ))}
       </ul>
@@ -54,7 +66,7 @@ export function CareerStep({ episode }: { episode: Episode }) {
   );
 }
 
-// Les listes longues : une ligne par fonction, la preuve en dessous. Sur la fiche d'un organisme, la personne passe devant.
+// Les listes longues : une ligne par fonction, un lien par pièce. Sur la fiche d'un organisme, la personne passe devant.
 export function EpisodeRows({ episodes, people = false }: { episodes: Episode[]; people?: boolean }) {
   return (
     <ul className="hierarchy">
@@ -64,7 +76,10 @@ export function EpisodeRows({ episodes, people = false }: { episodes: Episode[];
           <strong>{capital(episode.title)}</strong>
           {!people && episode.organization && <>, <Link className="text-link" href={`/organisations/${episode.organization.id}`} prefetch={false}>{episode.organization.name}</Link></>}
           <p className="note">{showPeriod(episode)}</p>
-          <Proofs proofs={episode.proofs} />
+          <p className="proof-links">
+            <FileText size={15} aria-hidden="true" />
+            {episode.proofs.map((proof) => <Link className="text-link" href={`/preuves/${proof.id}`} prefetch={false} key={proof.id}>{producer(proof)}</Link>)}
+          </p>
         </li>
       ))}
     </ul>

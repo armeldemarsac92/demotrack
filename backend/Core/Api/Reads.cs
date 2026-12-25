@@ -21,7 +21,8 @@ internal sealed record PersonShown(Guid Id, string Name, string GivenNames, stri
     MatchShown[] Matches, HomonymShown[] Homonyms, EpisodeShown[] Episodes);
 internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? Siren, bool Identified, string[] Names,
     Reference[] Parents, Reference[] Children, long Total, EpisodeShown[] Episodes);
-internal sealed record EvidenceShown(ProofShown Proof, string Sha256, EpisodeShown Episode);
+// File et Sha256 : le fichier lu, que le repère situe. Son empreinte prouve qu'il n'a pas changé.
+internal sealed record EvidenceShown(ProofShown Proof, string File, string Sha256, EpisodeShown Episode);
 
 // Ce que le site lit. Jamais une date de naissance : aucune requête ne touche birth_raw.
 internal static class Reads
@@ -46,7 +47,7 @@ internal static class Reads
         """;
 
     private const string Proofs = $"""
-        SELECT v.episode_id AS episodeId, d.sha256, v.claim_id AS id, v.source, coalesce(v.page, d.url) AS url, v.page IS NOT NULL AS exact, d.license, d.published_on AS editionOn,
+        SELECT v.episode_id AS episodeId, d.url AS file, d.sha256, v.claim_id AS id, v.source, coalesce(v.page, d.url) AS url, v.page IS NOT NULL AS exact, d.license, d.published_on AS editionOn,
             (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn, v.locator, v.excerpt, v.proves, v.level
         FROM {Live}.episode_evidence v JOIN core.document d ON d.id = v.document_id
         """;
@@ -54,7 +55,7 @@ internal static class Reads
     // Dapper rend un tableau de PostgreSQL sous le type Array.
     private sealed record EpisodeRow(Guid Id, string Kind, string Title, Guid PersonId, string Person, Guid? OrgId, string? Org, Guid? EmployerId, string? Employer,
         string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision, string? EndsRaw, DateOnly? EndsOn, string? EndsPrecision, string State, DateOnly SeenOn, string Level);
-    private sealed record ProofRow(Guid EpisodeId, string Sha256, Guid Id, string Source, string Url, bool Exact, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator,
+    private sealed record ProofRow(Guid EpisodeId, string File, string Sha256, Guid Id, string Source, string Url, bool Exact, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator,
         string Excerpt, Array Proves, string Level)
     {
         internal ProofShown Shown => new(Id, Source, Url, Exact, License, EditionOn, CheckedOn, Locator, Excerpt, (string[])Proves, Level);
@@ -121,7 +122,7 @@ internal static class Reads
     internal static async Task<EvidenceShown?> EvidenceAsync(NpgsqlConnection db, Guid id, CancellationToken token)
     {
         var row = await db.QueryFirstOrDefaultAsync<ProofRow>(new CommandDefinition($"{Proofs} WHERE v.claim_id = @id ORDER BY v.episode_id LIMIT 1", new { id }, cancellationToken: token));
-        return row is null ? null : new(row.Shown, row.Sha256, (await EpisodesAsync(db, "WHERE e.id = @episode", new { episode = row.EpisodeId }, token))[0]);
+        return row is null ? null : new(row.Shown, row.File, row.Sha256, (await EpisodesAsync(db, "WHERE e.id = @episode", new { episode = row.EpisodeId }, token))[0]);
     }
 
     private static async Task<EpisodeShown[]> EpisodesAsync(NpgsqlConnection db, string filter, object parameters, CancellationToken token)

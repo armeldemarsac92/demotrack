@@ -12,7 +12,7 @@ internal sealed class Assemblee : Source
 
     internal override string Name => "assemblee";
     internal override string License => "Licence ouverte · Assemblée nationale";
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 2;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) =>
         Task.FromResult<IReadOnlyList<RemoteFile>>(
@@ -81,7 +81,9 @@ internal sealed class Assemblee : Source
             Civility = Text(civil, "civ"),
             Birth = Child(actor, "etatCivil", "infoNaissance") is { } birth ? Text(birth, "dateNais") : null,
             Identifiers = [new("assemblee", id), .. string.IsNullOrEmpty(page) ? (Identifier[])[] : [new("hatvp:page", page)]],
-            Attributes = Attributes(("profession", Child(actor, "profession") is { } profession ? Text(profession, "libelleCourant") : null))
+            Attributes = Attributes(("profession", Child(actor, "profession") is { } profession ? Text(profession, "libelleCourant") : null),
+                // Seuls les députés, actuels ou anciens, ont une page.
+                ("page", Each(Child(actor, "mandats", "mandat"), "").Any(m => Text(m.Item1, "typeOrgane") == "ASSEMBLEE") ? $"https://www.assemblee-nationale.fr/dyn/deputes/{id}" : null))
         };
         yield return person;
 

@@ -12,7 +12,7 @@ internal sealed partial class Dila : Source
 
     internal override string Name => "dila";
     internal override string License => "Licence ouverte 2.0 · Service-Public.gouv.fr / DILA";
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 2;
 
     // La licence demande le nom daté du fichier : l'édition la plus récente du dossier, pas « latest ».
     internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
@@ -97,7 +97,7 @@ internal sealed partial class Dila : Source
                 yield return mention;
                 yield return new Claim(key, locator, excerpt, "fonction")
                 {
-                    Person = mention, Org = organization, Title = title, Attributes = Attributes(("textes_cités", cited))
+                    Person = mention, Org = organization, Title = title, Attributes = Attributes(("textes_cités", cited), ("page", organization.Attributes.GetValueOrDefault("page")))
                 };
             }
         }

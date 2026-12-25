@@ -30,6 +30,7 @@ public sealed class ApiTests
         // En fonction d'abord, à intitulé aussi rare le plus court devant : « Chef », puis « Directrice ».
         Assert.Equal(["Jean Exemple", "Alix Fictive"], organization.GetProperty("episodes").EnumerateArray().Select(e => e.GetProperty("person").GetProperty("name").GetString()));
         var proof = (await site.GetAsync($"preuves/{episode.GetProperty("proofs")[0].GetProperty("id").GetString()}")).GetProperty("data");
+        Assert.Matches("^[0-9a-f]{64}$", proof.GetProperty("sha256").GetString());
         Assert.Equal(("ligne 1", "Alix Fictive"), (proof.GetProperty("proof").GetProperty("locator").GetString(), proof.GetProperty("episode").GetProperty("person").GetProperty("name").GetString()));
     }
 

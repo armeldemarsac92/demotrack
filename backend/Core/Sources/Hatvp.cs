@@ -25,9 +25,10 @@ internal sealed partial class Hatvp : Source
 
     internal override string Name => "hatvp";
     internal override string License => "Licence ouverte · Haute Autorité pour la transparence de la vie publique";
-    internal override int ReaderVersion => 3;
+    internal override int ReaderVersion => 4;
 
     private const string Site = "https://www.hatvp.fr/livraison/";
+    private const string Nominative = "https://www.hatvp.fr/pages_nominatives/";
 
     // Toutes les déclarations, l'index, puis le fichier individuel de chaque déclaration d'intérêts d'un parlementaire :
     // lui seul relie la page nominative au numéro de la déclaration.
@@ -52,7 +53,7 @@ internal sealed partial class Hatvp : Source
         internal PersonMention Mention(string key, string locator) =>
             new(key, locator, $"{Civility} {Given} {Family}, {Quality}. Page {Page}, identifiant {Parliament.Value}.", $"{Given} {Family}", Given, Family)
             {
-                Civility = Civility, Identifiers = [new("hatvp:page", Page), Parliament]
+                Civility = Civility, Identifiers = [new("hatvp:page", Page), Parliament], Attributes = Attributes(("page", Nominative + Page))
             };
     }
 
@@ -77,7 +78,7 @@ internal sealed partial class Hatvp : Source
             && Label(declaration, "general/declarant/nom") is { } family
             ? new PersonMention(uuid, "/declaration/general/declarant", $"{given} {family}, page {page}, déclaration {uuid}", $"{given} {family}", given, family)
             {
-                Civility = Label(declaration, "general/declarant/civilite"), Identifiers = [new("hatvp:page", page)]
+                Civility = Label(declaration, "general/declarant/civilite"), Identifiers = [new("hatvp:page", page)], Attributes = Attributes(("page", Nominative + page))
             }
             : new Rejection(page, page, "fichier individuel sans déclarant ou sans numéro");
 

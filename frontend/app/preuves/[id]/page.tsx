@@ -1,0 +1,42 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { FileText } from "lucide-react";
+import { OfficialLink } from "@/components/episodes";
+import { capital, isId, readCore, showDay, showPeriod, sourceNames, type Evidence } from "@/lib/core";
+
+export const metadata = { title: "Pièce", robots: { index: false } };
+
+export default async function ProofPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const evidence = isId(id) ? await readCore<Evidence>(`preuves/${id}`) : null;
+  if (!evidence) notFound();
+  const { proof, episode } = evidence;
+
+  return (
+    <div className="frame standard-page narrow">
+      <header className="page-heading">
+        <div className="overline"><FileText size={18} aria-hidden="true" /> Pièce</div>
+        <h1>{sourceNames[proof.source] ?? proof.source}</h1>
+      </header>
+      <div className="reference-card proof-card">
+        <blockquote>{proof.excerpt}</blockquote>
+        <p><OfficialLink proof={proof} /></p>
+        <h2>Ce qu’elle atteste</h2>
+        <p>
+          <Link className="text-link" href={`/personnes/${episode.person.id}`} prefetch={false}>{episode.person.name}</Link>, <strong>{capital(episode.title)}</strong>
+          {episode.organization && <>, <Link className="text-link" href={`/organisations/${episode.organization.id}`} prefetch={false}>{episode.organization.name}</Link></>}
+        </p>
+        <p className="note">{showPeriod(episode)}. Cette pièce atteste : {proof.proves.join(", ")}.</p>
+        <h2>Le document</h2>
+        <dl className="metadata">
+          <div><dt>Édition</dt><dd>{proof.editionOn ? showDay(proof.editionOn) : "Non datée"}</dd></div>
+          <div><dt>Vérifié en ligne</dt><dd>{showDay(proof.checkedOn)}</dd></div>
+          <div className="metadata-full"><dt>Licence</dt><dd>{proof.license}</dd></div>
+          <div className="metadata-full"><dt>Fichier lu</dt><dd><a className="source-url" href={evidence.file} rel="noreferrer">{evidence.file}</a></dd></div>
+          <div className="metadata-full"><dt>Endroit dans le fichier</dt><dd><code>{proof.locator}</code></dd></div>
+          <div className="metadata-full"><dt>Empreinte SHA-256 du fichier</dt><dd><code>{evidence.sha256}</code></dd></div>
+        </dl>
+      </div>
+    </div>
+  );
+}
