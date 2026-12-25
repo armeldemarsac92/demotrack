@@ -59,7 +59,9 @@ internal static class Withdrawals
         await ExecuteAsync($"""
             CREATE TEMP TABLE touched ON COMMIT DROP AS
                 SELECT person_id AS id FROM {schema}.person_member t WHERE {Withdrawn}
-                UNION SELECT e.person_id FROM {schema}.episode_evidence t JOIN {schema}.episode e ON e.id = t.episode_id WHERE {Withdrawn};
+                UNION SELECT e.person_id FROM {schema}.episode_evidence t JOIN {schema}.episode e ON e.id = t.episode_id WHERE {Withdrawn}
+                UNION SELECT org_id FROM {schema}.org_member t WHERE {Withdrawn}
+                UNION SELECT from_id FROM {schema}.edge t WHERE kind = 'changement de nom' AND {Withdrawn};
             """);
         var removed = await ExecuteAsync($"""
             DELETE FROM {schema}.edge t WHERE {Withdrawn};
@@ -84,7 +86,11 @@ internal static class Withdrawals
                 DELETE FROM {schema}.episode WHERE id IN (SELECT id FROM unproven);
                 DELETE FROM {schema}.search_entry WHERE entity_id IN (SELECT id FROM emptied);
                 -- Une fiche qui garde d'autres pièces ne se cherche plus que par ce qu'elles disent.
-                DELETE FROM {schema}.search_entry s WHERE entity_id IN (SELECT id FROM touched)
+                DELETE FROM {schema}.search_entry s WHERE kind = 'organisme' AND entity_id IN (SELECT id FROM touched)
+                    AND NOT EXISTS (SELECT FROM {schema}.edge e WHERE e.from_id = s.entity_id AND e.kind = 'changement de nom' AND {Plain("s.text")} = {Plain("e.label")})
+                    AND NOT EXISTS (SELECT FROM {schema}.org_member k JOIN core.org_mention m ON m.id = k.mention_id
+                        WHERE k.org_id = s.entity_id AND {Plain("s.text")} IN ({Plain("m.label")}, {Plain("m.attributes->>'sigle'")}, {Plain("m.attributes->>'anciens_noms'")}));
+                DELETE FROM {schema}.search_entry s WHERE kind = 'personne' AND entity_id IN (SELECT id FROM touched)
                     AND NOT EXISTS (SELECT FROM {schema}.episode e LEFT JOIN {schema}.org o ON o.id = e.org_id
                         WHERE e.person_id = s.entity_id AND {Plain("s.text")} = {Plain("concat(e.title, ', ' || o.name)")})
                     AND NOT EXISTS (SELECT FROM {schema}.person_member m JOIN core.person_mention p ON p.id = m.mention_id

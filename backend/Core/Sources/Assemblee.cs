@@ -112,11 +112,11 @@ internal sealed class Assemblee : Source
                     _ => quality
                 };
                 var (starts, ends) = (Text(mandate, "dateDebut"), Text(mandate, "dateFin"));
-                // Un remplaçant est inscrit à la date de l'élection générale : son mandat commence le jour où il entre en fonction.
                 var term = Child(mandate, "mandature") ?? default;
-                if (Text(term, "datePriseFonction") is { } seated && string.CompareOrdinal(seated, starts) > 0)
-                    starts = seated;
                 var (entry, exit) = (Text(Child(mandate, "election") ?? default, "causeMandat"), Text(term, "causeFin"));
+                // Un remplaçant est inscrit à la date de l'élection générale : son mandat commence le jour où il entre en fonction.
+                if (entry != "élections générales" && Text(term, "datePriseFonction") is { } seated && string.CompareOrdinal(seated, starts) > 0)
+                    starts = seated;
                 var seatPlace = Child(mandate, "election", "lieu");
                 var seat = seatPlace is { } where && Text(where, "departement") is { } department
                     ? $"{department}, circonscription {Text(where, "numCirco")}" : null;

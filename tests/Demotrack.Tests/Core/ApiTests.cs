@@ -102,11 +102,15 @@ public sealed class ApiTests
         await using var site = await Site.OpenAsync(Content);
         await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
             await db.ExecuteAsync("""
-                UPDATE live.org SET siren = '123456789' WHERE name = 'Service A';
+                UPDATE core.org_mention SET identifiers = '[{"authority": "siren", "value": "123456789"}]' WHERE label = 'Service A';
                 INSERT INTO core.claim (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, kind, title, ends_raw, ends_on, ends_precision, attributes)
                 SELECT gen_random_uuid(), 'essai', 'nom:1', 'x', (SELECT min(id::text)::uuid FROM core.document), 'ligne 7', 'Bureau A, puis Service A', now(), now(), 'changement de nom', 'Bureau A',
                     '2019-12-31', '2019-12-31', 'day', '{"siren": "123456789", "nom_suivant": "Service A"}'
                 """);
+        // Rien n'est en ligne avant le calcul suivant.
+        Assert.Empty((await site.GetAsync("recherche?type=organisme&q=bureau")).GetProperty("data").EnumerateArray());
+        await site.Fixture.BuildAsync();
+        Assert.Single((await site.GetAsync("recherche?type=organisme&q=bureau")).GetProperty("data").EnumerateArray());
         var id = (await site.GetAsync($"recherche?type=organisme&q={Uri.EscapeDataString("Service A")}")).GetProperty("data")[0].GetProperty("id").GetString();
         var former = Assert.Single((await site.GetAsync($"organismes/{id}")).GetProperty("data").GetProperty("formerNames").EnumerateArray());
         var proof = (await site.GetAsync($"preuves/{former.GetProperty("id").GetString()}")).GetProperty("data");
@@ -115,6 +119,8 @@ public sealed class ApiTests
 
         await Withdrawals.WithdrawAsync(site.Fixture.Database.Source, "essai", "nom", "Demande reçue.", site.Fixture.Clock.Now, default);
         Assert.Equal(HttpStatusCode.NotFound, (await site.Client.GetAsync($"preuves/{former.GetProperty("id").GetString()}")).StatusCode);
+        Assert.Empty((await site.GetAsync("recherche?type=organisme&q=bureau")).GetProperty("data").EnumerateArray());
+        Assert.NotEmpty((await site.GetAsync($"recherche?type=organisme&q={Uri.EscapeDataString("Service A")}")).GetProperty("data").EnumerateArray());
     }
 
     [Fact]

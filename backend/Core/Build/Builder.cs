@@ -182,9 +182,12 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
                 p.Fact.Attributes.GetValueOrDefault("page") ?? pages.GetValueOrDefault((e.Person, p.Fact.Source)), p.Fact.Locator, p.Fact.Excerpt, p.Proves, Level(p.Established) })));
 
         Step("liens");
+        // L'ancien nom d'un numéro SIREN ne vaut que pour une fiche qui porte un nom proche.
+        var renamings = inputs.Facts.Where(f => f.Kind == SireneHistorique.Renaming).GroupBy(f => f.Attributes["siren"]).SelectMany(past => bySiren[past.Key]
+            .Where(card => OrgNames.Shares(writings[card], past.SelectMany(f => new[] { f.Title!, f.Attributes[SireneHistorique.Next] }))).SelectMany(card => past.Select(f => (Fact: f, Card: card)))).ToArray();
         await WriteAsync("edge", ["id", "kind", "from_kind", "from_id", "to_kind", "to_id", "label", "starts_on", "ends_on", "last_seen", "episode_id",
                 "claim_id", "source", "record_key", "document_id", "locator", "excerpt"],
-            Edges.Build(episodes, inputs.Facts.Where(f => (f.OrgId is not { } a || orgs.ContainsKey(a)) && (f.OtherOrgId is not { } b || orgs.ContainsKey(b))), id => orgs[id].Card, number => bySiren[number].Take(2).ToArray() is [var only] ? only : null).Select(e => new object?[] { e.Id, e.Kind, e.FromPerson ? "personne" : "organisme", e.From,
+            Edges.Build(renamings, episodes, inputs.Facts.Where(f => (f.OrgId is not { } a || orgs.ContainsKey(a)) && (f.OtherOrgId is not { } b || orgs.ContainsKey(b))), id => orgs[id].Card, number => bySiren[number].Take(2).ToArray() is [var only] ? only : null).Select(e => new object?[] { e.Id, e.Kind, e.FromPerson ? "personne" : "organisme", e.From,
                 e.ToPerson ? "personne" : "organisme", e.To, e.Label, e.Start, e.End, e.Fact?.LastSeen, e.Episode, e.Fact?.Id, e.Fact?.Source, e.Fact?.Key, e.Fact?.Document, e.Fact?.Locator, e.Fact?.Excerpt }));
 
         Step("recherche");
@@ -193,9 +196,7 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
                 p.RawName, $"{p.GivenNames} {p.FamilyName}", p.UsageName is null ? null : $"{p.GivenNames} {p.UsageName}")))
             .Concat(organizations.SelectMany((card, i) => card.Members.SelectMany(m => Texts("organisme", orgIds[i], 1f,
                 m.Mention.Label, m.Mention.Attributes.GetValueOrDefault("sigle"), m.Mention.Attributes.GetValueOrDefault("anciens_noms")))))
-            .Concat(inputs.Facts.Where(f => f.Kind == SireneHistorique.Renaming).GroupBy(f => f.Attributes["siren"]).SelectMany(past => bySiren[past.Key]
-                .Where(card => OrgNames.Shares(writings[card], past.SelectMany(f => new[] { f.Title!, f.Attributes[SireneHistorique.Next] })))
-                .SelectMany(card => Texts("organisme", card, 0.9f, [.. past.Select(f => f.Title)]))));
+            .Concat(renamings.SelectMany(past => Texts("organisme", past.Card, 0.9f, past.Fact.Title)));
         var offices = episodes.SelectMany(e => Texts("personne", e.Person, 0.5f, e.Org is { } org ? $"{e.Title}, {shownOrgs[org]}" : e.Title));
         await WriteAsync("search_entry", ["kind", "entity_id", "text", "normalized", "weight"],
             names.Concat(offices).Where(e => e.Normalized != "").GroupBy(e => (e.Kind, e.Id, e.Normalized))
