@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Dapper;
 using Demotrack.Core.Api;
 using Demotrack.Core.Build;
@@ -351,7 +352,6 @@ public sealed class ApiTests
             (y.GetProperty("year").ValueKind == JsonValueKind.Null ? (int?)null : y.GetProperty("year").GetInt32(), y.GetProperty("count").GetInt32(), y.GetProperty("median").GetDecimal()))];
     }
 
-    // Le vrai lecteur, sur un fichier d'essai.
     [Theory]
     // Alix : de mars 2019 à mars 2021. Les dates de Jean, puis la période où les deux sont sûrement en fonction.
     [InlineData("2020-01-01", "year", "2022-01-01", "year", "2020-12-31", "2021-03-01")]
@@ -391,6 +391,40 @@ public sealed class ApiTests
         async Task<JsonElement[]> WorkplacesAsync() => [.. (await site.GetAsync($"personnes/{id}/collegues")).GetProperty("data").GetProperty("workplaces").EnumerateArray()];
     }
 
+    [Fact]
+    public async Task ADepositLeavesTheCardWhenItsCancellationArrivesLater()
+    {
+        await using var site = await Site.OpenAsync("1;Alix;Fictive;P1;Directrice;Service A;2020");
+        await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+            await db.ExecuteAsync("""UPDATE core.org_mention SET identifiers = '[{"authority": "siren", "value": "410770457"}]'""");
+        // Les avis réels, d'abord sans celui de 2025 qui annule le dépôt de l'exercice 2022.
+        var complete = JsonNode.Parse(Extrait.Bytes("comptes-societes.json"))!;
+        var before = complete.DeepClone();
+        var notices = before["results"]!.AsArray();
+        notices.Remove(notices.Single(n => n!["typeavis"]!.GetValue<string>() == "annulation"));
+
+        Assert.Contains("2022-12-31", await ClosedAsync(before, new(2024, 9, 1)));
+        var closed = await ClosedAsync(complete, new(2025, 5, 1));
+        Assert.DoesNotContain("2022-12-31", closed);
+        Assert.Equal(17, closed.Length);
+
+        async Task<string?[]> ClosedAsync(JsonNode answer, DateOnly date)
+        {
+            var url = $"https://exemple.test/comptes/{date:yyyy-MM-dd}";
+            site.Fixture.Web.Pages[url] = answer.ToJsonString();
+            var source = new Copy(new ComptesSocietes(), new("410770457", url, date));
+            Assert.Null(Assert.Single(await site.Fixture.FetchAsync(true, source)).Error);
+            Assert.Null(Assert.Single(await site.Fixture.ReadAsync(source)).Error);
+            await site.Fixture.BuildAsync();
+            var id = (await site.GetAsync("recherche?type=organisme&q=service")).GetProperty("data")[0].GetProperty("id").GetString();
+            var accounts = (await site.GetAsync($"organismes/{id}/comptes")).GetProperty("data");
+            // Le fichier lu et son empreinte accompagnent la liste.
+            Assert.Equal((url, 64), (Assert.Single(accounts.GetProperty("files").EnumerateArray()).GetProperty("file").GetString(), accounts.GetProperty("files")[0].GetProperty("sha256").GetString()!.Length));
+            return [.. accounts.GetProperty("items").EnumerateArray().Select(a => a.GetProperty("closed").GetProperty("on").GetString())];
+        }
+    }
+
+    // Le vrai lecteur, sur un fichier d'essai.
     private sealed class Copy(Source reader, RemoteFile file) : Source
     {
         internal override string Name => reader.Name;
