@@ -1,5 +1,6 @@
 using Dapper;
 using Demotrack.Core.Build;
+using Demotrack.Core.Llm;
 using Xunit;
 
 namespace Demotrack.Tests.Core;
@@ -68,5 +69,20 @@ public sealed class BuilderTests
         await fixture.BuildAsync();
         await builder.RestoreAsync(default);
         Assert.Equal(["publié", "remplacé", "précédent"], await fixture.ReadAsync<string>("SELECT state FROM core.build ORDER BY id"));
+    }
+
+    // Une connexion rendue au réservoir garde sa session : le verrou doit être rendu avant elle.
+    [Fact]
+    public async Task ASecondProgramCanStartAsSoonAsTheFirstIsDone()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using var other = fixture.Database.Open();
+        await fixture.BuildAsync();
+        await new Builder(other, fixture.Files, fixture.Clock).RunAsync(default);
+        await new Builder(fixture.Database.Source, fixture.Files, fixture.Clock).RestoreAsync(default);
+
+        var provider = new BatchesTests.FakeProvider();
+        await new Batches(other, provider, fixture.Clock).AskAsync([], default);
+        await new Batches(fixture.Database.Source, provider, fixture.Clock).AskAsync([], default);
     }
 }

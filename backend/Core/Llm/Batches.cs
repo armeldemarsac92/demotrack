@@ -48,8 +48,7 @@ internal sealed class Batches(NpgsqlDataSource database, IBatchProvider provider
     internal async Task<Asked> AskAsync(IReadOnlyCollection<Question> questions, CancellationToken token)
     {
         await using var db = await database.OpenConnectionAsync(token);
-        if (!await db.ExecuteScalarAsync<bool>(new CommandDefinition("SELECT pg_try_advisory_lock(@Lock)", new { Lock }, cancellationToken: token)))
-            throw new InvalidOperationException("Un envoi au LLM est déjà en cours.");
+        await using var held = await SessionLock.TakeAsync(db, Lock, token) ?? throw new InvalidOperationException("Un envoi au LLM est déjà en cours.");
 
         var problems = await CollectAsync(db, token);
         var known = await KnownAsync(db, questions, token);

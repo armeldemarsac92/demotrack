@@ -32,7 +32,8 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
     internal async Task<long> RunAsync(CancellationToken token, string? force = null)
     {
         var started = clock.GetUtcNow();
-        await using var db = await LockAsync(token);
+        await using var db = await database.OpenConnectionAsync(token);
+        await using var held = await SessionLock.TakeAsync(db, Lock, token) ?? throw new BuildInProgressException();
         var id = await db.ExecuteScalarAsync<long>(new CommandDefinition("""
             UPDATE core.build SET state = 'échoué', message = 'Calcul interrompu.' WHERE state = 'en cours';
             INSERT INTO core.build (started_at, state) VALUES (@now, 'en cours') RETURNING id
@@ -86,7 +87,8 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
     // Remet en ligne la version précédente. Une seconde fois, revient à la plus récente.
     internal async Task RestoreAsync(CancellationToken token)
     {
-        await using var db = await LockAsync(token);
+        await using var db = await database.OpenConnectionAsync(token);
+        await using var held = await SessionLock.TakeAsync(db, Lock, token) ?? throw new BuildInProgressException();
         await using var transaction = await db.BeginTransactionAsync(token);
         if (!await db.ExecuteScalarAsync<bool>(new CommandDefinition("SELECT to_regnamespace(@Previous) IS NOT NULL",
             new { Previous }, transaction, cancellationToken: token)))
@@ -106,16 +108,6 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
     internal static async Task<bool> IsRunningAsync(NpgsqlConnection db, CancellationToken token) =>
         !await db.ExecuteScalarAsync<bool>(new CommandDefinition(
             "SELECT pg_try_advisory_lock(@Lock) AND pg_advisory_unlock(@Lock)", new { Lock }, cancellationToken: token));
-
-    // Le verrou tient à la connexion : un programme tué le libère.
-    private async Task<NpgsqlConnection> LockAsync(CancellationToken token)
-    {
-        var db = await database.OpenConnectionAsync(token);
-        if (await db.ExecuteScalarAsync<bool>(new CommandDefinition("SELECT pg_try_advisory_lock(@Lock)", new { Lock }, cancellationToken: token)))
-            return db;
-        await db.DisposeAsync();
-        throw new BuildInProgressException();
-    }
 
     // Rend la précision mesurée du rapprochement, quand le répertoire est là, et la part de noms d'organismes identifiés.
     private async Task<(Precision?, Lookup, long)> ComputeAsync(NpgsqlConnection db, CancellationToken token)
