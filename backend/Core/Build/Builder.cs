@@ -45,6 +45,9 @@ internal sealed class Builder(NpgsqlDataSource database, TimeProvider clock)
 
             Step("publier");
             await using var transaction = await db.BeginTransactionAsync(token);
+            // Un retrait a pu arriver pendant le calcul.
+            await Withdrawals.LockAsync(db, transaction, token);
+            await Withdrawals.PurgeBuiltAsync(db, transaction, Next, token);
             await db.ExecuteAsync(new CommandDefinition($"""
                 DROP SCHEMA IF EXISTS {Previous} CASCADE;
                 ALTER SCHEMA {Database.Live} RENAME TO {Previous};
@@ -74,6 +77,8 @@ internal sealed class Builder(NpgsqlDataSource database, TimeProvider clock)
         if (!await db.ExecuteScalarAsync<bool>(new CommandDefinition("SELECT to_regnamespace(@Previous) IS NOT NULL",
             new { Previous }, transaction, cancellationToken: token)))
             throw new InvalidOperationException("Aucune version précédente à remettre en ligne.");
+        await Withdrawals.LockAsync(db, transaction, token);
+        await Withdrawals.PurgeBuiltAsync(db, transaction, Previous, token);
         await db.ExecuteAsync(new CommandDefinition($"""
             DROP SCHEMA IF EXISTS {Next} CASCADE;
             ALTER SCHEMA {Database.Live} RENAME TO {Next};
@@ -110,16 +115,16 @@ internal sealed class Builder(NpgsqlDataSource database, TimeProvider clock)
         var personIds = await AddressAsync("person", [.. people.Select(card => card.Select(p => p.Id).ToArray())]);
         await WriteAsync("person", ["id", "name", "given_names", "family_name", "usage_name", "level"],
             people.Select((card, i) => new object?[] { personIds[i], card[0].RawName, card[0].GivenNames, card[0].FamilyName, card[0].UsageName, "établi" }));
-        await WriteAsync("person_member", ["mention_id", "person_id", "level", "reasons"],
-            people.SelectMany((card, i) => card.Select(p => new object?[] { p.Id, personIds[i], "établi", Array.Empty<string>() })));
+        await WriteAsync("person_member", ["mention_id", "source", "record_key", "person_id", "level", "reasons"],
+            people.SelectMany((card, i) => card.Select(p => new object?[] { p.Id, p.Source, p.Key, personIds[i], "établi", Array.Empty<string>() })));
 
         Step("organismes");
         var organizations = inputs.Organizations.Select(o => new[] { o }).ToArray();
         var orgIds = await AddressAsync("org", [.. organizations.Select(card => card.Select(o => o.Id).ToArray())]);
         await WriteAsync("org", ["id", "name", "kind", "identified"],
             organizations.Select((card, i) => new object?[] { orgIds[i], card[0].Label, card[0].Kind, card[0].Identifiers.Length > 0 }));
-        await WriteAsync("org_member", ["mention_id", "org_id", "level", "reasons"],
-            organizations.SelectMany((card, i) => card.Select(o => new object?[] { o.Id, orgIds[i], "établi", Array.Empty<string>() })));
+        await WriteAsync("org_member", ["mention_id", "source", "record_key", "org_id", "level", "reasons"],
+            organizations.SelectMany((card, i) => card.Select(o => new object?[] { o.Id, o.Source, o.Key, orgIds[i], "établi", Array.Empty<string>() })));
 
         await WriteAsync("person_redirect", ["old_id", "person_id"], redirects["person"].Select(r => new object?[] { r.Old, r.Card }));
         await WriteAsync("org_redirect", ["old_id", "org_id"], redirects["org"].Select(r => new object?[] { r.Old, r.Card }));

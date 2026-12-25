@@ -136,6 +136,15 @@ CREATE TABLE IF NOT EXISTS core.participation (
     UNIQUE (source, record_key, content_hash)
 );
 
+CREATE INDEX IF NOT EXISTS claim_person ON core.claim (person_id);
+CREATE INDEX IF NOT EXISTS claim_org ON core.claim (org_id);
+CREATE INDEX IF NOT EXISTS claim_other_person ON core.claim (other_person_id) WHERE other_person_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS claim_other_org ON core.claim (other_org_id) WHERE other_org_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS activity_parent ON core.activity (parent_id) WHERE parent_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS participation_activity ON core.participation (activity_id);
+CREATE INDEX IF NOT EXISTS participation_person ON core.participation (person_id) WHERE person_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS participation_org ON core.participation (org_id) WHERE org_id IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS core.llm_answer (
     input_sha256   text NOT NULL,
     prompt_version text NOT NULL,
@@ -191,6 +200,8 @@ CREATE TABLE person (
 
 CREATE TABLE person_member (
     mention_id uuid PRIMARY KEY,
+    source     text NOT NULL,                   -- clé de la mention, pour un retrait immédiat
+    record_key text NOT NULL,
     person_id  uuid NOT NULL REFERENCES person,
     level      text NOT NULL CHECK (level IN ('établi', 'probable')),
     score      double precision,                -- vide pour un lien certain ou une mention seule
@@ -214,6 +225,8 @@ CREATE TABLE org (
 
 CREATE TABLE org_member (
     mention_id uuid PRIMARY KEY,
+    source     text NOT NULL,                   -- clé de la mention, pour un retrait immédiat
+    record_key text NOT NULL,
     org_id     uuid NOT NULL REFERENCES org,
     level      text NOT NULL CHECK (level IN ('établi', 'probable')),
     score      double precision,
@@ -248,6 +261,8 @@ CREATE INDEX ON episode (org_id);
 CREATE TABLE episode_evidence (
     episode_id uuid NOT NULL REFERENCES episode,
     claim_id   uuid NOT NULL,
+    source     text NOT NULL,                   -- clé du fait, pour un retrait immédiat
+    record_key text NOT NULL,
     proves     text[] NOT NULL,                 -- personne, fonction, organisme, début, fin
     level      text NOT NULL CHECK (level IN ('établi', 'probable')),
     PRIMARY KEY (episode_id, claim_id)
