@@ -1,7 +1,6 @@
-import Link from "next/link";
-import { ArrowRight, Building2, UserRound } from "lucide-react";
 import { SearchForm, type Filters } from "@/components/search-form";
-import { capital, readCore, summarize, type Found } from "@/lib/core";
+import { Results } from "@/components/results";
+import { pathOf, readCore, type Found } from "@/lib/core";
 
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
 
@@ -12,15 +11,6 @@ export async function generateMetadata({ searchParams }: Props) {
 }
 
 const LIMIT = 30;
-const count = new Intl.NumberFormat("fr-FR");
-
-// Ce qui départage deux fiches du même nom, sans les ouvrir.
-function describe(found: Found) {
-  if (found.kind === "organisme")
-    return [found.type && capital(found.type), found.parent, found.people ? `${count.format(found.people)} ${found.people > 1 ? "personnes" : "personne"}` : null].filter(Boolean).join(" · ") || "Organisme";
-  return summarize(found.latest);
-}
-
 export default async function SearchPage({ searchParams }: Props) {
   const query = await searchParams;
   const text = (key: string) => (typeof query[key] === "string" ? query[key].trim() : "");
@@ -36,23 +26,7 @@ export default async function SearchPage({ searchParams }: Props) {
       {results && (
         <section className="search-results" aria-label="Résultats">
           {results.length === 0 ? <p className="empty">Aucun résultat. Essayez un nom seul, ou élargissez la période.</p> : (
-            <ul className="entity-list">
-              {results.map((found) => {
-                const Icon = found.kind === "personne" ? UserRound : Building2;
-                return (
-                  <li key={found.id}>
-                    <Link className="entity-row" href={`/${found.kind === "personne" ? "personnes" : "organisations"}/${found.id}`} prefetch={false}>
-                      <span className="entity-icon"><Icon size={20} strokeWidth={1.7} aria-hidden="true" /></span>
-                      <span className="entity-text">
-                        <strong>{found.name}</strong>
-                        <span>{describe(found)}</span>
-                      </span>
-                      <ArrowRight size={18} aria-hidden="true" />
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
+            <Results results={results} href={pathOf} />
           )}
           {results.length === LIMIT && <p className="note search-more">Seuls les {LIMIT} résultats les plus proches sont affichés. Précisez le nom ou la période pour en voir d’autres.</p>}
         </section>

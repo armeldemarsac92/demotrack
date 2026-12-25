@@ -198,3 +198,18 @@ test("un dépôt de comptes confirme le nom d’un organisme à une date", async
   await expect(section.getByText("FONDATION D'ENTREPRISE TOTAL").first()).toBeVisible();
   await expect(section.getByRole("link", { name: /exercice clos le 31 décembre 2011/ })).toHaveAttribute("href", "https://www.journal-officiel.gouv.fr/pages/associations-detail-annonce/?q.id=id:542051180_31122011");
 });
+
+test("trouver le chemin entre deux personnes, chaque étape avec sa période et sa pièce", async ({ page }) => {
+  await search(page, "larcher", /G.rard Larcher/i);
+  await page.getByRole("link", { name: "Trouver le chemin vers une autre fiche" }).click();
+  await page.getByRole("searchbox", { name: "Chercher l’autre fiche" }).fill("voynet");
+  await page.getByRole("button", { name: "Chercher" }).click();
+  await page.getByRole("region", { name: "Résultats" }).getByRole("link", { name: /Dominique Voynet/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "De Gérard Larcher à Dominique Voynet" })).toBeVisible();
+  const steps = page.locator("ol.path > li");
+  await expect(steps).toHaveCount(4);
+  for (const step of await steps.all()) await expect(step.getByRole("link", { name: /^Pièce/ }).first()).toHaveAttribute("href", /^\/preuves\//);
+  await fitsTheScreen(page);
+  await steps.first().getByRole("link", { name: /^Pièce/ }).first().click();
+  await expect(page.getByRole("link", { name: /officiel/ }).first()).toBeVisible();
+});
