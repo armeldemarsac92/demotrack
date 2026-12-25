@@ -3,6 +3,7 @@ import { cache } from "react";
 // Ce que rend l'API de lecture (backend/Core/Api/Reads.cs).
 export type PartialDate = { raw: string | null; on: string; precision: "day" | "month" | "year" };
 export type Reference = { id: string; name: string };
+export type Link = Reference & { proofs: string[] };
 export type Level = "établi" | "probable";
 export type Proof = {
   id: string; source: string; url: string; exact: boolean; license: string; editionOn: string | null; checkedOn: string;
@@ -21,9 +22,12 @@ export type Person = {
 };
 export type Organization = {
   id: string; name: string; kind: string | null; sector: string | null; siren: string | null; sirenLevel: Level | null; sameLegalUnit: Reference[]; identified: boolean; names: string[];
-  parents: Reference[]; children: Reference[]; total: number; episodes: Episode[];
+  parents: Link[]; children: Link[]; total: number; episodes: Episode[];
 };
-export type Evidence = { proof: Proof; file: string; sha256: string; episode: Episode };
+export type Evidence = {
+  proof: Proof; file: string; sha256: string; episode: Episode | null;
+  statement: { kind: string; from: Reference; to: Reference; start: string | null } | null;
+};
 export type Found = {
   kind: "personne" | "organisme"; id: string; name: string; match: string;
   type: string | null; parent: string | null; people: number | null; latest: Episode | null;

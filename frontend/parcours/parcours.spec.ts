@@ -49,3 +49,14 @@ test("ouvrir la pièce d'un fait, à l'endroit cité", async ({ page }) => {
   await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
   await fitsTheScreen(page);
 });
+
+test("ouvrir la pièce d'un lien entre deux organismes", async ({ page }) => {
+  await search(page, "sénat", /^Sénat$/);
+  const link = page.getByRole("complementary").getByRole("listitem").filter({ hasText: "Institutions et juridictions" });
+  await link.getByRole("link", { name: "Pièce" }).click();
+  await expect(page).toHaveURL(/\/preuves\//);
+  await expect(page.locator("blockquote")).toHaveText("Institutions et juridictions > Sénat");
+  await expect(page.getByText("est classé dans")).toBeVisible();
+  await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
+  await fitsTheScreen(page);
+});
