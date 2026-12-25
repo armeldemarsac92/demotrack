@@ -46,6 +46,21 @@ public sealed class FetcherTests
         Assert.Equal(new("essai", 1, 0, null), results[1]);
     }
 
+    [Theory]
+    [InlineData(1, 2, null)]
+    [InlineData(5, 5, "TimeoutException : https://exemple.test/annuaire.json : aucune réponse après 5 essais.")]
+    public async Task AQuestionLeftWithoutAnswerIsAskedAgain(int silent, int asked, string? error)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        fixture.Web.Pages[Url] = "édition 1";
+        fixture.Web.Silent = silent;
+        using var client = new HttpClient(fixture.Web, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
+        var result = Assert.Single(await new Fetcher(fixture.Database.Source, fixture.Files, client, fixture.Clock) { Patience = TimeSpan.FromMilliseconds(100) }
+            .RunAsync([new FakeSource("essai", new RemoteFile("annuaire", Url))], true, default).WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal(new("essai", error is null ? 1 : 0, 0, error), result);
+        Assert.Equal(asked, fixture.Web.Requests.Count);
+    }
+
     [Fact]
     public async Task ASourceIsCheckedAtItsOwnPaceAndAnArchiveIsDownloadedOnce()
     {
