@@ -85,9 +85,8 @@ public sealed class WithdrawalsTests
                 INSERT INTO live.episode (id, person_id, kind, title, first_seen, last_seen, level) VALUES
                     (@both, @person, 'fonction', 'Directrice', '2026-01-01', '2026-01-01', 'établi'),
                     (@alone, @person, 'fonction', 'Cheffe', '2026-01-01', '2026-01-01', 'établi');
-                INSERT INTO live.episode_evidence (episode_id, claim_id, source, record_key, proves, level) VALUES
-                    (@both, gen_random_uuid(), 'a', '1', '{fonction}', 'établi'), (@both, gen_random_uuid(), 'b', '9', '{fonction}', 'établi'),
-                    (@alone, gen_random_uuid(), 'a', '1', '{fonction}', 'établi');
+                INSERT INTO live.episode_evidence (episode_id, claim_id, source, record_key, document_id, locator, excerpt, proves, level)
+                SELECT e, gen_random_uuid(), s, k, gen_random_uuid(), '', '', '{fonction}', 'établi' FROM (VALUES (@both, 'a', '1'), (@both, 'b', '9'), (@alone, 'a', '1')) v (e, s, k);
                 INSERT INTO live.edge (id, kind, from_kind, from_id, to_kind, to_id, episode_id)
                 VALUES (gen_random_uuid(), 'fonction', 'personne', @person, 'organisme', gen_random_uuid(), @alone);
                 """, new { person = Guid.NewGuid(), both = Guid.NewGuid(), alone = Guid.NewGuid() });

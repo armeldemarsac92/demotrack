@@ -19,7 +19,13 @@ internal sealed record Organization(Guid Id, string Source, string Key, string L
 
 internal sealed record Fact(Guid Id, string Source, string Key, string Kind, Guid? PersonId, Guid? OrgId, Guid? OtherPersonId, Guid? OtherOrgId, string? Title,
     string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision, string? EndsRaw, DateOnly? EndsOn, string? EndsPrecision,
-    IReadOnlyDictionary<string, string> Attributes, DateOnly FirstSeen, DateOnly LastSeen);
+    IReadOnlyDictionary<string, string> Attributes, DateOnly FirstSeen, DateOnly LastSeen)
+{
+    // Où la pièce énonce ce fait.
+    internal Guid Document { get; init; }
+    internal string Locator { get; init; } = "";
+    internal string Excerpt { get; init; } = "";
+}
 
 // Tout ce que le calcul lit, dans un ordre fixe. Les clés retirées n'y sont plus.
 internal sealed record Inputs(IReadOnlyList<Person> People, IReadOnlyList<Organization> Organizations, IReadOnlyList<Fact> Facts)
@@ -39,10 +45,10 @@ internal sealed record Inputs(IReadOnlyList<Person> People, IReadOnlyList<Organi
             r => new Organization(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), Text(r, 4), Identifiers(r, 5), Attributes(r, 6)), token);
         var facts = await ReadAsync(db, $"""
             SELECT m.id, m.source, record_key, kind, person_id, org_id, other_person_id, other_org_id, title, starts_raw, starts_on, starts_precision,
-                ends_raw, ends_on, ends_precision, attributes, first_seen, {LastSeen} FROM core.claim {From}
+                ends_raw, ends_on, ends_precision, attributes, first_seen, {LastSeen}, document_id, locator, excerpt FROM core.claim {From}
             """, r => new Fact(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), Id(r, 4), Id(r, 5), Id(r, 6), Id(r, 7), Text(r, 8),
                 Text(r, 9), Date(r, 10), Text(r, 11), Text(r, 12), Date(r, 13), Text(r, 14), Attributes(r, 15), Date(r, 16)!.Value,
-                Date(r, 17)!.Value), token);
+                Date(r, 17)!.Value) { Document = r.GetGuid(18), Locator = r.GetString(19), Excerpt = r.GetString(20) }, token);
         return new(people, organizations, facts);
     }
 

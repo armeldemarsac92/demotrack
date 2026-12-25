@@ -158,8 +158,9 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
                 "first_seen", "last_seen", "level"],
             episodes.Select(e => new object?[] { e.Id, e.Person, e.Org, e.Kind, e.Title, e.Start?.Raw, e.Start?.On, e.Start?.Precision, e.End?.Raw, e.End?.On, e.End?.Precision,
                 e.FirstSeen, e.LastSeen, Level(e.Established) }));
-        await WriteAsync("episode_evidence", ["episode_id", "claim_id", "source", "record_key", "proves", "level"],
-            episodes.SelectMany(e => e.Proofs.Select(p => new object?[] { e.Id, p.Fact.Id, p.Fact.Source, p.Fact.Key, p.Proves, Level(p.Established) })));
+        await WriteAsync("episode_evidence", ["episode_id", "claim_id", "source", "record_key", "document_id", "page", "locator", "excerpt", "proves", "level"],
+            episodes.SelectMany(e => e.Proofs.Select(p => new object?[] { e.Id, p.Fact.Id, p.Fact.Source, p.Fact.Key, p.Fact.Document,
+                p.Fact.Attributes.GetValueOrDefault("page"), p.Fact.Locator, p.Fact.Excerpt, p.Proves, Level(p.Established) })));
 
         await WriteAsync("person_redirect", ["old_id", "person_id"], redirects["person"].Select(r => new object?[] { r.Old, r.Card }));
         await WriteAsync("org_redirect", ["old_id", "org_id"], redirects["org"].Select(r => new object?[] { r.Old, r.Card }));

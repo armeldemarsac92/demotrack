@@ -259,13 +259,18 @@ CREATE TABLE episode (
 CREATE INDEX ON episode (person_id);
 CREATE INDEX ON episode (org_id);
 
+-- La pièce, le repère et l'extrait sont recopiés : une preuve en ligne ne dépend pas d'une relecture en cours.
 CREATE TABLE episode_evidence (
-    episode_id uuid NOT NULL REFERENCES episode,
-    claim_id   uuid NOT NULL,
-    source     text NOT NULL,                   -- clé du fait, pour un retrait immédiat
-    record_key text NOT NULL,
-    proves     text[] NOT NULL,                 -- personne, fonction, organisme, début, fin
-    level      text NOT NULL CHECK (level IN ('établi', 'probable')),
+    episode_id  uuid NOT NULL REFERENCES episode,
+    claim_id    uuid NOT NULL,
+    source      text NOT NULL,                  -- clé du fait, pour un retrait immédiat
+    record_key  text NOT NULL,
+    document_id uuid NOT NULL,                  -- core.document : URL, empreinte, licence, dates
+    page        text,                           -- page publique de la pièce, quand elle existe
+    locator     text NOT NULL,
+    excerpt     text NOT NULL,
+    proves      text[] NOT NULL,                -- personne, fonction, organisme, début, fin
+    level       text NOT NULL CHECK (level IN ('établi', 'probable')),
     PRIMARY KEY (episode_id, claim_id)
 );
 CREATE INDEX ON episode_evidence (claim_id);
