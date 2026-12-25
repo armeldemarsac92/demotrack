@@ -123,7 +123,8 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
         Step("personnes");
         var population = await Rarity.LoadAsync(db, files, token);
         var rarity = new Rarity(population);
-        var matching = Matcher.Run(Candidate.Prepare(inputs), rarity.Of, overrides);
+        var candidates = Candidate.Prepare(inputs);
+        var matching = Matcher.Run(candidates, rarity.Of, overrides);
         var mentions = inputs.People.ToDictionary(p => p.Id);
         var personIds = await AddressAsync("person", [.. matching.Cards.Select(card => card.Select(m => m.Mention).ToArray())]);
         // Le nom affiché vient de la mention la mieux identifiée.
@@ -146,6 +147,20 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
                 card.Any(o => touched.Contains(o.Id)) }));
         await WriteAsync("org_member", ["mention_id", "source", "record_key", "org_id", "level", "reasons"],
             organizations.SelectMany((card, i) => card.Select(o => new object?[] { o.Id, o.Source, o.Key, orgIds[i], "établi", Array.Empty<string>() })));
+
+        Step("épisodes");
+        var people = matching.Cards.SelectMany((card, i) => card.Select(m => (m, i))).ToDictionary(x => x.m.Mention, x => (Card: personIds[x.i], x.m.Established));
+        var orgs = organizations.SelectMany((card, i) => card.Select(o => (o, i))).ToDictionary(x => x.o.Id, x => (Card: orgIds[x.i], x.o.Label));
+        var prepared = candidates.ToDictionary(c => c.Id);
+        var episodes = Episodes.Build(inputs.Facts.Where(f => f.PersonId is not null).Select(f => new Placed(f, people[f.PersonId!.Value].Card, people[f.PersonId.Value].Established,
+            f.OrgId is { } org ? orgs[org].Card : null, f.OrgId is { } o ? orgs[o].Label : null, f.OtherPersonId is { } other ? people[other].Card : null,
+            prepared[f.PersonId.Value].Acts, prepared[f.PersonId.Value].Ministry)));
+        await WriteAsync("episode", ["id", "person_id", "org_id", "kind", "title", "starts_raw", "starts_on", "starts_precision", "ends_raw", "ends_on", "ends_precision",
+                "first_seen", "last_seen", "level"],
+            episodes.Select(e => new object?[] { e.Id, e.Person, e.Org, e.Kind, e.Title, e.Start?.Raw, e.Start?.On, e.Start?.Precision, e.End?.Raw, e.End?.On, e.End?.Precision,
+                e.FirstSeen, e.LastSeen, Level(e.Established) }));
+        await WriteAsync("episode_evidence", ["episode_id", "claim_id", "source", "record_key", "proves", "level"],
+            episodes.SelectMany(e => e.Proofs.Select(p => new object?[] { e.Id, p.Fact.Id, p.Fact.Source, p.Fact.Key, p.Proves, Level(p.Established) })));
 
         await WriteAsync("person_redirect", ["old_id", "person_id"], redirects["person"].Select(r => new object?[] { r.Old, r.Card }));
         await WriteAsync("org_redirect", ["old_id", "org_id"], redirects["org"].Select(r => new object?[] { r.Old, r.Card }));

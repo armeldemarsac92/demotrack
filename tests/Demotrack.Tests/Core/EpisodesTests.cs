@@ -1,0 +1,103 @@
+using System.Globalization;
+using Demotrack.Core.Build;
+using Xunit;
+
+namespace Demotrack.Tests.Core;
+
+public sealed class EpisodesTests
+{
+    private static readonly Guid Someone = Guid.NewGuid(), Archives = Guid.NewGuid();
+    private int count;
+
+    [Fact]
+    public void ADirectoryPostAndItsActAreOneEpisode()
+    {
+        var episode = Assert.Single(Episodes.Build([Directory("Directrice", "Direction des archives", "ACTE1"),
+            Act("chef de service, pour exercer les fonctions de directeur des archives", "ACTE1", "2024-03-02", starts: "2024-04-01"),
+        ]));
+        Assert.Equal(("Directrice", Archives, new DateOnly(2024, 4, 1), null), (episode.Title, episode.Org!.Value, episode.Start!.On, episode.End));
+        Assert.Equal([["personne", "fonction", "organisme"], ["personne", "fonction", "début"]], episode.Proofs.Select(p => p.Proves));
+    }
+
+    [Theory]
+    // L'annuaire cite parfois l'acte d'une autre fonction, ou l'acte nomme ailleurs.
+    [InlineData("ministre des solidarités")]
+    [InlineData("directeur du budget")]
+    public void ACitedActAboutAnotherOfficeStaysApart(string office) =>
+        Assert.Equal(2, Episodes.Build([Directory("Directeur", "Direction des archives", "ACTE1"), Act(office, "ACTE1", "2024-03-02")]).Length);
+
+    [Fact]
+    public void WhenTheActNamesTwoOfficesTheClosestIsChosen()
+    {
+        var episodes = Episodes.Build([Directory("Directeur adjoint", "Cabinet du ministre du travail", "ACTE1"),
+            Act("directeur adjoint du cabinet du ministre de la culture", "ACTE1", "2024-03-02"), Act("directeur adjoint du cabinet du ministre du travail", "ACTE1", "2024-03-02")]);
+        Assert.Equal(["directeur adjoint du cabinet du ministre du travail"], Assert.Single(episodes, e => e.Proofs.Length == 2).Proofs.Skip(1).Select(p => p.Fact.Title!));
+        Assert.Equal(2, episodes.Length);
+    }
+
+    [Fact]
+    public void ALineGoneFromTheDirectoryNeverEndsTheOffice()
+    {
+        var post = Directory("Directeur", "Direction des archives", "ACTE1");
+        var gone = post with { Fact = post.Fact with { FirstSeen = new(2020, 1, 1), LastSeen = new(2021, 6, 1) } };
+        var episode = Assert.Single(Episodes.Build([gone]));
+        Assert.Equal((null, null, new DateOnly(2021, 6, 1)), (episode.Start, episode.End, episode.LastSeen));
+        Assert.DoesNotContain("fin", Assert.Single(episode.Proofs).Proves);
+    }
+
+    [Fact]
+    public void TheMostPreciseDateIsKeptAndDatesThatDisagreeSeparate()
+    {
+        var facts = new[] { At("Député", "2017", null), At("Députée", "2017-06-18", "2022-06"), At("Député", "2017-06", "2022-06-21"), At("Député", "2022-06-22", null) };
+        var episodes = Episodes.Build(facts).OrderBy(e => e.Start!.On).ToArray();
+        Assert.Equal([("2017-06-18", "2022-06-21", 3), ("2022-06-22", null, 1)], episodes.Select(e => (e.Start!.Raw, e.End?.Raw, e.Proofs.Length)));
+        // L'ordre reçu ne compte pas.
+        Assert.Equal(episodes.Select(e => e.Id), Episodes.Build(facts.Reverse()).OrderBy(e => e.Start!.On).Select(e => e.Id));
+    }
+
+    [Fact]
+    public void AnOfficeHeldAfterItsEndIsAnotherEpisode() =>
+        Assert.Equal(2, Episodes.Build([At("Directeur", "2010-01-01", "2012-01-01"), Directory("Directeur", "Direction des archives", "ACTE1")]).Length);
+
+    [Fact]
+    public void AnActThatEndsAnOfficeClosesTheLastNomination()
+    {
+        const string office = "conseiller technique au cabinet du ministre";
+        var episodes = Episodes.Build([Act(office, "ACTE1", "2005-01-10"), Act(office, "ACTE2", "2010-05-03"),
+            Act(office, "ACTE3", "2011-02-01", ends: "2011-01-31", ending: true), Act(office, "ACTE4", "2014-02-01")]);
+        // Trois actes de nomination au même intitulé, sans ministre nommé : trois épisodes. Un seul est terminé.
+        Assert.Equal(3, episodes.Length);
+        var closed = Assert.Single(episodes, e => e.End is not null);
+        Assert.Equal(["ACTE2", "ACTE3"], closed.Proofs.Select(p => p.Fact.Key).Order());
+        Assert.Null(closed.Start);
+    }
+
+    [Fact]
+    public void ACorrectedRecordGivesOnlyItsLastDates()
+    {
+        var before = At("Maire", "2019-03-01", null);
+        var after = before with { Fact = before.Fact with { Id = Guid.NewGuid(), StartsRaw = "2020-03-01", StartsOn = new(2020, 3, 1), LastSeen = new(2026, 12, 20) } };
+        var episode = Assert.Single(Episodes.Build([before, after]));
+        Assert.Equal(("2020-03-01", 2), (episode.Start!.Raw, episode.Proofs.Length));
+    }
+
+    private Placed Directory(string title, string org, string cites) => Place(title, org, [cites], new Dictionary<string, string>());
+
+    private Placed Act(string title, string act, string signed, string? starts = null, string? ends = null, bool ending = false)
+    {
+        var placed = Place(title, null, [act], new Dictionary<string, string> { ["signé_le"] = signed, ["mesure"] = ending ? "fin de fonctions" : "nomination" }, starts, ends);
+        return placed with { Fact = placed.Fact with { Key = act } };
+    }
+
+    private Placed At(string title, string? starts, string? ends) => Place(title, "Direction des archives", [], new Dictionary<string, string>(), starts, ends);
+
+    private Placed Place(string title, string? org, string[] acts, Dictionary<string, string> attributes, string? starts = null, string? ends = null)
+    {
+        var (start, end) = (Read(starts), Read(ends));
+        return new(new(Guid.NewGuid(), "source", $"clé {count++}", "fonction", Someone, org is null ? null : Archives, null, null, title,
+            starts, start?.On, start?.Precision, ends, end?.On, end?.Precision, attributes, new(2026, 12, 1), new(2026, 12, 1)), Someone, true, org is null ? null : Archives, org, null, acts, null);
+    }
+
+    private static (DateOnly On, string Precision)? Read(string? raw) => raw is null ? null
+        : (DateOnly.ParseExact(raw + "-01-01"[..(10 - raw.Length)], "yyyy-MM-dd", CultureInfo.InvariantCulture), raw.Length switch { 4 => "year", 7 => "month", _ => "day" });
+}
