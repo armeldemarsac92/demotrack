@@ -3,7 +3,13 @@ import { ArrowRight, Building2, UserRound } from "lucide-react";
 import { SearchForm, type Filters } from "@/components/search-form";
 import { capital, readCore, summarize, type Found } from "@/lib/core";
 
-export const metadata = { title: "Recherche" };
+type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
+
+// Le titre annonce la recherche : c'est la première chose que lit un lecteur d'écran.
+export async function generateMetadata({ searchParams }: Props) {
+  const { q } = await searchParams;
+  return { title: typeof q === "string" && q.trim() ? `Recherche : ${q.trim().slice(0, 100)}` : "Recherche" };
+}
 
 const LIMIT = 30;
 const count = new Intl.NumberFormat("fr-FR");
@@ -15,7 +21,7 @@ function describe(found: Found) {
   return summarize(found.latest);
 }
 
-export default async function SearchPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+export default async function SearchPage({ searchParams }: Props) {
   const query = await searchParams;
   const text = (key: string) => (typeof query[key] === "string" ? query[key].trim() : "");
   const year = (key: string) => (/^\d{4}$/.test(text(key)) ? text(key) : "");

@@ -46,7 +46,7 @@ export default async function OrganizationPage(props: Props) {
         <h1>{name}</h1>
         {siren && (
           <p>
-            <a className="text-link" href={`https://annuaire-entreprises.data.gouv.fr/entreprise/${siren}`} target="_blank" rel="noreferrer">SIREN {siren}</a>
+            <a className="text-link" href={`https://annuaire-entreprises.data.gouv.fr/entreprise/${siren}`} rel="noreferrer">SIREN {siren}</a>
             {organization.sirenLevel === "probable" && ", probable : seul organisme de ce nom au répertoire SIRENE"}
           </p>
         )}
@@ -79,10 +79,10 @@ export default async function OrganizationPage(props: Props) {
         </div>
         {(parents.length > 0 || children.length > 0 || names.length > 0 || organization.sameLegalUnit.length > 0) && (
           <aside className="profile-sidebar" aria-label="Organisation">
-            {parents.length > 0 && <><h3>Rattaché à</h3><Links items={parents} /></>}
-            {children.length > 0 && <><h3>Services rattachés ({children.length})</h3><Links items={children} /></>}
-            {organization.sameLegalUnit.length > 0 && <><h3>Même personne morale</h3><Links items={organization.sameLegalUnit} /></>}
-            {names.length > 0 && <><h3>Autres écritures</h3><ul className="hierarchy">{names.map((other) => <li key={other}>{other}</li>)}</ul></>}
+            {parents.length > 0 && <><h2>Rattaché à</h2><Links items={parents} /></>}
+            {children.length > 0 && <><h2>Services rattachés ({children.length})</h2><Links items={children} /></>}
+            {organization.sameLegalUnit.length > 0 && <><h2>Même personne morale</h2><Links items={organization.sameLegalUnit} /></>}
+            {names.length > 0 && <><h2>Autres écritures</h2><ul className="hierarchy">{names.map((other) => <li key={other}>{other}</li>)}</ul></>}
           </aside>
         )}
       </div>

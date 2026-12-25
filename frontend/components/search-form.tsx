@@ -20,8 +20,8 @@ export function SearchForm({ values }: { values?: Filters }) {
               <option value="organisme">Organismes</option>
             </select>
           </label>
-          <label>En fonction de<input name="de" type="number" min={1900} max={2100} placeholder="2010" defaultValue={values.de} /></label>
-          <label>à<input name="a" type="number" min={1900} max={2100} placeholder="2015" defaultValue={values.a} /></label>
+          <label>En fonction à partir de<input name="de" type="number" min={1900} max={2100} placeholder="2010" defaultValue={values.de} /></label>
+          <label>et jusqu’à<input name="a" type="number" min={1900} max={2100} placeholder="2015" defaultValue={values.a} /></label>
         </div>
       )}
     </form>
