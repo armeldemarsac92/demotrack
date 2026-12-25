@@ -1,0 +1,18 @@
+[
+ {
+  "id": 111,
+  "mandature": "2021-2028",
+  "prenom": "Valérie",
+  "nom": "PÉCRESSE",
+  "date_debut_mandat": "2021-07-02",
+  "fonction_executif": "Présidente de la Région"
+ },
+ {
+  "id": 118,
+  "mandature": "2021-2028",
+  "prenom": "Othman",
+  "nom": "NASROU",
+  "date_debut_mandat": "2021-07-02",
+  "fonction_executif": "1er vice-président, chargé des Finances, de l'Évaluation des politiques publiques et des Fonds européens"
+ }
+]
