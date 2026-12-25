@@ -32,6 +32,12 @@ public sealed class OrganizationsTests
         Assert.Equal([(true, 1, "110000015"), (true, 1, "110000015"), (false, 2, null)], cards.OrderByDescending(c => c.Identified).Select(c => (c.Identified, c.Members.Length, c.Siren)));
     }
 
+    [Theory]
+    [InlineData("SDIS 01", "SDIS 02", 2)]
+    [InlineData("Commission mixte paritaire : loi de finances pour 2025", "Commission mixte paritaire : loi de finances pour 2026", 2)]
+    [InlineData("S.D.I.S. 01", "S D I S  01", 1)]
+    public void ANumberIsPartOfTheLabel(string first, string second, int cards) => Assert.Equal(cards, Build(Mention(first), Mention(second)).Length);
+
     [Fact]
     public void ASirenAloneMakesOneCard() => Assert.Single(Build(Mention("Exemple SA", null, ("siren", "552100554")), Mention("EXEMPLE", null, ("siren", "552100554"))));
 

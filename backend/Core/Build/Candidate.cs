@@ -61,13 +61,13 @@ internal sealed partial record Candidate(Guid Id)
     // Deux écritures d'un même libellé : sans casse, accents, ponctuation, mots de liaison ni marque du féminin.
     internal static string Comparable(string text) => string.Join(' ', Words(text));
 
-    private static IEnumerable<string> Words(string text) => Names.Letters(text).Split(' ').Where(w => w.Length > 0 && !Small.Contains(w)).Select(word =>
+    private static IEnumerable<string> Words(string text) => Names.Label(text).Split(' ').Where(w => w.Length > 0 && !Small.Contains(w)).Select(word =>
         Feminine.FirstOrDefault(f => word.Length > f.Ending.Length + 1 && word.EndsWith(f.Ending, StringComparison.Ordinal)) is { Ending: { } ending, Neutral: var neutral }
             ? word[..^ending.Length] + neutral : word);
 
     // Le corps, sans la classe, le grade ni la position : ils changent au cours d'une carrière.
     private static string? ReadCorps(string? grade) => grade is null ? null
-        : string.Join(' ', Words(Position().Split(grade)[0]).Where(w => !Grades.Contains(w))) is { Length: > 0 } corps ? corps : null;
+        : string.Join(' ', Words(Position().Split(grade)[0]).Where(w => !Grades.Contains(w) && !w.Any(char.IsDigit))) is { Length: > 0 } corps ? corps : null;
 
     private static readonly (string Ending, string Neutral)[] Feminine =
         [("trice", "teur"), ("euse", "eur"), ("eure", "eur"), ("ente", "ent"), ("ocate", "ocat"), ("ere", "er"), ("ale", "al"), ("effe", "ef"), ("ointe", "oint"), ("ante", "ant"), ("strate", "strat"), ("fete", "fet"), ("ee", "e")];

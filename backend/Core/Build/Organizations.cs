@@ -29,7 +29,7 @@ internal static class Organizations
         foreach (var same in Enumerable.Range(0, mentions.Count).Where(i => mentions[i].Identifiers.Length > 0).GroupBy(i => mentions[i].Identifiers[0]))
             Join([.. same], $"même identifiant officiel ({same.Key.Authority} {same.Key.Value})", true);
 
-        foreach (var same in Enumerable.Range(0, mentions.Count).GroupBy(i => Names.Letters(mentions[i].Label)).Where(g => g.Key.Length > 0))
+        foreach (var same in Enumerable.Range(0, mentions.Count).GroupBy(i => Names.Label(mentions[i].Label)).Where(g => g.Key.Length > 0))
         {
             var labels = same.ToLookup(i => mentions[i].Identifiers.FirstOrDefault()?.Authority);
             var groups = labels.Where(g => !Registries.Contains(g.Key)).Select(g => g.ToArray())

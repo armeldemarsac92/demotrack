@@ -65,11 +65,16 @@ internal static partial class Names
     }
 
     // Minuscules sans accent. Tout ce qui n'est pas une lettre sépare deux mots.
-    internal static string Letters(string text)
+    internal static string Letters(string text) => Simplify(text, char.IsLetter);
+
+    // Un libellé garde ses chiffres : « SDIS 01 » et « SDIS 02 » sont deux organismes.
+    internal static string Label(string text) => string.Join(' ', Simplify(text, char.IsLetterOrDigit).Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
+    private static string Simplify(string text, Func<char, bool> kept)
     {
         var letters = new StringBuilder();
         foreach (var c in text.Replace("œ", "oe").Replace("Œ", "OE").Replace("æ", "ae").Replace("Æ", "AE").Normalize(NormalizationForm.FormD))
-            if (char.IsLetter(c))
+            if (kept(c))
                 letters.Append(char.ToLowerInvariant(c));
             else if (char.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark)
                 letters.Append(' ');
