@@ -99,7 +99,7 @@ Un épisode réunit les faits d'une fiche qui ont le même organisme et la même
 5. Le rapprochement ne connaît pas le nom des sources. Il reçoit des attributs et des identifiants avec leur autorité.
 6. La date de naissance sert au calcul et n'est jamais publiée. Coordonnées privées, proches et patrimoine détaillé sont hors périmètre.
 7. Un retrait supprime tout de suite en ligne les preuves de la clé, puis les épisodes et liens restés sans preuve. Les calculs suivants écartent cette clé.
-8. Deux autorisations par source, datées et motivées : envoi au LLM, publication. Sans la seconde, la pièce reste interne.
+8. Seules les données sous licence ouverte sont lues (Licence ouverte, CC0 ou CC BY), sans clé d'accès, sans compte et sans accord à demander. La licence est citée avec la source. L'envoi d'une source au LLM demande en plus l'accord daté d'Armel.
 9. Pas de mise en ligne publique avant la validation juridique prévue dans `docs/exploitation.md`.
 10. Mêmes entrées, mêmes sorties. Deux calculs de suite donnent le même résultat.
 
@@ -163,7 +163,7 @@ Ne jamais écrire une règle pour un scénario particulier. Un cas mal traité s
 
 - **Précision, mesure automatique** à chaque calcul : Répertoire national des élus complet, date de naissance masquée pendant le rapprochement. Même nom et même date : une personne. Dates différentes : deux personnes.
 - **Précision, mesure manuelle** : 100 paires du Journal officiel au même nom, moitié noms rares, moitié noms courants, tirées sans regarder la décision du programme. L'agent les prépare avec les liens vers les pièces, Armel tranche. Fichier dans `tests/golden/`. En attendant, la mesure automatique fait foi.
-- **Dix numéros** : compter à partir du texte officiel. JORFSearch sert de comparaison, pas de source sans l'accord de son auteur.
+- **Dix numéros** : compter à partir du texte officiel.
 
 ## Budget de complexité
 
