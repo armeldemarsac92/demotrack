@@ -82,7 +82,7 @@ internal static class Reads
             """, new { id }, cancellationToken: token));
         return new(id, person.Name, person.GivenNames, person.FamilyName, person.UsageName, person.Level, person.Overridden,
             [.. matches.Select(m => new MatchShown(m.Item1, m.Item2, m.Item3, m.Item4))], [.. homonyms.Select(h => new HomonymShown(h.Item1, h.Item2, string.Join(" ; ", h.Item3)))],
-            await EpisodesAsync(db, "WHERE e.person_id = @id ORDER BY e.starts_on DESC NULLS LAST, e.last_seen DESC, e.id", new { id }, token));
+            await EpisodesAsync(db, "WHERE e.person_id = @id ORDER BY coalesce(e.starts_on, e.last_seen) DESC, e.title, e.id", new { id }, token));
     }
 
     // Les personnes en fonction d'abord, puis les plus récentes.
