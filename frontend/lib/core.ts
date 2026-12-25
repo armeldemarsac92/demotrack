@@ -1,0 +1,67 @@
+import { cache } from "react";
+
+// Ce que rend l'API de lecture (backend/Core/Api/Reads.cs).
+export type PartialDate = { raw: string | null; on: string; precision: "day" | "month" | "year" };
+export type Reference = { id: string; name: string };
+export type Level = "établi" | "probable";
+export type Proof = {
+  id: string; source: string; url: string; exact: boolean; license: string; editionOn: string | null; checkedOn: string;
+  locator: string; excerpt: string; proves: string[]; level: Level;
+};
+export type Episode = {
+  id: string; kind: string; title: string; person: Reference; organization: Reference | null; employer: Reference | null;
+  start: PartialDate | null; end: PartialDate | null; state: "en cours" | "terminée" | "à venir" | "fin inconnue";
+  seenOn: string; level: Level; proofs: Proof[];
+};
+export type Person = {
+  id: string; name: string; givenNames: string; familyName: string; usageName: string | null; level: Level; overridden: boolean;
+  matches: { source: string; name: string; level: Level; reasons: string[] }[];
+  homonyms: { id: string; name: string; reason: string }[];
+  episodes: Episode[];
+};
+
+export const sourceNames: Record<string, string> = {
+  dila: "Annuaire de l’administration",
+  hatvp: "Déclaration à la HATVP",
+  assemblee: "Assemblée nationale",
+  senat: "Sénat",
+  jorf: "Journal officiel",
+};
+
+// Rend null quand la fiche n'existe pas ou n'existe plus.
+export const readCore = cache(async <T>(path: string): Promise<T | null> => {
+  const response = await fetch(new URL(`/api/${path}`, process.env.DEMOTRACK_API_URL ?? "http://localhost:5080"), {
+    cache: "no-store", signal: AbortSignal.timeout(10_000), headers: { Accept: "application/json" },
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`Réponse API ${response.status}`);
+  return (await response.json()).data;
+});
+
+export const isId = (id: string) => /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id);
+
+const formats = {
+  day: new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeZone: "UTC" }),
+  month: new Intl.DateTimeFormat("fr-FR", { month: "long", year: "numeric", timeZone: "UTC" }),
+  year: new Intl.DateTimeFormat("fr-FR", { year: "numeric", timeZone: "UTC" }),
+};
+
+// Une date garde la précision de sa source : « juin 2022 » ne devient jamais « 1er juin 2022 ».
+export function showDate({ on, precision }: { on: string; precision: PartialDate["precision"] }, article = "") {
+  const text = formats[precision].format(new Date(on)).replace(/^1 /, "1er ");
+  return article && precision === "day" ? `${article}${text}` : text;
+}
+
+export const showDay = (on: string) => showDate({ on, precision: "day" });
+
+export function showPeriod({ start, end, state, seenOn }: Pick<Episode, "start" | "end" | "state" | "seenOn">) {
+  if (start && end) return start.on === end.on && start.precision === end.precision ? capital(showDate(start, "le "))
+    : `${capital(showDate(start))} – ${showDate(end)}`;
+  if (end) return `Jusqu’${end.precision === "day" ? `au ${showDate(end)}` : `en ${showDate(end)}`}`;
+  if (state === "terminée") return start ? `Depuis ${showDate(start, "le ")}, terminée à une date inconnue` : `Terminée, dates inconnues`;
+  if (state === "à venir") return `À partir ${start!.precision === "day" ? "du" : "de"} ${showDate(start!)}`;
+  if (state === "en cours") return start ? `Depuis ${showDate(start, "le ")}` : `En poste au ${showDay(seenOn)}, début inconnu`;
+  return start ? `Début : ${showDate(start)}, fin inconnue` : `Attestée le ${showDay(seenOn)}, période inconnue`;
+}
+
+const capital = (text: string) => text[0].toUpperCase() + text.slice(1);

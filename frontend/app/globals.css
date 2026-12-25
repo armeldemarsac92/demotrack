@@ -481,3 +481,11 @@ h3, h4 { line-height: 1.28; }
   .pagination .button svg { width: 13px; }
   .imports .metadata { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.person-sections { max-width: 56rem; }
+.tag-current { color: var(--forest-deep); background: var(--mint); }
+.episode-period { margin-block: 6px 12px; font-size: .95rem; }
+.evidence-sources { color: var(--muted); font-size: .82rem; font-weight: 500; }
+.evidence blockquote { margin: 0 0 8px; padding-left: 12px; border-left: 3px solid var(--line); overflow-wrap: anywhere; }
+.more { margin-top: 14px; }
+.more > summary { cursor: pointer; padding-block: 8px; color: var(--link); font-weight: 650; }

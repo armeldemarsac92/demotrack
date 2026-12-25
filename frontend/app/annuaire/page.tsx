@@ -27,7 +27,6 @@ export default async function DirectoryPage({ searchParams }: { searchParams: Pr
         <Link className="filter" href="/annuaire" aria-current={view === "roots" ? "page" : undefined}>Premier niveau</Link>
         <Link className="filter" href="/annuaire?vue=toutes" aria-current={all ? "page" : undefined}>Toutes les entrées DILA</Link>
         <Link className="filter" href="/annuaire?vue=organisations" aria-current={canonical ? "page" : undefined}>Toutes les organisations</Link>
-        <Link className="filter" href="/personnes">Les personnes</Link>
       </nav>
       {!result ? <Empty>L’annuaire est temporairement indisponible.</Empty> : (
         <>
