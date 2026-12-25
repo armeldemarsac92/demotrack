@@ -68,5 +68,5 @@ internal abstract class Source
 
 internal static class Registry
 {
-    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp(), new Assemblee(), new Senat(), new Jorf()];
+    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp(), new Assemblee(), new Senat(), new Jorf(), new Rne()];
 }
