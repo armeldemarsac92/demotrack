@@ -21,18 +21,20 @@ export type Person = {
   id: string; name: string; givenNames: string; familyName: string; usageName: string | null; level: Level; overridden: boolean;
   matches: { source: string; name: string; level: Level; reasons: string[] }[];
   homonyms: { id: string; name: string; latest: Episode | null }[];
+  votes: boolean; amendments: boolean;
   episodes: Episode[];
 };
 export type Organization = {
-  id: string; name: string; kind: string | null; sector: string | null; siren: string | null; sirenLevel: Level | null; chosen: boolean; sameLegalUnit: Reference[]; identified: boolean; overridden: boolean; names: string[];
+  id: string; name: string; kind: string | null; sector: string | null; siren: string | null; sirenLevel: Level | null; chosen: boolean; sirenProof: string | null; sameLegalUnit: Reference[]; identified: boolean; overridden: boolean; names: string[];
   parents: Link[]; children: Link[]; formerParents: FormerLink[]; formerChildren: FormerLink[]; association: { id: string; number: string; created: string | null; closed: string | null } | null; formerNames: { id: string; name: string; from: string | null; until: string }[]; replaces: Succession[]; replacedBy: Succession[];
-  listed: { from: string; to: string; current: boolean } | null; total: number; episodes: Episode[];
+  listed: { from: string; to: string; current: boolean; proofs: string[] } | null; total: number; episodes: Episode[];
 };
 export type Evidence = {
   proof: Proof; file: string; sha256: string; episode: Episode | null;
   statement: { kind: string; from: Reference; to: Reference; start: string | null } | null;
   renaming: { name: string; next: string; until: string } | null;
   registration: { organization: { id: string; name: string }; association: { number: string; created: string | null; closed: string | null } } | null;
+  listing: { organization: Reference; label: string; siren: string | null; from: string; to: string; first: { on: string; file: string; sha256: string } | null } | null;
 };
 // Un scrutin. published : le compte annoncé. named : le nombre de votants nommés.
 export type Ballot = {
@@ -40,6 +42,37 @@ export type Ballot = {
   tallies: { position: string; published: number | null; named: number }[];
   votes: { official: string; person: Reference | null; position: string; note: string | null }[];
   source: string; url: string; license: string; editionOn: string | null; checkedOn: string; locator: string; file: string; sha256: string;
+};
+export type FileRead = { source: string; license: string; editionOn: string | null; checkedOn: string; file: string; sha256: string };
+// total : les votes retenus par la recherche. items : une page de la liste.
+export type Votes = {
+  name: string; total: number;
+  items: { key: string; number: string; title: string; date: PartialDate | null; position: string; note: string | null; outcome: string | null; source: string; url: string }[];
+  files: FileRead[];
+};
+// authored et cosigned : les totaux. items : une page de la liste demandée.
+export type Amendments = {
+  name: string; authored: number; cosigned: number;
+  items: { key: string; title: string; place: string | null; date: PartialDate | null; status: string | null; url: string; bill: string | null; billUrl: string | null }[];
+  files: FileRead[];
+};
+// year : null quand la date publiée est impossible. median : le montant du milieu, pour les marchés.
+export type Year = { year: number | null; count: number; median: number | null };
+// declared et served : les totaux. targets : des catégories de responsables, jamais des personnes.
+export type Lobbies = {
+  name: string; declared: number; served: number; years: Year[]; clients: { id: string; name: string; actions: number }[];
+  items: { key: string; subject: string; from: PartialDate | null; to: PartialDate | null; declarants: Reference[]; clients: Reference[]; own: boolean; targets: string[]; decisions: string[]; actions: string[]; url: string }[];
+  files: FileRead[];
+};
+// awarded et won : les totaux. id : null quand aucune fiche ne porte ce numéro.
+export type Party = { id: string | null; name: string | null; number: string };
+export type Contracts = {
+  name: string; awarded: number; won: number; years: Year[];
+  items: {
+    key: string; number: string; subject: string; date: PartialDate | null; amount: number | null; months: string | null; nature: string | null; procedure: string | null;
+    buyers: Party[]; holders: Party[]; changes: { date: PartialDate | null; subject: string | null; amount: string | null; months: string | null; holders: string | null }[]; locator: string; file: string;
+  }[];
+  files: FileRead[];
 };
 export type Found = {
   kind: "personne" | "organisme"; id: string; name: string; match: string;
@@ -64,8 +97,13 @@ export const sourceNames: Record<string, string> = {
   hatvp: "Déclaration à la HATVP",
   assemblee: "Assemblée nationale",
   "assemblee-scrutins": "Scrutins de l’Assemblée nationale",
+  "assemblee-amendements": "Amendements de l’Assemblée nationale",
   senat: "Sénat",
   "senat-scrutins": "Scrutins du Sénat",
+  marches: "Marchés publics (données essentielles)",
+  "conseillers-regionaux": "Conseillers régionaux (Répertoire national des élus et région Île-de-France)",
+  lobbying: "Répertoire du lobbying (HATVP)",
+  "senat-amendements": "Amendements du Sénat",
   jorf: "Journal officiel",
   rne: "Répertoire national des élus",
 };

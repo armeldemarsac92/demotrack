@@ -27,9 +27,12 @@ internal static class Database
         await using var transaction = await connection.BeginTransactionAsync(token);
         await connection.ExecuteAsync(new CommandDefinition(Parts[0], transaction: transaction, cancellationToken: token));
         // Une base plus ancienne n'a pas cette colonne. La demande bloquerait les lectures en cours : elle n'est faite qu'une fois.
-        if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition("SELECT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'core.activity'::regclass AND attname = 'since_build')",
+        if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition("SELECT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'core.activity'::regclass AND attname = 'until_build')",
             transaction: transaction, cancellationToken: token)))
-            await connection.ExecuteAsync(new CommandDefinition("ALTER TABLE core.activity ADD since_build bigint NOT NULL DEFAULT 0; ALTER TABLE core.participation ADD since_build bigint NOT NULL DEFAULT 0",
+            await connection.ExecuteAsync(new CommandDefinition("""
+                ALTER TABLE core.activity ADD COLUMN IF NOT EXISTS since_build bigint NOT NULL DEFAULT 0, ADD until_build bigint;
+                ALTER TABLE core.participation ADD COLUMN IF NOT EXISTS since_build bigint NOT NULL DEFAULT 0, ADD until_build bigint
+                """,
                 transaction: transaction, cancellationToken: token));
         if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
             "SELECT to_regnamespace(@Live) IS NOT NULL", new { Live }, transaction, cancellationToken: token)))
@@ -83,3 +86,23 @@ internal static class Database
 }
 
 internal sealed record Json(string Text);
+
+// Un verrou tenu par une session PostgreSQL. Un programme tué le libère ; un programme qui finit doit le rendre,
+// car sa connexion retourne au réservoir sans que la session s'arrête.
+internal sealed class SessionLock : IAsyncDisposable
+{
+    private readonly NpgsqlConnection db;
+    private readonly long key;
+    private SessionLock(NpgsqlConnection db, long key) => (this.db, this.key) = (db, key);
+
+    // Vide si un autre programme le tient.
+    internal static async Task<SessionLock?> TakeAsync(NpgsqlConnection db, long key, CancellationToken token) =>
+        await db.ExecuteScalarAsync<bool>(new CommandDefinition("SELECT pg_try_advisory_lock(@key)", new { key }, cancellationToken: token)) ? new(db, key) : null;
+
+    public async ValueTask DisposeAsync()
+    {
+        // Une connexion perdue a déjà rendu le verrou.
+        if (db.State == System.Data.ConnectionState.Open)
+            await db.ExecuteAsync("SELECT pg_advisory_unlock(@key)", new { key });
+    }
+}

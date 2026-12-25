@@ -29,7 +29,7 @@ internal static class Matcher
         var certain = candidates.Select((_, i) => groups.Members(i)).ToArray();
 
         var homonyms = new List<Homonym>();
-        foreach (var block in Blocks(candidates, groups))
+        foreach (var block in Blocks(candidates, groups, score))
             homonyms.AddRange(Cluster(block, candidates, groups, score));
         var cards = groups.All().ToArray();
         var rank = cards.SelectMany((card, position) => card.Select(i => (i, position))).ToDictionary(c => c.i, c => c.position);
@@ -38,7 +38,7 @@ internal static class Matcher
     }
 
     // Les groupes qui partagent un nom, de proche en proche : une personne peut avoir un nom de naissance et un nom d'usage.
-    private static IEnumerable<int[]> Blocks(IReadOnlyList<Candidate> candidates, Groups groups)
+    private static IEnumerable<int[]> Blocks(IReadOnlyList<Candidate> candidates, Groups groups, Score score)
     {
         var roots = groups.All().Select(g => g[0]).ToArray();
         var parent = roots.ToDictionary(r => r);
@@ -50,6 +50,15 @@ internal static class Matcher
                         parent[Find(root)] = Find(other);
                     else
                         byName.Add((name.First, family.Key), root);
+
+        // Un nom proche ne suffit pas : sans autre indice, il relierait de proche en proche des milliers de noms.
+        var byNearKey = candidates.SelectMany((c, i) => c.Name is null ? [] : c.Name.Families.SelectMany(f => Names.NearKeys(f)).Distinct().Select(key => (Key: (c.Name.First, key), i)))
+            .GroupBy(k => k.Key, k => k.i);
+        foreach (var close in byNearKey.Select(g => g.ToArray()).Where(g => g.Length > 1))
+            for (var x = 0; x < close.Length; x++)
+                for (var y = x + 1; y < close.Length; y++)
+                    if (Find(groups.Members(close[x])[0]) is var a && Find(groups.Members(close[y])[0]) is var b && a != b && score.Total(candidates[close[x]], candidates[close[y]]) > 0)
+                        parent[a] = b;
         return roots.GroupBy(Find).Where(b => b.Count() > 1).Select(b => b.ToArray());
 
         int Find(int i)
@@ -92,8 +101,15 @@ internal static class Matcher
 
         for (var x = 0; x < active.Count; x++)
             for (var y = x + 1; y < active.Count; y++)
-                if (mean[active[x], active[y]] is >= 0 and var value && !groups.Forbidden(roots[active[x]], roots[active[y]]))
-                    yield return new(roots[active[x]], roots[active[y]], value, "même nom, sans indice suffisant pour réunir les deux fiches");
+                if (mean[active[x], active[y]] is >= 0 and var value && !groups.Forbidden(roots[active[x]], roots[active[y]]) && Kin(roots[active[x]], roots[active[y]]) is { } kin)
+                    yield return new(roots[active[x]], roots[active[y]], value, $"{kin}, sans indice suffisant pour réunir les deux fiches");
+
+        // Deux noms sans rapport peuvent se trouver ici par un tiers : ce ne sont pas des homonymes.
+        string? Kin(int a, int b)
+        {
+            var pairs = groups.Members(a).SelectMany(x => groups.Members(b).Select(y => score.Explain(candidates[x], candidates[y]))).Where(clues => clues.Count > 0).ToArray();
+            return pairs.Length == 0 ? null : pairs.Any(clues => clues.All(c => c.Text != Score.Part && c.Text != Score.Typo)) ? "même nom" : "nom proche";
+        }
     }
 
     // Deux noms sans rien de commun ne se rejoignent que par un tiers qui porte les deux.

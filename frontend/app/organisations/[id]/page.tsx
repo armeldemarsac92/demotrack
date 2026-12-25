@@ -1,9 +1,12 @@
+import { Fragment } from "react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, ArrowRight, Building2, FileText } from "lucide-react";
 import { EpisodeRows, Overridden } from "@/components/episodes";
+import { ContractRows, ContractYears } from "@/components/contracts";
+import { Clients, LobbyRows, LobbyYears } from "@/components/lobbying";
 import { ReportError } from "@/components/report";
-import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Link as ProvenLink, type Organization, type Reference, type Succession } from "@/lib/core";
+import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Link as ProvenLink, type Contracts, type Lobbies, type Organization, type Reference, type Succession } from "@/lib/core";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string | string[] }> };
 
@@ -22,6 +25,10 @@ export async function generateMetadata(props: Props) {
 
 const plain = (text: string) => text.normalize("NFD").replace(/[^a-z0-9]/gi, "").toLowerCase();
 
+const Proofs = ({ ids, about }: { ids: string[]; about: string }) => ids.map((id, i) => (
+  <Fragment key={id}>{i > 0 && " "}<Link className="text-link" href={`/preuves/${id}`} prefetch={false}>Pièce{ids.length > 1 && ` ${i + 1}`}<span className="visually-hidden"> : {about}</span></Link></Fragment>
+));
+
 // Chaque lien ouvre la pièce qui l'atteste. Une même personne morale se déduit du numéro SIREN affiché.
 function Links({ items }: { items: (Reference | ProvenLink | FormerLink | Succession)[] }) {
   return (
@@ -31,12 +38,7 @@ function Links({ items }: { items: (Reference | ProvenLink | FormerLink | Succes
           <Link className="text-link" href={`/organisations/${item.id}`} prefetch={false}>{item.name}</Link>
           {"seenOn" in item && <p className="note">Jusqu’au {showDay(item.seenOn)} au moins</p>}
           {"on" in item && <p className="note">Le {showDay(item.on)}</p>}
-          {"proofs" in item && (
-            <p className="proof-links">
-              <FileText size={15} aria-hidden="true" />
-              {item.proofs.map((proof, i) => <Link className="text-link" href={`/preuves/${proof}`} prefetch={false} key={proof}>Pièce{item.proofs.length > 1 && ` ${i + 1}`}<span className="visually-hidden"> : {item.name}</span></Link>)}
-            </p>
-          )}
+          {"proofs" in item && <p className="proof-links"><FileText size={15} aria-hidden="true" /><Proofs ids={item.proofs} about={item.name} /></p>}
         </li>
       ))}
     </ul>
@@ -46,6 +48,10 @@ function Links({ items }: { items: (Reference | ProvenLink | FormerLink | Succes
 export default async function OrganizationPage(props: Props) {
   const { organization, page } = await read(props);
   const { id, name, kind, siren, association, parents, children, formerParents, formerChildren, formerNames, replaces, replacedBy, listed, episodes, total } = organization;
+  const [declared, served, awarded, won] = page === 1 ? await Promise.all([
+    readCore<Lobbies>(`organismes/${id}/lobbying?limite=3`), readCore<Lobbies>(`organismes/${id}/lobbying?role=client&limite=3`),
+    readCore<Contracts>(`organismes/${id}/marches?limite=3`), readCore<Contracts>(`organismes/${id}/marches?role=titulaire&limite=3`),
+  ]) : [];
   const current = episodes.filter(isActive);
   const past = episodes.filter((e) => !isActive(e));
   // Deux écritures qui ne diffèrent que par la casse ou les accents n'apprennent rien.
@@ -61,16 +67,17 @@ export default async function OrganizationPage(props: Props) {
           <p>
             <a className="text-link" href={`https://annuaire-entreprises.data.gouv.fr/entreprise/${siren}`} rel="noreferrer">SIREN {siren}</a>
             {organization.sirenLevel === "probable" && (organization.chosen ? ", probable : choisi par un modèle de langage entre des organismes du même nom" : ", probable : seul organisme de ce nom au répertoire officiel")}
+            {organization.sirenProof && <>{" · "}<Proofs ids={[organization.sirenProof]} about={`SIREN ${siren}`} /></>}
           </p>
         )}
         {association && (
           <p>
             Association n° {association.number}{association.created && `, créée le ${showDay(association.created)}`}{association.closed && `, dissoute le ${showDay(association.closed)}`}.
             {" "}Rapprochement probable : seule association de ce titre au répertoire national.
-            {" "}<Link className="text-link" href={`/preuves/${association.id}`} prefetch={false}>Pièce<span className="visually-hidden"> : inscription au répertoire</span></Link>
+            {" "}<Proofs ids={[association.id]} about="inscription au répertoire" />
           </p>
         )}
-        {listed && !listed.current && <p>L’annuaire de l’administration ne donne plus de service de ce nom. {listed.from === listed.to ? `Il y était le ${showDay(listed.to)}.` : `Il y était du ${showDay(listed.from)} au ${showDay(listed.to)}, d’après les éditions que nous avons lues.`}</p>}
+        {listed && !listed.current && <p>L’annuaire de l’administration ne donne plus de service de ce nom. {listed.from === listed.to ? `Il y était le ${showDay(listed.to)}.` : `Il y était du ${showDay(listed.from)} au ${showDay(listed.to)}, d’après les éditions que nous avons lues.`} <Proofs ids={listed.proofs} about="présence dans l’annuaire" /></p>}
         {!organization.identified && <p>Nom cité dans une déclaration ou un acte. Cet organisme n’est pas encore rattaché à un référentiel officiel.</p>}
       </header>
       {organization.overridden && <Overridden />}
@@ -96,6 +103,42 @@ export default async function OrganizationPage(props: Props) {
               <span>Page {page} sur {pages}</span>
               {page < pages ? <Link className="button button-outline" href={`/organisations/${id}?page=${page + 1}`}>Suivante <ArrowRight size={17} aria-hidden="true" /></Link> : <span />}
             </nav>
+          )}
+          {declared && served && declared.declared + served.served > 0 && (
+            <section className="profile-section" aria-labelledby="lobbying">
+              <h2 id="lobbying">Lobbying</h2>
+              <p>Déclaré au répertoire de la HATVP, pour l’année en cours et les cinq précédentes.</p>
+              {declared.items.length > 0 && <>
+                <h3>Actions déclarées : {declared.declared.toLocaleString("fr-FR")}</h3>
+                <LobbyYears years={declared.years} />
+                <Clients clients={declared.clients} />
+                <LobbyRows items={declared.items} />
+                <p><Link className="text-link" href={`/organisations/${id}/lobbying`} prefetch={false}>Voir toutes les actions déclarées</Link></p>
+              </>}
+              {served.items.length > 0 && <>
+                <h3>Actions menées par un autre pour cet organisme : {served.served.toLocaleString("fr-FR")}</h3>
+                <LobbyYears years={served.years} />
+                <LobbyRows items={served.items} />
+                <p><Link className="text-link" href={`/organisations/${id}/lobbying?role=client`} prefetch={false}>Voir toutes les actions menées pour cet organisme</Link></p>
+              </>}
+            </section>
+          )}
+          {awarded && won && awarded.awarded + won.won > 0 && (
+            <section className="profile-section" aria-labelledby="marches">
+              <h2 id="marches">Marchés publics</h2>
+              {awarded.items.length > 0 && <>
+                <h3>Marchés passés : {awarded.awarded.toLocaleString("fr-FR")}</h3>
+                <ContractYears years={awarded.years} />
+                <ContractRows items={awarded.items} />
+                <p><Link className="text-link" href={`/organisations/${id}/marches`} prefetch={false}>Voir tous les marchés passés</Link></p>
+              </>}
+              {won.items.length > 0 && <>
+                <h3>Marchés obtenus : {won.won.toLocaleString("fr-FR")}</h3>
+                <ContractYears years={won.years} />
+                <ContractRows items={won.items} />
+                <p><Link className="text-link" href={`/organisations/${id}/marches?role=titulaire`} prefetch={false}>Voir tous les marchés obtenus</Link></p>
+              </>}
+            </section>
           )}
           <ReportError path={`/organisations/${id}`} />
         </div>
