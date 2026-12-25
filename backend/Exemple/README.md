@@ -5,6 +5,7 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Huit responsables publics : Nadine Bellurot, Marie-Arlette Carlotti, Marie-Claire Carrère-Gée, Françoise Gatel, Gérard Larcher, Sébastien Lecornu, Bruno Retailleau et Philippe Tabarot.
 - Retirés : dates de naissance, coordonnées, collaborateurs, montants et rubriques que l'application ne lit pas.
 - `elus.csv` : les autres parlementaires du Répertoire national des élus, sans date de naissance. Il ne sert qu'à savoir quels noms sont courants. La précision n'est donc pas mesurée sur l'exemple.
+- Une ancienne édition de l'annuaire, celle du 2 janvier 2019, réduite à quatre services.
 - `search` : la réponse vide de l'API Recherche d'entreprises. Dans l'exemple, aucun employeur n'est rattaché à SIRENE.
 - Communes : seulement celles que citent ces déclarations.
 - `records` : la réponse vide du BODACC.
