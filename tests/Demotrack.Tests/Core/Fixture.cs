@@ -43,6 +43,15 @@ internal sealed class Fixture : IAsyncDisposable
         return [.. await db.QueryAsync<T>(sql)];
     }
 
+    // Toutes les lignes d'un schéma, dans un ordre fixe.
+    internal async Task<string> DumpAsync(string schema)
+    {
+        var rows = new List<string>();
+        foreach (var table in await ReadAsync<string>($"SELECT tablename::text FROM pg_tables WHERE schemaname = '{schema}' ORDER BY 1"))
+            rows.AddRange(await ReadAsync<string>($"SELECT '{table} ' || to_jsonb(t)::text FROM {schema}.{table} t ORDER BY 1"));
+        return string.Join('\n', rows);
+    }
+
     public async ValueTask DisposeAsync()
     {
         Directory.Delete(folder, recursive: true);
