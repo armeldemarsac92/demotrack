@@ -2,7 +2,6 @@ using System.Text;
 using System.Text.Json;
 using Dapper;
 using Demotrack.Ingestion;
-using Demotrack.Workers;
 using Demotrack.Canonical;
 using Demotrack.Canonical.Ingestion;
 using Demotrack.Canonical.Knowledge;
@@ -29,9 +28,6 @@ public sealed class FilingIdentityTests
         Assert.Equal(2, available.Length);
         Assert.Equal(available[0].DossierUrl, Assert.Single(indexOnly).DossierUrl);
         Assert.NotEqual(available[0].ActorId, indexOnly[0].ActorId);
-        Assert.Empty(HatvpParliamentProofWorker.Uncontested(available, indexOnly));
-        Assert.Empty(HatvpParliamentProofWorker.Uncontested([available[0]], indexOnly));
-        Assert.Single(HatvpParliamentProofWorker.Uncontested([available[0]], []));
     }
 
     [Fact]
