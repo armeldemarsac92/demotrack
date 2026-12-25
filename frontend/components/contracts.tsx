@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Years } from "@/components/years";
 import { showDate, type Contracts, type Party } from "@/lib/core";
 
 const parties = (list: Party[]) => list.map((party, i) => (
@@ -32,5 +33,14 @@ export function ContractRows({ items }: { items: Contracts["items"] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+export function ContractYears({ years }: { years: Contracts["years"] }) {
+  return (
+    <>
+      <Years years={years} caption="Par année de notification" unit="Marchés" />
+      <p className="note">Tous les acheteurs ne publient pas tous leurs marchés, et la dernière année est incomplète. Les montants sont des estimations ou des plafonds, parfois fictifs : leur somme serait fausse. Le montant médian partage la liste en deux moitiés.</p>
+    </>
   );
 }

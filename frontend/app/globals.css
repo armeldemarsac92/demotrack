@@ -280,6 +280,11 @@ h3, h4 { line-height: 1.28; }
 .filter { border: 1px solid #a6b3a5; border-radius: 20px; padding: 6px 12px; font-size: .89rem; font-weight: 620; text-decoration: none; }
 .filter:hover { background: var(--soft); }
 .filter[aria-current] { border-color: var(--forest); color: var(--white); background: var(--forest); }
+.profile-section > h3 { margin-top: 26px; }
+.years { width: 100%; max-width: 460px; margin: 12px 0; border-collapse: collapse; font-size: .92rem; font-variant-numeric: tabular-nums; }
+.years caption { padding-bottom: 6px; text-align: left; font-weight: 650; }
+.years th, .years td { padding: 6px 0; border-bottom: 1px solid var(--line); text-align: right; font-weight: 400; }
+.years th:first-child { text-align: left; }
 .pagination { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; margin-top: 24px; color: var(--muted); font-size: .88rem; }
 .pagination > :first-child { justify-self: start; }
 .pagination > :last-child { justify-self: end; }

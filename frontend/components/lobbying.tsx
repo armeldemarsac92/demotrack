@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
+import { Years } from "@/components/years";
 import { showDate, type Lobbies, type Reference } from "@/lib/core";
 
 const names = (list: Reference[]) => list.map((org, i) => (
@@ -25,5 +26,24 @@ export function LobbyRows({ items }: { items: Lobbies["items"] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+export function LobbyYears({ years }: { years: Lobbies["years"] }) {
+  return (
+    <>
+      <Years years={years} caption="Par année de fin d’exercice" unit="Actions" />
+      <p className="note">Les déclarations arrivent après la fin de chaque exercice : la dernière année est incomplète.</p>
+    </>
+  );
+}
+
+export function Clients({ clients }: { clients: Lobbies["clients"] }) {
+  if (clients.length === 0) return null;
+  return (
+    <details className="more">
+      <summary>Clients déclarés ({clients.length.toLocaleString("fr-FR")})</summary>
+      <ul>{clients.map((client) => <li key={client.id}><Link className="text-link" href={`/organisations/${client.id}`} prefetch={false}>{client.name}</Link>, {client.actions.toLocaleString("fr-FR")} action{client.actions > 1 && "s"}</li>)}</ul>
+    </details>
   );
 }

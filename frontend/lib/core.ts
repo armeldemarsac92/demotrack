@@ -56,16 +56,18 @@ export type Amendments = {
   items: { key: string; title: string; place: string | null; date: PartialDate | null; status: string | null; url: string; bill: string | null; billUrl: string | null }[];
   files: FileRead[];
 };
+// year : null quand la date publiée est impossible. median : le montant du milieu, pour les marchés.
+export type Year = { year: number | null; count: number; median: number | null };
 // declared et served : les totaux. targets : des catégories de responsables, jamais des personnes.
 export type Lobbies = {
-  name: string; declared: number; served: number;
+  name: string; declared: number; served: number; years: Year[]; clients: { id: string; name: string; actions: number }[];
   items: { key: string; subject: string; from: PartialDate | null; to: PartialDate | null; declarants: Reference[]; clients: Reference[]; own: boolean; targets: string[]; decisions: string[]; actions: string[]; url: string }[];
   files: FileRead[];
 };
 // awarded et won : les totaux. id : null quand aucune fiche ne porte ce numéro.
 export type Party = { id: string | null; name: string | null; number: string };
 export type Contracts = {
-  name: string; awarded: number; won: number;
+  name: string; awarded: number; won: number; years: Year[];
   items: {
     key: string; number: string; subject: string; date: PartialDate | null; amount: number | null; months: string | null; nature: string | null; procedure: string | null;
     buyers: Party[]; holders: Party[]; changes: { date: PartialDate | null; subject: string | null; amount: string | null; months: string | null; holders: string | null }[]; locator: string; file: string;
