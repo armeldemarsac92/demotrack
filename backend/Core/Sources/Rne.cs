@@ -4,8 +4,8 @@ using Demotrack.Core.Reading;
 
 namespace Demotrack.Core.Sources;
 
-// Un élu du répertoire, tel qu'une ligne le donne. Place : la collectivité où il siège.
-internal sealed record Elected(string Given, string Family, string Civility, string Birth, string? Place, string? Department)
+// Un élu du répertoire, tel qu'une ligne le donne. Places : les collectivités où il siège.
+internal sealed record Elected(string Given, string Family, string Civility, string Birth, IReadOnlyList<string> Places)
 {
     // La date de naissance ne doit apparaître dans aucun journal.
     public override string ToString() => "Elected";
@@ -36,10 +36,11 @@ internal sealed class Rne : Source
     {
         using var reader = new StreamReader(content);
         var header = (reader.ReadLine() ?? "").Split(';');
-        int Column(params string[] names) => names.Select(n => Array.IndexOf(header, n)).FirstOrDefault(i => i >= 0, -1);
+        int Column(string name) => Array.IndexOf(header, name);
         var (family, given, sex, birth) = (Column("Nom de l'élu"), Column("Prénom de l'élu"), Column("Code sexe"), Column("Date de naissance"));
-        var place = Column("Code de la commune", "N° SIREN", "Code du canton", "Code de la région", "Code de la circonscription législative");
-        var department = Column("Code du département", "Code de la section départementale");
+        // Un élu communautaire porte aussi le code de sa commune.
+        var places = new[] { "Code de la commune", "Code de la commune de rattachement", "N° SIREN", "Code du canton", "Code de la région", "Code de la circonscription législative" }
+            .Select(name => Array.IndexOf(header, name)).Where(i => i >= 0).ToArray();
         if (family < 0 || given < 0 || sex < 0 || birth < 0)
             throw new InvalidDataException("Les colonnes du Répertoire national des élus ont changé.");
         while (reader.ReadLine() is { } line)
@@ -48,9 +49,8 @@ internal sealed class Rne : Source
             var fields = line.Split(';');
             if (fields.Length != header.Length)
                 throw new InvalidDataException("Une ligne du Répertoire national des élus est incomplète.");
-            yield return new(fields[given], fields[family], fields[sex] == "F" ? "Mme" : "M.", fields[birth], Value(place), Value(department));
-
-            string? Value(int column) => column >= 0 && fields[column].Length > 0 ? fields[column] : null;
+            yield return new(fields[given], fields[family], fields[sex] == "F" ? "Mme" : "M.", fields[birth],
+                [.. places.Where(i => fields[i].Length > 0).Select(i => $"{header[i].Replace(" de rattachement", "")} {fields[i]}")]);
         }
     }
 }

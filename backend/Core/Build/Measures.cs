@@ -7,14 +7,14 @@ namespace Demotrack.Core.Build;
 
 // Les mesures d'un calcul, comparées à celles de la version en ligne avant de publier.
 internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long People, long Organizations, long Episodes,
-    double CardsPerName, double? Precision)
+    double CardsPerName, Precision? Matching)
 {
     private const double VolumeKept = 0.90;
     private const double PrecisionFloor = 0.98;
 
     // Volume d'une source : ce que contient la dernière édition lue de chacun de ses fichiers.
     // L'historique conservé ne masque donc pas un fichier tronqué.
-    internal static async Task<Measures> TakeAsync(NpgsqlConnection db, string schema, double? precision, CancellationToken token)
+    internal static async Task<Measures> TakeAsync(NpgsqlConnection db, string schema, Precision? precision, CancellationToken token)
     {
         var volumes = (await db.QueryAsync<(string Source, long Rows)>(new CommandDefinition("""
             SELECT source, coalesce(sum(rows), 0)::bigint FROM (
@@ -38,8 +38,8 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
         foreach (var (source, before) in previous?.Volumes.OrderBy(v => v.Key, StringComparer.Ordinal).ToArray() ?? [])
             if (Volumes.GetValueOrDefault(source) is var now && now < before * VolumeKept)
                 problems.Add($"La source {source} passe de {before} à {now} lignes.");
-        if (Precision < PrecisionFloor)
-            problems.Add($"La précision du rapprochement est de {Precision:P1}, sous le seuil de {PrecisionFloor:P0}.");
+        if (Matching?.Value < PrecisionFloor)
+            problems.Add($"La précision du rapprochement est de {Matching.Value:P1}, sous le seuil de {PrecisionFloor:P0}.");
         return [.. problems];
     }
 
@@ -51,7 +51,8 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
         Line("Organismes", Organizations, previous?.Organizations);
         Line("Épisodes", Episodes, previous?.Episodes);
         text.AppendLine($"{"Fiches par nom distinct",-28}{CardsPerName,12:0.00}   avant : {previous?.CardsPerName.ToString("0.00") ?? "—"}");
-        text.AppendLine($"{"Précision",-28}{Precision?.ToString("P1") ?? "non mesurée",12}   avant : {previous?.Precision?.ToString("P1") ?? "—"}");
+        text.AppendLine($"{"Précision",-28}{Matching?.Value.ToString("P2") ?? "non mesurée",12}   avant : {previous?.Matching?.Value.ToString("P2") ?? "—"}");
+        text.AppendLine($"{"Rappel",-28}{Matching?.Recall.ToString("P1") ?? "non mesuré",12}   avant : {previous?.Matching?.Recall.ToString("P1") ?? "—"}");
         text.AppendLine($"{"Durée",-28}{duration.ToString(@"hh\:mm\:ss"),12}");
         var sources = Volumes.Keys.Union(previous?.Volumes.Keys ?? []).ToArray();
         var moved = sources.Select(s => (Source: s, Now: Volumes.GetValueOrDefault(s), Before: previous?.Volumes.GetValueOrDefault(s) ?? 0))
