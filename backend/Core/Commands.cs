@@ -32,7 +32,7 @@ internal static class Commands
                     Console.Error.WriteLine($"Source inconnue : {args[1]}. Sources : {string.Join(", ", Registry.Sources.Select(s => s.Name))}.");
                     return 2;
                 }
-                using (var client = Fetcher.Client())
+                using (var client = Fetcher.Client(configuration))
                 {
                     var files = FileStore.Open(configuration);
                     var results = await new Fetcher(database, files, client, TimeProvider.System)

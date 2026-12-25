@@ -1,0 +1,7 @@
+# Jeu d'exemple
+
+Extraits réels des sources, rangés à l'adresse où l'application les demande. Éditions du 24 décembre 2026, sous les licences ouvertes affichées par le site.
+
+- Huit responsables publics : Nadine Bellurot, Marie-Arlette Carlotti, Marie-Claire Carrère-Gée, Françoise Gatel, Gérard Larcher, Sébastien Lecornu, Bruno Retailleau et Philippe Tabarot.
+- Retirés : dates de naissance, coordonnées, collaborateurs, montants et rubriques que l'application ne lit pas.
+- `elus.csv` : les autres parlementaires du Répertoire national des élus, sans date de naissance. Il ne sert qu'à savoir quels noms sont courants. La précision n'est donc pas mesurée sur l'exemple.
