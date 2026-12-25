@@ -11,6 +11,8 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
 {
     public Golden? Manual { get; init; }
 
+    public Appointments? Appointments { get; init; }
+
     // Les simples libellés, qu'aucune source n'identifie.
     public long? Unidentified { get; init; }
 
@@ -64,6 +66,8 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
         text.AppendLine($"{"Rappel",-28}{Matching?.Recall.ToString("P1") ?? "non mesuré",12}   avant : {previous?.Matching?.Recall.ToString("P1") ?? "—"}");
         if (Manual is { } manual)
             text.AppendLine($"{"Précision manuelle",-28}{manual.Precision?.ToString("P1") ?? "—",12}   {manual.Answered} réponses sur {manual.Pairs}, dont {manual.Unsure} sans avis");
+        if (Appointments is { } found)
+            text.AppendLine($"{"Nominations retrouvées",-28}{found.Recall.ToString("P1"),12}   {found.Found} sur {found.Expected}, moyenne par numéro : {found.Mean:P1}");
         text.AppendLine($"{"Durée",-28}{duration.ToString(@"hh\:mm\:ss"),12}");
         var sources = Volumes.Keys.Union(previous?.Volumes.Keys ?? []).ToArray();
         var moved = sources.Select(s => (Source: s, Now: Volumes.GetValueOrDefault(s), Before: previous?.Volumes.GetValueOrDefault(s) ?? 0))
