@@ -11,6 +11,9 @@ internal sealed record Name(string First, IReadOnlyList<string> Others, IReadOnl
 // Key : le nom sans particule, collé, pour que « Le Monier » et « Lemonier » se rejoignent. Parts : ses composants.
 internal sealed record Family(string Key, IReadOnlyList<string> Parts);
 
+// Deux noms de famille proches sans être égaux : « Martin » et « Martin-Durand », ou une lettre d'écart.
+internal enum Closeness { None, Compound, Letter }
+
 internal static partial class Names
 {
     private static readonly HashSet<string> Particles = ["de", "du", "des", "d"];
@@ -62,6 +65,32 @@ internal static partial class Names
         while (parts.Count > 1 && Particles.Contains(parts[0]))
             parts.RemoveAt(0);
         return parts.Count == 0 ? null : new(string.Concat(parts), parts);
+    }
+
+    // En dessous de ces longueurs, trop de noms différents se ressemblent.
+    private const int ShortestPart = 4;
+    private const int ShortestKey = 5;
+
+    internal static Closeness Compare(Family a, Family b) => a.Key == b.Key ? Closeness.None
+        : (a.Parts.Count > 1 || b.Parts.Count > 1) && SharedParts(a, b).Any() ? Closeness.Compound
+        : a.Key.Length >= ShortestKey && b.Key.Length >= ShortestKey && OneLetterApart(a.Key, b.Key) ? Closeness.Letter : Closeness.None;
+
+    internal static IEnumerable<string> SharedParts(Family a, Family b) => LongParts(a).Intersect(LongParts(b));
+
+    // Deux noms proches ont toujours une de ces clés en commun : un composant, ou le nom privé d'une lettre.
+    internal static IEnumerable<string> NearKeys(Family family) => LongParts(family).Select(p => $"={p}")
+        .Concat(family.Key.Length < ShortestKey ? [] : Enumerable.Range(0, family.Key.Length).Select(i => family.Key.Remove(i, 1)).Append(family.Key)).Distinct();
+
+    // « Saint » introduit un nom, comme une particule : il n'en est pas un composant.
+    private static IEnumerable<string> LongParts(Family family) => family.Parts.Where(p => p.Length >= ShortestPart && p is not ("saint" or "sainte"));
+
+    private static bool OneLetterApart(string a, string b)
+    {
+        if (Math.Abs(a.Length - b.Length) > 1)
+            return false;
+        var start = a.Zip(b).TakeWhile(pair => pair.First == pair.Second).Count();
+        var (x, y) = a.Length >= b.Length ? (a, b) : (b, a);
+        return x.AsSpan(start + 1).SequenceEqual(y.AsSpan(x.Length == y.Length ? start + 1 : start));
     }
 
     // Minuscules sans accent. Tout ce qui n'est pas une lettre sépare deux mots.

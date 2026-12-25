@@ -120,6 +120,8 @@ Exemple exécutable, sur population fictive : `docs/prototype-rapprochement.mjs`
 | Corps ou grade | +2,4 | −1,6 |
 | Ministère (préfixe du NOR) ou tutelle | +2,4 | −0,7 |
 | Même organisme | +3 | 0 |
+| Nom composé qui partage un composant, au lieu du même nom | −1,9 | |
+| Une lettre d'écart, au lieu du même nom | −6,6 | |
 | Prénoms secondaires | +4 | −3 |
 | Fonction précédente citée, égale à la fonction d'un autre acte | +6 | 0 |
 | Civilité | 0 | −4 |
@@ -165,6 +167,8 @@ Ne jamais écrire une règle pour un scénario particulier. Un cas mal traité s
 
 - **Précision, mesure automatique** à chaque calcul : Répertoire national des élus complet, date de naissance masquée pendant le rapprochement. Même nom et même date : une personne. Dates différentes : deux personnes.
 - **Précision, mesure manuelle** : 100 paires du Journal officiel au même nom, moitié noms rares, moitié noms courants, tirées sans regarder la décision du programme. L'agent les prépare avec les liens vers les pièces, Armel tranche. Fichier dans `tests/golden/`. En attendant, la mesure automatique fait foi.
+
+  Exception faite une fois, dans #577, le 25 décembre 2026 : Armel a tranché 7 paires et a demandé à Claude de trancher les 93 autres, avec des recherches en ligne et sans regarder la décision du programme. Le fichier dit qui a répondu. Une seule des 100 paires réunit deux personnes : cette mesure montre surtout le rappel. La mesure automatique continue de faire foi pour la précision.
 - **Dix numéros** : compter à partir du texte officiel.
 
 ## Budget de complexité
