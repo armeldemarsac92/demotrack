@@ -1,4 +1,3 @@
-using Demotrack.Canonical;
 
 namespace Demotrack.Ingestion;
 

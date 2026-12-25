@@ -1,16 +1,16 @@
-"""Compte ce que consomme le nouveau cœur et échoue au-delà du budget d'AGENTS.md.
+"""Compte ce que consomme le dépôt et échoue au-delà du budget d'AGENTS.md.
 
   budget.py [racine du dépôt]
 
-Le SQL est cherché dans les fichiers .sql et dans le C# de backend/Core.
+Le SQL est cherché dans les fichiers .sql et dans le C# de backend.
 """
 import os
 import re
 import sys
 from pathlib import Path
 
-# Tout le C# du cœur compte, sauf la collecte, la lecture des sources, l'API et le LLM.
-HORS_BUDGET = {"Collect", "Reading", "Sources", "Api", "Llm"}
+# Tout le C# compte, sauf la collecte, la lecture des sources, l'API et le LLM.
+HORS_BUDGET = {"Ingestion", "Collect", "Reading", "Sources", "Api", "Llm"}
 NOM = r'(?:IF\s+NOT\s+EXISTS\s+)?((?:"[^"]+"|[\w{}]+)(?:\.(?:"[^"]+"|[\w{}]+))*)'
 
 
@@ -24,8 +24,8 @@ def court(nom):
 
 
 def compter(racine):
-    coeur = Path(racine) / "backend" / "Core"
-    fichiers = [f for f in sorted(coeur.rglob("*")) if f.suffix in {".sql", ".cs"} and not {"bin", "obj"} & set(f.parts)]
+    code = Path(racine) / "backend"
+    fichiers = [f for f in sorted(code.rglob("*")) if f.suffix in {".sql", ".cs"} and not {"bin", "obj"} & set(f.parts)]
     sql = "\n;\n".join(sans_commentaires(f.read_text(encoding="utf-8")) for f in fichiers)
     options = re.I | re.S
 
@@ -37,7 +37,7 @@ def compter(racine):
     sur_vues = [vue for vue, requete in corps.items()
                 if any(re.search(rf"\b{re.escape(autre)}\b", requete, re.I) for autre in corps if autre != vue)]
     lignes = sum(len(f.read_text(encoding="utf-8").splitlines()) for f in fichiers
-                 if f.suffix == ".cs" and not HORS_BUDGET & set(f.relative_to(coeur).parts[:-1]))
+                 if f.suffix == ".cs" and not HORS_BUDGET & set(f.relative_to(code).parts[:-1]))
     return [
         ("Tables", len(tables), 25),
         ("Fonctions SQL", len(fonctions), 0),
