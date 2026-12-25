@@ -11,7 +11,8 @@ internal sealed record Reference(Guid Id, string Name);
 internal sealed record LinkShown(Guid Id, string Name, Guid[] Proofs);
 // Un rattachement que la source ne donne plus, avec la dernière date où elle le donnait.
 internal sealed record FormerLink(Guid Id, string Name, Guid[] Proofs, DateOnly SeenOn);
-internal sealed record Registered(string Number, DateOnly? Created, DateOnly? Closed);
+// Id : la mention du répertoire, qui ouvre sa pièce.
+internal sealed record Registered(Guid Id, string Number, DateOnly? Created, DateOnly? Closed);
 internal sealed record FormerName(Guid Id, string Name, DateOnly? From, DateOnly Until);
 internal sealed record Succession(Guid Id, string Name, Guid[] Proofs, DateOnly On);
 internal sealed record Presence(DateOnly From, DateOnly To, bool Current);
@@ -39,11 +40,13 @@ internal sealed record PersonShown(Guid Id, string Name, string GivenNames, stri
 internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? Siren, string? SirenLevel, Reference[] SameLegalUnit, bool Identified, bool Overridden, string[] Names,
     LinkShown[] Parents, LinkShown[] Children, FormerLink[] FormerParents, FormerLink[] FormerChildren, Registered? Association, FormerName[] FormerNames, Succession[] Replaces, Succession[] ReplacedBy, Presence? Listed, long Total, EpisodeShown[] Episodes);
 // File et Sha256 : le fichier lu, que le repère situe. Son empreinte prouve qu'il n'a pas changé.
-// Elle atteste une fonction, un lien entre deux organismes ou un changement de nom.
+// Elle atteste une fonction, un lien entre deux organismes, un changement de nom ou l'inscription d'une association.
 internal sealed record EvidenceShown(ProofShown Proof, string File, string Sha256, EpisodeShown? Episode, StatementShown? Statement)
 {
     public RenamingShown? Renaming { get; init; }
+    public RegistrationShown? Registration { get; init; }
 }
+internal sealed record RegistrationShown(Reference Organization, Registered Association);
 internal sealed record RenamingShown(string Name, string Next, DateOnly Until);
 internal sealed record StatementShown(string Kind, Reference From, Reference To, DateOnly? Start);
 
@@ -71,6 +74,13 @@ internal static class Reads
         CROSS JOIN (SELECT (started_at AT TIME ZONE 'Europe/Paris')::date AS day FROM core.build WHERE state = 'publié') b
         CROSS JOIN LATERAL (SELECT {State} AS state OFFSET 0) s
         """;
+
+    private const string Registrations = $"""
+        SELECT DISTINCT ON (m.identifiers->0->>'value') m.id, m.identifiers->0->>'value' AS number, (m.attributes->>'{Associations.Created}')::date AS created, (m.attributes->>'{Organizations.Closed}')::date AS closed
+        FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id
+        """;
+    // Une dissolution ajoute une ligne à l'historique : la dernière édition dit l'état du numéro.
+    private const string LatestEdition = "ORDER BY m.identifiers->0->>'value', m.last_seen DESC, m.first_seen DESC, m.id";
 
     private const string Proofs = $"""
         SELECT v.episode_id AS episodeId, d.url AS file, d.sha256, v.claim_id AS id, v.source, coalesce(v.page, d.url) AS url, v.page IS NOT NULL AS exact, d.license, d.published_on AS editionOn,
@@ -153,10 +163,8 @@ internal static class Reads
             WHERE e.kind = 'succession' AND @id IN (e.from_id, e.to_id) ORDER BY e.starts_on DESC, o.name, o.id
             """, new { id }, cancellationToken: token))).ToArray();
         // Le répertoire des associations, quand un seul numéro est rattaché.
-        var associations = (await db.QueryAsync<Registered>(new CommandDefinition($"""
-            SELECT DISTINCT m.identifiers->0->>'value' AS number, (m.attributes->>'{Associations.Created}')::date AS created, (m.attributes->>'{Organizations.Closed}')::date AS closed
-            FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id WHERE k.org_id = @id AND m.source = 'associations' LIMIT 2
-            """, new { id }, cancellationToken: token))).ToArray();
+        var associations = (await db.QueryAsync<Registered>(new CommandDefinition($"{Registrations} WHERE k.org_id = @id AND m.source = 'associations' {LatestEdition} LIMIT 2",
+            new { id }, cancellationToken: token))).ToArray();
         var association = associations is [var one] ? one : null;
         var renamings = await db.QueryAsync<FormerName>(new CommandDefinition($"""
             SELECT claim_id AS id, label AS name, starts_on AS "from", ends_on AS until FROM {Live}.edge WHERE kind = '{SireneHistorique.Renaming}' AND from_id = @id ORDER BY ends_on DESC, id
@@ -197,12 +205,26 @@ internal static class Reads
             LEFT JOIN core.claim c ON c.id = e.claim_id WHERE e.claim_id = @id ORDER BY e.id LIMIT 1
             """, new { id }, cancellationToken: token));
         if (link is null)
-            return null;
+            return await RegistrationAsync(db, id, token);
         // Un ancien nom relie une fiche à elle-même.
         return link.Next is { } next && link.FromId == link.ToId ? new(Proof(link, "ancien nom"), link.File, link.Sha256, null, null) { Renaming = new(link.Label!, next, link.EndsOn!.Value) }
             : new(Proof(link, "lien"), link.File, link.Sha256, null, new(link.Kind, new(link.FromId, link.From), new(link.ToId, link.To), link.StartsOn));
 
         ProofShown Proof(LinkRow row, string proves) => new(id, row.Source, row.Page ?? row.File, row.Page is not null, row.License, row.EditionOn, row.CheckedOn, row.Locator, row.Excerpt, [proves], "établi");
+    }
+
+    private static async Task<EvidenceShown?> RegistrationAsync(NpgsqlConnection db, Guid id, CancellationToken token)
+    {
+        var row = await db.QueryFirstOrDefaultAsync<LinkRow>(new CommandDefinition($"""
+            SELECT d.url AS file, d.sha256, m.source, NULL::text AS page, d.license, d.published_on AS editionOn, (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn, m.locator, m.excerpt,
+                'inscription' AS kind, o.id AS fromId, o.name AS "from", o.id AS toId, o.name AS "to", NULL::date AS startsOn, NULL::date AS endsOn, NULL::text AS label, NULL::text AS next
+            FROM {Live}.org_member k JOIN {Live}.org o ON o.id = k.org_id JOIN core.org_mention m ON m.id = k.mention_id JOIN core.document d ON d.id = m.document_id
+            WHERE m.id = @id AND m.source = 'associations'
+            """, new { id }, cancellationToken: token));
+        return row is null ? null : new(new(id, row.Source, row.File, false, row.License, row.EditionOn, row.CheckedOn, row.Locator, row.Excerpt, ["inscription"], "probable"), row.File, row.Sha256, null, null)
+        {
+            Registration = new(new(row.FromId, row.From), await db.QuerySingleAsync<Registered>(new CommandDefinition($"{Registrations} WHERE m.id = @id", new { id }, cancellationToken: token)))
+        };
     }
 
     private static async Task<EpisodeShown[]> EpisodesAsync(NpgsqlConnection db, string filter, object parameters, CancellationToken token)
