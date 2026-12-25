@@ -8,7 +8,7 @@ internal sealed record OrganizationMember(Organization Mention, bool Established
 // Une fiche d'organisme. Identified est faux pour un simple libellé, qu'aucune source n'identifie.
 internal sealed record OrganizationCard(string Name, string? Kind, string? Siren, bool Identified, OrganizationMember[] Members);
 
-// Réunit les mentions d'organismes : même identifiant, puis même libellé. Fonction pure.
+// Réunit les mentions d'organismes : même identifiant, puis même nom. Fonction pure.
 internal static class Organizations
 {
     // Les répertoires où deux numéros désignent toujours deux organismes. Ailleurs, un même ministère change de numéro à chaque législature.
@@ -29,18 +29,22 @@ internal static class Organizations
         foreach (var same in Enumerable.Range(0, mentions.Count).Where(i => mentions[i].Identifiers.Length > 0).GroupBy(i => mentions[i].Identifiers[0]))
             Join([.. same], $"même identifiant officiel ({same.Key.Authority} {same.Key.Value})", true);
 
-        foreach (var same in Enumerable.Range(0, mentions.Count).GroupBy(i => Names.Label(mentions[i].Label)).Where(g => g.Key.Length > 0))
+        var names = mentions.Select(m => OrgNames.Read(m.Label)).ToArray();
+        var acronyms = OrgNames.Acronyms(names);
+        foreach (var same in Enumerable.Range(0, mentions.Count).GroupBy(i => (Key: acronyms.GetValueOrDefault(names[i].Key, names[i].Key), names[i].Place)).Where(g => g.Key.Key.Length > 0)
+            .SelectMany(g => g.Where(i => names[i].Form is not null).GroupBy(i => names[i].Form).Count() > 1 ? g.GroupBy(i => names[i].Form).Select(f => f.ToArray()) : [[.. g]]))
         {
+            var reason = same.Select(i => Names.Label(mentions[i].Label)).Distinct().Count() == 1 ? "même libellé" : "même nom, écrit autrement";
             var labels = same.ToLookup(i => mentions[i].Identifiers.FirstOrDefault()?.Authority);
             var groups = labels.Where(g => !Registries.Contains(g.Key)).Select(g => g.ToArray())
                 .Concat(labels.Where(g => Registries.Contains(g.Key)).SelectMany(g => g.GroupBy(i => mentions[i].Identifiers[0].Value).Select(v => v.ToArray()))).ToArray();
             foreach (var group in groups)
-                Join(group, "même libellé", false);
+                Join(group, reason, false);
             // Plusieurs organismes portent ce libellé : rien ne dit lequel est cité.
             var identified = groups.Where(g => mentions[g[0]].Identifiers.Length > 0).ToArray();
             if (identified.Count(g => Registries.Contains(mentions[g[0]].Identifiers[0].Authority)) < 2
                 && identified.GroupBy(g => mentions[g[0]].Kind).All(kind => kind.Count() == 1))
-                Join([.. groups.OrderByDescending(g => mentions[g[0]].Identifiers.Length > 0).SelectMany(g => g)], "même libellé", false);
+                Join([.. groups.OrderByDescending(g => mentions[g[0]].Identifiers.Length > 0).SelectMany(g => g)], reason, false);
         }
         return [.. of.Distinct().Select(Card)];
 
