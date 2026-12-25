@@ -6,11 +6,16 @@ export const metadata = { title: "Sources et méthode" };
 export const dynamic = "force-dynamic";
 
 const number = new Intl.NumberFormat("fr-FR");
+// Les sources dont chaque édition est gardée : leur première date dit la période couverte.
+const dated = ["dila", "jorf"];
 // Arrondi vers le bas : une précision de 99,97 % ne s'affiche jamais 100 %.
 const percent = (value: number) => `${number.format(Math.floor(value * 1000) / 10)} %`;
 
 const uses: Record<string, string> = {
-  dila: "Les services de l’État, leur hiérarchie et leurs responsables actuels.",
+  dila: "Les services de l’État, leur hiérarchie et leurs responsables. Une édition par mois est lue pour le passé. Les responsables n’y sont nommés que depuis août 2023.",
+  entreprises: "Le numéro officiel des organismes cités par leur seul nom, quand un seul organisme porte ce nom.",
+  communes: "Le numéro officiel et le département des communes.",
+  bodacc: "Les dirigeants publiés par les entreprises, pour confirmer une fonction déclarée.",
   hatvp: "Les mandats, activités et employeurs que les responsables publics déclarent.",
   assemblee: "Les députés, leurs mandats, leurs commissions et leurs collaborateurs. Les ministres et leurs périodes.",
   senat: "Les sénateurs, leurs mandats et leurs commissions.",
@@ -54,6 +59,7 @@ export default async function MethodPage() {
                   <div className="card-title"><h3>{sourceNames[source.source] ?? source.source}</h3></div>
                   <p>{uses[source.source]}</p>
                   <dl className="metadata">
+                    {dated.includes(source.source) && source.since && source.since !== source.publishedOn && <div><dt>Période couverte</dt><dd>Depuis le {showDay(source.since)}</dd></div>}
                     <div><dt>Dernière édition</dt><dd>{source.publishedOn ? showDay(source.publishedOn) : "Non datée"}</dd></div>
                     <div><dt>Vérifiée le</dt><dd>{showDay(source.checkedAt)}</dd></div>
                     <div><dt>Volume</dt><dd>{source.rows ? `${number.format(source.rows)} lignes` : "Mesure seulement"}</dd></div>

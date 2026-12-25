@@ -52,7 +52,7 @@ internal static class Server
     // Les mesures de la version en ligne, sans les exemples nominatifs.
     internal sealed record Figures(long People, long Organizations, long Unidentified, long Episodes, double? Precision, double? Recall, double? ManualPrecision, int? ManualPairs);
     internal sealed record BuildState(long Id, DateTime StartedAt, DateTime? FinishedAt, string State, string? Message);
-    internal sealed record SourceState(string Source, string License, DateTime CheckedAt, DateOnly? PublishedOn)
+    internal sealed record SourceState(string Source, string License, DateTime CheckedAt, DateOnly? Since, DateOnly? PublishedOn)
     {
         public long? Rows { get; init; }
     }
@@ -63,7 +63,7 @@ internal static class Server
         const string build = "SELECT id, started_at AS StartedAt, finished_at AS FinishedAt, state, message FROM core.build";
         var measures = Measures.FromJson(await db.ExecuteScalarAsync<string?>(new CommandDefinition("SELECT measures::text FROM core.build WHERE state = 'publié'", cancellationToken: token)));
         var sources = await db.QueryAsync<SourceState>(new CommandDefinition("""
-            SELECT source, min(license) AS License, max(checked_at) AS CheckedAt, max(published_on) AS PublishedOn
+            SELECT source, min(license) AS License, max(checked_at) AS CheckedAt, min(published_on) AS Since, max(published_on) AS PublishedOn
             FROM core.document GROUP BY source ORDER BY source
             """, cancellationToken: token));
         return new(

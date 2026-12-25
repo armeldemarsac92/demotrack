@@ -81,6 +81,15 @@ internal static partial class OrgNames
         return found == acronym.Length;
     }
 
+    // Un même service, renommé : la moitié des mots au moins demeure. « Couverture maladie » et « Accès aux soins » n'en ont pas assez.
+    internal static bool Alike(OrgName first, OrgName second)
+    {
+        var (a, b) = (Words(first), Words(second));
+        return first.Key == second.Key || 2 * a.Intersect(b).Count() >= a.Union(b).Count();
+
+        static HashSet<string> Words(OrgName name) => [.. name.Key.Split(' ').Select(w => w.TrimEnd('s', 'x')).Select(w => w.Length > 7 ? w[..7] : w)];
+    }
+
     // Retire un morceau, sauf s'il ne reste plus rien à comparer.
     private static string Cut(string text, Regex part, Action<Match> keep, Func<Match, string, bool>? when = null)
     {

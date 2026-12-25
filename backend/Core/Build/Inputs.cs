@@ -17,6 +17,7 @@ internal sealed record Person(Guid Id, string Source, string Key, string RawName
 internal sealed record Organization(Guid Id, string Source, string Key, string Label, string? Kind, MentionIdentifier[] Identifiers,
     IReadOnlyDictionary<string, string> Attributes)
 {
+    internal DateOnly LastSeen { get; init; }
     // Le début de la dernière fonction exercée sous cette mention.
     internal DateOnly? Held { get; init; }
 }
@@ -34,9 +35,12 @@ internal sealed record Fact(Guid Id, string Source, string Key, string Kind, Gui
 // Tout ce que le calcul lit, dans un ordre fixe. Les clés retirées n'y sont plus.
 internal sealed record Inputs(IReadOnlyList<Person> People, IReadOnlyList<Organization> Organizations, IReadOnlyList<Fact> Facts)
 {
-    // Une ligne de la dernière édition est encore présente à la date du dernier contrôle du fichier.
-    private const string LastSeen = "greatest(m.last_seen, (d.checked_at AT TIME ZONE 'UTC')::date)";
-    private const string From = "m JOIN core.document d ON d.id = m.document_id ORDER BY m.id";
+    // Une ligne de la dernière édition est encore présente à la date du dernier contrôle du fichier. Celle d'une édition remplacée ne l'est plus.
+    private const string LastSeen = "CASE WHEN d.latest THEN greatest(m.last_seen, (d.checked_at AT TIME ZONE 'UTC')::date) ELSE m.last_seen END";
+    private const string From = """
+        m JOIN (SELECT id, checked_at, published_on IS NOT DISTINCT FROM max(published_on) OVER (PARTITION BY source, external_id) AS latest FROM core.document) d
+            ON d.id = m.document_id ORDER BY m.id
+        """;
 
     internal static async Task<Inputs> LoadAsync(NpgsqlConnection db, CancellationToken token)
     {
@@ -45,8 +49,8 @@ internal sealed record Inputs(IReadOnlyList<Person> People, IReadOnlyList<Organi
                 first_seen, {LastSeen} FROM core.person_mention {From}
             """, r => new Person(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), Text(r, 6),
                 Text(r, 7), Text(r, 8), Identifiers(r, 9), Attributes(r, 10), Date(r, 11)!.Value, Date(r, 12)!.Value), token);
-        var organizations = await ReadAsync(db, $"SELECT m.id, m.source, record_key, label, kind, identifiers, attributes, (SELECT max(starts_on) FROM core.claim WHERE org_id = m.id) FROM core.org_mention {From}",
-            r => new Organization(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), Text(r, 4), Identifiers(r, 5), Attributes(r, 6)) { Held = Date(r, 7) }, token);
+        var organizations = await ReadAsync(db, $"SELECT m.id, m.source, record_key, label, kind, identifiers, attributes, {LastSeen}, (SELECT max(starts_on) FROM core.claim WHERE org_id = m.id) FROM core.org_mention {From}",
+            r => new Organization(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), Text(r, 4), Identifiers(r, 5), Attributes(r, 6)) { LastSeen = Date(r, 7)!.Value, Held = Date(r, 8) }, token);
         var facts = await ReadAsync(db, $"""
             SELECT m.id, m.source, record_key, kind, person_id, org_id, other_person_id, other_org_id, title, starts_raw, starts_on, starts_precision,
                 ends_raw, ends_on, ends_precision, attributes, first_seen, {LastSeen}, document_id, locator, excerpt FROM core.claim {From}

@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF
+	xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+
+<rdf:Description rdf:about="http://lannuaire.service-public.fr/165752">
+	<rdf:type rdf:resource="http://lannuaire.service-public.fr/ServiceRAF"/>
+	<label xmlns="http://www.w3.org/2000/01/rdf-schema#" xml:lang="fr">Service des contrôles - RH, santé et affaires publiques</label>
+	<typeService xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#" rdf:resource="http://www.df.gouv.fr/administration_francaise/annuaire#Types_service_Autorite_administrative_independante"/>
+	<competenceGeographique xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#" rdf:resource="http://lannuaire.service-public.fr/CompetenceGeographique/national"/>
+	<ministereDeRattachement xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#" rdf:resource="itm:n#_180862"/>
+	<created_the xmlns="http://www.mondeca.com/system/basicontology#" rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2008-06-30</created_the>
+	<updated_the xmlns="http://www.mondeca.com/system/basicontology#" rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2018-12-10</updated_the>
+	<codeTypographique xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#" rdf:resource="http://www.df.gouv.fr/administration_francaise/annuaire#CodeTypographique_8"/>
+	<libellePublipostage xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#">CNIL</libellePublipostage>
+	<statutValidite xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#" rdf:datatype="http://www.w3.org/2001/XMLSchema#boolean">true</statutValidite>
+</rdf:Description>
+
+<rdf:Description rdf:about="http://lannuaire.service-public.fr/171812">
+	<rdf:type rdf:resource="http://lannuaire.service-public.fr/ServiceRAF"/>
+	<label xmlns="http://www.w3.org/2000/01/rdf-schema#" xml:lang="fr">Aumôneries militaires</label>
+	<created_the xmlns="http://www.mondeca.com/system/basicontology#" rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2008-06-30</created_the>
+	<updated_the xmlns="http://www.mondeca.com/system/basicontology#" rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2018-12-10</updated_the>
+	<codeTypographique xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#" rdf:resource="http://www.df.gouv.fr/administration_francaise/annuaire#CodeTypographique_2"/>
+	<serviceCategorie xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#" rdf:resource="http://www.df.gouv.fr/administration_francaise/annuaire#Categorie_repertoire"/>
+	<statutValidite xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#" rdf:datatype="http://www.w3.org/2001/XMLSchema#boolean">true</statutValidite>
+</rdf:Description>
+
+<rdf:Description rdf:about="http://lannuaire.service-public.fr/172210">
+	<rdf:type rdf:resource="http://lannuaire.service-public.fr/ServiceRAF"/>
+	<label xmlns="http://www.w3.org/2000/01/rdf-schema#" xml:lang="fr">Premier ministre</label>
+	<typeService xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#" rdf:resource="http://www.df.gouv.fr/administration_francaise/annuaire#Types_service_Administration_centrale_ou_Ministere_"/>
+	<competenceGeographique xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#" rdf:resource="http://lannuaire.service-public.fr/CompetenceGeographique/national"/>
+	<ministereDeRattachement xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#" rdf:resource="http://www.df.gouv.fr/administration_francaise/annuaire#Ministeres_Premier_ministre"/>
+	<created_the xmlns="http://www.mondeca.com/system/basicontology#" rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2008-06-30</created_the>
+	<updated_the xmlns="http://www.mondeca.com/system/basicontology#" rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2018-12-10</updated_the>
+	<texteDeReference xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#" rdf:datatype="http://www.w3.org/2001/XMLSchema#anyURI">http://www.legifrance.gouv.fr/affichTexte.do?cidTexte=JORFTEXT000000571356&amp;idArticle=#LEGISCTA000006095823</texteDeReference>
+	<codeTypographique xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#" rdf:resource="http://www.df.gouv.fr/administration_francaise/annuaire#CodeTypographique_1"/>
+	<libellePublipostage2 xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#">Premier ministre</libellePublipostage2>
+	<statutValidite xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#" rdf:datatype="http://www.w3.org/2001/XMLSchema#boolean">true</statutValidite>
+</rdf:Description>
+
+<rdf:Description rdf:about="http://lannuaire.service-public.fr/185945">
+	<rdf:type rdf:resource="http://lannuaire.service-public.fr/ServiceRAF"/>
+	<label xmlns="http://www.w3.org/2000/01/rdf-schema#" xml:lang="fr">Direction de l'information légale et administrative (DILA)</label>
+	<typeService xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#" rdf:resource="http://www.df.gouv.fr/administration_francaise/annuaire#Types_service_Administration_centrale_ou_Ministere_"/>
+	<competenceGeographique xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#" rdf:resource="http://lannuaire.service-public.fr/CompetenceGeographique/national"/>
+	<ministereDeRattachement xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#" rdf:resource="http://www.df.gouv.fr/administration_francaise/annuaire#Ministeres_Premier_ministre"/>
+	<created_the xmlns="http://www.mondeca.com/system/basicontology#" rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2010-01-06</created_the>
+	<updated_the xmlns="http://www.mondeca.com/system/basicontology#" rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2018-12-10</updated_the>
+	<texteDeReference xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#" rdf:datatype="http://www.w3.org/2001/XMLSchema#anyURI">http://www.legifrance.gouv.fr/affichTexte.do?cidTexte=JORFTEXT000021658499</texteDeReference>
+	<codeTypographique xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#" rdf:resource="http://www.df.gouv.fr/administration_francaise/annuaire#CodeTypographique_4"/>
+	<libellePublipostage xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#">Premier ministre</libellePublipostage>
+	<libellePublipostage2 xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#">Direction de l'information légale</libellePublipostage2>
+	<commentaire xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#">La direction de l’information légale et administrative (DILA) est une direction d’administration centrale des services du Premier ministre, placée sous l’autorité du Secrétaire général du Gouvernement. Créée par décret le 11 janvier 2010, elle résulte de la fusion des directions de La Documentation française et des Journaux officiels. La DILA exerce les missions de diffusion légale, d’édition publique et d’information administrative. Elle publie le Journal officiel de la République française (JORF), édite et diffuse les textes législatifs et réglementaires français, mettant à la disposition de tous, la norme juridique française. Elle garantit également la transparence économique et financière par la publication au niveau national de l’ensemble des informations légales, économiques et financières relatives à la vie des entreprises et au milieu associatif. Elle gère des services d’information qui permettent aux citoyens de connaître leurs droits et obligations et facilitent leurs démarches, via le site web service-public.fr. Elle édite des conventions collectives, des codes, des publications de référence, imprimées ou numériques, favorisant l’accès des citoyens à la vie publique et au débat public.</commentaire>
+	<statutValidite xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#" rdf:datatype="http://www.w3.org/2001/XMLSchema#boolean">true</statutValidite>
+	<texteDeReference xmlns="http://www.df.gouv.fr/administration_francaise/annuaire#" rdf:datatype="http://www.w3.org/2001/XMLSchema#anyURI">https://www.legifrance.gouv.fr/affichTexte.do;?cidTexte=JORFTEXT000033781192</texteDeReference>
+</rdf:Description>
+
+<rdf:Description rdf:about="http://www.df.gouv.fr/administration_francaise/annuaire#Ministeres_Premier_ministre">
+	<rdf:type rdf:resource="http://www.df.gouv.fr/administration_francaise/annuaire#Ministere"/>
+	<topic_id xmlns="http://www.mondeca.com/synchro#">100502</topic_id>
+	<label xmlns="http://www.w3.org/2000/01/rdf-schema#" xml:lang="fr">Premier ministre &lt;&lt; Premier ministre &lt;&lt; PM</label>
+	<created_the xmlns="http://www.mondeca.com/system/basicontology#" rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2008-06-20</created_the>
+	<updated_the xmlns="http://www.mondeca.com/system/basicontology#" rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2012-07-11</updated_the>
+</rdf:Description>
+
+<rdf:Description rdf:about="itm:n#_180862">
+	<rdf:type rdf:resource="http://www.df.gouv.fr/administration_francaise/annuaire#Ministere"/>
+	<topic_id xmlns="http://www.mondeca.com/synchro#">180862</topic_id>
+	<label xmlns="http://www.w3.org/2000/01/rdf-schema#" xml:lang="fr">Commission nationale de l'informatique et des libertés &lt;&lt; &lt;&lt; CNIL</label>
+	<created_the xmlns="http://www.mondeca.com/system/basicontology#" rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2009-01-23</created_the>
+	<updated_the xmlns="http://www.mondeca.com/system/basicontology#" rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2010-07-23</updated_the>
+</rdf:Description>
+
+<rdf:Description rdf:about="http://www.df.gouv.fr/administration_francaise/annuaire#Types_service_Administration_centrale_ou_Ministere_">
+	<rdf:type rdf:resource="http://www.df.gouv.fr/administration_francaise/annuaire#TypeService"/>
+	<topic_id xmlns="http://www.mondeca.com/synchro#">100489</topic_id>
+	<label xmlns="http://www.w3.org/2000/01/rdf-schema#" xml:lang="fr">Administration centrale (ou Ministère)</label>
+	<created_the xmlns="http://www.mondeca.com/system/basicontology#" rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2008-06-20</created_the>
+	<updated_the xmlns="http://www.mondeca.com/system/basicontology#" rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2009-09-22</updated_the>
+</rdf:Description>
+
+<rdf:Description rdf:about="http://www.df.gouv.fr/administration_francaise/annuaire#Types_service_Autorite_administrative_independante">
+	<rdf:type rdf:resource="http://www.df.gouv.fr/administration_francaise/annuaire#TypeService"/>
+	<topic_id xmlns="http://www.mondeca.com/synchro#">100498</topic_id>
+	<label xmlns="http://www.w3.org/2000/01/rdf-schema#" xml:lang="fr">Autorité administrative indépendante</label>
+	<created_the xmlns="http://www.mondeca.com/system/basicontology#" rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2008-06-20</created_the>
+	<updated_the xmlns="http://www.mondeca.com/system/basicontology#" rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2009-09-15</updated_the>
+</rdf:Description>
+
+</rdf:RDF>

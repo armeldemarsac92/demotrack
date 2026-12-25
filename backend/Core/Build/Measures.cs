@@ -35,7 +35,7 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
                 SELECT DISTINCT ON (source, external_id) source,
                     (SELECT sum(value::bigint) FROM jsonb_each_text(reading) WHERE key NOT LIKE '% : %') AS rows
                 FROM core.document WHERE reader_version IS NOT NULL
-                ORDER BY source, external_id, checked_at DESC, published_on DESC NULLS LAST, id) latest
+                ORDER BY source, external_id, published_on DESC NULLS LAST, checked_at DESC, id) latest
             GROUP BY source ORDER BY source
             """, cancellationToken: token))).ToDictionary(v => v.Source, v => v.Rows);
         var (people, names, organizations, unidentified, episodes, links) = await db.QuerySingleAsync<(long, long, long, long, long, long)>(new CommandDefinition($"""
