@@ -70,7 +70,7 @@ internal sealed partial record Candidate(Guid Id)
         : string.Join(' ', Words(Position().Split(grade)[0]).Where(w => !Grades.Contains(w))) is { Length: > 0 } corps ? corps : null;
 
     private static readonly (string Ending, string Neutral)[] Feminine =
-        [("trice", "teur"), ("euse", "eur"), ("ere", "er"), ("ale", "al"), ("effe", "ef"), ("ointe", "oint"), ("ante", "ant"), ("strate", "strat"), ("fete", "fet"), ("ee", "e")];
+        [("trice", "teur"), ("euse", "eur"), ("eure", "eur"), ("ente", "ent"), ("ocate", "ocat"), ("ere", "er"), ("ale", "al"), ("effe", "ef"), ("ointe", "oint"), ("ante", "ant"), ("strate", "strat"), ("fete", "fet"), ("ee", "e")];
     private static readonly HashSet<string> Small = ["de", "du", "des", "d", "la", "le", "les", "l", "en", "et", "a", "au", "aux", "pour", "sur"];
     private static readonly HashSet<string> Grades = ["hors", "classe", "cadre", "hc", "grade", "principal", "general", "chef", "divisionnaire", "premier", "deuxieme",
         "second", "troisieme", "re", "e", "eme", "transitoire", "exceptionnel", "exceptionnelle", "normale", "superieur", "honoraire", "stagiaire", "adjoint"];
