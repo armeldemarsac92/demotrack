@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Demotrack.Graph;
 
 namespace Demotrack.Ingestion;
 
@@ -12,58 +11,6 @@ internal sealed record DeclaredPosition(
     string? LegacyId, string? PreviousId, string? MandateGroupId, bool? DeclaredRetained,
     string? MunicipalityCode = null, string? MunicipalityCodeLocator = null, string? MunicipalRoleLocator = null,
     bool TitleIsPlaceholder = false);
-
-internal sealed class HatvpImport(
-    HatvpConnector connector, GraphStore graph, ImportRunner runner, TimeProvider clock, ILogger<HatvpImport> logger)
-{
-    private const string Source = HatvpConnector.Source;
-    internal const string MappingVersion = "9";
-
-    public Task<bool> RunAsync(CancellationToken cancellationToken) =>
-        runner.RunAsync(Source, async (runId, lease, token) =>
-        {
-            var snapshot = await connector.ReadAsync(token);
-            // Stage a corrected mapping independently of any publication of the same XML bytes.
-            snapshot = snapshot with { Document = snapshot.Document with { Id = $"{snapshot.Document.Id}:v{MappingVersion}" } };
-            MappedDeclaration[] declarations;
-            using (var validation = Telemetry.Activities.StartActivity("quality.validate"))
-            {
-                if (snapshot.Declarations.Count < Math.Max(1_000, lease.Records * 0.8) ||
-                    snapshot.Rejected > snapshot.Received / 20 ||
-                    ExportIsOlder(snapshot.ExportLastModified, lease.LatestObservedExportLastModified))
-                {
-                    throw new InvalidDataException("La couverture ou la fraîcheur de l’export HATVP est anormale.");
-                }
-
-                declarations = snapshot.Declarations.Select(MappedDeclaration.Map).ToArray();
-            }
-
-            var unchanged = snapshot.Document.Id == lease.AcceptedDocumentId;
-            // A legacy publication already has the observations needed for its initial journal entry.
-            if (snapshot.Document.Id != (lease.AcceptedDocumentId ?? lease.CurrentDocumentId))
-            {
-                await graph.WriteHatvpAsync(runId, snapshot.Document, declarations, token);
-            }
-
-            var positions = declarations.Sum(declaration => declaration.Positions.Count);
-            var conflicts = declarations.Sum(declaration => declaration.Positions.Count(position => position.DateConflict));
-            await graph.AcceptHatvpSnapshotAsync(runId, snapshot, unchanged, positions, conflicts,
-                clock.GetUtcNow().ToString("O"), token);
-            ImportRunner.Count(Source, "received", snapshot.Received);
-            ImportRunner.Count(Source, "rejected", snapshot.Rejected);
-            ImportRunner.Count(Source, "excluded", snapshot.Excluded);
-            ImportRunner.Count(Source, "identity_unresolved", declarations.Length);
-            ImportRunner.Count(Source, "contradiction", conflicts);
-            logger.LogInformation(
-                "Import {Source} {ImportId}. {Received} déclarations reçues, {Declarations} retenues, {Positions} fonctions déclarées, {Conflicts} périodes contradictoires, photographie inchangée {Unchanged}",
-                Source, runId, snapshot.Received, declarations.Length, positions, conflicts, unchanged);
-            return unchanged;
-        }, cancellationToken, changedOutcome: "accepted");
-
-    private static bool ExportIsOlder(DateTimeOffset? current, string? previous) =>
-        current is { } currentValue && DateTimeOffset.TryParse(previous, CultureInfo.InvariantCulture,
-            DateTimeStyles.None, out var previousValue) && currentValue < previousValue;
-}
 
 internal sealed partial record MappedDeclaration(
     string Id, string PersonId, string ExternalId, string Version, string Name, string GivenName, string FamilyName,

@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
-using MassTransit.Logging;
 using OpenTelemetry;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
@@ -39,7 +38,7 @@ internal static class Telemetry
             .WithTracing(tracing =>
             {
                 tracing.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation()
-                    .AddSource(Name, DiagnosticHeaders.DefaultListenerName, "Npgsql")
+                    .AddSource(Name, "Npgsql")
                     .AddProcessor(new HttpUrlRedaction());
                 if (consoleTelemetry) tracing.AddConsoleExporter();
                 if (otlpTelemetry) tracing.AddOtlpExporter();

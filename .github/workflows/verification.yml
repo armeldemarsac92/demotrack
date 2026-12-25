@@ -13,74 +13,29 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Les tests de l'ancien moteur durent plusieurs heures en tout : seize machines se partagent la liste.
-  tests:
-    name: Tests ${{ matrix.partie }}/16
+  backend:
+    name: Backend
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        partie: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    timeout-minutes: 15
     env:
-      DEMOTRACK_TEST_ANALYSIS_POSTGRES: Host=127.0.0.1;Port=5432;Username=postgres;Password=verification;Database=postgres;Command Timeout=300
+      DEMOTRACK_TEST_ANALYSIS_POSTGRES: Host=127.0.0.1;Port=5432;Username=postgres;Password=verification;Database=postgres
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Une étape plutôt qu'un service : les services GitHub n'acceptent pas d'arguments pour postgres.
-      # Chaque test crée sa base et applique toutes les migrations : il faut beaucoup de verrous.
       - name: Démarrer PostgreSQL 18
         run: |
-          docker run -d --name postgres --shm-size 1g --tmpfs /var/lib/postgresql:size=6g \
+          docker run -d --name postgres --tmpfs /var/lib/postgresql:size=4g \
             -e POSTGRES_PASSWORD=verification -p 127.0.0.1:5432:5432 postgres:18-alpine \
-            -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
-            -c max_connections=300 -c max_locks_per_transaction=1024 -c jit=off
+            -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=300
           timeout 60 sh -c 'until docker exec postgres pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done'
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
-      - name: Compiler
-        run: dotnet build tests/Demotrack.Tests
-      - name: Choisir les tests de cette machine
-        run: |
-          dotnet test tests/Demotrack.Tests --no-build --list-tests > liste.txt
-          python3 .github/scripts/tests.py repartir liste.txt ${{ matrix.partie }} 16 > tests.runsettings
-      # Les échecs sont jugés par la vérification « Backend », qui voit toute la liste.
+      # Un test ignoré compte comme un échec.
       - name: Tester
-        run: >-
-          dotnet test tests/Demotrack.Tests --no-build --settings tests.runsettings
-          --logger "trx;LogFileName=tests-${{ matrix.partie }}.trx" --results-directory resultats
-          || test -s resultats/tests-${{ matrix.partie }}.trx
-      - name: Rejouer une fois les échecs de l'ancien moteur
+        shell: bash
         run: |
-          python3 .github/scripts/tests.py rejouer resultats/tests-${{ matrix.partie }}.trx > bis.runsettings
-          if [ -s bis.runsettings ]; then
-            dotnet test tests/Demotrack.Tests --no-build --settings bis.runsettings \
-              --logger "trx;LogFileName=tests-${{ matrix.partie }}-bis.trx" --results-directory resultats \
-              || test -s resultats/tests-${{ matrix.partie }}-bis.trx
-          fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
-        with:
-          name: resultats-${{ matrix.partie }}
-          path: |
-            resultats/*.trx
-            liste.txt
-          retention-days: 7
-
-  # Seule vérification obligatoire côté backend : elle échoue si un test échoue ou manque.
-  backend:
-    name: Backend
-    needs: tests
-    if: ${{ always() }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          path: parties
-      - run: python3 .github/scripts/tests.py bilan parties
-      - if: ${{ needs.tests.result != 'success' }}
-        run: exit 1
+          dotnet test tests/Demotrack.Tests | tee bilan.txt
+          grep -Eq 'Passed!.*Skipped: +0,' bilan.txt
 
   frontend:
     name: Site
@@ -148,5 +103,5 @@ jobs:
           RESUME: ${{ steps.compter.outputs.resume }}
           ETAT: ${{ steps.compter.outcome == 'success' && 'success' || 'failure' }}
         run: >-
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f state="$ETAT" -f context="Compteurs du nouveau cœur"
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f state="$ETAT" -f context="Compteurs du dépôt"
           -f description="$RESUME" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
