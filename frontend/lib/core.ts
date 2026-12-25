@@ -92,6 +92,7 @@ export const sourceNames: Record<string, string> = {
   senat: "Sénat",
   "senat-scrutins": "Scrutins du Sénat",
   marches: "Marchés publics (données essentielles)",
+  "conseillers-regionaux": "Conseillers régionaux (Répertoire national des élus et région Île-de-France)",
   lobbying: "Répertoire du lobbying (HATVP)",
   "senat-amendements": "Amendements du Sénat",
   jorf: "Journal officiel",

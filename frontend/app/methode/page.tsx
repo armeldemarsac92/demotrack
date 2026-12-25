@@ -24,6 +24,7 @@ const uses: Record<string, string> = {
   "assemblee-amendements": "Les amendements de la législature en cours, avec leur auteur, leurs cosignataires et le texte visé. Ceux du Gouvernement ne sont attribués à personne.",
   assemblee: "Les députés, leurs mandats, leurs commissions et leurs collaborateurs. Les ministres et leurs périodes.",
   senat: "Les sénateurs, leurs mandats et leurs commissions.",
+  "conseillers-regionaux": "Les conseillers régionaux en exercice, leur mandat et leurs fonctions exécutives.",
   lobbying: "Les actions que les représentants d’intérêts déclarent, avec leurs clients, et les personnes qui en sont chargées. Le répertoire ne donne que des catégories de responsables visés : il ne nomme aucune personne rencontrée.",
   marches: "Les marchés publics, avec leur acheteur, leurs titulaires, leur montant et leurs modifications, tels que publiés. Les fichiers récents ne donnent que le numéro SIRET : un numéro faux n’est rattaché à aucun organisme.",
   "senat-amendements": "Les amendements déposés depuis 2001, avec leur auteur, leurs cosignataires et le texte visé. Ceux du Gouvernement ne sont attribués à personne. Le Sénat ne nomme plus l’auteur d’un amendement retiré avant la séance.",

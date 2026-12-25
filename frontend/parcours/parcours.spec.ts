@@ -144,3 +144,10 @@ test("voir les marchés passés et obtenus par un organisme", async ({ page }) =
   await expect(page.getByText("1 000 000 €")).toBeVisible();
   await fitsTheScreen(page);
 });
+
+test("voir le mandat et la fonction exécutive d’une conseillère régionale", async ({ page }) => {
+  await search(page, "pecresse", /p[ée]cresse/i);
+  await expect(page.getByRole("heading", { name: "Conseiller régional" })).toHaveCount(1);
+  await expect(page.getByRole("heading", { name: "Présidente de la Région" })).toBeVisible();
+  await fitsTheScreen(page);
+});
