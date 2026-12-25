@@ -10,8 +10,10 @@ namespace Demotrack.Core.Api;
 internal sealed record PartyShown(Guid? Id, string? Name, string Number);
 internal sealed record ChangeShown(DateShown? Date, string? Subject, string? Amount, string? Months, string? Holders);
 internal sealed record ContractShown(string Key, string Number, string Subject, DateShown? Date, decimal? Amount, string? Months, string? Nature, string? Procedure, PartyShown[] Buyers, PartyShown[] Holders, ChangeShown[] Changes, string Locator, string File);
-// Awarded et Won : les marchés passés par l'organisme, et ceux qu'il a obtenus. Items : une page de la liste demandée.
-internal sealed record ContractsShown(string Name, long Awarded, long Won, ContractShown[] Items, FileRead[] Files);
+// Median : le montant du milieu. Year est vide quand la date publiée est impossible.
+internal sealed record YearShown(int? Year, long Count, decimal? Median);
+// Years : les marchés de la liste demandée, par année de notification. Awarded et Won : les marchés passés par l'organisme, et ceux qu'il a obtenus. Items : une page de la liste demandée.
+internal sealed record ContractsShown(string Name, long Awarded, long Won, YearShown[] Years, ContractShown[] Items, FileRead[] Files);
 
 // Les marchés publics où un organisme est acheteur ou titulaire.
 internal static class Contracts
@@ -40,8 +42,15 @@ internal static class Contracts
             LEFT JOIN {Database.Live}.org_member k ON k.mention_id = m.id LEFT JOIN {Database.Live}.org o ON o.id = k.org_id
             WHERE t.activity_id = ANY (@activities) AND t.{Ballots.Published} ORDER BY 4, 5
             """, new { activities = shown.Select(r => r.Id!.Value).ToArray() }, cancellationToken: token))).ToLookup(p => (p.Activity, p.Role), p => new PartyShown(p.Id, p.Name, p.Number));
+        // Certains acheteurs écrivent 99 999 999 999 999 € quand le montant n'est pas fixé : une somme ne voudrait rien dire, un montant médian si.
+        var years = await db.QueryAsync<YearShown>(new CommandDefinition($"""
+            SELECT year, count(*) AS count, percentile_disc(0.5) WITHIN GROUP (ORDER BY amount) AS median
+            FROM (SELECT CASE WHEN a.starts_on BETWEEN '1950-01-01' AND a.last_seen THEN extract(year FROM a.starts_on)::int END AS year, a.amount FROM core.activity a WHERE a.kind = '{Marches.Kind}' AND a.id IN (SELECT t.activity_id FROM core.participation t
+                WHERE t.org_id = ANY (ARRAY(SELECT mention_id FROM {Database.Live}.org_member WHERE org_id = @id)) AND t.role = @role AND t.{Ballots.Published})) one
+            GROUP BY year ORDER BY year DESC NULLS LAST
+            """, new { id, role = won ? Marches.Holder : Marches.Buyer }, cancellationToken: token));
         var name = await db.QuerySingleAsync<string>(new CommandDefinition($"SELECT name FROM {Database.Live}.org WHERE id = @id", new { id }, cancellationToken: token));
-        return new(name, rows[0].Awarded, rows[0].Won,
+        return new(name, rows[0].Awarded, rows[0].Won, [.. years],
             [.. shown.Select(r => new ContractShown(r.Key!, r.Number, r.Title, r.StartsOn is { } on ? new(r.StartsRaw, on, r.StartsPrecision!) : null, r.Amount, r.Months, r.Nature, r.Procedure,
                 [.. parties[(r.Id!.Value, Marches.Buyer)]], [.. parties[(r.Id!.Value, Marches.Holder)]], Changes(r.Changes), r.Locator, r.File))],
             await Amendments.FilesAsync(db, rows[0].Documents, token));

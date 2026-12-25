@@ -123,23 +123,33 @@ test("un sénateur a la même liste d'amendements qu'un député", async ({ page
 test("voir le lobbying déclaré par un organisme et celui mené pour lui", async ({ page }) => {
   await search(page, "engie", /^ENGIE$/i);
   const section = page.getByRole("region", { name: "Lobbying" });
-  await expect(section.getByText("Aucune personne n’est nommée dans le répertoire.")).toBeHidden();
+  await expect(section.getByText("Aucune personne n’est nommée dans le répertoire.").first()).toBeHidden();
   await section.getByText("Détail").first().click();
-  await expect(section.getByText("Aucune personne n’est nommée dans le répertoire.")).toBeVisible();
-  await section.getByRole("link", { name: "Voir toutes les actions" }).click();
-  await page.getByRole("link", { name: "Menées pour cet organisme (1)" }).click();
+  await expect(section.getByText("Aucune personne n’est nommée dans le répertoire.").first()).toBeVisible();
+  await expect(section.getByRole("table", { name: "Par année de fin d’exercice" }).first()).toBeVisible();
+  await section.getByRole("link", { name: "Voir toutes les actions menées pour cet organisme" }).click();
+  await expect(page.getByRole("link", { name: "Menées pour cet organisme (1)" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("link", { name: "FRANCE GAZ", exact: true })).toBeVisible();
   await fitsTheScreen(page);
+});
+
+test("les clients d’un lobbyiste mènent à leur fiche", async ({ page }) => {
+  await search(page, "france gaz", /^FRANCE GAZ$/i);
+  const section = page.getByRole("region", { name: "Lobbying" });
+  await section.getByText(/^Clients déclarés/).click();
+  await section.getByRole("link", { name: /^ENGIE$/i }).first().click();
+  await expect(page.getByRole("heading", { level: 1, name: /^ENGIE$/i })).toBeVisible();
 });
 
 test("voir les marchés passés et obtenus par un organisme", async ({ page }) => {
   // Les deux marchés figurent dans les fichiers de 2024 et de 2026 : ils ne comptent qu’une fois, dans leur dernière version.
   await search(page, "mairie du cannet", /cannet/i);
   const section = page.getByRole("region", { name: "Marchés publics" });
-  await expect(section.getByText("Marchés passés : 2.")).toBeVisible();
+  await expect(section.getByRole("heading", { name: "Marchés passés : 2" })).toBeVisible();
   await expect(section.getByText("2 modifications")).toHaveCount(2);
   await search(page, "engie", /^ENGIE$/i);
-  await section.getByRole("link", { name: "Voir tous les marchés" }).click();
+  await expect(section.getByRole("table", { name: "Par année de notification" })).toBeVisible();
+  await section.getByRole("link", { name: "Voir tous les marchés obtenus" }).click();
   await expect(page.getByRole("link", { name: "Obtenus (2)" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByText("1 000 000 €")).toBeVisible();
   await fitsTheScreen(page);
