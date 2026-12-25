@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Flag } from "lucide-react";
 
-const contact = () => process.env.DEMOTRACK_RECTIFICATION_EMAIL?.trim();
+export const contact = () => process.env.DEMOTRACK_RECTIFICATION_EMAIL?.trim();
 
 // Un message déjà adressé, avec la fiche concernée. Sans adresse de contact, la marche à suivre.
 export function ReportError({ path }: { path: string }) {

@@ -28,6 +28,11 @@ export type Found = {
   kind: "personne" | "organisme"; id: string; name: string; match: string;
   type: string | null; parent: string | null; people: number | null; latest: Episode | null;
 };
+export type State = {
+  online: { id: number; startedAt: string } | null;
+  figures: { people: number; organizations: number; unidentified: number; episodes: number; precision: number | null; recall: number | null; manualPrecision: number | null; manualPairs: number | null } | null;
+  sources: { source: string; license: string; checkedAt: string; publishedOn: string | null; rows: number | null }[];
+};
 
 export const PAGE_SIZE = 100;
 
@@ -37,7 +42,15 @@ export const sourceNames: Record<string, string> = {
   assemblee: "Assemblée nationale",
   senat: "Sénat",
   jorf: "Journal officiel",
+  rne: "Répertoire national des élus",
 };
+
+// L'état du service n'appartient à aucun calcul : il est rendu tel quel.
+export async function readState(): Promise<State> {
+  const response = await fetch(new URL("/api/etat", process.env.DEMOTRACK_API_URL ?? "http://localhost:5080"), { cache: "no-store", signal: AbortSignal.timeout(10_000) });
+  if (!response.ok) throw new Error(`Réponse API ${response.status}`);
+  return response.json();
+}
 
 // Rend null quand la fiche n'existe pas ou n'existe plus.
 export const readCore = cache(async <T>(path: string): Promise<T | null> => {
