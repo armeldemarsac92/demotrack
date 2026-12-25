@@ -168,7 +168,7 @@ internal static class Organizations
                         of[a] = kept;
                 }
                 foreach (var linked in new[] { members[0], i })
-                    (reasons[linked], established[linked]) = (reasons[linked] ?? reason, established[linked] || certain);
+                    (reasons[linked], established[linked]) = (certain && !established[linked] ? reason : reasons[linked] ?? reason, established[linked] || certain);
             }
         }
 

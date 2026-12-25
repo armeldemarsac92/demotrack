@@ -181,7 +181,7 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
         Step("liens");
         await WriteAsync("edge", ["id", "kind", "from_kind", "from_id", "to_kind", "to_id", "label", "starts_on", "ends_on", "last_seen", "episode_id",
                 "claim_id", "source", "record_key", "document_id", "locator", "excerpt"],
-            Edges.Build(episodes, inputs.Facts, id => orgs[id].Card).Select(e => new object?[] { e.Id, e.Kind, e.FromPerson ? "personne" : "organisme", e.From,
+            Edges.Build(episodes, inputs.Facts.Where(f => (f.OrgId is not { } a || orgs.ContainsKey(a)) && (f.OtherOrgId is not { } b || orgs.ContainsKey(b))), id => orgs[id].Card).Select(e => new object?[] { e.Id, e.Kind, e.FromPerson ? "personne" : "organisme", e.From,
                 e.ToPerson ? "personne" : "organisme", e.To, e.Label, e.Start, e.End, e.Fact?.LastSeen, e.Episode, e.Fact?.Id, e.Fact?.Source, e.Fact?.Key, e.Fact?.Document, e.Fact?.Locator, e.Fact?.Excerpt }));
 
         Step("recherche");

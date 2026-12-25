@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, ArrowRight, Building2, FileText } from "lucide-react";
 import { EpisodeRows, Overridden } from "@/components/episodes";
 import { ReportError } from "@/components/report";
-import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Link as ProvenLink, type Organization, type Reference } from "@/lib/core";
+import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Link as ProvenLink, type Organization, type Reference, type Succession } from "@/lib/core";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string | string[] }> };
 
@@ -23,13 +23,14 @@ export async function generateMetadata(props: Props) {
 const plain = (text: string) => text.normalize("NFD").replace(/[^a-z0-9]/gi, "").toLowerCase();
 
 // Chaque lien ouvre la pièce qui l'atteste. Une même personne morale se déduit du numéro SIREN affiché.
-function Links({ items }: { items: (Reference | ProvenLink | FormerLink)[] }) {
+function Links({ items }: { items: (Reference | ProvenLink | FormerLink | Succession)[] }) {
   return (
     <ul className="hierarchy">
       {items.map((item) => (
         <li key={item.id}>
           <Link className="text-link" href={`/organisations/${item.id}`} prefetch={false}>{item.name}</Link>
           {"seenOn" in item && <p className="note">Jusqu’au {showDay(item.seenOn)} au moins</p>}
+          {"on" in item && <p className="note">Le {showDay(item.on)}</p>}
           {"proofs" in item && (
             <p className="proof-links">
               <FileText size={15} aria-hidden="true" />
@@ -44,7 +45,7 @@ function Links({ items }: { items: (Reference | ProvenLink | FormerLink)[] }) {
 
 export default async function OrganizationPage(props: Props) {
   const { organization, page } = await read(props);
-  const { id, name, kind, siren, parents, children, formerParents, formerChildren, listed, episodes, total } = organization;
+  const { id, name, kind, siren, parents, children, formerParents, formerChildren, replaces, replacedBy, listed, episodes, total } = organization;
   const current = episodes.filter(isActive);
   const past = episodes.filter((e) => !isActive(e));
   // Deux écritures qui ne diffèrent que par la casse ou les accents n'apprennent rien.
@@ -59,7 +60,7 @@ export default async function OrganizationPage(props: Props) {
         {siren && (
           <p>
             <a className="text-link" href={`https://annuaire-entreprises.data.gouv.fr/entreprise/${siren}`} rel="noreferrer">SIREN {siren}</a>
-            {organization.sirenLevel === "probable" && ", probable : seul organisme de ce nom au répertoire SIRENE"}
+            {organization.sirenLevel === "probable" && ", probable : seul organisme de ce nom au répertoire officiel"}
           </p>
         )}
         {listed && !listed.current && <p>L’annuaire de l’administration ne donne plus de service de ce nom. {listed.from === listed.to ? `Il y était le ${showDay(listed.to)}.` : `Il y était du ${showDay(listed.from)} au ${showDay(listed.to)}, d’après les éditions que nous avons lues.`}</p>}
@@ -91,8 +92,10 @@ export default async function OrganizationPage(props: Props) {
           )}
           <ReportError path={`/organisations/${id}`} />
         </div>
-        {(parents.length + children.length + formerParents.length + formerChildren.length > 0 || names.length > 0 || organization.sameLegalUnit.length > 0) && (
+        {(parents.length + children.length + formerParents.length + formerChildren.length + replaces.length + replacedBy.length > 0 || names.length > 0 || organization.sameLegalUnit.length > 0) && (
           <aside className="profile-sidebar" aria-label="Organisation">
+            {replacedBy.length > 0 && <><h2>Remplacée par</h2><Links items={replacedBy} /></>}
+            {replaces.length > 0 && <><h2>Remplace</h2><Links items={replaces} /></>}
             {parents.length > 0 && <><h2>Rattaché à</h2><Links items={parents} /></>}
             {children.length > 0 && <><h2>Services rattachés ({children.length})</h2><Links items={children} /></>}
             {formerParents.length > 0 && <><h2>Auparavant rattaché à</h2><Links items={formerParents} /></>}

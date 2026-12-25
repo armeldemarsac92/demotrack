@@ -78,6 +78,24 @@ public sealed class ApiTests
         Assert.Equal(JsonValueKind.Null, (await ReadAsync("personne", "Alix Fictive")).GetProperty("episodes")[0].GetProperty("organizationReasons").ValueKind);
     }
 
+    // « Service B » joue la réponse du répertoire : le code officiel qu'elle porte ne dit rien de celui que la pièce citait.
+    [Fact]
+    public async Task ASirenIsOnlyEstablishedWhenTheCitedMentionCarriesAnOfficialCode()
+    {
+        await using var site = await Site.OpenAsync("1;Alix;Fictive;P1;Directrice;Service A;2020\n2;Jean;Exemple;P2;Chef;Service B;2019");
+        var id = (await site.GetAsync($"recherche?type=organisme&q={Uri.EscapeDataString("Service A")}")).GetProperty("data")[0].GetProperty("id").GetString();
+        await using var db = await site.Fixture.Database.Source.OpenConnectionAsync();
+        await db.ExecuteAsync($$"""
+            UPDATE live.org SET siren = '217500016' WHERE id = '{{id}}';
+            UPDATE core.org_mention SET identifiers = '[{"authority": "insee:COMM", "value": "75056"}, {"authority": "siren", "value": "217500016"}]',
+                attributes = attributes || '{"{{Organizations.Asked}}": "service a"}' WHERE label = 'Service B';
+            UPDATE live.org_member SET org_id = '{{id}}', reasons = '{même identifiant officiel (insee:COMM 75056)}' WHERE mention_id = (SELECT id FROM core.org_mention WHERE label = 'Service B');
+            """);
+        Assert.Equal("probable", (await site.GetAsync($"organismes/{id}")).GetProperty("data").GetProperty("sirenLevel").GetString());
+        await db.ExecuteAsync("""UPDATE core.org_mention SET identifiers = '[{"authority": "insee:COMM", "value": "75056"}]' WHERE label = 'Service A'""");
+        Assert.Equal("établi", (await site.GetAsync($"organismes/{id}")).GetProperty("data").GetProperty("sirenLevel").GetString());
+    }
+
     [Fact]
     public async Task AnOldAddressLeadsToTheCurrentCard()
     {

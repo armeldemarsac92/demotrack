@@ -46,6 +46,38 @@ public sealed class CommunesTests
         Assert.Equal("217500016", Assert.Single(Organizations.Build([paris, .. Registry()], None)).Siren);
     }
 
+    [Fact]
+    public void AMergedTownKeepsEachTownItReplaces()
+    {
+        var merger = Read("mouvements").OfType<Claim>().Where(c => c.Starts!.Raw == "2023-01-01").ToArray();
+        Assert.Equal(["Commune de Berzy-le-Sec (02)", "Commune de Noyant-et-Aconin (02)"], merger.Select(c => c.OtherOrg!.Label));
+        Assert.All(merger, c => Assert.Equal(("succession", "Commune de Bernoy-le-Château (02)"), (c.Kind, c.Org!.Label)));
+        // Noyant-et-Aconin a cédé son numéro à la commune nouvelle : elle garde sa propre fiche.
+        Assert.Equal([new("insee:COMM", "02077")], merger[0].OtherOrg!.Identifiers);
+        Assert.Equal([new("insee:commune-avant-fusion", "02564/2023-01-01")], merger[1].OtherOrg!.Identifiers);
+    }
+
+    [Fact]
+    public void ATownBelongsToItsGrouping()
+    {
+        var link = Read("perimetres").OfType<Claim>().First();
+        Assert.Equal(("Communauté d'agglomération GrandSoissons Agglomération", "240200477", "rattachement"), (link.OtherOrg!.Label, link.OtherOrg.Identifiers[0].Value, link.Kind));
+        // Une commune que personne ne cite n'a pas de fiche.
+        Assert.True(link.Org!.Attributes.ContainsKey(Organizations.Asked));
+    }
+
+    [Fact]
+    public void AnOfficialCodeProvesTheSirenOfTheTown()
+    {
+        // Le nom désigne déjà la commune. Son code, donné par une source, en fait une certitude.
+        var town = Registry().First(m => m.Identifiers.Length == 2);
+        var cited = Cited($"Commune {town.Label} ({town.Attributes["departement"]})", "", "") with { Identifiers = [town.Identifiers[0]] };
+        var member = Assert.Single(Organizations.Build([cited, .. Registry()], None)).Members.Single(m => m.Mention.Identifiers.Length == 2);
+        Assert.StartsWith("même identifiant officiel", Assert.Single(member.Reasons), StringComparison.Ordinal);
+    }
+
+    private static Row[] Read(string file) => [.. new Communes().Read(new MemoryStream(Extrait.Bytes($"communes-{file}.csv")), new(file, "", default))];
+
     private static Organization Cited(string label, string territory, string value) =>
         new(Guid.NewGuid(), "source", Guid.NewGuid().ToString(), label, null, [], territory == "" ? new Dictionary<string, string>() : new() { [territory] = value });
 
