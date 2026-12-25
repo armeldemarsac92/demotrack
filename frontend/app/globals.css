@@ -280,6 +280,11 @@ h3, h4 { line-height: 1.28; }
 .filter { border: 1px solid #a6b3a5; border-radius: 20px; padding: 6px 12px; font-size: .89rem; font-weight: 620; text-decoration: none; }
 .filter:hover { background: var(--soft); }
 .filter[aria-current] { border-color: var(--forest); color: var(--white); background: var(--forest); }
+.profile-section > h3 { margin-top: 26px; }
+.years { width: 100%; max-width: 460px; margin: 12px 0; border-collapse: collapse; font-size: .92rem; font-variant-numeric: tabular-nums; }
+.years caption { padding-bottom: 6px; text-align: left; font-weight: 650; }
+.years th, .years td { padding: 6px 0; border-bottom: 1px solid var(--line); text-align: right; font-weight: 400; }
+.years th:first-child { text-align: left; }
 .pagination { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; margin-top: 24px; color: var(--muted); font-size: .88rem; }
 .pagination > :first-child { justify-self: start; }
 .pagination > :last-child { justify-self: end; }
@@ -380,6 +385,13 @@ h3, h4 { line-height: 1.28; }
 .graph-filters legend { padding: 0; }
 .graph-filters select, .graph-filters input { min-height: 43px; padding: 6px 9px; border: 1px solid var(--field); border-radius: 7px; background: var(--white); color: var(--ink); }
 .graph-filters input { width: 90px; }
+.graph-filters .list-query { flex: 1 1 230px; }
+.graph-filters .list-query input { width: 100%; }
+.list-filters { margin-top: 18px; }
+.narrow .empty { margin-block: 16px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px 22px; margin-bottom: 30px; border-bottom: 1px solid var(--line); }
+.tabs a { padding: 10px 0; border-bottom: 3px solid transparent; font-weight: 650; }
+.tabs a[aria-current] { border-color: var(--forest); }
 .graph-filters > .text-link { align-self: center; }
 
 @media (max-width: 930px) {

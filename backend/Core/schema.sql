@@ -115,6 +115,7 @@ CREATE TABLE IF NOT EXISTS core.activity (
     parent_id       uuid REFERENCES core.activity,
     details         jsonb NOT NULL DEFAULT '{}',
     since_build     bigint NOT NULL DEFAULT 0,  -- le premier calcul qui montre cette ligne
+    until_build     bigint,                     -- le premier qui ne la montre plus : une version plus récente l'a remplacée
     UNIQUE (source, record_key, content_hash)
 );
 
@@ -135,6 +136,7 @@ CREATE TABLE IF NOT EXISTS core.participation (
     value           text,
     CHECK (num_nonnulls(person_id, org_id) = 1),
     since_build     bigint NOT NULL DEFAULT 0,  -- le premier calcul qui montre cette ligne
+    until_build     bigint,                     -- le premier qui ne la montre plus : une version plus récente l'a remplacée
     UNIQUE (source, record_key, content_hash)
 );
 

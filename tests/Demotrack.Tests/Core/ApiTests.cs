@@ -179,7 +179,7 @@ public sealed class ApiTests
         await using var site = await Site.OpenAsync(Content);
         const string url = "https://exemple.test/scrutins";
         site.Fixture.Web.Files[url] = ((MemoryStream)Extrait.ZipFolder("scrutins")).ToArray();
-        var source = new Ballot(new("17", url, new(2026, 12, 1)));
+        var source = new Copy(new ScrutinsAssemblee(), new("17", url, new(2026, 12, 1)));
         Assert.Null(Assert.Single(await site.Fixture.FetchAsync(true, source)).Error);
         Assert.Null(Assert.Single(await site.Fixture.ReadAsync(source)).Error);
         await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
@@ -200,18 +200,125 @@ public sealed class ApiTests
         Assert.Equal(new[] { 2 }, await site.Fixture.ReadAsync<int>("SELECT count(*)::int FROM live.person"));
         Assert.Equal(HttpStatusCode.NotFound, (await site.Client.GetAsync("scrutins/inconnu")).StatusCode);
 
+        // Les mêmes votes, vus depuis la fiche, filtrés par mots et par années.
+        var person = (await site.GetAsync("recherche?type=personne&q=fictive")).GetProperty("data")[0].GetProperty("id").GetString();
+        Assert.True((await site.GetAsync($"personnes/{person}")).GetProperty("data").GetProperty("votes").GetBoolean());
+        var all = await CastAsync("");
+        Assert.NotEmpty(all);
+        Assert.StartsWith("https://www.assemblee-nationale.fr/dyn/", all[0].GetProperty("url").GetString());
+        var (title, year) = (all[0].GetProperty("title").GetString()!, DateOnly.Parse(all[0].GetProperty("date").GetProperty("on").GetString()!).Year);
+        Assert.Contains(title, (await CastAsync($"q={Uri.EscapeDataString(title.ToUpperInvariant()[..20])}&de={year}&a={year}")).Select(v => v.GetProperty("title").GetString()));
+        Assert.Empty(await CastAsync($"de={year + 30}"));
+        Assert.Empty(await CastAsync("q=introuvable"));
+
         // Un votant sans nom ne fait pas vivre une fiche à lui seul.
         await Withdrawals.WithdrawAsync(site.Fixture.Database.Source, "essai", "1", "Demande reçue.", site.Fixture.Clock.Now, default);
         Assert.Empty(Voters((await site.GetAsync("scrutins/VTANR5L17V10349")).GetProperty("data")));
         Assert.Equal(["Jean Exemple"], await site.Fixture.ReadAsync<string>("SELECT name FROM live.person"));
 
+        async Task<JsonElement[]> CastAsync(string query) => [.. (await site.GetAsync($"personnes/{person}/votes?{query}")).GetProperty("data").GetProperty("items").EnumerateArray()];
         static string[] Voters(JsonElement ballot) => [.. ballot.GetProperty("votes").EnumerateArray().Select(v => v.GetProperty("person")).Where(p => p.ValueKind == JsonValueKind.Object).Select(p => p.GetProperty("name").GetString()!)];
     }
 
-    // Le vrai lecteur, sur un fichier d'essai.
-    private sealed class Ballot(RemoteFile file) : Source
+    // Une correction de l'amendement le remplace, sans le compter deux fois. Le calcul précédent garde l'ancienne version.
+    [Fact]
+    public async Task ADeputyListsTheAmendmentsSignedAndACorrectionReplacesTheOldOne()
     {
-        private readonly ScrutinsAssemblee reader = new();
+        await using var site = await Site.OpenAsync(Content);
+        const string url = "https://exemple.test/amendements";
+        await DeliverAsync(new(2026, 12, 1), "Adopté");
+        await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+            await db.ExecuteAsync("""UPDATE core.person_mention SET identifiers = '[{"authority": "assemblee", "value": "PA2940"}]' WHERE raw_name = 'Alix Fictive'""");
+        await site.Fixture.BuildAsync();
+        var id = (await site.GetAsync("recherche?type=personne&q=fictive")).GetProperty("data")[0].GetProperty("id").GetString();
+        Assert.Equal(("Amendement n° CE198", "Adopté", 1, 0), await ShowAsync());
+
+        await DeliverAsync(new(2026, 12, 8), "Rejeté");
+        Assert.Equal("Adopté", (await ShowAsync()).Status);
+        await site.Fixture.BuildAsync();
+        Assert.Equal(("Amendement n° CE198", "Rejeté", 1, 0), await ShowAsync());
+        Assert.Equal(new[] { 2 }, await VersionsAsync());
+        await site.Fixture.BuildAsync();
+        Assert.Equal(new[] { 1 }, await VersionsAsync());
+        Assert.Equal(("Amendement n° CE198", "Rejeté", 1, 0), await ShowAsync());
+
+        // La source ne nomme plus cette personne : la signature part dès le calcul suivant, et revient avec la version précédente.
+        await DeliverAsync(new(2026, 12, 15), "Rejeté", "PA999");
+        Assert.Equal(1, await AuthoredAsync());
+        await site.Fixture.BuildAsync();
+        Assert.Equal(0, await AuthoredAsync());
+        await new Builder(site.Fixture.Database.Source, site.Fixture.Files, site.Fixture.Clock).RestoreAsync(default);
+        Assert.Equal(1, await AuthoredAsync());
+        // La source la nomme de nouveau.
+        await DeliverAsync(new(2026, 12, 22), "Tombé");
+        await site.Fixture.BuildAsync();
+        Assert.Equal(1, await AuthoredAsync());
+
+        // Deux corrections lues avant le même calcul : seule la dernière paraît.
+        await DeliverAsync(new(2026, 12, 23), "Non soutenu");
+        await DeliverAsync(new(2026, 12, 24), "Retiré");
+        await site.Fixture.BuildAsync();
+        Assert.Equal(("Amendement n° CE198", "Retiré", 1, 0), await ShowAsync());
+
+        async Task<int> AuthoredAsync() => (await site.GetAsync($"personnes/{id}/amendements")).GetProperty("data").GetProperty("authored").GetInt32();
+        Task<int[]> VersionsAsync() => site.Fixture.ReadAsync<int>("SELECT count(*)::int FROM core.activity WHERE title = 'Amendement n° CE198'");
+        async Task<(string, string Status, int, int)> ShowAsync()
+        {
+            var shown = (await site.GetAsync($"personnes/{id}/amendements")).GetProperty("data");
+            var item = Assert.Single(shown.GetProperty("items").EnumerateArray());
+            Assert.NotEqual("", item.GetProperty("bill").GetString());
+            return (item.GetProperty("title").GetString()!, item.GetProperty("status").GetString()!, shown.GetProperty("authored").GetInt32(), shown.GetProperty("cosigned").GetInt32());
+        }
+        async Task DeliverAsync(DateOnly date, string status, string author = "PA2940")
+        {
+            site.Fixture.Web.Files[url] = ((MemoryStream)Extrait.ZipFolder("amendements", text => text.Replace("\"sort\": \"Adopt\\u00e9\"", $"\"sort\": \"{status}\"", StringComparison.Ordinal).Replace("PA2940", author, StringComparison.Ordinal))).ToArray();
+            var source = new Copy(new AmendementsAssemblee(), new("17", url, date));
+            Assert.Null(Assert.Single(await site.Fixture.FetchAsync(true, source)).Error);
+            Assert.Null(Assert.Single(await site.Fixture.ReadAsync(source)).Error);
+        }
+    }
+
+    // Le même marché est dans les fichiers de deux années, avec une modification de plus dans le second.
+    [Fact]
+    public async Task AContractInTwoEditionsCountsOnceInItsLatestVersion()
+    {
+        await using var site = await Site.OpenAsync(Content);
+        await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+            await db.ExecuteAsync("""UPDATE core.org_mention SET identifiers = '[{"authority": "siren", "value": "210600300"}]' WHERE label = 'Service A'""");
+        foreach (var year in new[] { "2026", "2024" })
+        {
+            var url = $"https://exemple.test/decp-{year}.json";
+            site.Fixture.Web.Files[url] = Extrait.Bytes($"marches-{year}.json");
+            var source = new Copy(new Marches(), new(year, url, new(2026, 12, 14)));
+            Assert.Null(Assert.Single(await site.Fixture.FetchAsync(true, source)).Error);
+            Assert.Null(Assert.Single(await site.Fixture.ReadAsync(source)).Error);
+        }
+        await site.Fixture.BuildAsync();
+        var id = (await site.GetAsync("recherche?type=organisme&q=service a")).GetProperty("data")[0].GetProperty("id").GetString();
+        var shown = (await site.GetAsync($"organismes/{id}/marches")).GetProperty("data");
+        Assert.Equal((2, 0), (shown.GetProperty("awarded").GetInt32(), shown.GetProperty("won").GetInt32()));
+        Assert.Equal([2, 2], shown.GetProperty("items").EnumerateArray().Select(c => c.GetProperty("changes").GetArrayLength()));
+        Assert.Equal("SIRET 32851809700030", shown.GetProperty("items")[0].GetProperty("holders")[0].GetProperty("number").GetString());
+        // Chaque marché compte dans une année. Une date impossible, comme l'an 204, a sa propre ligne, en dernier.
+        var amounts = shown.GetProperty("items").EnumerateArray().Select(c => c.GetProperty("amount").GetDecimal()).Order().ToArray();
+        Assert.Equal(2, shown.GetProperty("years").EnumerateArray().Sum(y => y.GetProperty("count").GetInt32()));
+        await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+        {
+            await db.ExecuteAsync("UPDATE core.activity SET starts_on = '2024-03-01' WHERE source = 'marches'");
+            Assert.Equal([(2024, 2, amounts[0])], await YearsAsync());
+            await db.ExecuteAsync("UPDATE core.activity SET starts_on = '0204-03-01' WHERE source = 'marches' AND amount = @amount", new { amount = amounts[1] });
+            Assert.Equal([(2024, 1, amounts[0]), (null, 1, amounts[1])], await YearsAsync());
+        }
+        // Un numéro seul n'ajoute aucun nom à la fiche.
+        Assert.Equal(["Service A"], (await site.GetAsync($"organismes/{id}")).GetProperty("data").GetProperty("names").EnumerateArray().Select(n => n.GetString()));
+
+        async Task<(int?, int, decimal)[]> YearsAsync() => [.. (await site.GetAsync($"organismes/{id}/marches")).GetProperty("data").GetProperty("years").EnumerateArray().Select(y =>
+            (y.GetProperty("year").ValueKind == JsonValueKind.Null ? (int?)null : y.GetProperty("year").GetInt32(), y.GetProperty("count").GetInt32(), y.GetProperty("median").GetDecimal()))];
+    }
+
+    // Le vrai lecteur, sur un fichier d'essai.
+    private sealed class Copy(Source reader, RemoteFile file) : Source
+    {
         internal override string Name => reader.Name;
         internal override string License => reader.License;
         internal override int ReaderVersion => reader.ReaderVersion;

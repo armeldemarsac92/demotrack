@@ -10,9 +10,10 @@ internal static class Extrait
 
     internal static byte[] Bytes(string name) => File.ReadAllBytes(Path.Combine(Folder, name));
 
-    internal static Stream Zip(string name) => Zip("", name);
+    internal static Stream Zip(string name) => Zip("", null, name);
 
-    internal static Stream ZipFolder(string folder) => Zip(folder,
+    // edit : pour imaginer une édition suivante.
+    internal static Stream ZipFolder(string folder, Func<string, string>? edit = null) => Zip(folder, edit,
         [.. Directory.GetFiles(Path.Combine(Folder, folder), "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
             .Select(file => Path.GetRelativePath(Path.Combine(Folder, folder), file).Replace('\\', '/'))]);
 
@@ -25,14 +26,15 @@ internal static class Extrait
         return output;
     }
 
-    private static Stream Zip(string folder, params string[] names)
+    private static Stream Zip(string folder, Func<string, string>? edit, params string[] names)
     {
         var output = new MemoryStream();
         using (var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
             foreach (var name in names)
             {
                 using var entry = zip.CreateEntry(name).Open();
-                entry.Write(Bytes(Path.Combine(folder, name)));
+                var bytes = Bytes(Path.Combine(folder, name));
+                entry.Write(edit is null ? bytes : System.Text.Encoding.UTF8.GetBytes(edit(System.Text.Encoding.UTF8.GetString(bytes))));
             }
         output.Position = 0;
         return output;
