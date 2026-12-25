@@ -19,11 +19,11 @@ internal static class Edges
             .. held.Where(e => e.Other is { } other && other != e.Person).Select(e => Of(e, "travaille pour", true, e.Other!.Value)),
             // Un ancien nom relie une fiche à elle-même : il se publie, se prouve et se retire comme les autres liens.
             .. renamings.Select(r => new Edge(Ids.From("lien", r.Fact.Id.ToString(), r.Card.ToString()), r.Fact.Kind, false, r.Card, false, r.Card, r.Fact.Title, r.Fact.StartsOn, r.Fact.EndsOn, null, r.Fact)),
-            // Du service vers celui dont il dépend. Le même lien lu plusieurs fois garde sa pièce la plus récente.
+            // Du service vers celui dont il dépend. Le même lien lu plusieurs fois garde sa pièce la plus récente, mais chaque décret d'attributions reste.
             .. facts.Where(f => f.PersonId is null && (f.Attributes.GetValueOrDefault("siret") is not { } seat || closed[seat].Any(on => Math.Abs(on!.Value.DayNumber - f.StartsOn?.DayNumber ?? int.MaxValue) <= 31))).Select(f => (Fact: f, From: Card(f.OrgId, f, "siren"), To: Card(f.OtherOrgId, f, "siren_remplacé")))
                 .Where(f => f is { From: not null, To: not null }).Select(f => (f.Fact, From: f.From!.Value, To: f.To!.Value))
-                .Where(f => f.From != f.To).GroupBy(f => (f.Fact.Kind, f.From, f.To)).Select(same => same.OrderByDescending(f => f.Fact.LastSeen).ThenBy(f => f.Fact.Id).First())
-                .Select(f => new Edge(Ids.From("lien", f.Fact.Kind, f.From.ToString(), f.To.ToString()), f.Fact.Kind, false, f.From, false, f.To, null,
+                .Where(f => f.From != f.To).GroupBy(f => (f.Fact.Kind, f.From, f.To, Act: f.Fact.Attributes.GetValueOrDefault("texte"))).Select(same => same.OrderByDescending(f => f.Fact.LastSeen).ThenBy(f => f.Fact.Id).First())
+                .Select(f => new Edge(Ids.From(["lien", f.Fact.Kind, f.From.ToString(), f.To.ToString(), .. f.Fact.Attributes.GetValueOrDefault("texte") is { } act ? new[] { act } : []]), f.Fact.Kind, false, f.From, false, f.To, null,
                     f.Fact.StartsOn, f.Fact.EndsOn, null, f.Fact))
         ];
 

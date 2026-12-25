@@ -24,9 +24,12 @@ export type Person = {
   votes: boolean; amendments: boolean;
   episodes: Episode[];
 };
+// Une administration sous l'autorité d'un ministre, avec chaque décret d'attributions. name : le titre du décret.
+export type Authority = { id: string; name: string; acts: Succession[] };
 export type Organization = {
   id: string; name: string; kind: string | null; sector: string | null; siren: string | null; sirenLevel: Level | null; chosen: boolean; sirenProof: string | null; sameLegalUnit: Reference[]; identified: boolean; overridden: boolean; names: string[];
   parents: Link[]; children: Link[]; formerParents: FormerLink[]; formerChildren: FormerLink[]; association: { id: string; number: string; created: string | null; closed: string | null } | null; formerNames: { id: string; name: string; from: string | null; until: string }[]; replaces: Succession[]; replacedBy: Succession[];
+  under: Authority[]; over: Authority[];
   listed: { from: string; to: string; current: boolean; proofs: string[] } | null; total: number; episodes: Episode[];
 };
 export type Evidence = {
