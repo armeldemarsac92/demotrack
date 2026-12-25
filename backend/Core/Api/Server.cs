@@ -35,6 +35,9 @@ internal static class Server
             (db, token) => Reads.OrganizationAsync(db, id, Math.Clamp(page ?? 1, 1, 10_000), token)));
         app.MapGet("/api/preuves/{id:guid}", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => Reads.EvidenceAsync(db, id, token),
             "Cette pièce n'est plus en ligne : elle a été retirée, ou remplacée par une version plus récente."));
+        app.MapGet("/api/textes", (string? q, int? de, int? a, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
+            async (db, token) => await Bills.ListAsync(db, Sought(q, de, a), Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
+        app.MapGet("/api/textes/{key}", (string key, HttpContext http) => AnswerAsync(database, http, (db, token) => Bills.ReadAsync(db, key, token), "Ce texte n'est pas dans nos données."));
         app.MapGet("/api/scrutins/{key}", (string key, HttpContext http) => AnswerAsync(database, http, (db, token) => Ballots.ReadAsync(db, key, token), "Ce scrutin n'est pas dans nos données."));
         return app;
     }

@@ -42,9 +42,20 @@ export type Ballot = {
   key: string; number: string; title: string; date: PartialDate | null; outcome: string | null; type: string | null; everyVoteNamed: boolean;
   tallies: { position: string; published: number | null; named: number }[];
   votes: { official: string; person: Reference | null; position: string; note: string | null }[];
-  source: string; url: string; license: string; editionOn: string | null; checkedOn: string; locator: string; file: string; sha256: string;
+  source: string; url: string; license: string; editionOn: string | null; checkedOn: string; locator: string; file: string; sha256: string; bill: BillListed | null;
 };
 export type FileRead = { source: string; license: string; editionOn: string | null; checkedOn: string; file: string; sha256: string };
+// law : le numéro de la loi promulguée.
+export type BillListed = { key: string; title: string; procedure: string | null; filed: PartialDate | null; enacted: PartialDate | null; law: string | null; lawTitle: string | null };
+export type Bills = { total: number; items: BillListed[]; files: FileRead[] };
+export type Carrier = { official: string; person: Reference | null; role: string };
+// amendments : le nombre d'amendements par sort publié.
+export type Bill = {
+  bill: BillListed; url: string; lawUrl: string | null; sponsors: Carrier[]; locator: string; files: FileRead[];
+  steps: { key: string; stage: string; chamber: string | null; title: string; date: PartialDate | null; outcome: string | null; body: string | null; url: string | null; carriers: Carrier[] }[];
+  ballots: { key: string; number: string; title: string; date: PartialDate | null; outcome: string | null; source: string }[];
+  amendments: { source: string; status: string | null; count: number }[];
+};
 // total : les votes retenus par la recherche. items : une page de la liste.
 export type Votes = {
   name: string; total: number;
@@ -107,6 +118,7 @@ export const sourceNames: Record<string, string> = {
   hatvp: "Déclaration à la HATVP",
   assemblee: "Assemblée nationale",
   "assemblee-scrutins": "Scrutins de l’Assemblée nationale",
+  "assemblee-dossiers": "Dossiers législatifs (Assemblée nationale)",
   "assemblee-amendements": "Amendements de l’Assemblée nationale",
   senat: "Sénat",
   "senat-scrutins": "Scrutins du Sénat",

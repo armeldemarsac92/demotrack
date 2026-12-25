@@ -23,6 +23,7 @@ const uses: Record<string, string> = {
   bodacc: "Les dirigeants publiés par les entreprises, pour confirmer une fonction déclarée.",
   hatvp: "Les mandats, activités et employeurs que les responsables publics déclarent.",
   "assemblee-scrutins": "Les scrutins publics depuis juillet 2012, avec la position de chaque député nommé. Jusqu’en 2016, une partie des scrutins ne nomme que les députés en désaccord avec leur groupe.",
+  "assemblee-dossiers": "Les textes de loi depuis juin 2017, de leur dépôt à leur promulgation, dans les deux chambres, avec leurs rapporteurs. Les réunions et les séances ne sont pas reprises.",
   "assemblee-amendements": "Les amendements de la législature en cours, avec leur auteur, leurs cosignataires et le texte visé. Ceux du Gouvernement ne sont attribués à personne.",
   assemblee: "Les députés, leurs mandats, leurs commissions et leurs collaborateurs. Les ministres et leurs périodes.",
   senat: "Les sénateurs, leurs mandats et leurs commissions.",
@@ -30,7 +31,7 @@ const uses: Record<string, string> = {
   lobbying: "Les actions que les représentants d’intérêts déclarent, avec leurs clients, et les personnes qui en sont chargées. Le répertoire ne donne que des catégories de responsables visés : il ne nomme aucune personne rencontrée.",
   marches: "Les marchés publics, avec leur acheteur, leurs titulaires, leur montant et leurs modifications, tels que publiés. Les fichiers récents ne donnent que le numéro SIRET : un numéro faux n’est rattaché à aucun organisme.",
   "senat-amendements": "Les amendements déposés depuis 2001, avec leur auteur, leurs cosignataires et le texte visé. Ceux du Gouvernement ne sont attribués à personne. Le Sénat ne nomme plus l’auteur d’un amendement retiré avant la séance.",
-  "senat-scrutins": "Les scrutins publics depuis octobre 2006, avec la position de chaque sénateur.",
+  "senat-scrutins": "Les scrutins publics depuis octobre 2006, avec la position de chaque sénateur. Le Sénat ne dit pas sur quel texte porte un scrutin : nous le rattachons quand son intitulé cite le titre d’un seul texte.",
   jorf: "Les nominations publiées, avec leur date et le texte exact.",
   rne: "Sert seulement à mesurer notre précision et à savoir quels noms sont courants. Aucune fiche n’en vient.",
 };
