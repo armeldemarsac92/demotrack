@@ -123,6 +123,26 @@ public sealed class ApiTests
         Assert.NotEmpty((await site.GetAsync($"recherche?type=organisme&q={Uri.EscapeDataString("Service A")}")).GetProperty("data").EnumerateArray());
     }
 
+    // Une dissolution ajoute une seconde version de la même inscription.
+    [Fact]
+    public async Task ADissolvedAssociationKeepsItsNumberAndOpensItsProof()
+    {
+        await using var site = await Site.OpenAsync(Content);
+        await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+            await db.ExecuteAsync("""
+                INSERT INTO core.org_mention (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, label, identifiers, attributes)
+                SELECT gen_random_uuid(), 'associations', 'service a:W1', v.closed, (SELECT min(id::text)::uuid FROM core.document), 'ligne ' || v.line, 'Service A, RNA W1', v.seen, v.seen, 'Service A',
+                    '[{"authority": "rna", "value": "W1"}]', jsonb_strip_nulls(jsonb_build_object('nom_demande', @key::text, 'nature_juridique', '9220', 'créée_le', '1990-01-02', 'fermé_le', nullif(v.closed, '')))
+                FROM (VALUES ('', 8, date '2026-11-01'), ('2026-11-20', 9, date '2026-12-01')) v (closed, line, seen)
+                """, new { key = OrgNames.Read("Service A").Key });
+        await site.Fixture.BuildAsync();
+        var id = (await site.GetAsync($"recherche?type=organisme&q={Uri.EscapeDataString("Service A")}")).GetProperty("data")[0].GetProperty("id").GetString();
+        var association = (await site.GetAsync($"organismes/{id}")).GetProperty("data").GetProperty("association");
+        Assert.Equal(("W1", "2026-11-20"), (association.GetProperty("number").GetString(), association.GetProperty("closed").GetString()));
+        var proof = (await site.GetAsync($"preuves/{association.GetProperty("id").GetString()}")).GetProperty("data");
+        Assert.Equal(("ligne 9", id), (proof.GetProperty("proof").GetProperty("locator").GetString(), proof.GetProperty("registration").GetProperty("organization").GetProperty("id").GetString()));
+    }
+
     [Fact]
     public async Task AnOldAddressLeadsToTheCurrentCard()
     {
