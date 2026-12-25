@@ -12,7 +12,7 @@ internal sealed class Entreprises : LookupSource
     private const int PageSize = 25;
 
     internal override string Name => "entreprises";
-    internal override string License => "Licence Ouverte 2.0";
+    internal override string License => "Licence ouverte 2.0";
     // Sept requêtes par seconde au plus.
     internal override TimeSpan Pause => TimeSpan.FromMilliseconds(150);
     internal override int ReaderVersion => 1;
