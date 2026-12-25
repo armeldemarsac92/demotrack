@@ -13,6 +13,9 @@ internal sealed record Weights
     internal (double Same, double Different) Organization { get; init; } = (3, 0);
     internal (double Same, double Different) OtherNames { get; init; } = (4, -3);
     internal (double Same, double Different) PreviousOffice { get; init; } = (6, 0);
+    // Un nom de famille proche au lieu d'un nom égal. Mesuré sur 5 387 paires de même prénom et de même naissance (#583).
+    internal double Compound { get; init; } = -1.9;
+    internal double Letter { get; init; } = -6.6;
     internal (double Same, double Different) Civility { get; init; } = (0, -4);
     // Deux naissances différentes ne se pèsent pas : elles interdisent la réunion.
     internal (double Same, double Different) Birth { get; init; } = (9, 0);
@@ -23,20 +26,27 @@ internal sealed class Score(Func<string, string, double> frequency, int distinct
 {
     // Le nombre de personnes attendues dépasse un peu le nombre de noms distincts, à cause des homonymes.
     private const double PeoplePerName = 1.03;
+    internal const string Part = "un composant du nom en commun";
+    internal const string Typo = "une lettre d'écart dans le nom";
     private readonly Weights weights = weights ?? new();
 
     internal static double Probability(double score) => 1 / (1 + Math.Exp(-score));
 
     internal double Total(Candidate a, Candidate b) => Explain(a, b).Sum(c => c.Weight);
 
-    // Vide si les deux mentions n'ont aucun nom commun.
+    // Vide si les deux mentions n'ont aucun nom commun ni proche.
     internal IReadOnlyList<Clue> Explain(Candidate a, Candidate b)
     {
-        if (a.Name is null || b.Name is null || a.Name.First != b.Name.First
-            || a.Name.Families.Select(f => f.Key).Intersect(b.Name.Families.Select(f => f.Key)).ToArray() is not { Length: > 0 } shared)
+        if (a.Name is null || b.Name is null || a.Name.First != b.Name.First)
             return [];
-        var share = shared.Min(family => frequency(a.Name.First, family));
+        var shared = a.Name.Families.Select(f => f.Key).Intersect(b.Name.Families.Select(f => f.Key)).ToArray();
+        var near = shared.Length > 0 ? [] : a.Name.Families.SelectMany(x => b.Name.Families.Select(y => (x, y, Kind: Names.Compare(x, y)))).Where(n => n.Kind != Closeness.None).OrderBy(n => n.Kind).ToArray();
+        if (shared.Length == 0 && near.Length == 0)
+            return [];
+        var share = shared.Length > 0 ? shared.Min(Share) : ShareNear(near[0].x, near[0].y);
         var clues = new List<Clue> { new($"nom porté par {Rate(share)}", -Math.Log(Math.Max(1e-6, distinctNames * PeoplePerName * share))) };
+        if (near.Length > 0)
+            clues.Add(near[0].Kind == Closeness.Compound ? new(Part, weights.Compound) : new(Typo, weights.Letter));
         Add("même corps", "corps différents", weights.Corps, Agree(a.Corps, b.Corps));
         Add("même ministère", "ministères différents", weights.Ministry, Agree(a.Ministry, b.Ministry));
         Add("même organisme", "organismes différents", weights.Organization, a.Organizations.Count == 0 || b.Organizations.Count == 0 ? null : a.Organizations.Intersect(b.Organizations).Any());
@@ -46,6 +56,12 @@ internal sealed class Score(Func<string, string, double> frequency, int distinct
         Add("même civilité", "civilités différentes", weights.Civility, Agree(a.Civility, b.Civility));
         Add("même naissance", "", weights.Birth, a.Birth is null || b.Birth is null ? null : a.Birth == b.Birth);
         return clues;
+
+        double Share(string family) => frequency(a.Name.First, family);
+
+        // Le plus courant des deux noms, ou du composant qu'ils partagent, dit le risque de confondre.
+        double ShareNear(Family x, Family y) =>
+            Math.Max(Names.SharedParts(x, y).Select(Share).DefaultIfEmpty(0).Min(), Math.Max(Share(x.Key), Share(y.Key)));
 
         void Add(string agreed, string opposed, (double Same, double Different) weight, bool? agree)
         {

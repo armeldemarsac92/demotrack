@@ -85,7 +85,7 @@ export default async function PersonPage(props: Props) {
         {person.homonyms.length > 0 && (
           <section className="profile-section" aria-labelledby="homonymes">
             <h2 id="homonymes">Homonymes possibles</h2>
-            <p>Même nom, mais rien ne permet de dire s’il s’agit de la même personne. Ces fiches restent donc séparées.</p>
+            <p>Même nom ou nom proche, mais rien ne permet de dire s’il s’agit de la même personne. Ces fiches restent donc séparées.</p>
             <ul className="hierarchy">
               {person.homonyms.map((other) => (
                 <li key={other.id}>
