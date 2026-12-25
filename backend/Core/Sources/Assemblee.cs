@@ -163,7 +163,7 @@ internal sealed class Assemblee : Source
         _ => null
     };
 
-    private static JsonElement? Child(JsonElement element, params ReadOnlySpan<string> path)
+    internal static JsonElement? Child(JsonElement element, params ReadOnlySpan<string> path)
     {
         foreach (var name in path)
             if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(name, out element))
@@ -172,7 +172,7 @@ internal sealed class Assemblee : Source
     }
 
     // La source écrit un élément seul sans tableau.
-    private static IEnumerable<(JsonElement Item, string Locator)> Each(JsonElement? element, string locator) => element switch
+    internal static IEnumerable<(JsonElement Item, string Locator)> Each(JsonElement? element, string locator) => element switch
     {
         { ValueKind: JsonValueKind.Array } many => many.EnumerateArray().Select((item, i) => (item, $"{locator}/{i}")),
         { ValueKind: JsonValueKind.Object or JsonValueKind.String } one => [(one, locator)],
