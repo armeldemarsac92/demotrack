@@ -13,6 +13,7 @@ internal sealed class Night(NpgsqlDataSource database, FileStore files, HttpClie
     TimeOnly at, ILogger<Night> logger) : BackgroundService
 {
     internal string? Pairs { get; init; }
+    internal string? Checked { get; init; }
     internal string? Expected { get; init; }
     internal IBatchProvider? Llm { get; init; }
 
@@ -76,7 +77,7 @@ internal sealed class Night(NpgsqlDataSource database, FileStore files, HttpClie
             {
                 logger.LogError(failure, "Les questions au LLM ont échoué.");
             }
-        await new Builder(database, files, clock) { Report = report => logger.LogInformation("{Report}", report), Pairs = Pairs, Expected = Expected }.RunAsync(token);
+        await new Builder(database, files, clock) { Report = report => logger.LogInformation("{Report}", report), Pairs = Pairs, Checked = Checked, Expected = Expected }.RunAsync(token);
         logger.LogInformation("Nuit terminée en {Duration}.", watch.Elapsed);
     }
 }
