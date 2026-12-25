@@ -25,8 +25,8 @@ internal sealed partial class Hatvp : Source
 
     internal override string Name => "hatvp";
     internal override string License => "Licence ouverte · Haute Autorité pour la transparence de la vie publique";
-    internal override int ReaderVersion => 5;
     internal override bool Sendable => true;
+    internal override int ReaderVersion => 6;
 
     private const string Site = "https://www.hatvp.fr/livraison/";
     private const string Nominative = "https://www.hatvp.fr/pages_nominatives/";
@@ -204,12 +204,16 @@ internal sealed partial class Hatvp : Source
         string? starts, string? ends, string? filed)
     {
         // Quelques déclarants ont mis leur date de naissance à la place du début de mandat : elle n'est jamais reprise.
-        if (SourceDate.Parse(person.Birth)?.Value is { } birth && SourceDate.Parse(starts) is { Precision: "day" } day && day.Value == birth)
-            starts = null;
+        var (birth, begins) = (SourceDate.Parse(person.Birth)?.Value, SourceDate.Parse(starts));
+        if (birth is not null && begins is { Precision: "day" } && begins.Value == birth)
+            (starts, begins) = (null, null);
+        // D'autres se sont trompés d'année. Personne n'exerce avant 14 ans : la date devient inconnue, l'extrait garde ce qui est écrit.
+        if (begins?.Value < birth?.AddYears(14))
+            begins = new(begins!.Raw, null, null);
         return new(key, locator, string.Concat([$"{person.RawName}. {kind} : ", string.Join(", ", new[] { title, organization?.Excerpt == title ? null : organization?.Label }.OfType<string>()),
             starts is null ? "" : $", depuis {starts}", ends is null ? "" : $", jusqu'à {ends}"]), kind)
         {
-            Person = person, Org = organization, Title = title, Starts = SourceDate.Parse(starts), Ends = SourceDate.Parse(ends),
+            Person = person, Org = organization, Title = title, Starts = begins, Ends = SourceDate.Parse(ends),
             Attributes = Attributes(("déclaré_le", filed))
         };
     }

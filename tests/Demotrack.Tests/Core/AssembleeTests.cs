@@ -11,6 +11,10 @@ public sealed class AssembleeTests
     private static readonly Row[] Rows = Read("AMO20");
 
     [Fact]
+    public void TheChamberCarriesItsDirectoryNumber() =>
+        Assert.Equal([Dila.Assembly], Rows.OfType<Claim>().First(c => c.Kind == "mandat" && c.Org!.Key == "assemblee-nationale").Org!.Identifiers);
+
+    [Fact]
     public void ADeputyHasDatedMandatesAndNamedStaff()
     {
         var deputy = Rows.OfType<PersonMention>().Single(p => p.Key == "PA841605");
@@ -29,6 +33,16 @@ public sealed class AssembleeTests
         Assert.Contains(Rows.OfType<Claim>(), c => c.Kind == "fonction gouvernementale" && c.Org!.Kind == "ministère");
         // L'appartenance à un parti n'est pas reprise.
         Assert.Contains(Rows.OfType<Rejection>(), r => r.Reason.Contains("parti", StringComparison.Ordinal));
+    }
+
+    // Inscrit au 20 juin 2007, date de l'élection générale. Il ne siège qu'à partir du 30 juillet 2011.
+    [Fact]
+    public void ASubstituteStartsTheDayTheyTakeTheSeatAndTheReasonsAreQuoted()
+    {
+        var mandate = Rows.OfType<Claim>().Single(c => c.Person!.Key == "PA267460");
+        Assert.Equal((new DateOnly(2011, 7, 30), new DateOnly(2012, 6, 16)), (mandate.Starts!.Value, mandate.Ends!.Value));
+        Assert.Contains("remplacement d'un député nommé au Gouvernement", mandate.Excerpt);
+        Assert.Contains("reprise de l'exercice du mandat d'un ancien membre du Gouvernement", mandate.Excerpt);
     }
 
     [Fact]
