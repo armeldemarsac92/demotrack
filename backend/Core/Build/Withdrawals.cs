@@ -56,6 +56,11 @@ internal static class Withdrawals
     // Une version calculée : les preuves de la clé, puis ce qui reste sans preuve.
     internal static async Task<int> PurgeBuiltAsync(NpgsqlConnection db, NpgsqlTransaction transaction, string schema, CancellationToken token)
     {
+        await ExecuteAsync($"""
+            CREATE TEMP TABLE touched ON COMMIT DROP AS
+                SELECT person_id AS id FROM {schema}.person_member t WHERE {Withdrawn}
+                UNION SELECT e.person_id FROM {schema}.episode_evidence t JOIN {schema}.episode e ON e.id = t.episode_id WHERE {Withdrawn};
+            """);
         var removed = await ExecuteAsync($"""
             DELETE FROM {schema}.edge t WHERE {Withdrawn};
             -- Un renvoi entre homonymes repose sur toutes les mentions des deux fiches : le prochain calcul le rétablit s'il tient encore.
@@ -78,13 +83,24 @@ internal static class Withdrawals
                 DELETE FROM {schema}.episode_evidence WHERE episode_id IN (SELECT id FROM unproven);
                 DELETE FROM {schema}.episode WHERE id IN (SELECT id FROM unproven);
                 DELETE FROM {schema}.search_entry WHERE entity_id IN (SELECT id FROM emptied);
+                -- Une fiche qui garde d'autres pièces ne se cherche plus que par ce qu'elles disent.
+                DELETE FROM {schema}.search_entry s WHERE entity_id IN (SELECT id FROM touched)
+                    AND NOT EXISTS (SELECT FROM {schema}.episode e LEFT JOIN {schema}.org o ON o.id = e.org_id
+                        WHERE e.person_id = s.entity_id AND {Plain("s.text")} = {Plain("concat(e.title, ', ' || o.name)")})
+                    AND NOT EXISTS (SELECT FROM {schema}.person_member m JOIN core.person_mention p ON p.id = m.mention_id
+                        WHERE m.person_id = s.entity_id AND {Plain("s.text")} IN
+                            ({Plain("p.raw_name")}, {Plain("concat(p.given_names, ' ', p.family_name)")}, {Plain("concat(p.given_names, ' ', p.usage_name)")}));
                 DELETE FROM {schema}.person_redirect WHERE person_id IN (SELECT id FROM emptied);
                 DELETE FROM {schema}.org_redirect WHERE org_id IN (SELECT id FROM emptied);
                 DELETE FROM {schema}.person WHERE id IN (SELECT id FROM emptied);
                 DELETE FROM {schema}.org WHERE id IN (SELECT id FROM emptied);
                 DROP TABLE emptied, unproven;
                 """);
+        await ExecuteAsync("DROP TABLE touched");
         return removed;
+
+        // Deux écritures qui ne diffèrent que par la casse ou les accents partagent une entrée.
+        static string Plain(string text) => $"regexp_replace(lower(public.unaccent({text})), '[^a-z0-9]+', '', 'g')";
 
         Task<int> ExecuteAsync(string sql) => db.ExecuteAsync(new CommandDefinition(sql, transaction: transaction, commandTimeout: 0, cancellationToken: token));
     }
