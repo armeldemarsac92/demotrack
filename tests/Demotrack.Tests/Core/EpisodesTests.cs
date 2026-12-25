@@ -110,6 +110,23 @@ public sealed class EpisodesTests
     public void AFunctionWithoutItsOrganizationJoinsTheSameOneWhenDatesAgree(string title, string starts, string ends, int expected) =>
         Assert.Equal(expected, Episodes.Build([Office("Ministre", "2022-05-21", "2024-01-09"), Place(title, null, [], [], starts, ends)]).Length);
 
+    // « Ministère de l'intérieur », déduit de « ministre de l'intérieur », ne sépare pas l'acte de la fonction datée.
+    [Fact]
+    public void ADeducedOrganizationDoesNotSplitAnOffice()
+    {
+        Placed[] acts = [Act("ministre d'Etat, ministre de l'intérieur", "ACTE1", "2022-05-20"), Act("ministre d'Etat, ministre de l'intérieur", "ACTE2", "2022-07-04")];
+        Placed Deduced(Placed act, Guid org) => act with { Org = org, OrgLabel = "Ministère de l'intérieur", Deduced = true };
+        var offices = new[] { Office("Ministre", "2022-05-21", "2022-07-04"), Office("Ministre", "2022-07-05", "2024-01-09") };
+        foreach (var org in new[] { Archives, Guid.NewGuid() })
+        {
+            var episodes = Episodes.Build([.. offices, .. acts.Select(a => Deduced(a, org))]);
+            Assert.Equal([2, 2], episodes.Select(e => e.Proofs.Length));
+            Assert.All(episodes, e => Assert.Equal((Archives, "Ministre"), (e.Org!.Value, e.Title)));
+        }
+        // Sans autre pièce, l'organisme déduit reste.
+        Assert.Equal(Archives, Assert.Single(Episodes.Build([Deduced(acts[0], Archives)])).Org);
+    }
+
     private Placed Office(string title, string starts, string ends) => Place(title, "Ministère de l'intérieur", [], [], starts, ends);
 
     private Placed Directory(string title, string org, string cites) => Place(title, org, [cites], new Dictionary<string, string>());

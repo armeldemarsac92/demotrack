@@ -170,12 +170,12 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
 
         Step("épisodes");
         var people = matching.Cards.SelectMany((card, i) => card.Select(m => (m, i))).ToDictionary(x => x.m.Mention, x => (Card: personIds[x.i], x.m.Established));
-        var orgs = organizations.SelectMany((card, i) => card.Members.Select(m => (m.Mention, i))).ToDictionary(x => x.Mention.Id, x => (Card: orgIds[x.i], x.Mention.Label));
+        var orgs = organizations.SelectMany((card, i) => card.Members.Select(m => (m.Mention, i))).ToDictionary(x => x.Mention.Id, x => (Card: orgIds[x.i], x.Mention.Label, Deduced: x.Mention.Attributes.ContainsKey(Organizations.Guessed)));
         var shownOrgs = organizations.Select((card, i) => (card.Name, i)).ToDictionary(x => orgIds[x.i], x => x.Name);
         var prepared = candidates.ToDictionary(c => c.Id);
         var episodes = Episodes.Build(inputs.Facts.Where(f => f.PersonId is not null).Select(f => new Placed(f, people[f.PersonId!.Value].Card, people[f.PersonId.Value].Established,
             f.OrgId is { } org ? orgs[org].Card : null, f.OrgId is { } o ? orgs[o].Label : null, f.OtherPersonId is { } other ? people[other].Card : null,
-            prepared[f.PersonId.Value].Acts, prepared[f.PersonId.Value].Ministry)));
+            prepared[f.PersonId.Value].Acts, prepared[f.PersonId.Value].Ministry) { Deduced = f.OrgId is { } d && orgs[d].Deduced }));
         var sirens = organizations.Select((card, i) => (card.Siren, i)).ToDictionary(x => orgIds[x.i], x => x.Siren);
         var writings = organizations.SelectMany((card, i) => card.Members.Select(m => (m.Mention.Label, i))).Distinct().ToLookup(x => orgIds[x.i], x => x.Label);
         var bySiren = sirens.Where(o => o.Value is not null).ToLookup(o => o.Value!, o => o.Key);
