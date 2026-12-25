@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, ArrowRight, Building2, FileText } from "lucide-react";
-import { EpisodeRows } from "@/components/episodes";
+import { EpisodeRows, Overridden } from "@/components/episodes";
 import { ReportError } from "@/components/report";
 import { isActive, isId, PAGE_SIZE, readCore, type Organization, type Link as ProvenLink, type Reference } from "@/lib/core";
 
@@ -63,6 +63,7 @@ export default async function OrganizationPage(props: Props) {
         )}
         {!organization.identified && <p>Nom cité dans une déclaration ou un acte. Cet organisme n’est pas encore rattaché à un référentiel officiel.</p>}
       </header>
+      {organization.overridden && <Overridden />}
       <div className="profile-columns">
         <div>
           {current.length > 0 && (

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { FileText } from "lucide-react";
-import { OfficialLink } from "@/components/episodes";
+import { OfficialLink, OrganizationDoubt } from "@/components/episodes";
 import { ReportError } from "@/components/report";
 import { capital, explain, isId, readCore, showDay, showPeriod, sourceNames, type Evidence } from "@/lib/core";
 
@@ -33,6 +33,7 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
               {episode.organization && <>, <Link className="text-link" href={`/organisations/${episode.organization.id}`} prefetch={false}>{episode.organization.name}</Link></>}
             </p>
             <p className="note">{showPeriod(episode)}. Cette pièce atteste : {proof.proves.join(", ")}.</p>
+            <OrganizationDoubt episode={episode} />
             {proof.reasons && <p className="doubt"><strong>Probablement la même personne.</strong> {capital(explain(proof.reasons))}.</p>}
           </>
         )}

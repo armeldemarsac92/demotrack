@@ -57,6 +57,28 @@ public sealed class ApiTests
     }
 
     [Fact]
+    public async Task AnOrganizationJoinedByItsNameSaysSoAndAManualDecisionToo()
+    {
+        await using var site = await Site.OpenAsync("1;Alix;Fictive;P1;Directrice;Service A;2020\n2;Jean;Exemple;P2;Chef;SERVICE A;2019");
+        async Task<JsonElement> ReadAsync(string kind, string name) => (await site.GetAsync(
+            $"{(kind == "personne" ? "personnes" : "organismes")}/{(await site.GetAsync($"recherche?type={kind}&q={Uri.EscapeDataString(name)}")).GetProperty("data")[0].GetProperty("id").GetString()}")).GetProperty("data");
+
+        // Deux pièces citent ce service : seul son nom les réunit.
+        Assert.Equal("même libellé", Assert.Single((await ReadAsync("personne", "Alix Fictive")).GetProperty("episodes")[0].GetProperty("organizationReasons").EnumerateArray()).GetString());
+        Assert.False((await ReadAsync("organisme", "Service A")).GetProperty("overridden").GetBoolean());
+
+        await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+        {
+            var mentions = (await db.QueryAsync<Guid>("SELECT id FROM core.org_mention ORDER BY id")).ToArray();
+            await Overrides.SaveAsync(site.Fixture.Database.Source, "réunir", mentions[0], mentions[1], "essai", "Même service.", site.Fixture.Clock.Now, default);
+        }
+        await site.Fixture.BuildAsync();
+        Assert.True((await ReadAsync("organisme", "Service A")).GetProperty("overridden").GetBoolean());
+        // La décision est certaine : le doute disparaît.
+        Assert.Equal(JsonValueKind.Null, (await ReadAsync("personne", "Alix Fictive")).GetProperty("episodes")[0].GetProperty("organizationReasons").ValueKind);
+    }
+
+    [Fact]
     public async Task AnOldAddressLeadsToTheCurrentCard()
     {
         await using var site = await Site.OpenAsync(Content);

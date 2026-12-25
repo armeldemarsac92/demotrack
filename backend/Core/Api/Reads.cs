@@ -19,13 +19,17 @@ internal sealed record ProofShown(Guid Id, string Source, string Url, bool Exact
 
 // State : en cours, terminée, à venir ou fin inconnue. SeenOn : la dernière date où une pièce dit la fonction exercée.
 internal sealed record EpisodeShown(Guid Id, string Kind, string Title, Reference Person, Reference? Organization, Reference? Employer, DateShown? Start, DateShown? End,
-    string State, DateOnly SeenOn, string Level, ProofShown[] Proofs);
+    string State, DateOnly SeenOn, string Level, ProofShown[] Proofs)
+{
+    // Pourquoi l'organisme cité est rattaché à cette fiche, quand ce n'est que probable : souvent son seul nom.
+    public string[]? OrganizationReasons { get; init; }
+}
 
 internal sealed record MatchShown(string Source, string Name, string Level, string[] Reasons);
 internal sealed record HomonymShown(Guid Id, string Name, EpisodeShown? Latest);
 internal sealed record PersonShown(Guid Id, string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden,
     MatchShown[] Matches, HomonymShown[] Homonyms, EpisodeShown[] Episodes);
-internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? Siren, string? SirenLevel, Reference[] SameLegalUnit, bool Identified, string[] Names,
+internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? Siren, string? SirenLevel, Reference[] SameLegalUnit, bool Identified, bool Overridden, string[] Names,
     LinkShown[] Parents, LinkShown[] Children, long Total, EpisodeShown[] Episodes);
 // File et Sha256 : le fichier lu, que le repère situe. Son empreinte prouve qu'il n'a pas changé.
 // Elle atteste une fonction, ou un lien entre deux organismes.
@@ -56,23 +60,24 @@ internal static class Reads
 
     private const string Proofs = $"""
         SELECT v.episode_id AS episodeId, d.url AS file, d.sha256, v.claim_id AS id, v.source, coalesce(v.page, d.url) AS url, v.page IS NOT NULL AS exact, d.license, d.published_on AS editionOn,
-            (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn, v.locator, v.excerpt, v.proves, v.level, m.reasons
+            (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn, v.locator, v.excerpt, v.proves, v.level, m.reasons, n.level AS orgLevel, n.reasons AS orgReasons
         FROM {Live}.episode_evidence v JOIN core.document d ON d.id = v.document_id
-        LEFT JOIN core.claim c ON v.level = 'probable' AND c.id = v.claim_id LEFT JOIN {Live}.person_member m ON m.mention_id = c.person_id
+        LEFT JOIN core.claim c ON c.id = v.claim_id LEFT JOIN {Live}.person_member m ON v.level = 'probable' AND m.mention_id = c.person_id
+        LEFT JOIN {Live}.org_member n ON n.mention_id = c.org_id
         """;
 
     // Dapper rend un tableau de PostgreSQL sous le type Array.
     private sealed record EpisodeRow(Guid Id, string Kind, string Title, Guid PersonId, string Person, Guid? OrgId, string? Org, Guid? EmployerId, string? Employer,
         string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision, string? EndsRaw, DateOnly? EndsOn, string? EndsPrecision, string State, DateOnly SeenOn, string Level);
     private sealed record ProofRow(Guid EpisodeId, string File, string Sha256, Guid Id, string Source, string Url, bool Exact, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator,
-        string Excerpt, Array Proves, string Level, Array? Reasons)
+        string Excerpt, Array Proves, string Level, Array? Reasons, string? OrgLevel, Array? OrgReasons)
     {
         internal ProofShown Shown => new(Id, Source, Url, Exact, License, EditionOn, CheckedOn, Locator, Excerpt, (string[])Proves, Level) { Reasons = (string[]?)Reasons };
     }
     private sealed record LinkRow(string File, string Sha256, string Source, string? Page, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string Excerpt,
         string Kind, Guid FromId, string From, Guid ToId, string To, DateOnly? StartsOn);
     private sealed record PersonRow(string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden);
-    private sealed record OrgRow(string Name, string? Kind, string? Sector, string? Siren, bool Identified, bool Deduced, long Total, Array? Names);
+    private sealed record OrgRow(string Name, string? Kind, string? Sector, string? Siren, bool Identified, bool Overridden, bool Deduced, long Total, Array? Names);
 
     // La fiche actuelle, même quand l'adresse demandée est une ancienne.
     private static Task<Guid?> CurrentAsync(NpgsqlConnection db, string kind, Guid id, CancellationToken token) => db.ExecuteScalarAsync<Guid?>(new CommandDefinition($"""
@@ -112,7 +117,7 @@ internal static class Reads
         if (await CurrentAsync(db, "org", asked, token) is not { } id)
             return null;
         var org = await db.QuerySingleAsync<OrgRow>(new CommandDefinition($"""
-            SELECT name, kind, sector, siren, identified,
+            SELECT name, kind, sector, siren, identified, overridden,
                 NOT EXISTS (SELECT FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id
                     WHERE k.org_id = @id AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "siren")') AND NOT m.attributes ? '{Organizations.Asked}') AS deduced, (SELECT count(*) FROM {Live}.episode WHERE org_id = @id) AS total,
                 (SELECT array_agg(DISTINCT m.label) FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id WHERE k.org_id = @id) AS names
@@ -124,7 +129,7 @@ internal static class Reads
             """, new { id }, cancellationToken: token))).ToArray();
         var same = org.Siren is null ? [] : await db.QueryAsync<(Guid Id, string Name)>(new CommandDefinition(
             $"SELECT id, name FROM {Live}.org WHERE siren = @Siren AND id <> @id ORDER BY name, id LIMIT {PageSize}", new { org.Siren, id }, cancellationToken: token));
-        return new(id, org.Name, org.Kind, org.Sector, org.Siren, org.Siren is null ? null : org.Deduced ? "probable" : "établi", [.. same.Select(s => new Reference(s.Id, s.Name))], org.Identified, (string[]?)org.Names ?? [],
+        return new(id, org.Name, org.Kind, org.Sector, org.Siren, org.Siren is null ? null : org.Deduced ? "probable" : "établi", [.. same.Select(s => new Reference(s.Id, s.Name))], org.Identified, org.Overridden, (string[]?)org.Names ?? [],
             Links(true), Links(false), org.Total,
             await EpisodesAsync(db, $"""
                 WHERE e.org_id = @id ORDER BY s.state NOT IN ('en cours', 'à venir'),
@@ -156,9 +161,13 @@ internal static class Reads
     {
         var rows = (await db.QueryAsync<EpisodeRow>(new CommandDefinition($"{Episodes} {filter}", parameters, cancellationToken: token))).ToArray();
         var proofs = (await db.QueryAsync<ProofRow>(new CommandDefinition($"{Proofs} WHERE v.episode_id = ANY (@ids) ORDER BY v.source, v.claim_id",
-            new { ids = rows.Select(r => r.Id).ToArray() }, cancellationToken: token))).ToLookup(p => p.EpisodeId, p => p.Shown);
+            new { ids = rows.Select(r => r.Id).ToArray() }, cancellationToken: token))).ToLookup(p => p.EpisodeId);
         return [.. rows.Select(r => new EpisodeShown(r.Id, r.Kind, r.Title, new(r.PersonId, r.Person), Refer(r.OrgId, r.Org), Refer(r.EmployerId, r.Employer),
-            Date(r.StartsRaw, r.StartsOn, r.StartsPrecision), Date(r.EndsRaw, r.EndsOn, r.EndsPrecision), r.State, r.SeenOn, r.Level, [.. proofs[r.Id]]))];
+            Date(r.StartsRaw, r.StartsOn, r.StartsPrecision), Date(r.EndsRaw, r.EndsOn, r.EndsPrecision), r.State, r.SeenOn, r.Level, [.. proofs[r.Id].Select(p => p.Shown)])
+            {
+                // Une seule pièce qui l'identifie suffit à l'établir.
+                OrganizationReasons = proofs[r.Id].Any(p => p.OrgLevel == "établi") ? null : (string[]?)proofs[r.Id].FirstOrDefault(p => p.OrgLevel is not null)?.OrgReasons
+            })];
     }
 
     private static Reference? Refer(Guid? id, string? name) => id is { } known ? new(known, name!) : null;
