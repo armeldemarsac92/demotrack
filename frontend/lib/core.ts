@@ -21,6 +21,7 @@ export type Person = {
   id: string; name: string; givenNames: string; familyName: string; usageName: string | null; level: Level; overridden: boolean;
   matches: { source: string; name: string; level: Level; reasons: string[] }[];
   homonyms: { id: string; name: string; latest: Episode | null }[];
+  votes: boolean; amendments: boolean;
   episodes: Episode[];
 };
 export type Organization = {
@@ -43,6 +44,12 @@ export type Ballot = {
   source: string; url: string; license: string; editionOn: string | null; checkedOn: string; locator: string; file: string; sha256: string;
 };
 export type FileRead = { source: string; license: string; editionOn: string | null; checkedOn: string; file: string; sha256: string };
+// total : les votes retenus par la recherche. items : une page de la liste.
+export type Votes = {
+  name: string; total: number;
+  items: { key: string; number: string; title: string; date: PartialDate | null; position: string; note: string | null; outcome: string | null; source: string; url: string }[];
+  files: FileRead[];
+};
 // authored et cosigned : les totaux. items : une page de la liste demandée.
 export type Amendments = {
   name: string; authored: number; cosigned: number;
