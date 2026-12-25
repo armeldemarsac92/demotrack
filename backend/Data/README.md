@@ -8,8 +8,6 @@ Lors d’une mise à jour, relire la notice et ses conditions de réutilisation.
 
 Renseigner `kind: "professional"` quand le passage cité établit explicitement l’emploi auprès de l’organisme indiqué. Employer `management` pour une fonction de direction et laisser le champ vide lorsque le passage décrit une activité sans préciser la relation. La recherche d’employeurs communs exige aussi une preuve juridique rattachée à l’emploi.
 
-La collecte prépare les notices vérifiées et leur collection versionnée. La validation enregistre un événement et son entrée d’outbox. Le projecteur publie la collection en une transaction. Il reconstruit cette publication à partir des preuves en base. Une réponse HTTP 410 retire la notice à la prochaine projection. Les autres erreurs de collecte laissent la dernière collection publique en place.
-
 ## Notices du Sénat
 
 L’export officiel du Sénat doit être déjà publié dans Demotrack. Le connecteur rapproche le matricule de l’acteur dans cet export et le matricule dans un lien unique de l’annuaire officiel. La requête vise exclusivement le lien HTTPS publié sur `www.senat.fr`. Le titre de la notice doit aussi correspondre au nom attesté dans l’export. [Export du Sénat](https://data.senat.fr/les-senateurs/) · [Annuaire officiel](https://www.senat.fr/senateurs/senatl.html)

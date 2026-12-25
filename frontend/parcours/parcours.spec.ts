@@ -60,3 +60,12 @@ test("ouvrir la pièce d'un lien entre deux organismes", async ({ page }) => {
   await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
   await fitsTheScreen(page);
 });
+
+test("une ancienne adresse mène à une page qui existe", async ({ page }) => {
+  await search(page, "retailleau", /Bruno Retailleau/i);
+  const person = new URL(page.url()).pathname;
+  for (const [old, now] of [[`${person}/votes`, person], [`${person}/carriere`, person], ["/annuaire", "/recherche"], ["/scrutins/senat/2025-1", "/recherche"], ["/sources", "/methode"]]) {
+    expect((await page.goto(old))?.status()).toBe(200);
+    expect(new URL(page.url()).pathname).toBe(now);
+  }
+});

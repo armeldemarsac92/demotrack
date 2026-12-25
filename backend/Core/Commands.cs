@@ -8,7 +8,6 @@ namespace Demotrack.Core;
 
 internal static class Commands
 {
-    // « withdraw » existe aussi dans l'ancien moteur, avec deux arguments au lieu de trois.
     internal static bool Handles(string[] args) => args is ["init"] or ["serve"] or ["fetch"] or ["fetch", _]
         or ["build"] or ["build", "précédent"] or ["build", "forcer", _]
         or ["withdraw", _, _, _] or ["override", "réunir" or "séparer", _, _, _];

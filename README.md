@@ -25,7 +25,7 @@ docker compose up --build -d
 docker compose logs -f application
 ```
 
-`down -v` efface la base et les fichiers déjà collectés : le jeu d'exemple ne se mélange pas aux vraies données. La première collecte télécharge environ 2 Go et dure plus d'une heure. Ensuite, le calcul tourne chaque nuit à 3 h, heure de Paris, et ne relit que ce qui a changé. Les autres réglages sont dans [.env.example](.env.example).
+`down -v` efface la base et les fichiers déjà collectés : le jeu d'exemple ne se mélange pas aux vraies données. La première collecte télécharge environ 4 Go et interroge aussi le répertoire des entreprises nom par nom : compter plusieurs heures. Ensuite, le calcul tourne chaque nuit à 3 h, heure de Paris, et ne relit que ce qui a changé. Les autres réglages sont dans [.env.example](.env.example).
 
 ## Commandes
 

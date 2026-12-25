@@ -1,7 +1,0 @@
-# Tests de l'ancien moteur qui échouaient déjà au tag avant-refonte (#497). Exécutés, affichés, non bloquants.
-# Décision d'Armel du 24 décembre 2026. Aucun ajout : la liste disparaît avec l'ancien moteur, à l'étape 4.
-Demotrack.Tests.JorfStockTests.LaLivraisonTardiveDuRecueilReindexeLesFonctionsAvecLeSirenAtteste
-Demotrack.Tests.JorfStockTests.LesEditionsChevauchantesDUnAutreProducteurConserventLeursPreuves
-Demotrack.Tests.NamedActIsolationTests.AnUnrelatedProjectionCanCommitWhileACitedActAwaitsItsLock
-Demotrack.Tests.OfficialAffiliationTests.HearingAfterUnprojectedDirectoryEditionWasOmittedRecoversItsHistoricalProofs
-Demotrack.Tests.OfficialAffiliationTests.HearingBeforeDirectoryReplacementPreservesItsHistoricalProofs
