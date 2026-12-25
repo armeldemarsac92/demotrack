@@ -61,6 +61,23 @@ public sealed class ApiTests
         Assert.Empty((await site.GetAsync("recherche?q=fictive")).GetProperty("data").EnumerateArray());
     }
 
+    [Fact]
+    public async Task AProbableProofSaysWhyAndAHomonymComesWithItsLatestJob()
+    {
+        await using var site = await Site.OpenAsync(Content);
+        await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+            await db.ExecuteAsync("""
+                UPDATE live.person_member SET level = 'probable', reasons = ARRAY['même ministère +1,5'] WHERE record_key = '1';
+                UPDATE live.episode_evidence SET level = 'probable' WHERE record_key = '1';
+                INSERT INTO live.edge (id, kind, from_kind, from_id, to_kind, to_id, score)
+                    SELECT gen_random_uuid(), 'homonyme possible', 'personne', a.id, 'personne', b.id, 1 FROM live.person a, live.person b WHERE a.name = 'Alix Fictive' AND b.name = 'Jean Exemple'
+                """);
+        var id = (await site.GetAsync("recherche?q=fictive")).GetProperty("data")[0].GetProperty("id").GetString();
+        var card = (await site.GetAsync($"personnes/{id}")).GetProperty("data");
+        Assert.Equal("même ministère +1,5", card.GetProperty("episodes")[0].GetProperty("proofs")[0].GetProperty("reasons")[0].GetString());
+        Assert.Equal("Chef", card.GetProperty("homonyms")[0].GetProperty("latest").GetProperty("title").GetString());
+    }
+
     [Theory]
     [InlineData("2020-01-01", null, "2026-12-01", "en cours")]
     [InlineData("2020-01-01", null, "2026-06-01", "fin inconnue")]

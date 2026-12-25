@@ -496,3 +496,7 @@ h3, h4 { line-height: 1.28; }
 .proof-links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; font-size: .88rem; }
 .proof-card blockquote { margin: 0 0 14px; padding-left: 14px; border-left: 3px solid var(--link); font-size: 1.1rem; overflow-wrap: anywhere; }
 .proof-card h2 { margin-block: 30px 10px; font-size: 1.9rem; }
+.tag-doubt { color: #5b3d00; background: #fbe6b5; }
+.doubt { margin-block: 0 12px; padding-left: 12px; border-left: 3px solid #e0b14a; font-size: .9rem; }
+.explain { margin-bottom: 26px; padding: 14px 16px; border-radius: 9px; background: var(--soft); font-size: .95rem; }
+.report { margin-top: 34px; font-size: .9rem; }

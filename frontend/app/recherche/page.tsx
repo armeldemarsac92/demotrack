@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, Building2, UserRound } from "lucide-react";
 import { SearchForm, type Filters } from "@/components/search-form";
-import { capital, readCore, showPeriod, type Found } from "@/lib/core";
+import { capital, readCore, summarize, type Found } from "@/lib/core";
 
 export const metadata = { title: "Recherche" };
 
@@ -12,9 +12,7 @@ const count = new Intl.NumberFormat("fr-FR");
 function describe(found: Found) {
   if (found.kind === "organisme")
     return [found.type && capital(found.type), found.parent, found.people ? `${count.format(found.people)} ${found.people > 1 ? "personnes" : "personne"}` : null].filter(Boolean).join(" · ") || "Organisme";
-  const { latest } = found;
-  if (!latest) return "Aucune fonction documentée";
-  return [`${capital(latest.title)}${latest.organization ? `, ${latest.organization.name}` : ""}`, showPeriod(latest)].join(" · ");
+  return summarize(found.latest);
 }
 
 export default async function SearchPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {

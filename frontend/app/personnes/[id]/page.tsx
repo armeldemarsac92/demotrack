@@ -1,7 +1,9 @@
+import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { UserRound } from "lucide-react";
 import { CareerStep, EpisodeRows } from "@/components/episodes";
-import { isActive, isId, readCore, type Person } from "@/lib/core";
+import { ReportError } from "@/components/report";
+import { isActive, isId, readCore, summarize, type Person } from "@/lib/core";
 
 type Props = { params: Promise<{ id: string }> };
 
@@ -34,6 +36,9 @@ export default async function PersonPage(props: Props) {
         {person.usageName && <p>Nom d’usage : {person.usageName}</p>}
       </header>
       <div className="person-sections">
+        {person.episodes.some((e) => e.level === "probable") && (
+          <p className="explain"><span className="tag tag-doubt">Probable</span> Certains documents donnent un nom sans rien qui identifie la personne. Quand plusieurs indices concordent, nous les réunissons ici, avec au moins neuf chances sur dix d’avoir raison. Chaque étape concernée porte cette marque et dit pourquoi.</p>
+        )}
         {career.length > 0 && (
           <section className="profile-section" aria-labelledby="carriere">
             <h2 id="carriere">Carrière</h2>
@@ -64,7 +69,22 @@ export default async function PersonPage(props: Props) {
             </details>
           </section>
         )}
+        {person.homonyms.length > 0 && (
+          <section className="profile-section" aria-labelledby="homonymes">
+            <h2 id="homonymes">Homonymes possibles</h2>
+            <p>Même nom, mais rien ne permet de dire s’il s’agit de la même personne. Ces fiches restent donc séparées.</p>
+            <ul className="hierarchy">
+              {person.homonyms.map((other) => (
+                <li key={other.id}>
+                  <Link className="text-link" href={`/personnes/${other.id}`} prefetch={false}>{other.name}</Link>
+                  <p className="note">{summarize(other.latest)}</p>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         {person.episodes.length === 0 && <p className="empty">Aucune fonction documentée pour cette personne.</p>}
+        <ReportError path={`/personnes/${person.id}`} />
       </div>
     </div>
   );

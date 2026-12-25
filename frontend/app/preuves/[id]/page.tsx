@@ -2,7 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { FileText } from "lucide-react";
 import { OfficialLink } from "@/components/episodes";
-import { capital, isId, readCore, showDay, showPeriod, sourceNames, type Evidence } from "@/lib/core";
+import { ReportError } from "@/components/report";
+import { capital, explain, isId, readCore, showDay, showPeriod, sourceNames, type Evidence } from "@/lib/core";
 
 export const metadata = { title: "Pièce", robots: { index: false } };
 
@@ -27,6 +28,7 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
           {episode.organization && <>, <Link className="text-link" href={`/organisations/${episode.organization.id}`} prefetch={false}>{episode.organization.name}</Link></>}
         </p>
         <p className="note">{showPeriod(episode)}. Cette pièce atteste : {proof.proves.join(", ")}.</p>
+        {proof.reasons && <p className="doubt"><strong>Probablement la même personne.</strong> {capital(explain(proof.reasons))}.</p>}
         <h2>Le document</h2>
         <dl className="metadata">
           <div><dt>Édition</dt><dd>{proof.editionOn ? showDay(proof.editionOn) : "Non datée"}</dd></div>
@@ -37,6 +39,7 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
           <div className="metadata-full"><dt>Empreinte SHA-256 du fichier</dt><dd><code>{evidence.sha256}</code></dd></div>
         </dl>
       </div>
+      <ReportError path={`/preuves/${id}`} />
     </div>
   );
 }

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, ArrowRight, Building2 } from "lucide-react";
 import { EpisodeRows } from "@/components/episodes";
+import { ReportError } from "@/components/report";
 import { isActive, isId, PAGE_SIZE, readCore, type Organization, type Reference } from "@/lib/core";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string | string[] }> };
@@ -69,6 +70,7 @@ export default async function OrganizationPage(props: Props) {
               {page < pages ? <Link className="button button-outline" href={`/organisations/${id}?page=${page + 1}`}>Suivante <ArrowRight size={17} aria-hidden="true" /></Link> : <span />}
             </nav>
           )}
+          <ReportError path={`/organisations/${id}`} />
         </div>
         {(parents.length > 0 || children.length > 0 || names.length > 0) && (
           <aside className="profile-sidebar" aria-label="Organisation">
