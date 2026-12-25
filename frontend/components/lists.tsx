@@ -23,3 +23,17 @@ export function Pager({ page, pages, href }: { page: number; pages: number; href
     </nav>
   );
 }
+
+// Filtre une liste par les mots d'un titre et par années.
+export function ListFilters({ action, q, de, a, label, role }: { action: string; q: string; de: string; a: string; label: string; role?: string }) {
+  return (
+    <form className="graph-filters list-filters" action={action} method="get">
+      {role && <input type="hidden" name="role" value={role} />}
+      <label className="list-query">{label}<input type="search" name="q" defaultValue={q} maxLength={300} placeholder="retraites, budget, énergie…" /></label>
+      <label>De<input name="de" type="number" min={1950} max={2100} placeholder="2019" defaultValue={de} /></label>
+      <label>À<input name="a" type="number" min={1950} max={2100} placeholder="2026" defaultValue={a} /></label>
+      <button className="button button-primary" type="submit">Filtrer</button>
+      {(q || de || a) && <Link className="text-link" href={role ? `${action}?role=${role}` : action} prefetch={false}>Tout afficher</Link>}
+    </form>
+  );
+}

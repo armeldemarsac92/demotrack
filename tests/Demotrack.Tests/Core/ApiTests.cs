@@ -200,11 +200,23 @@ public sealed class ApiTests
         Assert.Equal(new[] { 2 }, await site.Fixture.ReadAsync<int>("SELECT count(*)::int FROM live.person"));
         Assert.Equal(HttpStatusCode.NotFound, (await site.Client.GetAsync("scrutins/inconnu")).StatusCode);
 
+        // Les mêmes votes, vus depuis la fiche, filtrés par mots et par années.
+        var person = (await site.GetAsync("recherche?type=personne&q=fictive")).GetProperty("data")[0].GetProperty("id").GetString();
+        Assert.True((await site.GetAsync($"personnes/{person}")).GetProperty("data").GetProperty("votes").GetBoolean());
+        var all = await CastAsync("");
+        Assert.NotEmpty(all);
+        Assert.StartsWith("https://www.assemblee-nationale.fr/dyn/", all[0].GetProperty("url").GetString());
+        var (title, year) = (all[0].GetProperty("title").GetString()!, DateOnly.Parse(all[0].GetProperty("date").GetProperty("on").GetString()!).Year);
+        Assert.Contains(title, (await CastAsync($"q={Uri.EscapeDataString(title.ToUpperInvariant()[..20])}&de={year}&a={year}")).Select(v => v.GetProperty("title").GetString()));
+        Assert.Empty(await CastAsync($"de={year + 30}"));
+        Assert.Empty(await CastAsync("q=introuvable"));
+
         // Un votant sans nom ne fait pas vivre une fiche à lui seul.
         await Withdrawals.WithdrawAsync(site.Fixture.Database.Source, "essai", "1", "Demande reçue.", site.Fixture.Clock.Now, default);
         Assert.Empty(Voters((await site.GetAsync("scrutins/VTANR5L17V10349")).GetProperty("data")));
         Assert.Equal(["Jean Exemple"], await site.Fixture.ReadAsync<string>("SELECT name FROM live.person"));
 
+        async Task<JsonElement[]> CastAsync(string query) => [.. (await site.GetAsync($"personnes/{person}/votes?{query}")).GetProperty("data").GetProperty("items").EnumerateArray()];
         static string[] Voters(JsonElement ballot) => [.. ballot.GetProperty("votes").EnumerateArray().Select(v => v.GetProperty("person")).Where(p => p.ValueKind == JsonValueKind.Object).Select(p => p.GetProperty("name").GetString()!)];
     }
 

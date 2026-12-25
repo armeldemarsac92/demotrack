@@ -21,8 +21,10 @@ internal static class Server
         app.MapGet("/api/recherche", (string? q, string? type, int? de, int? a, int? limite, HttpContext http) => AnswerAsync(database, http,
             async (db, token) => await Search.RunAsync(db, q is { Length: > LongestSearch } ? q[..LongestSearch] : q ?? "", new(type, de, a), Math.Clamp(limite ?? 20, 1, 50), token)));
         app.MapGet("/api/personnes/{id:guid}", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => Reads.PersonAsync(db, id, token)));
-        app.MapGet("/api/personnes/{id:guid}/amendements", (Guid id, string? role, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
-            (db, token) => Amendments.ReadAsync(db, id, role == AmendementsAssemblee.Cosigner, Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
+        app.MapGet("/api/personnes/{id:guid}/amendements", (Guid id, string? role, string? q, int? de, int? a, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
+            (db, token) => Amendments.ReadAsync(db, id, role == AmendementsAssemblee.Cosigner, Sought(q, de, a), Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
+        app.MapGet("/api/personnes/{id:guid}/votes", (Guid id, string? q, int? de, int? a, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
+            (db, token) => Votes.ReadAsync(db, id, Sought(q, de, a), Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
         app.MapGet("/api/organismes/{id:guid}/lobbying", (Guid id, string? role, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
             (db, token) => Lobby.ReadAsync(db, id, role == Lobbying.Client, Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
         app.MapGet("/api/organismes/{id:guid}", (Guid id, int? page, HttpContext http) => AnswerAsync(database, http,
@@ -34,6 +36,8 @@ internal static class Server
     }
 
     private const int LongestSearch = 300;
+
+    private static Wanted Sought(string? text, int? from, int? to) => new(text is { Length: > LongestSearch } ? text[..LongestSearch] : text, from, to);
 
     // Le numéro du calcul accompagne chaque réponse. Un retrait change aussi l'étiquette : le navigateur ne garde pas une donnée retirée.
     private static async Task<IResult> AnswerAsync<T>(NpgsqlDataSource database, HttpContext http, Func<NpgsqlConnection, CancellationToken, Task<T?>> read,
