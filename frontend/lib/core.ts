@@ -3,6 +3,8 @@ import { cache } from "react";
 // Ce que rend l'API de lecture (backend/Core/Api/Reads.cs).
 export type PartialDate = { raw: string | null; on: string; precision: "day" | "month" | "year" };
 export type Reference = { id: string; name: string };
+// Un rattachement que la source ne donne plus, et la dernière date où elle le donnait.
+export type FormerLink = Reference & { seenOn: string };
 export type Level = "établi" | "probable";
 export type Proof = {
   id: string; source: string; url: string; exact: boolean; license: string; editionOn: string | null; checkedOn: string;
@@ -11,7 +13,7 @@ export type Proof = {
 export type Episode = {
   id: string; kind: string; title: string; person: Reference; organization: Reference | null; employer: Reference | null;
   start: PartialDate | null; end: PartialDate | null; state: "en cours" | "terminée" | "à venir" | "fin inconnue";
-  seenOn: string; level: Level; proofs: Proof[];
+  firstSeen: string; seenOn: string; level: Level; proofs: Proof[];
 };
 export type Person = {
   id: string; name: string; givenNames: string; familyName: string; usageName: string | null; level: Level; overridden: boolean;
@@ -21,7 +23,8 @@ export type Person = {
 };
 export type Organization = {
   id: string; name: string; kind: string | null; sector: string | null; siren: string | null; sirenLevel: Level | null; sameLegalUnit: Reference[]; identified: boolean; names: string[];
-  parents: Reference[]; children: Reference[]; total: number; episodes: Episode[];
+  parents: Reference[]; children: Reference[]; formerParents: FormerLink[]; formerChildren: FormerLink[];
+  listed: { from: string; to: string; current: boolean } | null; total: number; episodes: Episode[];
 };
 export type Evidence = { proof: Proof; file: string; sha256: string; episode: Episode };
 export type Found = {
@@ -31,7 +34,7 @@ export type Found = {
 export type State = {
   online: { id: number; startedAt: string } | null;
   figures: { people: number; organizations: number; unidentified: number; episodes: number; precision: number | null; recall: number | null; manualPrecision: number | null; manualPairs: number | null } | null;
-  sources: { source: string; license: string; checkedAt: string; publishedOn: string | null; rows: number | null }[];
+  sources: { source: string; license: string; checkedAt: string; since: string | null; publishedOn: string | null; rows: number | null }[];
 };
 
 export const PAGE_SIZE = 100;
@@ -88,14 +91,16 @@ export function showDate({ on, precision }: { on: string; precision: PartialDate
 
 export const showDay = (on: string) => showDate({ on, precision: "day" });
 
-export function showPeriod({ start, end, state, seenOn }: Pick<Episode, "start" | "end" | "state" | "seenOn">) {
+// Les dates où une pièce dit la fonction exercée ne sont pas celles du contrat : elles sont données comme des observations.
+export function showPeriod({ start, end, state, firstSeen, seenOn }: Pick<Episode, "start" | "end" | "state" | "firstSeen" | "seenOn">) {
+  const seen = firstSeen === seenOn ? `le ${showDay(seenOn)}` : `du ${showDay(firstSeen)} au ${showDay(seenOn)}`;
   if (start && end) return start.on === end.on && start.precision === end.precision ? capital(showDate(start, "le "))
     : `${capital(showDate(start))} – ${showDate(end)}`;
   if (end) return `Jusqu’${end.precision === "day" ? `au ${showDate(end)}` : `en ${showDate(end)}`}`;
   if (state === "terminée") return start ? `Depuis ${showDate(start, "le ")}, terminée à une date inconnue` : `Terminée, dates inconnues`;
   if (state === "à venir") return `À partir ${start!.precision === "day" ? "du" : "de"} ${showDate(start!)}`;
-  if (state === "en cours") return start ? `Depuis ${showDate(start, "le ")}` : `En poste au ${showDay(seenOn)}, début inconnu`;
-  return start ? `Début : ${showDate(start)}, fin inconnue` : `Attestée le ${showDay(seenOn)}, période inconnue`;
+  if (state === "en cours") return start ? `Depuis ${showDate(start, "le ")}` : `Attestée ${seen}, début inconnu`;
+  return start ? `Début : ${showDate(start)}, fin inconnue` : `Attestée ${seen}, période exacte inconnue`;
 }
 
 export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);

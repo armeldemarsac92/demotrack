@@ -25,6 +25,7 @@
   },
   {
    "id": "0001945a-3c57-4271-b3cd-38ce8ff2c696",
+   "itm_identifiant": "185945",
    "nom": "Direction de l'information légale et administrative",
    "sigle": "Dila",
    "siren": "130009186",
@@ -68,6 +69,7 @@
   },
   {
    "id": "68c54a12-2377-4d44-b170-c210312d37b6",
+   "itm_identifiant": "186063",
    "nom": "Sous-direction des publics et des produits",
    "sigle": "SDPP",
    "siren": "",

@@ -52,7 +52,7 @@ internal static class Search
                 SELECT kind, entity_id, (array_agg(text ORDER BY score DESC, text))[1] AS match, max(score) AS score FROM found f {period}
                 GROUP BY kind, entity_id ORDER BY score DESC, entity_id LIMIT @limit)
             SELECT b.kind, b.entity_id AS id, coalesce(p.name, o.name) AS name, b.match, o.kind AS type,
-                (SELECT r.name FROM {Database.Live}.edge e JOIN {Database.Live}.org r ON r.id = e.to_id WHERE b.kind = 'organisme' AND e.from_id = o.id AND e.kind = 'rattachement' ORDER BY r.id LIMIT 1) AS parent,
+                (SELECT r.name FROM {Database.Live}.edge e JOIN {Database.Live}.org r ON r.id = e.to_id WHERE b.kind = 'organisme' AND e.from_id = o.id AND e.kind IN ('rattachement', 'ministère') ORDER BY e.kind = 'ministère', e.last_seen DESC, r.id LIMIT 1) AS parent,
                 CASE WHEN b.kind = 'organisme' THEN (SELECT count(DISTINCT person_id) FROM {Database.Live}.episode WHERE org_id = o.id) END AS people
             FROM best b
             LEFT JOIN {Database.Live}.person p ON b.kind = 'personne' AND p.id = b.entity_id LEFT JOIN {Database.Live}.org o ON b.kind = 'organisme' AND o.id = b.entity_id

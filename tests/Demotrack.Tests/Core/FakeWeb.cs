@@ -7,6 +7,7 @@ namespace Demotrack.Tests.Core;
 internal sealed class FakeWeb : HttpMessageHandler
 {
     internal Dictionary<string, string> Pages { get; } = [];
+    internal Dictionary<string, byte[]> Files { get; } = [];
     internal List<string> Requests { get; } = [];
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -15,6 +16,7 @@ internal sealed class FakeWeb : HttpMessageHandler
         Requests.Add(url);
         return Task.FromResult(Pages.TryGetValue(url, out var body)
             ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) }
+            : Files.TryGetValue(url, out var bytes) ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) }
             : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
     }
 }

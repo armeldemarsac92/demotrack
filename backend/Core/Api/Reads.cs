@@ -6,6 +6,9 @@ namespace Demotrack.Core.Api;
 
 internal sealed record DateShown(string? Raw, DateOnly On, string Precision);
 internal sealed record Reference(Guid Id, string Name);
+// Un rattachement que la source ne donne plus, avec la dernière date où elle le donnait.
+internal sealed record FormerLink(Guid Id, string Name, DateOnly SeenOn);
+internal sealed record Presence(DateOnly From, DateOnly To, bool Current);
 
 // La pièce d'un fait. Url mène à la page exacte quand le producteur en a une, sinon au fichier.
 internal sealed record ProofShown(Guid Id, string Source, string Url, bool Exact, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string Excerpt,
@@ -15,16 +18,16 @@ internal sealed record ProofShown(Guid Id, string Source, string Url, bool Exact
     public string[]? Reasons { get; init; }
 }
 
-// State : en cours, terminée, à venir ou fin inconnue. SeenOn : la dernière date où une pièce dit la fonction exercée.
+// State : en cours, terminée, à venir ou fin inconnue. FirstSeen et SeenOn : la première et la dernière date où une pièce dit la fonction exercée.
 internal sealed record EpisodeShown(Guid Id, string Kind, string Title, Reference Person, Reference? Organization, Reference? Employer, DateShown? Start, DateShown? End,
-    string State, DateOnly SeenOn, string Level, ProofShown[] Proofs);
+    string State, DateOnly FirstSeen, DateOnly SeenOn, string Level, ProofShown[] Proofs);
 
 internal sealed record MatchShown(string Source, string Name, string Level, string[] Reasons);
 internal sealed record HomonymShown(Guid Id, string Name, EpisodeShown? Latest);
 internal sealed record PersonShown(Guid Id, string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden,
     MatchShown[] Matches, HomonymShown[] Homonyms, EpisodeShown[] Episodes);
 internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? Siren, string? SirenLevel, Reference[] SameLegalUnit, bool Identified, string[] Names,
-    Reference[] Parents, Reference[] Children, long Total, EpisodeShown[] Episodes);
+    Reference[] Parents, Reference[] Children, FormerLink[] FormerParents, FormerLink[] FormerChildren, Presence? Listed, long Total, EpisodeShown[] Episodes);
 // File et Sha256 : le fichier lu, que le repère situe. Son empreinte prouve qu'il n'a pas changé.
 internal sealed record EvidenceShown(ProofShown Proof, string File, string Sha256, EpisodeShown Episode);
 
@@ -33,6 +36,9 @@ internal static class Reads
 {
     private const string Live = Database.Live;
     internal const int PageSize = 100;
+
+    // Une ligne vue il y a moins d'un mois est encore d'actualité.
+    private const string Recent = "(SELECT (started_at AT TIME ZONE 'Europe/Paris')::date - 31 FROM core.build WHERE state = 'publié')";
 
     // Une fin « 08/2021 » n'est acquise qu'au dernier jour du mois. Sans fin connue, une fonction vue il y a moins d'un mois est encore exercée.
     private const string State = $"""
@@ -43,7 +49,7 @@ internal static class Reads
     private const string Episodes = $"""
         SELECT e.id, e.kind, e.title, e.person_id AS personId, p.name AS person, e.org_id AS orgId, o.name AS org, w.to_id AS employerId, q.name AS employer,
             e.starts_raw AS startsRaw, e.starts_on AS startsOn, e.starts_precision AS startsPrecision, e.ends_raw AS endsRaw, e.ends_on AS endsOn, e.ends_precision AS endsPrecision,
-            s.state, e.last_seen AS seenOn, e.level
+            s.state, e.first_seen AS firstSeen, e.last_seen AS seenOn, e.level
         FROM {Live}.episode e JOIN {Live}.person p ON p.id = e.person_id LEFT JOIN {Live}.org o ON o.id = e.org_id
         LEFT JOIN {Live}.edge w ON w.episode_id = e.id AND w.kind = 'travaille pour' LEFT JOIN {Live}.person q ON q.id = w.to_id
         CROSS JOIN (SELECT (started_at AT TIME ZONE 'Europe/Paris')::date AS day FROM core.build WHERE state = 'publié') b
@@ -59,7 +65,7 @@ internal static class Reads
 
     // Dapper rend un tableau de PostgreSQL sous le type Array.
     private sealed record EpisodeRow(Guid Id, string Kind, string Title, Guid PersonId, string Person, Guid? OrgId, string? Org, Guid? EmployerId, string? Employer,
-        string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision, string? EndsRaw, DateOnly? EndsOn, string? EndsPrecision, string State, DateOnly SeenOn, string Level);
+        string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision, string? EndsRaw, DateOnly? EndsOn, string? EndsPrecision, string State, DateOnly FirstSeen, DateOnly SeenOn, string Level);
     private sealed record ProofRow(Guid EpisodeId, string File, string Sha256, Guid Id, string Source, string Url, bool Exact, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator,
         string Excerpt, Array Proves, string Level, Array? Reasons)
     {
@@ -112,20 +118,30 @@ internal static class Reads
                 (SELECT array_agg(DISTINCT m.label) FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id WHERE k.org_id = @id) AS names
             FROM {Live}.org WHERE id = @id
             """, new { id }, cancellationToken: token));
-        var links = (await db.QueryAsync<(bool Parent, Guid Id, string Name)>(new CommandDefinition($"""
-            SELECT e.from_id = @id, o.id, o.name FROM {Live}.edge e JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
-            WHERE e.kind IN ('rattachement', 'classement') AND (e.from_id = @id OR e.to_id = @id) ORDER BY o.name, o.id
+        // Le ministère des anciennes éditions ne sert que si aucun rattachement plus fin n'est connu.
+        var links = (await db.QueryAsync<(bool Parent, Guid Id, string Name, DateOnly SeenOn, bool Current)>(new CommandDefinition($"""
+            SELECT e.from_id = @id, o.id, o.name, e.last_seen, e.last_seen >= {Recent} FROM {Live}.edge e JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
+            WHERE (e.kind IN ('rattachement', 'classement') OR e.kind = 'ministère' AND NOT EXISTS (SELECT FROM {Live}.edge d WHERE d.from_id = e.from_id AND d.kind IN ('rattachement', 'classement')))
+                AND (e.from_id = @id OR e.to_id = @id) ORDER BY o.name, o.id
             """, new { id }, cancellationToken: token))).ToArray();
+        // Un service de l'annuaire : la première et la dernière édition où il figure.
+        var listed = await db.QuerySingleAsync<(DateOnly? From, DateOnly? To, bool Current)>(new CommandDefinition($"""
+            SELECT min(m.first_seen), max(m.last_seen), coalesce(max(m.last_seen) >= {Recent}, false) FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id
+            WHERE k.org_id = @id AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "dila")')
+            """, new { id }, cancellationToken: token));
         var same = org.Siren is null ? [] : await db.QueryAsync<(Guid Id, string Name)>(new CommandDefinition(
             $"SELECT id, name FROM {Live}.org WHERE siren = @Siren AND id <> @id ORDER BY name, id LIMIT {PageSize}", new { org.Siren, id }, cancellationToken: token));
         return new(id, org.Name, org.Kind, org.Sector, org.Siren, org.Siren is null ? null : org.Deduced ? "probable" : "établi", [.. same.Select(s => new Reference(s.Id, s.Name))], org.Identified, (string[]?)org.Names ?? [],
-            [.. links.Where(l => l.Parent).Select(l => new Reference(l.Id, l.Name))], [.. links.Where(l => !l.Parent).Select(l => new Reference(l.Id, l.Name))], org.Total,
+            [.. links.Where(l => l.Parent && l.Current).Select(l => new Reference(l.Id, l.Name))], [.. links.Where(l => !l.Parent && l.Current).Select(l => new Reference(l.Id, l.Name))],
+            Former(true), Former(false), listed is ({ } from, { } to, var current) ? new(from, to, current) : null, org.Total,
             await EpisodesAsync(db, $"""
                 WHERE e.org_id = @id ORDER BY s.state NOT IN ('en cours', 'à venir'),
                     CASE WHEN s.state IN ('en cours', 'à venir') THEN count(*) OVER (PARTITION BY s.state IN ('en cours', 'à venir'), lower(e.title)) END,
                     CASE WHEN s.state IN ('en cours', 'à venir') THEN length(e.title) END, coalesce(e.starts_on, e.last_seen) DESC, p.family_name, e.id
                 LIMIT {PageSize} OFFSET @skip
                 """, new { id, skip = (long)(page - 1) * PageSize }, token));
+
+        FormerLink[] Former(bool parent) => [.. links.Where(l => l.Parent == parent && !l.Current).OrderByDescending(l => l.SeenOn).Select(l => new FormerLink(l.Id, l.Name, l.SeenOn))];
     }
 
     // La pièce seule, avec le fait qu'elle atteste. Vide quand elle a été retirée ou remplacée.
@@ -141,7 +157,7 @@ internal static class Reads
         var proofs = (await db.QueryAsync<ProofRow>(new CommandDefinition($"{Proofs} WHERE v.episode_id = ANY (@ids) ORDER BY v.source, v.claim_id",
             new { ids = rows.Select(r => r.Id).ToArray() }, cancellationToken: token))).ToLookup(p => p.EpisodeId, p => p.Shown);
         return [.. rows.Select(r => new EpisodeShown(r.Id, r.Kind, r.Title, new(r.PersonId, r.Person), Refer(r.OrgId, r.Org), Refer(r.EmployerId, r.Employer),
-            Date(r.StartsRaw, r.StartsOn, r.StartsPrecision), Date(r.EndsRaw, r.EndsOn, r.EndsPrecision), r.State, r.SeenOn, r.Level, [.. proofs[r.Id]]))];
+            Date(r.StartsRaw, r.StartsOn, r.StartsPrecision), Date(r.EndsRaw, r.EndsOn, r.EndsPrecision), r.State, r.FirstSeen, r.SeenOn, r.Level, [.. proofs[r.Id]]))];
     }
 
     private static Reference? Refer(Guid? id, string? name) => id is { } known ? new(known, name!) : null;

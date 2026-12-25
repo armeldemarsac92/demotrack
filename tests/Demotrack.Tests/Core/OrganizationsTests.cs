@@ -39,6 +39,17 @@ public sealed class OrganizationsTests
     public void ANumberIsPartOfTheLabel(string first, string second, int cards) => Assert.Equal(cards, Build(Mention(first), Mention(second)).Length);
 
     [Fact]
+    public void ARenumberedServiceKeepsOneCardAndItsLastName()
+    {
+        // Deux numéros du même répertoire, réunis par une mention qui porte les deux.
+        var before = Mention("Bureau du personnel", "service", ("dila", "185")) with { LastSeen = new(2019, 1, 2) };
+        var after = Mention("Bureau des ressources humaines", "service", ("dila", "a"), ("dila", "185"), ("siren", "110000015")) with { LastSeen = new(2026, 12, 1) };
+        var last = Mention("Bureau des carrières", "service", ("dila", "a"), ("siren", "110000015")) with { LastSeen = new(2026, 12, 24) };
+        var card = Assert.Single(Build(before, after, last, Mention("bureau du personnel")));
+        Assert.Equal(("Bureau des carrières", 4), (card.Name, card.Members.Length));
+    }
+
+    [Fact]
     public void TheNameShownIsTheOneThatWasWritten() =>
         Assert.Equal("SEM Haute-Marne Immobail", Assert.Single(Build(Mention("SEM Haute-Marne Immobail"), Mention("SEM Haute-Marne Immobail"), Mention("HAUTE-MARNE IMMOBAIL"))).Name);
 

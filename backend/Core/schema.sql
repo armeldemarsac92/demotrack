@@ -286,6 +286,7 @@ CREATE TABLE edge (
     label       text,
     starts_on   date,
     ends_on     date,
+    last_seen   date,                           -- lien entre organismes : dernière édition qui le donne
     episode_id  uuid REFERENCES episode,
     claim_id    uuid,                           -- le fait, avec sa clé et sa pièce
     source      text,

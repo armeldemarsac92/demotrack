@@ -60,8 +60,8 @@ internal static class Organizations
 
         foreach (var (first, second) in Known(overrides.Joined))
             Join([first, second], "décision manuelle", true);
-        // Le premier identifiant est le plus précis : deux services au même SIREN restent deux fiches.
-        foreach (var same in Enumerable.Range(0, cited).Where(i => mentions[i].Identifiers.Length > 0).GroupBy(i => mentions[i].Identifiers[0]))
+        // La première autorité est la plus précise : deux services au même SIREN restent deux fiches. Elle a pu renuméroter le même organisme.
+        foreach (var same in Enumerable.Range(0, cited).SelectMany(i => mentions[i].Identifiers.TakeWhile(n => n.Authority == mentions[i].Identifiers[0].Authority).Select(n => (Number: n, i))).GroupBy(n => n.Number, n => n.i))
             Join([.. same], $"même identifiant officiel ({same.Key.Authority} {same.Key.Value})", true);
 
         var names = mentions.Take(cited).Select(m => OrgNames.Read(m.Label)).ToArray();
@@ -77,7 +77,7 @@ internal static class Organizations
             var reason = same.Select(i => Names.Label(mentions[i].Label)).Distinct().Count() == 1 ? "même libellé" : "même nom, écrit autrement";
             var labels = same.ToLookup(i => mentions[i].Identifiers.FirstOrDefault()?.Authority);
             var groups = labels.Where(g => !Registries.Contains(g.Key)).Select(g => g.ToArray())
-                .Concat(labels.Where(g => Registries.Contains(g.Key)).SelectMany(g => g.GroupBy(i => mentions[i].Identifiers[0].Value).Select(v => v.ToArray()))).ToArray();
+                .Concat(labels.Where(g => Registries.Contains(g.Key)).SelectMany(g => g.GroupBy(i => of[i]).Select(v => v.ToArray()))).ToArray();
             foreach (var group in groups)
                 Join(group, reason, false);
             // Plusieurs organismes portent ce libellé : rien ne dit lequel est cité.
@@ -142,9 +142,9 @@ internal static class Organizations
 
         OrganizationCard Card(List<int> members)
         {
-            // Le nom affiché vient d'un répertoire si possible, sinon de l'écriture la plus fréquente.
+            // Le nom affiché vient d'un répertoire si possible, dans sa dernière édition, sinon de l'écriture la plus fréquente.
             var writings = members.GroupBy(i => mentions[i].Label).ToDictionary(g => g.Key, g => g.Count());
-            var shown = members.Where(i => i < cited).Select(i => mentions[i]).OrderByDescending(m => Registries.Contains(m.Identifiers.FirstOrDefault()?.Authority))
+            var shown = members.Where(i => i < cited).Select(i => mentions[i]).OrderByDescending(m => Registries.Contains(m.Identifiers.FirstOrDefault()?.Authority) ? m.LastSeen : default)
                 .ThenByDescending(m => m.Identifiers.Length > 0).ThenByDescending(m => writings[m.Label]).ThenBy(m => m.Label, StringComparer.Ordinal).First();
             var sirens = members.SelectMany(i => mentions[i].Identifiers).Where(i => i.Authority == "siren").Select(i => i.Value).Distinct().Take(2).ToArray();
             return new(shown.Label, shown.Kind, sirens is [var siren] ? siren : null, members.Any(i => mentions[i].Identifiers.Length > 0),
