@@ -132,6 +132,19 @@ test("voir le lobbying déclaré par un organisme et celui mené pour lui", asyn
   await fitsTheScreen(page);
 });
 
+test("voir les marchés passés et obtenus par un organisme", async ({ page }) => {
+  // Les deux marchés figurent dans les fichiers de 2024 et de 2026 : ils ne comptent qu’une fois, dans leur dernière version.
+  await search(page, "mairie du cannet", /cannet/i);
+  const section = page.getByRole("region", { name: "Marchés publics" });
+  await expect(section.getByText("Marchés passés : 2.")).toBeVisible();
+  await expect(section.getByText("2 modifications")).toHaveCount(2);
+  await search(page, "engie", /^ENGIE$/i);
+  await section.getByRole("link", { name: "Voir tous les marchés" }).click();
+  await expect(page.getByRole("link", { name: "Obtenus (2)" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByText("1 000 000 €")).toBeVisible();
+  await fitsTheScreen(page);
+});
+
 test("voir le mandat et la fonction exécutive d’une conseillère régionale", async ({ page }) => {
   await search(page, "pecresse", /p[ée]cresse/i);
   await expect(page.getByRole("heading", { name: "Conseiller régional" })).toHaveCount(1);

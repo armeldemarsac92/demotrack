@@ -55,6 +55,16 @@ export type Lobbies = {
   items: { key: string; subject: string; from: PartialDate | null; to: PartialDate | null; declarants: Reference[]; clients: Reference[]; own: boolean; targets: string[]; decisions: string[]; actions: string[]; url: string }[];
   files: FileRead[];
 };
+// awarded et won : les totaux. id : null quand aucune fiche ne porte ce numéro.
+export type Party = { id: string | null; name: string | null; number: string };
+export type Contracts = {
+  name: string; awarded: number; won: number;
+  items: {
+    key: string; number: string; subject: string; date: PartialDate | null; amount: number | null; months: string | null; nature: string | null; procedure: string | null;
+    buyers: Party[]; holders: Party[]; changes: { date: PartialDate | null; subject: string | null; amount: string | null; months: string | null; holders: string | null }[]; locator: string; file: string;
+  }[];
+  files: FileRead[];
+};
 export type Found = {
   kind: "personne" | "organisme"; id: string; name: string; match: string;
   type: string | null; parent: string | null; people: number | null; latest: Episode | null;
@@ -81,6 +91,7 @@ export const sourceNames: Record<string, string> = {
   "assemblee-amendements": "Amendements de l’Assemblée nationale",
   senat: "Sénat",
   "senat-scrutins": "Scrutins du Sénat",
+  marches: "Marchés publics (données essentielles)",
   "conseillers-regionaux": "Conseillers régionaux (Répertoire national des élus et région Île-de-France)",
   lobbying: "Répertoire du lobbying (HATVP)",
   "senat-amendements": "Amendements du Sénat",
