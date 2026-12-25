@@ -131,3 +131,10 @@ test("voir le lobbying déclaré par un organisme et celui mené pour lui", asyn
   await expect(page.getByRole("link", { name: "FRANCE GAZ", exact: true })).toBeVisible();
   await fitsTheScreen(page);
 });
+
+test("voir le mandat et la fonction exécutive d’une conseillère régionale", async ({ page }) => {
+  await search(page, "pecresse", /p[ée]cresse/i);
+  await expect(page.getByRole("heading", { name: "Conseiller régional" })).toHaveCount(1);
+  await expect(page.getByRole("heading", { name: "Présidente de la Région" })).toBeVisible();
+  await fitsTheScreen(page);
+});
