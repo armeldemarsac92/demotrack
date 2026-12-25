@@ -33,12 +33,15 @@ internal sealed record Deposit(string Siren, string Name, SourceDate Closed, str
 {
     internal const string Kind = "dépôt de comptes";
     internal const string Depositor = "déposant";
+    internal const string Cancelled = "annulé";
 
-    // Une ligne par exercice : le dernier dépôt lu l'emporte.
+    internal bool Withdrawn { get; init; }
+
+    // Une ligne par exercice : le dernier dépôt lu l'emporte. Un dépôt annulé garde sa ligne, qui remplace celle d'une lecture précédente.
     internal static IEnumerable<Row> Rows(IEnumerable<Deposit> deposits)
     {
         var organizations = new Dictionary<string, OrgMention>(StringComparer.Ordinal);
-        foreach (var deposit in deposits.GroupBy(d => (d.Siren, d.Closed.Value)).Select(g => g.Last()))
+        foreach (var deposit in deposits.GroupBy(d => (d.Siren, d.Closed.Value)).Select(g => g.LastOrDefault(d => !d.Withdrawn) ?? g.Last()))
         {
             var text = $"{deposit.Name}, SIREN {deposit.Siren}, comptes de l'exercice clos le {deposit.Closed.Value:dd/MM/yyyy}";
             // Le nom reste dans le dépôt : il ne crée pas de fiche et n'en renomme aucune.
@@ -50,7 +53,7 @@ internal sealed record Deposit(string Siren, string Name, SourceDate Closed, str
             var key = $"{deposit.Siren}:{deposit.Closed.Value:yyyy-MM-dd}";
             var activity = new Activity(key, deposit.Place, text, Kind, deposit.Name)
             {
-                Starts = deposit.Closed,
+                Starts = deposit.Closed, Status = deposit.Withdrawn ? Cancelled : null,
                 Details = new Dictionary<string, string>(new[] { ("page", (string?)deposit.Page), ("publié_le", deposit.Published) }.Where(d => d.Item2 is not null).Select(d => KeyValuePair.Create(d.Item1, d.Item2!)))
             };
             yield return activity;

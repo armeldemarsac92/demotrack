@@ -32,15 +32,16 @@ internal sealed class ComptesSocietes : LookupSource
     {
         using var json = JsonDocument.Parse(content);
         var notices = Items(json.RootElement, "results").ToArray();
-        // Une annulation retire l'avis qu'elle cite, et ne prouve rien elle-même.
+        // Une annulation ne prouve rien elle-même : elle annule l'avis qu'elle cite.
         var cancelled = notices.Where(n => Text(n.Item, "typeavis") == "annulation").Select(n => Inner(n.Item, "parutionavisprecedent", p => (Text(p, "numeroParution"), Text(p, "numeroAnnonce")))).ToHashSet();
         return Deposit.Rows([.. from notice in notices
-            where Text(notice.Item, "typeavis") != "annulation" && !cancelled.Contains((Text(notice.Item, "parution"), Text(notice.Item, "numeroannonce")))
+            where Text(notice.Item, "typeavis") != "annulation"
             let name = Inner(notice.Item, "listepersonnes", p => Company(p, edition.ExternalId))
             let closed = SourceDate.Parse(Inner(notice.Item, "depot", d => Text(d, "dateCloture")))
             where name is not null && closed?.Value is not null
             orderby Text(notice.Item, "dateparution"), Text(notice.Item, "id")
-            select new Deposit(edition.ExternalId, name, closed, Text(notice.Item, "dateparution"), $"$.results[{notice.Index}]", Text(notice.Item, "url_complete")!)]);
+            select new Deposit(edition.ExternalId, name, closed, Text(notice.Item, "dateparution"), $"$.results[{notice.Index}]", Text(notice.Item, "url_complete")!)
+                { Withdrawn = cancelled.Contains((Text(notice.Item, "parution"), Text(notice.Item, "numeroannonce"))) }]);
     }
 
     // Une personne physique qui dépose des comptes n'est pas lue.

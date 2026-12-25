@@ -7,13 +7,13 @@ namespace Demotrack.Tests.Core;
 public sealed class ComptesTests
 {
     [Fact]
-    public void ACompanyListsItsFinancialYearsExceptACancelledDeposit()
+    public void ACompanyListsItsFinancialYearsAndMarksACancelledDeposit()
     {
         // Dix-neuf avis réels : l'un annule le dépôt de l'exercice 2022.
         var rows = Read(new ComptesSocietes(), "comptes-societes.json", "410770457");
         var years = rows.OfType<Activity>().ToArray();
-        Assert.Equal(17, years.Length);
-        Assert.DoesNotContain(years, y => y.Starts!.Value!.Value.Year == 2022);
+        Assert.Equal(18, years.Length);
+        Assert.Equal(2022, Assert.Single(years, y => y.Status == Deposit.Cancelled).Starts!.Value!.Value.Year);
         // Le nom de chaque époque est gardé.
         Assert.Equal(["E.M.G. STORES", "EMG STORES"], years.Select(y => y.Title).Distinct().Order());
         Assert.StartsWith("https://www.bodacc.fr/", years[0].Details["page"]);
