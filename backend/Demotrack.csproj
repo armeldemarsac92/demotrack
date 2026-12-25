@@ -10,7 +10,6 @@
     <PackageReference Include="Dapper" Version="2.1.79" />
     <PackageReference Include="MassTransit.RabbitMQ" Version="8.5.12" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
-    <PackageReference Include="Microsoft.AspNetCore.OutputCaching.StackExchangeRedis" Version="10.0.15" />
     <PackageReference Include="Npgsql" Version="10.0.3" />
     <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
     <PackageReference Include="OpenTelemetry.Exporter.Console" Version="1.21.0" />
@@ -23,7 +22,6 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Demotrack.Tests" />
     <EmbeddedResource Include="Core/schema.sql" LogicalName="Core.schema.sql" />
-    <EmbeddedResource Include="Canonical/Migrations/*.sql" LogicalName="Canonical.Migrations.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Data/recusals-observation-keys.json" LogicalName="Recusals.ObservationKeys" />
     <Content Update="Data/biographies.json;Data/biographies-bodacc.json;Data/biographies-associations.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
