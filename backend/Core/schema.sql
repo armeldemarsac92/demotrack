@@ -195,7 +195,7 @@ CREATE TABLE person (
     family_name text NOT NULL,
     usage_name  text,
     level       text NOT NULL CHECK (level IN ('établi', 'probable')),
-    overridden  boolean NOT NULL DEFAULT false
+    overridden  boolean NOT NULL DEFAULT false  -- une décision manuelle s'applique
 );
 
 CREATE TABLE person_member (
@@ -220,6 +220,7 @@ CREATE TABLE org (
     kind       text,
     sector     text,
     siren      text,
+    overridden boolean NOT NULL DEFAULT false,  -- une décision manuelle s'applique
     identified boolean NOT NULL                 -- faux : simple libellé, sans référentiel
 );
 

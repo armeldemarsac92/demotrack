@@ -9,7 +9,7 @@ internal static class Commands
     // « withdraw » existe aussi dans l'ancien moteur, avec deux arguments au lieu de trois.
     internal static bool Handles(string[] args) => args is ["init"] or ["fetch"] or ["fetch", _]
         or ["build"] or ["build", "précédent"] or ["build", "forcer", _]
-        or ["withdraw", _, _, _];
+        or ["withdraw", _, _, _] or ["override", "réunir" or "séparer", _, _, _];
 
     internal static async Task<int> RunAsync(string[] args)
     {
@@ -51,6 +51,15 @@ internal static class Commands
                 Console.WriteLine(removed == 0
                     ? "Retrait enregistré. Cette clé n'était pas en ligne : vérifier la source et la clé."
                     : $"Retrait enregistré. {removed} ligne(s) retirée(s) du site.");
+                return 0;
+            case ["override", var decision, var first, var second, var reason]:
+                if (!Guid.TryParse(first, out var one) || !Guid.TryParse(second, out var two))
+                {
+                    Console.Error.WriteLine("Usage : override <réunir|séparer> <mention> <mention> <motif>");
+                    return 2;
+                }
+                await Overrides.SaveAsync(database, decision, one, two, Environment.UserName, reason, DateTimeOffset.UtcNow, stop.Token);
+                Console.WriteLine("Décision enregistrée. Elle s'applique au prochain calcul.");
                 return 0;
             case ["build", ..]:
                 var builder = new Builder(database, TimeProvider.System) { Step = step => Console.WriteLine($"{DateTime.Now:HH:mm:ss} {step}"), Report = Console.WriteLine };
