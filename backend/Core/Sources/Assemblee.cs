@@ -12,7 +12,7 @@ internal sealed class Assemblee : Source
 
     internal override string Name => "assemblee";
     internal override string License => "Licence ouverte · Assemblée nationale";
-    internal override int ReaderVersion => 2;
+    internal override int ReaderVersion => 3;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) =>
         Task.FromResult<IReadOnlyList<RemoteFile>>(
@@ -112,11 +112,16 @@ internal sealed class Assemblee : Source
                     _ => quality
                 };
                 var (starts, ends) = (Text(mandate, "dateDebut"), Text(mandate, "dateFin"));
+                var term = Child(mandate, "mandature") ?? default;
+                var (entry, exit) = (Text(Child(mandate, "election") ?? default, "causeMandat"), Text(term, "causeFin"));
+                // Un remplaçant est inscrit à la date de l'élection générale : son mandat commence le jour où il entre en fonction.
+                if (entry != "élections générales" && Text(term, "datePriseFonction") is { } seated && string.CompareOrdinal(seated, starts) > 0)
+                    starts = seated;
                 var seatPlace = Child(mandate, "election", "lieu");
                 var seat = seatPlace is { } where && Text(where, "departement") is { } department
                     ? $"{department}, circonscription {Text(where, "numCirco")}" : null;
                 yield return new Claim($"{mandateId}:{reference}", place,
-                    $"{name}. {title}, {body.Label}{(starts is null ? "" : $", depuis le {starts}")}{(ends is null ? "" : $", jusqu'au {ends}")}",
+                    $"{name}. {title}, {body.Label}{(starts is null ? "" : $", depuis le {starts}")}{Reason(entry)}{(ends is null ? "" : $", jusqu'au {ends}")}{Reason(exit)}",
                     type is "ASSEMBLEE" or "SENAT" ? "mandat" : type == "MINISTERE" ? "fonction gouvernementale" : "fonction parlementaire")
                 {
                     Person = person, Org = body, Title = title, Starts = SourceDate.Parse(starts), Ends = SourceDate.Parse(ends),
@@ -128,6 +133,8 @@ internal sealed class Assemblee : Source
             }
         }
     }
+
+    private static string Reason(string? cause) => cause is null ? "" : $" ({char.ToLowerInvariant(cause[0])}{cause[1..]})";
 
     private static IEnumerable<Row> ReadStaff(JsonElement mandate, string locator, string mandateId, PersonMention employer, OrgMention assembly)
     {
