@@ -60,6 +60,13 @@ public sealed class JorfTests
             .Select(c => (c.Person!.RawName, c.Attributes["mesure"])).Order()];
     }
 
+    [Theory]
+    [InlineData("Frédéric de CARMOY", "Frédéric", "de CARMOY")]
+    [InlineData("Marguerite COSTA de BEAUREGARD", "Marguerite", "COSTA de BEAUREGARD")]
+    [InlineData("Jean Delpech de Saint-Guilhem", "Jean", "Delpech de Saint-Guilhem")]
+    public void AParticleBelongsToTheFamilyName(string name, string given, string family) =>
+        Assert.Equal((given, family), Jorf.Split(name));
+
     [Fact]
     public async Task OnlyEditionsPublishedAfterTheLatestStockAreListed()
     {

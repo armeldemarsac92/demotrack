@@ -14,7 +14,7 @@ namespace Demotrack.Core.Sources;
 internal sealed partial class Jorf : Source
 {
     private const string Folder = "https://echanges.dila.gouv.fr/OPENDATA/JORF/";
-    private const string Holder = @"(?<civility>M\.|Mme)\s+(?<name>\p{Lu}[\p{L}\p{M}'’\-]*(?:\s+(?:(?:de|du|des|la|le|van|von)\s+)*(?:d['’]\s*)?\p{Lu}[\p{L}\p{M}'’\-]*)+)";
+    private const string Holder = @"(?-i:(?<civility>M\.|Mme)\s+(?<name>\p{Lu}[\p{L}\p{M}'’\-]*(?:\s+(?:(?:de|du|des|la|le|van|von)\s+)*(?:d['’]\s*)?\p{Lu}[\p{L}\p{M}'’\-]*)+))";
     private const string Day = @"[0-9]{1,2}(?:er)? \p{L}+ [0-9]{4}";
     private const string Job = @"(?:directeur|directrice|conseiller|conseillère|chef|cheffe|secrétaire|chargé de mission|chargée de mission|responsable|attaché|attachée|porte-parole)\b";
     private const RegexOptions Options = RegexOptions.CultureInvariant;
@@ -183,11 +183,14 @@ internal sealed partial class Jorf : Source
     private static string? Known(string? date) => date is null or "" or "2999-01-01" ? null : date;
 
     // « Jean DUPONT MARTIN » : le nom est en capitales. Sinon, le premier mot est le prénom.
-    private static (string Given, string Family) Split(string name)
+    internal static (string Given, string Family) Split(string name)
     {
         var words = name.Split(' ');
         var upper = Array.FindIndex(words, w => w.Count(char.IsLetter) > 1 && w == w.ToUpperInvariant());
         var at = upper > 0 ? upper : 1;
+        // La particule appartient au nom : « Frédéric de CARMOY ».
+        while (at > 1 && char.IsLower(words[at - 1][0]))
+            at--;
         return (string.Join(' ', words[..at]), string.Join(' ', words[at..]));
     }
 
