@@ -1,0 +1,68 @@
+using System.Globalization;
+
+namespace Demotrack.Core.Build;
+
+// Un indice, avec son poids et la phrase qui l'explique.
+internal sealed record Clue(string Text, double Weight);
+
+// Poids d'accord et de désaccord de chaque indice. Une valeur absente vaut zéro.
+internal sealed record Weights
+{
+    internal (double Same, double Different) Corps { get; init; } = (2, -1.5);
+    internal (double Same, double Different) Ministry { get; init; } = (1.5, -1);
+    internal (double Same, double Different) Organization { get; init; } = (3, 0);
+    internal (double Same, double Different) OtherNames { get; init; } = (4, -3);
+    internal (double Same, double Different) PreviousOffice { get; init; } = (6, 0);
+    internal (double Same, double Different) Civility { get; init; } = (0, -4);
+}
+
+// Dit si deux mentions de même nom désignent la même personne. Fonction pure : mêmes entrées, même score.
+internal sealed class Score(Func<string, string, double> frequency, int distinctNames, Weights? weights = null)
+{
+    // Le nombre de personnes attendues dépasse un peu le nombre de noms distincts, à cause des homonymes.
+    private const double PeoplePerName = 1.03;
+    private readonly Weights weights = weights ?? new();
+
+    internal static double Probability(double score) => 1 / (1 + Math.Exp(-score));
+
+    internal double Total(Candidate a, Candidate b) => Explain(a, b).Sum(c => c.Weight);
+
+    // Vide si les deux mentions n'ont aucun nom commun.
+    internal IReadOnlyList<Clue> Explain(Candidate a, Candidate b)
+    {
+        if (a.Name is null || b.Name is null || a.Name.First != b.Name.First
+            || a.Name.Families.Select(f => f.Key).Intersect(b.Name.Families.Select(f => f.Key)).ToArray() is not { Length: > 0 } shared)
+            return [];
+        var share = shared.Min(family => frequency(a.Name.First, family));
+        var clues = new List<Clue> { new($"nom porté par {Rate(share)}", -Math.Log(Math.Max(1e-6, distinctNames * PeoplePerName * share))) };
+        Add("même corps", "corps différents", weights.Corps, Agree(a.Corps, b.Corps));
+        Add("même ministère", "ministères différents", weights.Ministry, Agree(a.Ministry, b.Ministry));
+        Add("même organisme", "organismes différents", weights.Organization, a.Organizations.Count == 0 || b.Organizations.Count == 0 ? null : a.Organizations.Intersect(b.Organizations).Any());
+        Add("mêmes prénoms suivants", "prénoms suivants différents", weights.OtherNames, a.Name.Others.Count == 0 || b.Name.Others.Count == 0 ? null
+            : a.Name.Others.Zip(b.Name.Others).All(pair => pair.First == pair.Second));
+        Add("fonction précédente citée", "", weights.PreviousOffice, Follows(a, b) || Follows(b, a) ? true : null);
+        Add("même civilité", "civilités différentes", weights.Civility, Agree(a.Civility, b.Civility));
+        return clues;
+
+        void Add(string agreed, string opposed, (double Same, double Different) weight, bool? agree)
+        {
+            if (agree is { } same && (same ? weight.Same : weight.Different) is not 0 and var value)
+                clues.Add(new(same ? agreed : opposed, value));
+        }
+    }
+
+    // « même corps +2,0 » : une ligne lisible, du plus fort au plus faible.
+    internal static string Describe(IEnumerable<Clue> clues) => string.Join(" ; ", clues.OrderByDescending(c => Math.Abs(c.Weight))
+        .Select(c => $"{c.Text} {c.Weight.ToString("+0.0;−0.0;0", French)}"));
+
+    // L'acte le plus récent cite la fonction tenue dans l'acte le plus ancien. Un intitulé de moins de trois mots est trop vague.
+    private static bool Follows(Candidate earlier, Candidate later) => later.PreviousOffice is { } cited
+        && earlier.Offices.Any(office => office.Count(c => c == ' ') >= 2 && $" {cited} ".Contains($" {office} ", StringComparison.Ordinal))
+        && !(earlier.FirstYear > later.LastYear);
+
+    private static bool? Agree(string? a, string? b) => a is null || b is null ? null : a == b;
+
+    private static string Rate(double share) => share * 1e6 is >= 1 and var millions ? $"{millions.ToString("0", French)} personne{(millions >= 1.5 ? "s" : "")} sur un million" : "moins d'une personne sur un million";
+
+    private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
+}
