@@ -1,4 +1,5 @@
 using Dapper;
+using Demotrack.Core.Build;
 using Demotrack.Core.Collect;
 using Npgsql;
 
@@ -13,7 +14,7 @@ internal static class Server
         Telemetry.Configure(builder, "demotrack");
         var configuration = builder.Configuration;
         builder.Services.AddSingleton<IHostedService>(services => new Night(database, FileStore.Open(configuration), Fetcher.Client(), sources,
-            clock, configuration.GetValue("Demotrack:Night", new TimeOnly(3, 0)), services.GetRequiredService<ILogger<Night>>()) { Pairs = Build.Golden.Read(configuration) });
+            clock, configuration.GetValue("Demotrack:Night", new TimeOnly(3, 0)), services.GetRequiredService<ILogger<Night>>()) { Pairs = Golden.Read(configuration) });
         var app = builder.Build();
         app.MapGet("/api/etat", (CancellationToken token) => StateAsync(database, token));
         app.MapGet("/api/recherche", (string? q, string? type, int? de, int? a, int? limite, HttpContext http) => AnswerAsync(database, http,
@@ -47,20 +48,29 @@ internal static class Server
         return await read(db, token) is { } data ? Results.Ok(new { build, data }) : Results.NotFound(new { build, message = missing });
     }
 
-    internal sealed record State(BuildState? LastBuild, BuildState? Online, SourceState[] Sources);
+    internal sealed record State(BuildState? LastBuild, BuildState? Online, Figures? Figures, SourceState[] Sources);
+    // Les mesures de la version en ligne, sans les exemples nominatifs.
+    internal sealed record Figures(long People, long Organizations, long Unidentified, long Episodes, double? Precision, double? Recall, double? ManualPrecision, int? ManualPairs);
     internal sealed record BuildState(long Id, DateTime StartedAt, DateTime? FinishedAt, string State, string? Message);
-    internal sealed record SourceState(string Source, string License, DateTime CheckedAt, DateOnly? PublishedOn);
+    internal sealed record SourceState(string Source, string License, DateTime CheckedAt, DateOnly? PublishedOn)
+    {
+        public long? Rows { get; init; }
+    }
 
     private static async Task<State> StateAsync(NpgsqlDataSource database, CancellationToken token)
     {
         await using var db = await database.OpenConnectionAsync(token);
         const string build = "SELECT id, started_at AS StartedAt, finished_at AS FinishedAt, state, message FROM core.build";
+        var measures = Measures.FromJson(await db.ExecuteScalarAsync<string?>(new CommandDefinition("SELECT measures::text FROM core.build WHERE state = 'publié'", cancellationToken: token)));
+        var sources = await db.QueryAsync<SourceState>(new CommandDefinition("""
+            SELECT source, min(license) AS License, max(checked_at) AS CheckedAt, max(published_on) AS PublishedOn
+            FROM core.document GROUP BY source ORDER BY source
+            """, cancellationToken: token));
         return new(
             await db.QueryFirstOrDefaultAsync<BuildState>(new CommandDefinition($"{build} ORDER BY id DESC LIMIT 1", cancellationToken: token)),
             await db.QueryFirstOrDefaultAsync<BuildState>(new CommandDefinition($"{build} WHERE state = 'publié'", cancellationToken: token)),
-            [.. await db.QueryAsync<SourceState>(new CommandDefinition("""
-                SELECT source, min(license) AS License, max(checked_at) AS CheckedAt, max(published_on) AS PublishedOn
-                FROM core.document GROUP BY source ORDER BY source
-                """, cancellationToken: token))]);
+            measures is null ? null : new(measures.People, measures.Organizations, measures.Unidentified ?? 0, measures.Episodes, measures.Matching?.Value, measures.Matching?.Recall,
+                measures.Manual?.Precision, measures.Manual?.Answered),
+            [.. sources.Select(s => s with { Rows = measures?.Volumes.TryGetValue(s.Source, out var rows) == true ? rows : null })]);
     }
 }

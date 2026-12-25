@@ -1,119 +1,105 @@
-import { ArrowUpRight, BookOpen } from "lucide-react";
-import Link from "next/link";
-import { ImportRuns, Indicators, SourceChecks } from "@/components/coverage";
-import { Empty } from "@/components/directory";
-import { type GraphQuality, type ImportRun, type SourceCheck, type Statistics, readApi } from "@/lib/api";
-import { formatDate, formatNumber } from "@/lib/format";
+import { BookOpen } from "lucide-react";
+import { contact } from "@/components/report";
+import { readState, showDay, sourceNames } from "@/lib/core";
 
 export const metadata = { title: "Sources et méthode" };
 export const dynamic = "force-dynamic";
 
-const dailyIssueReasons = {
-  announced: "Édition annoncée, en attente d’intégration.",
-  "archive-unavailable": "Archive indisponible auprès de la DILA.",
-  "invalid-edition": "Édition impossible à valider.",
-};
+const number = new Intl.NumberFormat("fr-FR");
+// Arrondi vers le bas : une précision de 99,97 % ne s'affiche jamais 100 %.
+const percent = (value: number) => `${number.format(Math.floor(value * 1000) / 10)} %`;
 
-type JorfCoverage = {
-  items: { documentId: string; coverageStart: string; coverageEnd: string; filename: string }[];
-  dailyIssues?: { filename: string; outcome: keyof typeof dailyIssueReasons }[];
+const uses: Record<string, string> = {
+  dila: "Les services de l’État, leur hiérarchie et leurs responsables actuels.",
+  hatvp: "Les mandats, activités et employeurs que les responsables publics déclarent.",
+  assemblee: "Les députés, leurs mandats, leurs commissions et leurs collaborateurs. Les ministres et leurs périodes.",
+  senat: "Les sénateurs, leurs mandats et leurs commissions.",
+  jorf: "Les nominations publiées, avec leur date et le texte exact.",
+  rne: "Sert seulement à mesurer notre précision et à savoir quels noms sont courants. Aucune fiche n’en vient.",
 };
 
 export default async function MethodPage() {
-  const [statistics, freshness, jorfCoverage, quality] = await Promise.allSettled([
-    readApi<Statistics>("/api/statistics"),
-    readApi<{ items: ImportRun[]; checks?: SourceCheck[] }>("/api/data-freshness"),
-    readApi<JorfCoverage>("/api/jorf/coverage"),
-    readApi<GraphQuality>("/api/quality"),
-  ]);
-  const dailyIssues = jorfCoverage.status === "fulfilled" ? jorfCoverage.value.dailyIssues ?? [] : [];
-  const contact = process.env.DEMOTRACK_RECTIFICATION_EMAIL?.trim();
+  const { online, figures, sources } = await readState();
+  const mail = contact();
   return (
     <div className="frame standard-page">
       <header className="page-heading">
         <div className="overline"><BookOpen size={18} aria-hidden="true" /> Transparence</div>
         <h1>Sources et méthode</h1>
-        <p>Demotrack facilite la vérification des liens professionnels et institutionnels à partir de documents identifiables.</p>
-        <Link className="text-link" href="/sources">Parcourir le catalogue des sources</Link>
+        <p>D’où viennent les informations, comment nous réunissons ce qui concerne une même personne, et ce qui peut être faux.</p>
       </header>
-      <div className="methods-layout">
+      {figures && online && (
+        <dl className="indicators indicators-three">
+          <div><dt>Personnes</dt><dd>{number.format(figures.people)}</dd></div>
+          <div><dt>Organismes</dt><dd>{number.format(figures.organizations)}</dd></div>
+          <div><dt>Fonctions documentées</dt><dd>{number.format(figures.episodes)}</dd></div>
+        </dl>
+      )}
+      {online && <p className="note search-more">Version en ligne calculée le {showDay(online.startedAt)}.</p>}
+      <div className="methods-layout method-body">
         <nav className="method-index" aria-label="Dans cette page">
-          <a href="#couverture">Couverture</a>
-          <a href="#identites">Identités et preuves</a>
-          <a href="#rectification">Rectification</a>
+          <a href="#sources">Les sources</a>
+          <a href="#rapprochement">Une personne, une fiche</a>
+          <a href="#precision">Notre précision</a>
+          <a href="#limites">Les limites</a>
+          <a href="#rectification">Corriger ou retirer</a>
         </nav>
         <div className="prose">
-          <section id="couverture">
-            <h2>Couverture et mises à jour</h2>
-            <p>La première source est le Référentiel de l’organisation administrative de l’État. La Direction de l’information légale et administrative (DILA) y publie des services, leurs rattachements et les responsables indiqués dans l’annuaire.</p>
-            <p><a className="text-link" href="https://www.data.gouv.fr/datasets/referentiel-de-lorganisation-administrative-de-letat">Consulter le référentiel de la DILA <ArrowUpRight size={16} aria-hidden="true" /></a></p>
-            <p>La couverture dépend des sources disponibles et des faits qu’elles documentent. Les indicateurs comptent les fiches de Demotrack. Plusieurs fiches peuvent correspondre à la même personne ou organisation lorsque les identifiants diffèrent entre sources. Le suivi indique la version à la source et le dernier import réussi.</p>
-            {statistics.status === "fulfilled" ? <Indicators statistics={statistics.value} /> : <Empty>Les chiffres de couverture sont temporairement indisponibles.</Empty>}
-            <h3>Derniers imports par source</h3>
-            {freshness.status === "fulfilled" ? <ImportRuns runs={freshness.value.items} /> : <Empty>Le suivi des imports est temporairement indisponible.</Empty>}
-            <h3>Derniers contrôles des producteurs</h3>
-            {freshness.status === "fulfilled" ? <SourceChecks checks={freshness.value.checks ?? []} /> : <Empty>Le suivi des contrôles est temporairement indisponible.</Empty>}
-            <p>Le registre national des entreprises de l’INPI nécessite un accès dédié. Les pièces CADA sont intégrées à réception et examinées avant publication.</p>
-            {quality.status === "fulfilled" && (
-              <>
-                <h3>Dernier contrôle de cohérence</h3>
-                <p>Le {formatDate(quality.value.checkedAt)}, le contrôle a relevé {formatNumber(quality.value.contradictoryDates)} périodes contradictoires et {formatNumber(quality.value.unresolvedIdentityGroups)} groupes de mentions à vérifier.</p>
-              </>
-            )}
-            <h3>Périodes traitées dans les stocks JORF</h3>
-            <p>Les dates indiquent la période de publication parcourue. Les actes retenus dépendent des formats et des mesures que l’importateur sait reconnaître.</p>
-            {jorfCoverage.status === "rejected" ? <Empty>Le suivi des périodes de stock est temporairement indisponible.</Empty> : jorfCoverage.value.items.length > 0 ? (
-              <dl className="definitions">
-                {jorfCoverage.value.items.map(window => (
-                  <div key={window.documentId}>
-                    <dt>Du {formatDate(window.coverageStart)} au {formatDate(window.coverageEnd)}</dt>
-                    <dd>{window.filename}</dd>
-                  </div>
-                ))}
-              </dl>
-            ) : <Empty>Aucune période de stock publiée.</Empty>}
-            {dailyIssues.length > 0 && (
-              <>
-                <h3>Éditions quotidiennes du JORF</h3>
-                <p>{dailyIssues.every(issue => issue.outcome === "announced")
-                  ? "Des éditions quotidiennes annoncées sont en attente de rattrapage."
-                  : "La couverture des éditions quotidiennes est incomplète."}</p>
-                <details open={dailyIssues.length <= 3}>
-                  <summary>Fichiers concernés</summary>
-                  <dl className="definitions">
-                    {dailyIssues.map(issue => (
-                      <div key={issue.filename}>
-                        <dt>{issue.filename}</dt>
-                        <dd>{dailyIssueReasons[issue.outcome]}</dd>
-                      </div>
-                    ))}
+          <section id="sources">
+            <h2>Les sources</h2>
+            <p>Nous n’utilisons que des données publiques, publiées sous licence ouverte. Chaque fichier lu est conservé avec sa date et son empreinte. Chaque fait renvoie à l’endroit du fichier qui l’atteste.</p>
+            <ul className="imports">
+              {sources.map((source) => (
+                <li key={source.source}>
+                  <div className="card-title"><h3>{sourceNames[source.source] ?? source.source}</h3></div>
+                  <p>{uses[source.source]}</p>
+                  <dl className="metadata">
+                    <div><dt>Dernière édition</dt><dd>{source.publishedOn ? showDay(source.publishedOn) : "Non datée"}</dd></div>
+                    <div><dt>Vérifiée le</dt><dd>{showDay(source.checkedAt)}</dd></div>
+                    <div><dt>Volume</dt><dd>{source.rows ? `${number.format(source.rows)} lignes` : "Mesure seulement"}</dd></div>
+                    <div className="metadata-full"><dt>Licence</dt><dd>{source.license}</dd></div>
                   </dl>
-                </details>
-              </>
-            )}
+                </li>
+              ))}
+            </ul>
           </section>
-          <section id="identites">
-            <h2>Identités et preuves</h2>
-            <p>Une fiche conserve l’identité telle qu’elle est documentée. Deux noms identiques signalent un homonyme possible. Un rapprochement exige une corroboration professionnelle, par exemple un identifiant fiable ou des éléments documentés concordants.</p>
-            <p>Pour les conseillers régionaux, nous comparons les noms, la fonction, la région et la date exacte de début du mandat dans deux publications indépendantes. Si les dates divergent ou si plusieurs personnes restent possibles, les fiches restent distinctes. Les pièces du rapprochement permettent de vérifier chaque publication.</p>
-            <p>Une notice biographique peut résumer plusieurs mandats parlementaires. Nous comparons le nom, la chambre et les bornes de la période aux mandats du registre, en respectant la précision des dates. Le lecteur peut consulter chaque mandat pour repérer les interruptions. Une fonction absente d’une nouvelle notice reste documentée par sa source antérieure, sauf correction ou retrait.</p>
-            <p>Pour rapprocher une mention issue d’une audition parlementaire d’une fiche issue d’un annuaire officiel, nous vérifions la concordance du nom, du rôle et de l’organisme. Les pièces permettent de consulter séparément la fonction dans l’annuaire, l’affiliation citée et les organismes associés. Deux rôles attribués à une seule personne dans la même ligne vérifiée d’une annexe d’audition peuvent aussi être rapprochés.</p>
-            <p>La date de l’audition désigne la séance lorsqu’elle est établie. La publication du rapport peut être datée séparément. La période d’exercice de l’affiliation citée reste indéterminée dans cette pièce.</p>
+          <section id="rapprochement">
+            <h2>Une personne, une fiche</h2>
+            <p>Le même nom peut désigner plusieurs personnes, et une même personne apparaît dans des dizaines de documents. Chaque nuit, un programme compare toutes les mentions de même nom.</p>
             <dl className="definitions">
-              <div><dt>Fait documenté</dt><dd>Information qu’un document atteste directement, comme un rattachement administratif.</dd></div>
-              <div><dt>Déclaration</dt><dd>Information qu’une personne ou une organisation a déclarée et qui figure dans un document publié.</dd></div>
-              <div><dt>Rapprochement</dt><dd>Lien établi entre des mentions après examen des éléments qui corroborent l’identité.</dd></div>
+              <div><dt>Ce qui réunit</dt><dd>Un identifiant officiel commun suffit. Sinon, le programme additionne des indices : un nom rare, le même ministère, le même corps, le même organisme, une fonction précédente citée dans l’acte.</dd></div>
+              <div><dt>Ce qui sépare</dt><dd>Deux dates de naissance différentes, deux identifiants officiels différents ou plus de soixante ans entre deux faits. La date de naissance ne sert qu’au calcul et n’est jamais publiée.</dd></div>
+              <div><dt>Établi</dt><dd>Un identifiant officiel, ou des indices qui laissent moins d’une chance sur cent de se tromper. Rien n’est signalé sur la fiche.</dd></div>
+              <div><dt>Probable</dt><dd>Entre neuf chances sur dix et quatre-vingt-dix-neuf sur cent d’avoir raison. L’étape porte la marque « Probable » et dit pourquoi.</dd></div>
+              <div><dt>Homonyme possible</dt><dd>En dessous, les fiches restent séparées. Chacune renvoie à l’autre.</dd></div>
             </dl>
-            <p>Une fonction observée provient d’une photographie du référentiel. Cette observation renseigne la présence dans le document à une date donnée. Le début et la fin restent inconnus quand les sources ne les précisent pas.</p>
-            <Link className="text-link" href="/mesures">Consulter les déports et les avis déontologiques</Link>
+          </section>
+          <section id="precision">
+            <h2>Notre précision</h2>
+            {figures?.precision != null && figures.recall != null ? <>
+              <p>À chaque calcul, le programme s’exerce sur les élus du Répertoire national, sans voir leur date de naissance. Elle sert ensuite à corriger la copie.</p>
+              <dl className="definitions">
+                <div><dt>{percent(figures.precision)} de rapprochements justes</dt><dd>Quand deux mentions sont réunies, il s’agit bien de la même personne dans cette proportion.</dd></div>
+                <div><dt>{percent(figures.recall)} de rapprochements trouvés</dt><dd>Le reste demeure sur deux fiches séparées, par prudence.</dd></div>
+              </dl>
+              <p>Les élus portent un nom complet et un territoire. Les documents plus pauvres peuvent donner de moins bons résultats.</p>
+            </> : <p>La précision n’a pas encore été mesurée sur cette version.</p>}
+            {figures?.manualPrecision != null && <p>Une personne a aussi vérifié {number.format(figures.manualPairs ?? 0)} paires du Journal officiel, pièces en main : {percent(figures.manualPrecision)} de rapprochements justes.</p>}
+          </section>
+          <section id="limites">
+            <h2>Les limites</h2>
+            <dl className="definitions">
+              <div><dt>Une fiche n’est jamais complète</dt><dd>Elle montre ce que disent les documents lus. Une fonction absente n’est pas une fonction cachée.</dd></div>
+              <div><dt>Une date manquante reste manquante</dt><dd>Une personne qui disparaît d’un annuaire n’a pas forcément quitté son poste. Sans document qui atteste la fin, nous écrivons « fin inconnue ».</dd></div>
+              <div><dt>Les déclarations engagent leur auteur</dt><dd>Les activités déclarées à la HATVP sont reprises telles quelles, fautes de frappe comprises.</dd></div>
+              {figures && <div><dt>Certains organismes ne sont qu’un nom</dt><dd>{number.format(figures.unidentified)} organismes cités dans une déclaration ou un acte ne sont pas encore reliés à un référentiel officiel. Un même organisme peut donc avoir plusieurs fiches.</dd></div>}
+            </dl>
           </section>
           <section id="rectification">
-            <h2>Rectification et retrait</h2>
-            <p>Pour signaler une erreur, indiquez le lien de la fiche, le fait concerné et, si vous l’avez, la référence qui permet de le vérifier. Pour exercer vos droits ou demander un retrait, utilisez le même canal.</p>
-            {contact && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact)
-              ? <p><a className="text-link" href={`mailto:${encodeURIComponent(contact).replace("%40", "@")}`}>Contacter l’équipe Demotrack <ArrowUpRight size={16} aria-hidden="true" /></a></p>
-              : <p>Adressez la demande au responsable de cette instance. Cette instance n’affiche pas d’adresse de contact.</p>}
-            <p><a className="text-link" href="https://www.cnil.fr/fr/recommandations-reutilisateurs-donnees-internet">Recommandations de la CNIL sur la réutilisation des données <ArrowUpRight size={16} aria-hidden="true" /></a></p>
+            <h2>Corriger ou retirer</h2>
+            <p>Indiquez l’adresse de la page, ce qui est faux et, si vous l’avez, un document qui le montre. Un retrait prend effet tout de suite et résiste aux calculs suivants.</p>
+            {mail ? <p><a className="text-link" href={`mailto:${mail}`}>{mail}</a></p>
+              : <p>Cette installation n’affiche pas encore d’adresse de contact.</p>}
           </section>
         </div>
       </div>
