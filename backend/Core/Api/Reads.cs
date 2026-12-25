@@ -9,6 +9,7 @@ internal sealed record DateShown(string? Raw, DateOnly On, string Precision);
 internal sealed record Reference(Guid Id, string Name);
 // Un rattachement que la source ne donne plus, avec la dernière date où elle le donnait.
 internal sealed record FormerLink(Guid Id, string Name, DateOnly SeenOn);
+internal sealed record Succession(Guid Id, string Name, DateOnly On);
 internal sealed record Presence(DateOnly From, DateOnly To, bool Current);
 
 // La pièce d'un fait. Url mène à la page exacte quand le producteur en a une, sinon au fichier.
@@ -28,7 +29,7 @@ internal sealed record HomonymShown(Guid Id, string Name, EpisodeShown? Latest);
 internal sealed record PersonShown(Guid Id, string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden,
     MatchShown[] Matches, HomonymShown[] Homonyms, EpisodeShown[] Episodes);
 internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? Siren, string? SirenLevel, Reference[] SameLegalUnit, bool Identified, string[] Names,
-    Reference[] Parents, Reference[] Children, FormerLink[] FormerParents, FormerLink[] FormerChildren, Presence? Listed, long Total, EpisodeShown[] Episodes);
+    Reference[] Parents, Reference[] Children, FormerLink[] FormerParents, FormerLink[] FormerChildren, Succession[] Replaces, Succession[] ReplacedBy, Presence? Listed, long Total, EpisodeShown[] Episodes);
 // File et Sha256 : le fichier lu, que le repère situe. Son empreinte prouve qu'il n'a pas changé.
 internal sealed record EvidenceShown(ProofShown Proof, string File, string Sha256, EpisodeShown Episode);
 
@@ -115,7 +116,7 @@ internal static class Reads
         var org = await db.QuerySingleAsync<OrgRow>(new CommandDefinition($"""
             SELECT name, kind, sector, siren, identified,
                 NOT EXISTS (SELECT FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id
-                    WHERE k.org_id = @id AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "siren")') AND NOT m.attributes ? '{Organizations.Asked}') AS deduced, (SELECT count(*) FROM {Live}.episode WHERE org_id = @id) AS total,
+                    WHERE k.org_id = @id AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "siren")') AND (NOT m.attributes ? '{Organizations.Asked}' OR k.reasons::text LIKE '%même identifiant officiel%')) AS deduced, (SELECT count(*) FROM {Live}.episode WHERE org_id = @id) AS total,
                 (SELECT array_agg(DISTINCT m.label) FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id WHERE k.org_id = @id) AS names
             FROM {Live}.org WHERE id = @id
             """, new { id }, cancellationToken: token));
@@ -129,6 +130,10 @@ internal static class Reads
                 JOIN {Live}.org p ON p.id = e.to_id AND p.kind IN ('{Operateurs.Kind}', '{Operateurs.Category.Replace("'", "''")}') JOIN {Live}.edge f ON f.from_id = p.id AND f.kind = 'rattachement' JOIN {Live}.org o ON o.id = f.to_id
             WHERE e.from_id = @id AND e.kind = 'rattachement' ORDER BY 3, 2
             """, new { id }, cancellationToken: token))).ToArray();
+        var successions = (await db.QueryAsync<(bool Newer, Guid Id, string Name, DateOnly On)>(new CommandDefinition($"""
+            SELECT e.from_id = @id, o.id, o.name, e.starts_on FROM {Live}.edge e JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
+            WHERE e.kind = 'succession' AND @id IN (e.from_id, e.to_id) ORDER BY e.starts_on DESC, o.name, o.id
+            """, new { id }, cancellationToken: token))).ToArray();
         // Un service de l'annuaire : la première et la dernière édition où il figure.
         var listed = await db.QuerySingleAsync<(DateOnly? From, DateOnly? To, bool Current)>(new CommandDefinition($"""
             SELECT min(m.first_seen), max(m.last_seen), coalesce(max(m.last_seen) >= {Recent}, false) FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id
@@ -138,7 +143,7 @@ internal static class Reads
             $"SELECT id, name FROM {Live}.org WHERE siren = @Siren AND id <> @id ORDER BY name, id LIMIT {PageSize}", new { org.Siren, id }, cancellationToken: token));
         return new(id, org.Name, org.Kind, org.Sector, org.Siren, org.Siren is null ? null : org.Deduced ? "probable" : "établi", [.. same.Select(s => new Reference(s.Id, s.Name))], org.Identified, (string[]?)org.Names ?? [],
             [.. links.Where(l => l.Parent && l.Current).Select(l => new Reference(l.Id, l.Name))], [.. links.Where(l => !l.Parent && l.Current).Select(l => new Reference(l.Id, l.Name))],
-            Former(true), Former(false), listed is ({ } from, { } to, var current) ? new(from, to, current) : null, org.Total,
+            Former(true), Former(false), Successors(true), Successors(false), listed is ({ } from, { } to, var current) ? new(from, to, current) : null, org.Total,
             await EpisodesAsync(db, $"""
                 WHERE e.org_id = @id ORDER BY s.state NOT IN ('en cours', 'à venir'),
                     CASE WHEN s.state IN ('en cours', 'à venir') THEN count(*) OVER (PARTITION BY s.state IN ('en cours', 'à venir'), lower(e.title)) END,
@@ -146,6 +151,7 @@ internal static class Reads
                 LIMIT {PageSize} OFFSET @skip
                 """, new { id, skip = (long)(page - 1) * PageSize }, token));
 
+        Succession[] Successors(bool newer) => [.. successions.Where(s => s.Newer == newer).Select(s => new Succession(s.Id, s.Name, s.On))];
         FormerLink[] Former(bool parent) => [.. links.Where(l => l.Parent == parent && !l.Current).OrderByDescending(l => l.SeenOn).Select(l => new FormerLink(l.Id, l.Name, l.SeenOn))];
     }
 

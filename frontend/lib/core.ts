@@ -5,6 +5,7 @@ export type PartialDate = { raw: string | null; on: string; precision: "day" | "
 export type Reference = { id: string; name: string };
 // Un rattachement que la source ne donne plus, et la dernière date où elle le donnait.
 export type FormerLink = Reference & { seenOn: string };
+export type Succession = Reference & { on: string };
 export type Level = "établi" | "probable";
 export type Proof = {
   id: string; source: string; url: string; exact: boolean; license: string; editionOn: string | null; checkedOn: string;
@@ -23,7 +24,7 @@ export type Person = {
 };
 export type Organization = {
   id: string; name: string; kind: string | null; sector: string | null; siren: string | null; sirenLevel: Level | null; sameLegalUnit: Reference[]; identified: boolean; names: string[];
-  parents: Reference[]; children: Reference[]; formerParents: FormerLink[]; formerChildren: FormerLink[];
+  parents: Reference[]; children: Reference[]; formerParents: FormerLink[]; formerChildren: FormerLink[]; replaces: Succession[]; replacedBy: Succession[];
   listed: { from: string; to: string; current: boolean } | null; total: number; episodes: Episode[];
 };
 export type Evidence = { proof: Proof; file: string; sha256: string; episode: Episode };

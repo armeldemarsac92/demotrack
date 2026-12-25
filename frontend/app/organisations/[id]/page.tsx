@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, ArrowRight, Building2 } from "lucide-react";
 import { EpisodeRows } from "@/components/episodes";
 import { ReportError } from "@/components/report";
-import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Organization, type Reference } from "@/lib/core";
+import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Organization, type Reference, type Succession } from "@/lib/core";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string | string[] }> };
 
@@ -22,17 +22,17 @@ export async function generateMetadata(props: Props) {
 
 const plain = (text: string) => text.normalize("NFD").replace(/[^a-z0-9]/gi, "").toLowerCase();
 
-function Links({ items }: { items: (Reference | FormerLink)[] }) {
+function Links({ items }: { items: (Reference | FormerLink | Succession)[] }) {
   return (
     <ul className="hierarchy">
-      {items.map((item) => <li key={item.id}><Link className="text-link" href={`/organisations/${item.id}`} prefetch={false}>{item.name}</Link>{"seenOn" in item && <p className="note">Jusqu’au {showDay(item.seenOn)} au moins</p>}</li>)}
+      {items.map((item) => <li key={item.id}><Link className="text-link" href={`/organisations/${item.id}`} prefetch={false}>{item.name}</Link>{"seenOn" in item && <p className="note">Jusqu’au {showDay(item.seenOn)} au moins</p>}{"on" in item && <p className="note">Le {showDay(item.on)}</p>}</li>)}
     </ul>
   );
 }
 
 export default async function OrganizationPage(props: Props) {
   const { organization, page } = await read(props);
-  const { id, name, kind, siren, parents, children, formerParents, formerChildren, listed, episodes, total } = organization;
+  const { id, name, kind, siren, parents, children, formerParents, formerChildren, replaces, replacedBy, listed, episodes, total } = organization;
   const current = episodes.filter(isActive);
   const past = episodes.filter((e) => !isActive(e));
   // Deux écritures qui ne diffèrent que par la casse ou les accents n'apprennent rien.
@@ -78,8 +78,10 @@ export default async function OrganizationPage(props: Props) {
           )}
           <ReportError path={`/organisations/${id}`} />
         </div>
-        {(parents.length + children.length + formerParents.length + formerChildren.length > 0 || names.length > 0 || organization.sameLegalUnit.length > 0) && (
+        {(parents.length + children.length + formerParents.length + formerChildren.length + replaces.length + replacedBy.length > 0 || names.length > 0 || organization.sameLegalUnit.length > 0) && (
           <aside className="profile-sidebar" aria-label="Organisation">
+            {replacedBy.length > 0 && <><h2>Remplacée par</h2><Links items={replacedBy} /></>}
+            {replaces.length > 0 && <><h2>Remplace</h2><Links items={replaces} /></>}
             {parents.length > 0 && <><h2>Rattaché à</h2><Links items={parents} /></>}
             {children.length > 0 && <><h2>Services rattachés ({children.length})</h2><Links items={children} /></>}
             {formerParents.length > 0 && <><h2>Auparavant rattaché à</h2><Links items={formerParents} /></>}

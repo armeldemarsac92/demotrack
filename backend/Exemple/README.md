@@ -9,4 +9,5 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - `search` : la réponse vide de l'API Recherche d'entreprises. Dans l'exemple, aucun employeur n'est rattaché à SIRENE.
 - Opérateurs de l'État : quatre organismes.
 - Communes : seulement celles que citent ces déclarations.
+- Fusions et intercommunalités : trois exemples.
 - `records` : la réponse vide du BODACC.
