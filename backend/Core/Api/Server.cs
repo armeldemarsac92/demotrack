@@ -13,7 +13,7 @@ internal static class Server
         var builder = WebApplication.CreateBuilder(args);
         Telemetry.Configure(builder, "demotrack");
         var configuration = builder.Configuration;
-        builder.Services.AddSingleton<IHostedService>(services => new Night(database, FileStore.Open(configuration), Fetcher.Client(), sources,
+        builder.Services.AddSingleton<IHostedService>(services => new Night(database, FileStore.Open(configuration), Fetcher.Client(configuration), sources,
             clock, configuration.GetValue("Demotrack:Night", new TimeOnly(3, 0)), services.GetRequiredService<ILogger<Night>>()) { Pairs = Golden.Read(configuration) });
         var app = builder.Build();
         app.MapGet("/api/etat", (CancellationToken token) => StateAsync(database, token));

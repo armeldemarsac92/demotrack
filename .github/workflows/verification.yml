@@ -103,6 +103,23 @@ jobs:
       - run: npm run lint
       - run: npm run build
 
+  # Une machine neuve et la commande du README, rien d'autre.
+  demarrage:
+    name: Démarrage
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker compose up --build -d
+      - name: Attendre la première version
+        run: timeout 180 sh -c 'until curl -fsS "http://localhost:5080/api/recherche?q=lecornu"; do sleep 2; done'
+      - name: Trouver une personne sur le site
+        run: |
+          curl -fsS "http://localhost:3000/recherche?q=lecornu" > page.html
+          grep -ci lecornu page.html
+      - if: ${{ failure() }}
+        run: docker compose logs
+
   budget:
     name: Budget de complexité
     runs-on: ubuntu-latest

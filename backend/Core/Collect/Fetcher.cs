@@ -7,7 +7,8 @@ internal sealed record FetchResult(string Source, int New, int Unchanged, string
 
 internal sealed class Fetcher(NpgsqlDataSource database, FileStore files, HttpClient client, TimeProvider clock)
 {
-    internal static HttpClient Client() => new()
+    // Demotrack__Sample désigne le dossier du jeu d'exemple. Sans lui, les vraies sources sont lues.
+    internal static HttpClient Client(IConfiguration configuration) => new(configuration["Demotrack:Sample"] is { Length: > 0 } sample ? new Sample(sample) : new SocketsHttpHandler())
     {
         Timeout = TimeSpan.FromMinutes(60),
         DefaultRequestHeaders = { { "User-Agent", "Demotrack/1.0" } }
