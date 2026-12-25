@@ -21,7 +21,7 @@ export type Person = {
   id: string; name: string; givenNames: string; familyName: string; usageName: string | null; level: Level; overridden: boolean;
   matches: { source: string; name: string; level: Level; reasons: string[] }[];
   homonyms: { id: string; name: string; latest: Episode | null }[];
-  votes: boolean; amendments: boolean;
+  votes: boolean; amendments: boolean; colleagues: boolean;
   episodes: Episode[];
 };
 export type Organization = {
@@ -56,6 +56,8 @@ export type Amendments = {
   items: { key: string; title: string; place: string | null; date: PartialDate | null; status: string | null; url: string; bill: string | null; billUrl: string | null }[];
   files: FileRead[];
 };
+// from et to : la période où les deux fonctions sont sûrement exercées ensemble. total : les collègues possibles, dont les premiers seulement sont donnés.
+export type Colleagues = { workplaces: { organization: Reference; mine: Episode[]; total: number; colleagues: { theirs: Episode; from: string; to: string }[] }[] };
 // year : null quand la date publiée est impossible. median : le montant du milieu, pour les marchés.
 export type Year = { year: number | null; count: number; median: number | null };
 // declared et served : les totaux. targets : des catégories de responsables, jamais des personnes.

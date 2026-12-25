@@ -352,6 +352,45 @@ public sealed class ApiTests
     }
 
     // Le vrai lecteur, sur un fichier d'essai.
+    [Theory]
+    // Alix : de mars 2019 à mars 2021. Les dates de Jean, puis la période où les deux sont sûrement en fonction.
+    [InlineData("2020-01-01", "year", "2022-01-01", "year", "2020-12-31", "2021-03-01")]
+    [InlineData("2018-01-01", "day", null, null, "2019-03-31", "2021-03-01")]
+    [InlineData("2021-03-01", "month", "2022-01-01", "day", null, null)]
+    [InlineData("2021-03-01", "day", "2022-01-01", "day", null, null)]
+    [InlineData("2015-01-01", "day", "2019-03-01", "month", null, null)]
+    [InlineData("2020-01-01", "year", "2020-01-01", "year", null, null)]
+    public async Task ColleaguesAreShownOnlyWhenTheDatesProveIt(string start, string startPrecision, string? end, string? endPrecision, string? from, string? to)
+    {
+        await using var site = await Site.OpenAsync(Content + "\n3;Paul;Ailleurs;P3;Chef;Service A;2020");
+        await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+        {
+            async Task DateAsync(string title, string name, string on, string precision, string? until, string? untilPrecision) => await db.ExecuteAsync("""
+                UPDATE live.episode e SET starts_on = @on::date, starts_precision = @precision, ends_on = @until::date, ends_precision = @untilPrecision FROM live.person p WHERE p.id = e.person_id AND p.name = @name AND e.title = @title
+                """, new { title, name, on, precision, until, untilPrecision });
+            await DateAsync("Directrice", "Alix Fictive", "2019-03-01", "month", "2021-03-01", "month");
+            await DateAsync("Chef", "Jean Exemple", start, startPrecision, end, endPrecision);
+            // Paul n'a exercé que bien avant.
+            await DateAsync("Chef", "Paul Ailleurs", "2001-01-01", "day", "2002-01-01", "day");
+        }
+        var id = (await site.GetAsync("recherche?type=personne&q=fictive")).GetProperty("data")[0].GetProperty("id").GetString();
+        // Un simple libellé peut désigner plusieurs employeurs.
+        Assert.Empty(await WorkplacesAsync());
+        await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+            await db.ExecuteAsync("UPDATE live.org SET identified = true");
+
+        var places = await WorkplacesAsync();
+        Assert.Equal(from is not null, (await site.GetAsync($"personnes/{id}")).GetProperty("data").GetProperty("colleagues").GetBoolean());
+        Assert.Equal(from is null ? 0 : 1, places.Length);
+        if (from is null)
+            return;
+        var colleague = Assert.Single(places[0].GetProperty("colleagues").EnumerateArray());
+        Assert.Equal(("Jean Exemple", from, to), (colleague.GetProperty("theirs").GetProperty("person").GetProperty("name").GetString(), colleague.GetProperty("from").GetString(), colleague.GetProperty("to").GetString()));
+        Assert.All(places[0].GetProperty("mine").EnumerateArray().Append(colleague.GetProperty("theirs")), e => Assert.NotEmpty(e.GetProperty("proofs").EnumerateArray()));
+
+        async Task<JsonElement[]> WorkplacesAsync() => [.. (await site.GetAsync($"personnes/{id}/collegues")).GetProperty("data").GetProperty("workplaces").EnumerateArray()];
+    }
+
     private sealed class Copy(Source reader, RemoteFile file) : Source
     {
         internal override string Name => reader.Name;

@@ -206,3 +206,14 @@ test("trouver le chemin entre deux personnes, chaque étape avec sa période et 
   await steps.first().getByRole("link", { name: /^Pièce/ }).first().click();
   await expect(page.getByRole("link", { name: /officiel/ }).first()).toBeVisible();
 });
+
+test("voir les collègues possibles d’une personne, avec leur période et leur pièce", async ({ page }) => {
+  await search(page, "riallot", /Annie RIALLOT/i);
+  await page.getByRole("link", { name: "Collègues possibles" }).click();
+  const place = page.getByRole("region", { name: "Cour de justice de la République" });
+  await expect(place.getByRole("link", { name: /Rémy HEITZ/i })).toBeVisible();
+  await expect(place.getByText(/^En même temps, au moins (de|en) /).first()).toBeVisible();
+  await fitsTheScreen(page);
+  await place.getByRole("link", { name: /^Pièce/ }).first().click();
+  await expect(page).toHaveURL(/\/preuves\//);
+});
