@@ -144,7 +144,7 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
                     c.card.Any(m => touched.Contains(m.Mention)) }));
         await WriteAsync("person_member", ["mention_id", "source", "record_key", "person_id", "level", "score", "reasons"],
             matching.Cards.SelectMany((card, i) => card.Select(m => new object?[] { m.Mention, mentions[m.Mention].Source, mentions[m.Mention].Key, personIds[i],
-                Level(m.Established), m.Score, m.Reasons })));
+                Level(m.Established), m.Score, m.Reasons })).Concat(Followers()));
         await WriteAsync("edge", ["id", "kind", "from_kind", "from_id", "to_kind", "to_id", "score", "reasons"],
             matching.Homonyms.Select(h => new object?[] { Ids.From("homonyme", personIds[h.First].ToString(), personIds[h.Second].ToString()), "homonyme possible",
                 "personne", personIds[h.First], "personne", personIds[h.Second], h.Score, new[] { h.Reason } }));
@@ -211,6 +211,15 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
         await transaction.CommitAsync(token);
         Step("précision");
         return (Precision.Measure(population, rarity), OrganizationCard.Count(organizations), episodes.Count(e => e.Proofs.Any(p => p.Fact.Kind == Notices.Kind)));
+
+        IEnumerable<object?[]> Followers()
+        {
+            var cards = matching.Cards.SelectMany((card, i) => card.SelectMany(m => mentions[m.Mention].Identifiers.Select(id => (id, m.Mention, i)))).GroupBy(x => x.id)
+                .ToDictionary(g => g.Key, g => personIds[g.MinBy(x => x.Mention).i]);
+            foreach (var follower in inputs.Nameless)
+                foreach (var card in follower.Identifiers.Where(cards.ContainsKey).Take(1))
+                    yield return [follower.Id, follower.Source, follower.Key, cards[card], Level(true), null, Array.Empty<string>()];
+        }
 
         static IEnumerable<(string Kind, Guid Id, string Text, string Normalized, float Weight)> Texts(string kind, Guid id, float weight, params string?[] texts) =>
             texts.OfType<string>().Select(text => (kind, id, text, Names.Label(text), weight));

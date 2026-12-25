@@ -125,10 +125,12 @@ internal sealed class Reader(NpgsqlDataSource database, FileStore files)
         foreach (var table in Tables)
         {
             var columns = string.Join(", ", [.. SharedColumns, .. table.Columns]);
+            // Le site lit ces deux tables sans copie : une ligne nouvelle attend le calcul suivant pour y paraître.
+            var (since, next) = table.Name is "activity" or "participation" ? (", since_build", ", (SELECT coalesce(max(id), 0) + 1 FROM core.build)") : ("", "");
             // La preuve gardée est celle de l'édition la plus récente. À date égale, la plus petite l'emporte.
             await db.ExecuteAsync(new CommandDefinition($"""
-                INSERT INTO core.{table.Name} AS kept ({columns})
-                SELECT DISTINCT ON (id) {columns} FROM pg_temp.{table.Name} ORDER BY id, locator COLLATE "C"
+                INSERT INTO core.{table.Name} AS kept ({columns}{since})
+                SELECT DISTINCT ON (id) {columns}{next} FROM pg_temp.{table.Name} ORDER BY id, locator COLLATE "C"
                 ON CONFLICT (id) DO UPDATE SET
                     first_seen = least(kept.first_seen, excluded.first_seen),
                     last_seen = greatest(kept.last_seen, excluded.last_seen),
