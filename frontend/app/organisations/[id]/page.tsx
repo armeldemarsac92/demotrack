@@ -3,10 +3,11 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, ArrowRight, Building2, FileText } from "lucide-react";
 import { EpisodeRows, Overridden } from "@/components/episodes";
+import { AccountRows } from "@/components/accounts";
 import { ContractRows, ContractYears } from "@/components/contracts";
 import { Clients, LobbyRows, LobbyYears } from "@/components/lobbying";
 import { ReportError } from "@/components/report";
-import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Link as ProvenLink, type Contracts, type Lobbies, type Organization, type Reference, type Succession } from "@/lib/core";
+import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Link as ProvenLink, type Contracts, type Lobbies, type Organization, type Reference, type Succession, type Account } from "@/lib/core";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string | string[] }> };
 
@@ -48,9 +49,10 @@ function Links({ items }: { items: (Reference | ProvenLink | FormerLink | Succes
 export default async function OrganizationPage(props: Props) {
   const { organization, page } = await read(props);
   const { id, name, kind, siren, association, parents, children, formerParents, formerChildren, formerNames, replaces, replacedBy, listed, episodes, total } = organization;
-  const [declared, served, awarded, won] = page === 1 ? await Promise.all([
+  const [declared, served, awarded, won, accounts] = page === 1 ? await Promise.all([
     readCore<Lobbies>(`organismes/${id}/lobbying?limite=3`), readCore<Lobbies>(`organismes/${id}/lobbying?role=client&limite=3`),
     readCore<Contracts>(`organismes/${id}/marches?limite=3`), readCore<Contracts>(`organismes/${id}/marches?role=titulaire&limite=3`),
+    readCore<Account[]>(`organismes/${id}/comptes`),
   ]) : [];
   const current = episodes.filter(isActive);
   const past = episodes.filter((e) => !isActive(e));
@@ -138,6 +140,14 @@ export default async function OrganizationPage(props: Props) {
                 <ContractRows items={won.items} />
                 <p><Link className="text-link" href={`/organisations/${id}/marches?role=titulaire`} prefetch={false}>Voir tous les marchés obtenus</Link></p>
               </>}
+            </section>
+          )}
+          {accounts && accounts.length > 0 && (
+            <section className="profile-section" aria-labelledby="comptes">
+              <h2 id="comptes">Comptes déposés</h2>
+              <p>Un dépôt prouve que l’organisme existait à cette date, et sous quel nom. Les montants ne sont pas repris.</p>
+              <AccountRows accounts={accounts.slice(0, 3)} />
+              {accounts.length > 3 && <details className="more"><summary>{accounts.length - 3} dépôt{accounts.length > 4 && "s"} plus ancien{accounts.length > 4 && "s"}</summary><AccountRows accounts={accounts.slice(3)} /></details>}
             </section>
           )}
           <ReportError path={`/organisations/${id}`} />

@@ -1,0 +1,25 @@
+using Dapper;
+using Demotrack.Core.Build;
+using Demotrack.Core.Sources;
+using Npgsql;
+
+namespace Demotrack.Core.Api;
+
+// Name : le nom écrit dans le dépôt. Closed : la clôture de l'exercice.
+internal sealed record AccountShown(string Name, DateShown Closed, string Source, string Url);
+
+// Les comptes déposés par un organisme : ils prouvent qu'il existait à cette date, et sous quel nom.
+internal static class Accounts
+{
+    private sealed record Row(string Name, string Raw, DateOnly On, string Precision, string Source, string Url);
+
+    internal static async Task<AccountShown[]?> ReadAsync(NpgsqlConnection db, Guid asked, CancellationToken token)
+    {
+        if (await Reads.CurrentAsync(db, "org", asked, token) is not { } id)
+            return null;
+        return [.. (await db.QueryAsync<Row>(new CommandDefinition($"""
+            SELECT a.title AS name, a.starts_raw AS raw, a.starts_on AS "on", a.starts_precision AS precision, a.source, a.details->>'page' AS url FROM core.activity a WHERE a.id IN (SELECT activity_id FROM core.participation
+                WHERE org_id = ANY (ARRAY(SELECT mention_id FROM {Database.Live}.org_member WHERE org_id = @id)) AND role = '{Deposit.Depositor}' AND {Ballots.Published}) ORDER BY a.starts_on DESC, a.source, a.title
+            """, new { id }, cancellationToken: token))).Select(r => new AccountShown(r.Name, new(r.Raw, r.On, r.Precision), r.Source, r.Url))];
+    }
+}

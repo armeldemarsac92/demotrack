@@ -161,3 +161,10 @@ test("voir le mandat et la fonction exécutive d’une conseillère régionale",
   await expect(page.getByRole("heading", { name: "Présidente de la Région" })).toBeVisible();
   await fitsTheScreen(page);
 });
+
+test("un dépôt de comptes confirme le nom d’un organisme à une date", async ({ page }) => {
+  await search(page, "totalenergies", /^TOTALENERGIES SE$/i);
+  const section = page.getByRole("region", { name: "Comptes déposés" });
+  await expect(section.getByText("FONDATION D'ENTREPRISE TOTAL").first()).toBeVisible();
+  await expect(section.getByRole("link", { name: /exercice clos le 31 décembre 2011/ })).toHaveAttribute("href", "https://www.journal-officiel.gouv.fr/pages/associations-detail-annonce/?q.id=id:542051180_31122011");
+});
