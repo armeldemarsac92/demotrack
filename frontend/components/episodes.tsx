@@ -18,6 +18,11 @@ const natures: Record<string, string> = {
 const producer = (proof: Proof, among: Proof[] = []) => (sourceNames[proof.source] ?? proof.source)
   + (proof.editionOn && among.some((other) => other !== proof && other.source === proof.source) ? `, ${showDay(proof.editionOn)}` : "");
 
+// Une fiche réunie ou séparée à la main le dit.
+export function Overridden() {
+  return <p className="explain">Une décision manuelle s’applique à cette fiche : un rapprochement y a été corrigé à la main.</p>;
+}
+
 export function OfficialLink({ proof }: { proof: Proof }) {
   return (
     <a className="text-link" href={proof.url} rel="noreferrer">
@@ -64,6 +69,12 @@ function Doubt({ episode }: { episode: Episode }) {
   return <p className="doubt"><strong>Probablement la même personne.</strong>{reasons && ` ${capital(explain(reasons))}.`}</p>;
 }
 
+// L'organisme cité par son seul nom : la fiche ouverte est sans doute la bonne, et la raison est dite.
+export function OrganizationDoubt({ episode }: { episode: Episode }) {
+  if (!episode.organizationReasons) return null;
+  return <p className="note">Organisme probable : {explain(episode.organizationReasons)}.</p>;
+}
+
 // Une fonction dans une carrière : ce qui a été exercé, où, quand et d'après quoi.
 export function CareerStep({ episode }: { episode: Episode }) {
   return (
@@ -75,6 +86,7 @@ export function CareerStep({ episode }: { episode: Episode }) {
       </div>
       <h3>{capital(episode.title)}</h3>
       {episode.organization && <p><Link className="text-link" href={`/organisations/${episode.organization.id}`} prefetch={false}>{episode.organization.name}</Link></p>}
+      <OrganizationDoubt episode={episode} />
       {episode.employer && <p>Auprès de <Link className="text-link" href={`/personnes/${episode.employer.id}`} prefetch={false}>{episode.employer.name}</Link></p>}
       <p className="episode-period">{showPeriod(episode)}</p>
       <Doubt episode={episode} />
@@ -93,6 +105,7 @@ export function EpisodeRows({ episodes, people = false }: { episodes: Episode[];
           <strong>{capital(episode.title)}</strong>
           {!people && episode.organization && <>, <Link className="text-link" href={`/organisations/${episode.organization.id}`} prefetch={false}>{episode.organization.name}</Link></>}
           <p className="note">{showPeriod(episode)}</p>
+          <OrganizationDoubt episode={episode} />
           <Doubt episode={episode} />
           <p className="proof-links">
             <FileText size={15} aria-hidden="true" />

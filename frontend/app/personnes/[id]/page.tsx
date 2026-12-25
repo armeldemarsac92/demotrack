@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { UserRound } from "lucide-react";
-import { CareerStep, EpisodeRows } from "@/components/episodes";
+import { CareerStep, EpisodeRows, Overridden } from "@/components/episodes";
 import { ReportError } from "@/components/report";
 import { isActive, isId, readCore, summarize, type Person } from "@/lib/core";
 
@@ -36,6 +36,7 @@ export default async function PersonPage(props: Props) {
         {person.usageName && <p>Nom d’usage : {person.usageName}</p>}
       </header>
       <div className="person-sections">
+        {person.overridden && <Overridden />}
         {person.episodes.some((e) => e.level === "probable") && (
           <p className="explain"><span className="tag tag-doubt">Probable</span> Certains documents donnent un nom sans rien qui identifie la personne. Quand plusieurs indices concordent, nous les réunissons ici, avec au moins neuf chances sur dix d’avoir raison. Chaque étape concernée porte cette marque et dit pourquoi.</p>
         )}
