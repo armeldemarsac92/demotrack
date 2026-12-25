@@ -7,6 +7,7 @@ internal sealed record When(string? Raw, DateOnly On, string Precision)
     private DateOnly First => Precision switch { "year" => new(On.Year, 1, 1), "month" => new(On.Year, On.Month, 1), _ => On };
 
     internal bool Meets(When other) => First <= other.Last && other.First <= Last;
+    internal bool Within(When other, int days) => First <= other.Last.AddDays(days) && other.First <= Last.AddDays(days);
     internal bool IsAfter(When other) => First > other.Last;
     internal int Rank => Precision switch { "day" => 0, "month" => 1, _ => 2 };
 }
@@ -67,6 +68,7 @@ internal static class Episodes
             episodes.AddRange(same);
         }
         JoinCitedActs(episodes);
+        JoinSameStart(episodes);
         foreach (var (old, current) in older)
             episodes.First(e => e.Contains(current)).Add(old with { Fact = old.Fact with { StartsOn = null, EndsOn = null } });
         return episodes;
@@ -102,10 +104,30 @@ internal static class Episodes
                      from act in episodes where act[0].Org is null && citing.Any(c => act.Any(a => SameAct(a, c))) && !citing.Any(c => act.Any(a => Contradicts(a, c)))
                      let share = Share(citing[0], act[0]) where share >= 0.5 select (citing, act, share)).ToArray();
         foreach (var (citing, act, share) in pairs.Where(p => pairs.Count(o => (o.citing == p.citing || o.act == p.act) && o.share >= p.share) == 1))
+            Join(episodes, citing, act);
+    }
+
+    // Une pièce qui ne nomme pas l'organisme à part (« ministre de l'intérieur ») dit la même fonction que celle qui a commencé
+    // au même moment, si l'une et l'autre emploient les mêmes mots. Une seule candidate, sinon rien.
+    private static void JoinSameStart(List<List<Placed>> episodes)
+    {
+        foreach (var bare in episodes.Where(e => e[0].Org is null).OrderBy(e => e.Min(f => f.Fact.Id)).ToArray())
         {
-            citing.AddRange(act);
-            episodes.Remove(act);
+            var found = (from named in episodes where named[0].Org is not null && named.Any(n => bare.Any(b => StartTogether(n, b))) && !named.Any(n => bare.Any(b => Contradicts(n, b)))
+                         let share = named[0].Function == bare[0].Function ? 1 : Covered(bare[0], named[0]) < 2 / 3.0 ? 0 : Share(named[0], bare[0]) where share >= 0.5 select (named, share)).ToArray();
+            if (found.Where(f => f.share == found.Max(o => o.share)).ToArray() is [var only])
+                Join(episodes, only.named, bare);
         }
+    }
+
+    // Un acte de nomination est signé au plus un mois avant ou après la prise de fonctions.
+    private static bool StartTogether(Placed named, Placed bare) => named.Start is { } start && !bare.EndsOffice
+        && (bare.Start is { } other ? start.Meets(other) : bare.Signed is { } signed && signed.Within(start, 31));
+
+    private static void Join(List<List<Placed>> episodes, List<Placed> kept, List<Placed> joined)
+    {
+        kept.AddRange(joined);
+        episodes.Remove(joined);
     }
 
     private static double Share(Placed citing, Placed act)
@@ -113,6 +135,13 @@ internal static class Episodes
         var (title, text) = (citing.Function.Split(' '), act.Function.Split(' ').ToHashSet());
         var rest = Candidate.Comparable(citing.OrgLabel ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).Except(title).ToArray();
         return rest.Length == 0 || !title.All(text.Contains) ? 0 : (double)rest.Count(text.Contains) / rest.Length;
+    }
+
+    // La part des mots de la pièce qui se retrouvent dans l'intitulé ou l'organisme de l'autre.
+    private static double Covered(Placed bare, Placed named)
+    {
+        var words = bare.Function.Split(' ').Distinct().ToArray();
+        return (double)words.Intersect($"{named.Function} {Candidate.Comparable(named.OrgLabel ?? "")}".Split(' ')).Count() / words.Length;
     }
 
     private static Episode Assemble(List<Placed> facts)

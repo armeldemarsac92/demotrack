@@ -81,6 +81,29 @@ public sealed class EpisodesTests
         Assert.Equal(("2020-03-01", 2), (episode.Start!.Raw, episode.Proofs.Length));
     }
 
+    [Fact]
+    public void AnActJoinsTheOfficeThatStartsWithIt()
+    {
+        var facts = new[] { Office("Ministre", "2022-05-21", "2022-07-04"), Office("Ministre", "2022-07-05", "2024-01-09"),
+            Act("ministre de l'intérieur", "ACTE1", "2022-05-20"), Act("ministre de l'intérieur", "ACTE2", "2022-07-04"), Act("ministre de l'intérieur", "ACTE3", "2025-10-05") };
+        // Deux nominations successives au même intitulé restent deux épisodes, et un acte sans fonction au même moment reste seul.
+        var episodes = Episodes.Build(facts).OrderBy(e => e.Start is null).ThenBy(e => e.Start?.On).ToArray();
+        Assert.Equal(["ACTE1", "ACTE2", "ACTE3"], episodes.Select(e => e.Proofs[^1].Fact.Key));
+        Assert.Equal([2, 2, 1], episodes.Select(e => e.Proofs.Length));
+        Assert.Equal(episodes.Select(e => e.Id).Order(), Episodes.Build(facts.Reverse()).Select(e => e.Id));
+    }
+
+    [Theory]
+    [InlineData("ministre de l'intérieur", "2022-05", "2024-01", 1)]
+    [InlineData("ministre", "2022-05", "2024-01", 1)]
+    [InlineData("ministre de l'intérieur", "2022-05", "2024-03", 2)]
+    [InlineData("ministre de l'intérieur", "2023-05", "2024-01", 2)]
+    [InlineData("vice-ministre de la région, de la mer et de l'intérieur", "2022-05", "2024-01", 2)]
+    public void AFunctionWithoutItsOrganizationJoinsTheSameOneWhenDatesAgree(string title, string starts, string ends, int expected) =>
+        Assert.Equal(expected, Episodes.Build([Office("Ministre", "2022-05-21", "2024-01-09"), Place(title, null, [], [], starts, ends)]).Length);
+
+    private Placed Office(string title, string starts, string ends) => Place(title, "Ministère de l'intérieur", [], [], starts, ends);
+
     private Placed Directory(string title, string org, string cites) => Place(title, org, [cites], new Dictionary<string, string>());
 
     private Placed Act(string title, string act, string signed, string? starts = null, string? ends = null, bool ending = false)
