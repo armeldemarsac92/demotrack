@@ -1,0 +1,65 @@
+{
+ "marches": [
+  {
+   "procedure": "Procédure adaptée",
+   "modifications": [],
+   "nature": "MARCHE",
+   "codeCPV": "79900000",
+   "dureeMois": "10",
+   "datePublicationDonnees": "2020-11-30",
+   "titulaires": [
+    {
+     "typeIdentifiant": "HORS_UE",
+     "id": "BE044865261500001",
+     "denominationSociale": "RDC Environment S.A"
+    }
+   ],
+   "id": "20202020S2164100",
+   "formePrix": "Ferme",
+   "dateNotification": "2020-11-30",
+   "objet": "Réalisation de la revue critique de l'évaluation environnementale (ACV) comparative du système de distribution en vrac vs pré-emballé. ",
+   "montant": 13350.0,
+   "acheteur.id": "38529030900454",
+   "source": "marches-publics.info",
+   "lieuExecution": {
+    "code": "02",
+    "typeCode": "CODE DEPARTEMENT",
+    "nom": "(02) Aisne"
+   }
+  },
+  {
+   "procedure": "Appel d'offres ouvert",
+   "modifications": [
+    {
+     "objetModification": "Modification montants/durée no1 suite à la reconduction expresse de la période no2",
+     "dateNotificationModification": "2022-01-28+01:00",
+     "dureeMois": "24"
+    }
+   ],
+   "nature": "Accord-cadre",
+   "codeCPV": "44211100-3",
+   "dureeMois": "48",
+   "datePublicationDonnees": "2021-02-10",
+   "titulaires": [
+    {
+     "typeIdentifiant": "SIRET",
+     "id": "68555065900104",
+     "denominationSociale": "ALGECO SAS"
+    }
+   ],
+   "id": "202119V1371-0101",
+   "formePrix": "Révisable",
+   "dateNotification": "2021-01-15",
+   "objet": "LOT 1 LOCATION MODULAIRES STANDARDS POUR LES BESOINS RECURRENTS VILLE DE NICE",
+   "montant": 1800000.0,
+   "acheteur.id": "21060088800015",
+   "uid": "21060088800015202119V1371-0101",
+   "source": "data.gouv.fr_pes",
+   "lieuExecution": {
+    "code": "06364",
+    "typeCode": "Code postal",
+    "nom": "NICE"
+   }
+  }
+ ]
+}

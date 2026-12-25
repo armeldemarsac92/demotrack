@@ -159,7 +159,8 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
         await WriteAsync("org", ["id", "name", "kind", "siren", "identified", "overridden"],
             organizations.Select((card, i) => new object?[] { orgIds[i], card.Name, card.Kind, card.Siren, card.Identified, card.Members.Any(m => touched.Contains(m.Mention.Id)) }));
         await WriteAsync("org_member", ["mention_id", "source", "record_key", "org_id", "level", "reasons"],
-            organizations.SelectMany((card, i) => card.Members.Select(m => new object?[] { m.Mention.Id, m.Mention.Source, m.Mention.Key, orgIds[i], Level(m.Established), m.Reasons })));
+            organizations.SelectMany((card, i) => card.Members.Select(m => new object?[] { m.Mention.Id, m.Mention.Source, m.Mention.Key, orgIds[i], Level(m.Established), m.Reasons }))
+                .Concat(OrganizationCard.Follow(organizations, inputs.NamelessOrganizations).Select(f => new object?[] { f.Mention.Id, f.Mention.Source, f.Mention.Key, orgIds[f.Card], Level(true), new[] { f.Reason } })));
 
         Step("épisodes");
         var people = matching.Cards.SelectMany((card, i) => card.Select(m => (m, i))).ToDictionary(x => x.m.Mention, x => (Card: personIds[x.i], x.m.Established));

@@ -83,7 +83,7 @@ internal abstract class LookupSource : Source
     internal sealed override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) => Task.FromResult<IReadOnlyList<RemoteFile>>([]);
 
     // Ce qu'il faut demander, lu en base.
-    internal virtual string Asking => "SELECT DISTINCT label FROM core.org_mention WHERE identifiers = '[]'";
+    internal virtual string Asking => "SELECT DISTINCT label FROM core.org_mention WHERE identifiers = '[]' AND label <> ''";
 
     // Au bout de combien de temps reposer la question. Vide : jamais.
     internal virtual TimeSpan? Renew => null;
@@ -93,5 +93,5 @@ internal abstract class LookupSource : Source
 
 internal static class Registry
 {
-    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp(), new Assemblee(), new ScrutinsAssemblee(), new AmendementsAssemblee(), new AmendementsSenat(), new Lobbying(), new Senat(), new ScrutinsSenat(), new Jorf(), new Rne(), new Communes(), new Operateurs(), new Entreprises(), new Bodacc(), new Associations(), new SireneHistorique()];
+    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp(), new Assemblee(), new ScrutinsAssemblee(), new AmendementsAssemblee(), new AmendementsSenat(), new Lobbying(), new Marches(), new Senat(), new ScrutinsSenat(), new Jorf(), new Rne(), new Communes(), new Operateurs(), new Entreprises(), new Bodacc(), new Associations(), new SireneHistorique()];
 }
