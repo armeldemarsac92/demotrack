@@ -11,5 +11,6 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Communes : seulement celles que citent ces déclarations.
 - Fusions et intercommunalités : trois exemples.
 - Historique SIRENE : douze organismes, dont Orange, Engie et le Crédit du Nord.
+- Scrutins de l'Assemblée : cinq, dont celui du 3 juillet 2012, où Marie-Arlette Carlotti figure parmi les non-votants.
 - Associations : neuf lignes du répertoire national, sans les adresses.
 - `records` : la réponse vide du BODACC.

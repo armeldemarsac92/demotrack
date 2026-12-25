@@ -20,6 +20,7 @@ const uses: Record<string, string> = {
   operateurs: "Les opérateurs de l’État, leur programme budgétaire et le ministère qui le porte.",
   bodacc: "Les dirigeants publiés par les entreprises, pour confirmer une fonction déclarée.",
   hatvp: "Les mandats, activités et employeurs que les responsables publics déclarent.",
+  "assemblee-scrutins": "Les scrutins publics depuis juillet 2012, avec la position de chaque député nommé. Jusqu’en 2016, une partie des scrutins ne nomme que les députés en désaccord avec leur groupe.",
   assemblee: "Les députés, leurs mandats, leurs commissions et leurs collaborateurs. Les ministres et leurs périodes.",
   senat: "Les sénateurs, leurs mandats et leurs commissions.",
   jorf: "Les nominations publiées, avec leur date et le texte exact.",

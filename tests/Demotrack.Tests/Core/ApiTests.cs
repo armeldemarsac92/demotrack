@@ -3,6 +3,9 @@ using System.Text.Json;
 using Dapper;
 using Demotrack.Core.Api;
 using Demotrack.Core.Build;
+using Demotrack.Core.Collect;
+using Demotrack.Core.Reading;
+using Demotrack.Core.Sources;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
@@ -141,6 +144,52 @@ public sealed class ApiTests
         Assert.Equal(("W1", "2026-11-20"), (association.GetProperty("number").GetString(), association.GetProperty("closed").GetString()));
         var proof = (await site.GetAsync($"preuves/{association.GetProperty("id").GetString()}")).GetProperty("data");
         Assert.Equal(("ligne 9", id), (proof.GetProperty("proof").GetProperty("locator").GetString(), proof.GetProperty("registration").GetProperty("organization").GetProperty("id").GetString()));
+    }
+
+    [Fact]
+    public async Task ABallotNamesTheVotersWhoHaveACardUntilTheyAreWithdrawn()
+    {
+        await using var site = await Site.OpenAsync(Content);
+        const string url = "https://exemple.test/scrutins";
+        site.Fixture.Web.Files[url] = ((MemoryStream)Extrait.ZipFolder("scrutins")).ToArray();
+        var source = new Ballot(new("17", url, new(2026, 12, 1)));
+        Assert.Null(Assert.Single(await site.Fixture.FetchAsync(true, source)).Error);
+        Assert.Null(Assert.Single(await site.Fixture.ReadAsync(source)).Error);
+        await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+            await db.ExecuteAsync("""UPDATE core.person_mention SET identifiers = '[{"authority": "assemblee", "value": "PA840159"}]' WHERE raw_name = 'Alix Fictive'""");
+        // Un scrutin lu la nuit ne paraît qu'avec le calcul publié, et repart avec lui.
+        Assert.Equal(HttpStatusCode.NotFound, (await site.Client.GetAsync("scrutins/VTANR5L17V10349")).StatusCode);
+        await site.Fixture.BuildAsync();
+        var builder = new Builder(site.Fixture.Database.Source, site.Fixture.Files, site.Fixture.Clock);
+        await builder.RestoreAsync(default);
+        Assert.Equal(HttpStatusCode.NotFound, (await site.Client.GetAsync("scrutins/VTANR5L17V10349")).StatusCode);
+        await builder.RestoreAsync(default);
+
+        var ballot = (await site.GetAsync("scrutins/VTANR5L17V10349")).GetProperty("data");
+        Assert.All(ballot.GetProperty("tallies").EnumerateArray(), t => Assert.Equal(t.GetProperty("published").GetInt32(), t.GetProperty("named").GetInt32()));
+        Assert.Equal(["Alix Fictive"], Voters(ballot));
+        // Un votant sans fiche reste compté, et n'en crée pas une.
+        Assert.Equal(14, ballot.GetProperty("votes").GetArrayLength());
+        Assert.Equal(new[] { 2 }, await site.Fixture.ReadAsync<int>("SELECT count(*)::int FROM live.person"));
+        Assert.Equal(HttpStatusCode.NotFound, (await site.Client.GetAsync("scrutins/inconnu")).StatusCode);
+
+        // Un votant sans nom ne fait pas vivre une fiche à lui seul.
+        await Withdrawals.WithdrawAsync(site.Fixture.Database.Source, "essai", "1", "Demande reçue.", site.Fixture.Clock.Now, default);
+        Assert.Empty(Voters((await site.GetAsync("scrutins/VTANR5L17V10349")).GetProperty("data")));
+        Assert.Equal(["Jean Exemple"], await site.Fixture.ReadAsync<string>("SELECT name FROM live.person"));
+
+        static string[] Voters(JsonElement ballot) => [.. ballot.GetProperty("votes").EnumerateArray().Select(v => v.GetProperty("person")).Where(p => p.ValueKind == JsonValueKind.Object).Select(p => p.GetProperty("name").GetString()!)];
+    }
+
+    // Le vrai lecteur, sur un fichier d'essai.
+    private sealed class Ballot(RemoteFile file) : Source
+    {
+        private readonly ScrutinsAssemblee reader = new();
+        internal override string Name => reader.Name;
+        internal override string License => reader.License;
+        internal override int ReaderVersion => reader.ReaderVersion;
+        internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) => Task.FromResult<IReadOnlyList<RemoteFile>>([file]);
+        internal override IEnumerable<Row> Read(Stream content, Edition edition) => reader.Read(content, edition);
     }
 
     [Fact]
