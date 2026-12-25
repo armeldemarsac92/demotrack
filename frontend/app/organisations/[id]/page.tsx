@@ -60,7 +60,7 @@ export default async function OrganizationPage(props: Props) {
         {siren && (
           <p>
             <a className="text-link" href={`https://annuaire-entreprises.data.gouv.fr/entreprise/${siren}`} rel="noreferrer">SIREN {siren}</a>
-            {organization.sirenLevel === "probable" && ", probable : seul organisme de ce nom au répertoire officiel"}
+            {organization.sirenLevel === "probable" && (organization.chosen ? ", probable : choisi par un modèle de langage entre des organismes du même nom" : ", probable : seul organisme de ce nom au répertoire officiel")}
           </p>
         )}
         {association && (

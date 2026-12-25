@@ -37,7 +37,7 @@ internal sealed record MatchShown(string Source, string Name, string Level, stri
 internal sealed record HomonymShown(Guid Id, string Name, EpisodeShown? Latest);
 internal sealed record PersonShown(Guid Id, string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden,
     MatchShown[] Matches, HomonymShown[] Homonyms, EpisodeShown[] Episodes);
-internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? Siren, string? SirenLevel, Reference[] SameLegalUnit, bool Identified, bool Overridden, string[] Names,
+internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? Siren, string? SirenLevel, bool Chosen, Reference[] SameLegalUnit, bool Identified, bool Overridden, string[] Names,
     LinkShown[] Parents, LinkShown[] Children, FormerLink[] FormerParents, FormerLink[] FormerChildren, Registered? Association, FormerName[] FormerNames, Succession[] Replaces, Succession[] ReplacedBy, Presence? Listed, long Total, EpisodeShown[] Episodes);
 // File et Sha256 : le fichier lu, que le repère situe. Son empreinte prouve qu'il n'a pas changé.
 // Elle atteste une fonction, un lien entre deux organismes, un changement de nom ou l'inscription d'une association.
@@ -101,7 +101,7 @@ internal static class Reads
     private sealed record LinkRow(string File, string Sha256, string Source, string? Page, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string Excerpt,
         string Kind, Guid FromId, string From, Guid ToId, string To, DateOnly? StartsOn, DateOnly? EndsOn, string? Label, string? Next);
     private sealed record PersonRow(string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden);
-    private sealed record OrgRow(string Name, string? Kind, string? Sector, string? Siren, bool Identified, bool Overridden, bool Deduced, long Total, Array? Names);
+    private sealed record OrgRow(string Name, string? Kind, string? Sector, string? Siren, bool Identified, bool Overridden, bool Deduced, bool Chosen, long Total, Array? Names);
 
     // La fiche actuelle, même quand l'adresse demandée est une ancienne.
     private static Task<Guid?> CurrentAsync(NpgsqlConnection db, string kind, Guid id, CancellationToken token) => db.ExecuteScalarAsync<Guid?>(new CommandDefinition($"""
@@ -143,7 +143,8 @@ internal static class Reads
         var org = await db.QuerySingleAsync<OrgRow>(new CommandDefinition($"""
             SELECT name, kind, sector, siren, identified, overridden,
                 NOT EXISTS (SELECT FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id
-                    WHERE k.org_id = @id AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "siren" || @.authority == "insee:COMM")') AND NOT m.attributes ? '{Organizations.Asked}') AS deduced, (SELECT count(*) FROM {Live}.episode WHERE org_id = @id) AS total,
+                    WHERE k.org_id = @id AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "siren" || @.authority == "insee:COMM")') AND NOT m.attributes ? '{Organizations.Asked}') AS deduced,
+                EXISTS (SELECT FROM {Live}.org_member WHERE org_id = @id AND '{Dilemma.Reason}' = ANY (reasons)) AS chosen, (SELECT count(*) FROM {Live}.episode WHERE org_id = @id) AS total,
                 (SELECT array_agg(DISTINCT m.label) FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id WHERE k.org_id = @id) AS names
             FROM {Live}.org WHERE id = @id
             """, new { id }, cancellationToken: token));
@@ -176,7 +177,7 @@ internal static class Reads
             """, new { id }, cancellationToken: token));
         var same = org.Siren is null ? [] : await db.QueryAsync<(Guid Id, string Name)>(new CommandDefinition(
             $"SELECT id, name FROM {Live}.org WHERE siren = @Siren AND id <> @id ORDER BY name, id LIMIT {PageSize}", new { org.Siren, id }, cancellationToken: token));
-        return new(id, org.Name, org.Kind, org.Sector, org.Siren, org.Siren is null ? null : org.Deduced ? "probable" : "établi", [.. same.Select(s => new Reference(s.Id, s.Name))], org.Identified, org.Overridden, (string[]?)org.Names ?? [],
+        return new(id, org.Name, org.Kind, org.Sector, org.Siren, org.Siren is null ? null : org.Deduced ? "probable" : "établi", org.Chosen, [.. same.Select(s => new Reference(s.Id, s.Name))], org.Identified, org.Overridden, (string[]?)org.Names ?? [],
             Links(true), Links(false),
             Former(true), Former(false), association, [.. renamings], Successors(true), Successors(false), listed is ({ } from, { } to, var current) ? new(from, to, current) : null, org.Total,
             await EpisodesAsync(db, $"""

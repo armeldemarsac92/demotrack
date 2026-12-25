@@ -24,7 +24,7 @@ export type Person = {
   episodes: Episode[];
 };
 export type Organization = {
-  id: string; name: string; kind: string | null; sector: string | null; siren: string | null; sirenLevel: Level | null; sameLegalUnit: Reference[]; identified: boolean; overridden: boolean; names: string[];
+  id: string; name: string; kind: string | null; sector: string | null; siren: string | null; sirenLevel: Level | null; chosen: boolean; sameLegalUnit: Reference[]; identified: boolean; overridden: boolean; names: string[];
   parents: Link[]; children: Link[]; formerParents: FormerLink[]; formerChildren: FormerLink[]; association: { id: string; number: string; created: string | null; closed: string | null } | null; formerNames: { id: string; name: string; from: string | null; until: string }[]; replaces: Succession[]; replacedBy: Succession[];
   listed: { from: string; to: string; current: boolean } | null; total: number; episodes: Episode[];
 };
@@ -33,6 +33,13 @@ export type Evidence = {
   statement: { kind: string; from: Reference; to: Reference; start: string | null } | null;
   renaming: { name: string; next: string; until: string } | null;
   registration: { organization: { id: string; name: string }; association: { number: string; created: string | null; closed: string | null } } | null;
+};
+// Un scrutin. published : le compte annoncé. named : le nombre de votants nommés.
+export type Ballot = {
+  key: string; number: string; title: string; date: PartialDate | null; outcome: string | null; type: string | null; everyVoteNamed: boolean;
+  tallies: { position: string; published: number | null; named: number }[];
+  votes: { official: string; person: Reference | null; position: string; note: string | null }[];
+  source: string; url: string; license: string; editionOn: string | null; checkedOn: string; locator: string; file: string; sha256: string;
 };
 export type Found = {
   kind: "personne" | "organisme"; id: string; name: string; match: string;
@@ -56,7 +63,9 @@ export const sourceNames: Record<string, string> = {
   dila: "Annuaire de l’administration",
   hatvp: "Déclaration à la HATVP",
   assemblee: "Assemblée nationale",
+  "assemblee-scrutins": "Scrutins de l’Assemblée nationale",
   senat: "Sénat",
+  "senat-scrutins": "Scrutins du Sénat",
   jorf: "Journal officiel",
   rne: "Répertoire national des élus",
 };

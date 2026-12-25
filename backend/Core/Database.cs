@@ -26,6 +26,11 @@ internal static class Database
         await using var connection = await database.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(token);
         await connection.ExecuteAsync(new CommandDefinition(Parts[0], transaction: transaction, cancellationToken: token));
+        // Une base plus ancienne n'a pas cette colonne. La demande bloquerait les lectures en cours : elle n'est faite qu'une fois.
+        if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition("SELECT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'core.activity'::regclass AND attname = 'since_build')",
+            transaction: transaction, cancellationToken: token)))
+            await connection.ExecuteAsync(new CommandDefinition("ALTER TABLE core.activity ADD since_build bigint NOT NULL DEFAULT 0; ALTER TABLE core.participation ADD since_build bigint NOT NULL DEFAULT 0",
+                transaction: transaction, cancellationToken: token));
         if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
             "SELECT to_regnamespace(@Live) IS NOT NULL", new { Live }, transaction, cancellationToken: token)))
             await CreateRebuiltAsync(connection, transaction, Live, token);

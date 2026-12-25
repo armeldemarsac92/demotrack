@@ -13,3 +13,4 @@ Une ligne par idée ou remarque non retenue : date, origine, idée, raison. Rien
 - Une déclaration à la HATVP découpe parfois une même activité année par année (« Janvier 2023 – décembre 2023 », « Janvier 2024 – octobre 2024 »). Réunir des périodes qui se suivent, si les fiches restent difficiles à lire.
 - Lire le nom des présidents dans la liste des groupements de BANATIC : 9 578 groupements, avec civilité, nom et prénom, sans date de prise de fonction.
 - 2026-12-25, écriture de #440 : le répertoire SIRENE donne parfois une date de changement de nom fausse (Société du Grand Paris : 2019 au lieu de 2023 ; BNP Paribas : 1966). Le Journal officiel, à l'étape 6, donnera la bonne pour les organismes publics.
+- 2026-12-25, écriture de #404 : l'Assemblée publie aussi les mises au point, où un député déclare après coup avoir voulu voter autrement. Le vote officiel ne change pas. Non retenu : le ticket ne le demande pas.

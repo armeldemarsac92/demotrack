@@ -40,6 +40,9 @@ internal sealed record Fact(Guid Id, string Source, string Key, string Kind, Gui
 // Tout ce que le calcul lit, dans un ordre fixe. Les clés retirées n'y sont plus.
 internal sealed record Inputs(IReadOnlyList<Person> People, IReadOnlyList<Organization> Organizations, IReadOnlyList<Fact> Facts)
 {
+    // Les mentions sans nom, qui ne donnent qu'un identifiant officiel. Elles ne se rapprochent pas : elles suivent la fiche qui porte cet identifiant.
+    internal IReadOnlyList<Person> Nameless { get; init; } = [];
+
     // Une ligne de la dernière édition est encore présente à la date du dernier contrôle du fichier. Celle d'une édition remplacée ne l'est plus.
     private const string LastSeen = "CASE WHEN d.latest THEN greatest(m.last_seen, (d.checked_at AT TIME ZONE 'UTC')::date) ELSE m.last_seen END";
     private const string From = """
@@ -68,7 +71,7 @@ internal sealed record Inputs(IReadOnlyList<Person> People, IReadOnlyList<Organi
             """, r => new Fact(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), Id(r, 4), Id(r, 5), Id(r, 6), Id(r, 7), Text(r, 8),
                 Text(r, 9), Date(r, 10), Text(r, 11), Text(r, 12), Date(r, 13), Text(r, 14), Attributes(r, 15), Date(r, 16)!.Value,
                 Date(r, 17)!.Value) { Document = r.GetGuid(18), Locator = r.GetString(19), Excerpt = r.GetString(20) }, token);
-        return new(people, organizations, facts);
+        return new([.. people.Where(p => p.RawName != "")], organizations, facts) { Nameless = [.. people.Where(p => p.RawName == "")] };
     }
 
     private static async Task<List<T>> ReadAsync<T>(NpgsqlConnection db, string sql, Func<NpgsqlDataReader, T> map, CancellationToken token)

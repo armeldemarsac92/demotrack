@@ -10,6 +10,7 @@ namespace Demotrack.Core.Build;
 internal sealed record Dilemma(string[] Labels, Organization[] Candidates)
 {
     internal const int Most = 5;
+    internal const string Reason = "choisi par un modèle de langage entre des organismes du même nom";
     private const string Version = "organisme-1";
     private const string Nobody = "aucun";
     private const string Instructions = """
