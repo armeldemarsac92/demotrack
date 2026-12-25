@@ -162,6 +162,12 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
             episodes.SelectMany(e => e.Proofs.Select(p => new object?[] { e.Id, p.Fact.Id, p.Fact.Source, p.Fact.Key, p.Fact.Document,
                 p.Fact.Attributes.GetValueOrDefault("page"), p.Fact.Locator, p.Fact.Excerpt, p.Proves, Level(p.Established) })));
 
+        Step("liens");
+        await WriteAsync("edge", ["id", "kind", "from_kind", "from_id", "to_kind", "to_id", "label", "starts_on", "ends_on", "episode_id",
+                "claim_id", "source", "record_key", "document_id", "locator", "excerpt"],
+            Edges.Build(episodes, inputs.Facts, id => orgs[id].Card).Select(e => new object?[] { e.Id, e.Kind, e.FromPerson ? "personne" : "organisme", e.From,
+                e.ToPerson ? "personne" : "organisme", e.To, e.Label, e.Start, e.End, e.Episode, e.Fact?.Id, e.Fact?.Source, e.Fact?.Key, e.Fact?.Document, e.Fact?.Locator, e.Fact?.Excerpt }));
+
         await WriteAsync("person_redirect", ["old_id", "person_id"], redirects["person"].Select(r => new object?[] { r.Old, r.Card }));
         await WriteAsync("org_redirect", ["old_id", "org_id"], redirects["org"].Select(r => new object?[] { r.Old, r.Card }));
         await transaction.CommitAsync(token);

@@ -14,7 +14,7 @@ internal sealed record When(string? Raw, DateOnly On, string Precision)
 internal sealed record Proof(Fact Fact, string[] Proves, bool Established);
 
 // Une fonction exercée par une personne, et tout ce qui l'atteste.
-internal sealed record Episode(Guid Id, Guid Person, Guid? Org, string Kind, string Title, When? Start, When? End,
+internal sealed record Episode(Guid Id, Guid Person, Guid? Org, Guid? Other, string Kind, string Title, When? Start, When? End,
     DateOnly FirstSeen, DateOnly LastSeen, bool Established, Proof[] Proofs);
 
 // Un fait rattaché à ses fiches. Acts : l'acte dont il vient, ou ceux qu'il cite.
@@ -113,7 +113,7 @@ internal static class Episodes
     {
         var ordered = facts.OrderBy(f => f.Org is null).ThenBy(f => f.Start?.Rank ?? 3).ThenBy(f => f.Fact.Id).ToArray();
         var shown = ordered[0];
-        return new(Ids.From("épisode", facts.Min(f => f.Fact.Id).ToString()), shown.Person, shown.Org, shown.Fact.Kind, shown.Fact.Title ?? shown.Fact.Kind,
+        return new(Ids.From("épisode", facts.Min(f => f.Fact.Id).ToString()), shown.Person, shown.Org, shown.Other, shown.Fact.Kind, shown.Fact.Title ?? shown.Fact.Kind,
             Best(f => f.Start), Best(f => f.End), facts.Min(f => f.Fact.FirstSeen), facts.Max(f => f.Fact.LastSeen), facts.Any(f => f.Established),
             [.. ordered.Select(f => new Proof(f.Fact, [.. Proves(f)], f.Established))]);
 

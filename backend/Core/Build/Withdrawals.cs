@@ -57,7 +57,7 @@ internal static class Withdrawals
     internal static async Task<int> PurgeBuiltAsync(NpgsqlConnection db, NpgsqlTransaction transaction, string schema, CancellationToken token)
     {
         var removed = await ExecuteAsync($"""
-            DELETE FROM {schema}.edge e USING {schema}.episode_evidence t WHERE e.claim_id = t.claim_id AND {Withdrawn};
+            DELETE FROM {schema}.edge t WHERE {Withdrawn};
             -- Un renvoi entre homonymes repose sur toutes les mentions des deux fiches : le prochain calcul le rétablit s'il tient encore.
             DELETE FROM {schema}.edge e USING {schema}.person_member t WHERE t.person_id IN (e.from_id, e.to_id)
                 AND e.episode_id IS NULL AND e.claim_id IS NULL AND {Withdrawn};

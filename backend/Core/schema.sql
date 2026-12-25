@@ -275,22 +275,28 @@ CREATE TABLE episode_evidence (
 );
 CREATE INDEX ON episode_evidence (claim_id);
 
--- Un lien entre deux fiches. Il repose sur un épisode, un fait ou, pour un homonyme, sur un score.
+-- Un lien entre deux fiches. Il repose sur un épisode et ses preuves, sur un fait entre organismes ou, pour un homonyme, sur un score.
 CREATE TABLE edge (
-    id         uuid PRIMARY KEY,
-    kind       text NOT NULL,
-    from_kind  text NOT NULL CHECK (from_kind IN ('personne', 'organisme')),
-    from_id    uuid NOT NULL,
-    to_kind    text NOT NULL CHECK (to_kind IN ('personne', 'organisme')),
-    to_id      uuid NOT NULL,
-    label      text,
-    starts_on  date,
-    ends_on    date,
-    episode_id uuid REFERENCES episode,
-    claim_id   uuid,
-    score      double precision,
-    reasons    text[] NOT NULL DEFAULT '{}',
-    CHECK (num_nonnulls(episode_id, claim_id, score) >= 1)
+    id          uuid PRIMARY KEY,
+    kind        text NOT NULL,
+    from_kind   text NOT NULL CHECK (from_kind IN ('personne', 'organisme')),
+    from_id     uuid NOT NULL,
+    to_kind     text NOT NULL CHECK (to_kind IN ('personne', 'organisme')),
+    to_id       uuid NOT NULL,
+    label       text,
+    starts_on   date,
+    ends_on     date,
+    episode_id  uuid REFERENCES episode,
+    claim_id    uuid,                           -- le fait, avec sa clé et sa pièce
+    source      text,
+    record_key  text,
+    document_id uuid,
+    locator     text,
+    excerpt     text,
+    score       double precision,
+    reasons     text[] NOT NULL DEFAULT '{}',
+    CHECK (num_nonnulls(episode_id, claim_id, score) = 1),
+    CHECK (claim_id IS NULL OR num_nonnulls(source, record_key, document_id, locator, excerpt) = 5)
 );
 CREATE INDEX ON edge (from_id);
 CREATE INDEX ON edge (to_id);
