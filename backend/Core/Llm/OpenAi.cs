@@ -24,8 +24,12 @@ internal sealed class OpenAi(HttpClient client, string key, string project, bool
             ? new(client, key, project, configuration["Demotrack:OpenAi:Region"] != "Global") : null;
 
     // Un jeton couvre au moins un octet. Au-delà de cette taille, le tarif change : aucun texte n'en approche.
-    public decimal Bound(Question question) => Encoding.UTF8.GetByteCount(Body(question)) is var bytes and <= LongText
-        ? Price(bytes, 0, 0, question.MaxOutputTokens, dearest: true) : throw new ArgumentException($"Texte trop long pour le LLM : {bytes} octets.");
+    public decimal Bound(Question question)
+    {
+        var bytes = Encoding.UTF8.GetByteCount(Body(question));
+        return bytes <= LongText ? Price(bytes, 0, 0, question.MaxOutputTokens, dearest: true)
+            : throw new ArgumentException($"Texte trop long pour le LLM : {bytes} octets.");
+    }
 
     public async Task SubmitAsync(Guid lot, IReadOnlyDictionary<string, Question> questions, CancellationToken token)
     {
