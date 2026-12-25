@@ -61,13 +61,28 @@ internal sealed class Fetcher(NpgsqlDataSource database, FileStore files, HttpCl
         return [.. source.Lookups(asked).Where(f => !known.Contains(f.ExternalId))];
     }
 
-    // Un producteur saturé dit quand revenir. Au-delà d'une minute, la collecte reprendra la nuit suivante.
+    // Le temps laissé au producteur pour commencer à répondre. Le téléchargement qui suit n'est pas compté.
+    internal TimeSpan Patience { get; init; } = TimeSpan.FromMinutes(2);
+
+    // Une question restée sans réponse est reposée. Un producteur saturé dit quand revenir. Au-delà d'une minute, la collecte reprendra la nuit suivante.
     private async Task<HttpResponseMessage> GetAsync(Source source, string url, CancellationToken token)
     {
         for (var attempt = 1; ; attempt++)
         {
             await Task.Delay(source.Pause, clock, token);
-            var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
+            using var patience = CancellationTokenSource.CreateLinkedTokenSource(token);
+            patience.CancelAfter(Patience);
+            HttpResponseMessage response;
+            try
+            {
+                response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, patience.Token);
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            {
+                if (attempt == 5)
+                    throw new TimeoutException($"{url} : aucune réponse après {attempt} essais.");
+                continue;
+            }
             var wait = response.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(2 * attempt);
             if (response.StatusCode is not (HttpStatusCode.TooManyRequests or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout)
                 || attempt == 5 || wait > TimeSpan.FromMinutes(1))

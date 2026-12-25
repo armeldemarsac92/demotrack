@@ -1,0 +1,273 @@
+{
+ "publications": [
+  {
+   "typeIdentifiantNational": "SIREN",
+   "denomination": "ENGIE",
+   "identifiantNational": "542107651",
+   "dirigeants": [
+    {
+     "civilite": "M",
+     "nom": "CLAMADIEU",
+     "prenom": "Jean-Pierre",
+     "fonction": "Président du Conseil d'Administration"
+    },
+    {
+     "civilite": "MME",
+     "nom": "MCGREGOR",
+     "prenom": "Catherine",
+     "fonction": "Directrice Générale"
+    }
+   ],
+   "collaborateurs": [
+    {
+     "civilite": "M",
+     "nom": "GILLET",
+     "prenom": "Guillaume",
+     "fonction": "Directeur des Affaires Publiques et Règlementaires"
+    },
+    {
+     "civilite": "M",
+     "nom": "RAEVEL",
+     "prenom": "Thierry",
+     "fonction": "Directeur des Relations Parlementaires et Territoires;"
+    }
+   ],
+   "exercices": [
+    {
+     "publicationCourante": {
+      "dateDebut": "01-01-2025",
+      "dateFin": "31-12-2025",
+      "exerciceId": 37405,
+      "activites": [
+       {
+        "publicationCourante": {
+         "publicationDate": "01/04/2026 à 10:23:50",
+         "identifiantFiche": "2VRN5REH",
+         "objet": "Limiter les taxations des entreprises y compris les taxations sectorielles relatives à l'Energie et les taxations spécifiques aux grandes entreprises",
+         "domainesIntervention": [
+          "Energie"
+         ],
+         "actionsRepresentationInteret": [
+          {
+           "reponsablesPublics": [
+            "Député, sénateur, collaborateur du Président de l'Assemblée nationale ou du Président du Sénat, d’un député, d'un sénateur ou d'un groupe parlementaire, agents des services des assemblées parlementaires",
+            "Membre du Gouvernement ou membre de cabinet ministériel - Environnement, énergie et mer"
+           ],
+           "decisionsConcernees": [
+            "Lois, y compris constitutionnelles",
+            "Autres décisions publiques"
+           ],
+           "actionsMenees": [
+            "Transmettre aux décideurs publics des informations, expertises dans un objectif de conviction"
+           ],
+           "tiers": [
+            "ENGIE (en propre)"
+           ]
+          }
+         ]
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "clients": []
+  },
+  {
+   "typeIdentifiantNational": "SIREN",
+   "denomination": "FRANCE GAZ",
+   "nomUsage": "FRANCE GAZ",
+   "identifiantNational": "784854820",
+   "dirigeants": [
+    {
+     "civilite": "MME",
+     "nom": "LAFON",
+     "prenom": "Madeleine",
+     "fonction": "Déléguée générale"
+    },
+    {
+     "civilite": "M",
+     "nom": "MARTIN",
+     "prenom": "Frédéric",
+     "fonction": "Administrateur"
+    }
+   ],
+   "collaborateurs": [
+    {
+     "civilite": "MME",
+     "nom": "LAFON",
+     "prenom": "Madeleine",
+     "fonction": "Déléguée générale"
+    },
+    {
+     "civilite": "M",
+     "nom": "CHOUGUIAT",
+     "prenom": "Adrien",
+     "fonction": "Directeur affaires publiques et territoires"
+    }
+   ],
+   "exercices": [
+    {
+     "publicationCourante": {
+      "dateDebut": "01-01-2024",
+      "dateFin": "31-12-2024",
+      "exerciceId": 30861,
+      "activites": [
+       {
+        "publicationCourante": {
+         "publicationDate": "11/03/2025 à 10:08:37",
+         "identifiantFiche": "0VES0GGH",
+         "objet": "Défendre la place du gaz et des gaz verts dans la transition énergétique (SFEC, SNBC, PPE, lois énergies...)",
+         "domainesIntervention": [
+          "Agriculture, agroalimentaire",
+          "Energie",
+          "Environnement"
+         ],
+         "actionsRepresentationInteret": [
+          {
+           "reponsablesPublics": [
+            "Député, sénateur, collaborateur du Président de l'Assemblée nationale ou du Président du Sénat, d’un député, d'un sénateur ou d'un groupe parlementaire, agents des services des assemblées parlementaires",
+            "Membre du Gouvernement ou membre de cabinet ministériel - Premier ministre, Agriculture, agroalimentaire et forêt, Aménagement du territoire, ruralité et collectivités territoriales, Environnement, énergie et mer",
+            "Agent de l’État - Agent d’administration centrale de l’État"
+           ],
+           "decisionsConcernees": [
+            "Lois, y compris constitutionnelles",
+            "Actes réglementaires",
+            "Ordonnances de l'article 38 de la Constitution"
+           ],
+           "actionsMenees": [
+            "Organiser des discussions informelles ou des réunions en tête-à-tête",
+            "Transmettre aux décideurs publics des informations, expertises dans un objectif de conviction",
+            "Transmettre des suggestions afin d'influencer la rédaction d'une décision publique",
+            "Organiser des auditions, des consultations formelles sur des actes législatifs ou d'autres consultations ouvertes",
+            "Inviter ou organiser des évènements, des rencontres ou des activités promotionnelles"
+           ],
+           "tiers": [
+            "FRANCE GAZ (en propre)",
+            "GRDF",
+            "FRANCE MOBILITÉ BIOGAZ",
+            "NATRAN",
+            "ENGIE",
+            "TEREGA SA",
+            "FRANCE GAZ LIQUIDES",
+            "TOTALENERGIES SE"
+           ],
+           "observation": "Transmission de notes aux services de l'Etat et aux parlementaires afin de soutenir le potentiel de production des gaz renouvelables et bas-carbone à l'horizon 2030-2035. Présentation de trajectoires/scénarii de production et des enjeux de mobilisation de la biomasse (agricoles) et des ressources (déchets, CSR...) afférentes."
+          }
+         ]
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "clients": [
+    {
+     "denomination": "ENGIE",
+     "identifiantNational": "542107651",
+     "typeIdentifiantNational": "SIREN"
+    },
+    {
+     "denomination": "FRANCE GAZ LIQUIDES",
+     "identifiantNational": "784855033",
+     "typeIdentifiantNational": "SIREN"
+    },
+    {
+     "denomination": "FRANCE MOBILITÉ BIOGAZ",
+     "identifiantNational": "399808237",
+     "typeIdentifiantNational": "SIREN"
+    },
+    {
+     "denomination": "GRDF",
+     "identifiantNational": "444786511",
+     "typeIdentifiantNational": "SIREN"
+    },
+    {
+     "denomination": "NATRAN",
+     "identifiantNational": "440117620",
+     "typeIdentifiantNational": "SIREN"
+    },
+    {
+     "denomination": "TEREGA SA",
+     "identifiantNational": "095580841",
+     "typeIdentifiantNational": "SIREN"
+    },
+    {
+     "denomination": "TOTALENERGIES SE",
+     "identifiantNational": "542051180",
+     "typeIdentifiantNational": "SIREN"
+    }
+   ]
+  },
+  {
+   "typeIdentifiantNational": "SIREN",
+   "denomination": "FEDERAT DEPART BATIM SYNDICAT",
+   "nomUsage": "FFB 17",
+   "nomUsageHatvp": "FEDERATION DU BATIMENT ET DES TRAVAUX PUBLICS DE LA CHARENTE MARITIME",
+   "identifiantNational": "781328000",
+   "dirigeants": [
+    {
+     "civilite": "M",
+     "nom": "PARROT",
+     "prenom": "Laurent",
+     "fonction": "SG"
+    },
+    {
+     "civilite": "M",
+     "nom": "RIDORET",
+     "prenom": "Matthieu",
+     "fonction": "Président"
+    }
+   ],
+   "collaborateurs": [
+    {
+     "civilite": "M",
+     "nom": "PARROT",
+     "prenom": "Laurent"
+    }
+   ],
+   "exercices": [
+    {
+     "publicationCourante": {
+      "dateDebut": "23-06-2025",
+      "dateFin": "22-06-2026",
+      "exerciceId": 39229,
+      "activites": [
+       {
+        "publicationCourante": {
+         "publicationDate": "10/08/2026 à 16:53:18",
+         "identifiantFiche": "EHLQ7LB3",
+         "objet": "faire en sorte que le secteur de la maison neuve soit réintégrée dans le dispositif Jeanbrun ",
+         "domainesIntervention": [
+          "Construction, logement, aménagement du territoire"
+         ],
+         "actionsRepresentationInteret": [
+          {
+           "reponsablesPublics": [
+            "Titulaire d'un emploi à la décision du Gouvernement",
+            "Député, sénateur, collaborateur du Président de l'Assemblée nationale ou du Président du Sénat, d’un député, d'un sénateur ou d'un groupe parlementaire, agents des services des assemblées parlementaires"
+           ],
+           "decisionsConcernees": [
+            "Lois, y compris constitutionnelles"
+           ],
+           "actionsMenees": [
+            "Organiser des discussions informelles ou des réunions en tête-à-tête",
+            "Etablir une correspondance régulière (par courriel, par courrier…)"
+           ],
+           "tiers": [
+            "FEDERATION FRANCAISE DU BATIMENT",
+            "FEDERAT DEPART BATIM SYNDICAT (en propre)"
+           ],
+           "observation": "demander que le dispositif Jeanbrun soit élargi à la maison neuve qui a été en l'état oubliée et qui permettrait dans les secteur diffus de pouvoir loger de nombreuses personnes et par là même de relancer le secteur de la construction neuve qui souffre depuis plusieurs années avec la destruction de plus de 30000 emplois en fra ce en 1 an"
+          }
+         ]
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "clients": []
+  }
+ ]
+}

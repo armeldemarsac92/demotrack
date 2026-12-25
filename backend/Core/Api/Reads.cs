@@ -37,7 +37,7 @@ internal sealed record EpisodeShown(Guid Id, string Kind, string Title, Referenc
 internal sealed record MatchShown(string Source, string Name, string Level, string[] Reasons);
 internal sealed record HomonymShown(Guid Id, string Name, EpisodeShown? Latest);
 internal sealed record PersonShown(Guid Id, string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden,
-    MatchShown[] Matches, HomonymShown[] Homonyms, EpisodeShown[] Episodes);
+    MatchShown[] Matches, HomonymShown[] Homonyms, bool Votes, bool Amendments, EpisodeShown[] Episodes);
 internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? SectorLevel, string? SectorReason, Guid? SectorProof, string? Siren, string? SirenLevel, bool Chosen, Guid? SirenProof, Reference[] SameLegalUnit, bool Identified, bool Overridden, string[] Names,
     LinkShown[] Parents, LinkShown[] Children, FormerLink[] FormerParents, FormerLink[] FormerChildren, Registered? Association, FormerName[] FormerNames, Succession[] Replaces, Succession[] ReplacedBy, Presence? Listed, long Total, EpisodeShown[] Episodes);
 // File et Sha256 : le fichier lu, que le repère situe. Son empreinte prouve qu'il n'a pas changé.
@@ -111,7 +111,7 @@ internal static class Reads
     private sealed record OrgRow(string Name, string? Kind, string? Sector, string? SectorLevel, string? SectorReason, Guid? SectorProof, string? Siren, bool Identified, bool Overridden, bool Deduced, bool Chosen, long Total, Array? Names);
 
     // La fiche actuelle, même quand l'adresse demandée est une ancienne.
-    private static Task<Guid?> CurrentAsync(NpgsqlConnection db, string kind, Guid id, CancellationToken token) => db.ExecuteScalarAsync<Guid?>(new CommandDefinition($"""
+    internal static Task<Guid?> CurrentAsync(NpgsqlConnection db, string kind, Guid id, CancellationToken token) => db.ExecuteScalarAsync<Guid?>(new CommandDefinition($"""
         SELECT id FROM {Live}.{kind} WHERE id = @id UNION ALL SELECT {kind}_id FROM {Live}.{kind}_redirect WHERE old_id = @id LIMIT 1
         """, new { id }, cancellationToken: token));
 
@@ -130,9 +130,14 @@ internal static class Reads
             WHERE e.kind = 'homonyme possible' AND (e.from_id = @id OR e.to_id = @id) ORDER BY e.score DESC, p.id
             """, new { id }, cancellationToken: token))).ToArray();
         var latest = await LatestAsync(db, [.. homonyms.Select(h => h.Id)], token);
+        var (votes, amendments) = await db.QuerySingleAsync<(bool, bool)>(new CommandDefinition($"""
+            SELECT {Any($"'{ScrutinsAssemblee.Voter}'")}, {Any($"'{AmendementsAssemblee.Author}', '{AmendementsAssemblee.Cosigner}'")}
+            """, new { id }, cancellationToken: token));
         return new(id, person.Name, person.GivenNames, person.FamilyName, person.UsageName, person.Level, person.Overridden,
-            [.. matches.Select(m => new MatchShown(m.Item1, m.Item2, m.Item3, m.Item4))], [.. homonyms.Select(h => new HomonymShown(h.Id, h.Name, latest.GetValueOrDefault(h.Id)))],
+            [.. matches.Select(m => new MatchShown(m.Item1, m.Item2, m.Item3, m.Item4))], [.. homonyms.Select(h => new HomonymShown(h.Id, h.Name, latest.GetValueOrDefault(h.Id)))], votes, amendments,
             await EpisodesAsync(db, "WHERE e.person_id = @id ORDER BY coalesce(e.starts_on, e.last_seen) DESC, e.title, e.id", new { id }, token));
+
+        static string Any(string roles) => $"EXISTS (SELECT FROM core.participation t WHERE t.person_id = ANY (ARRAY(SELECT mention_id FROM {Live}.person_member WHERE person_id = @id)) AND t.role IN ({roles}) AND t.{Ballots.Published})";
     }
 
     // La fonction exercée en dernier par chaque personne. Un groupe parlementaire ou une participation ne dit pas qui elle est.
@@ -150,9 +155,9 @@ internal static class Reads
         var org = await db.QuerySingleAsync<OrgRow>(new CommandDefinition($"""
             SELECT name, kind, sector, sector_level AS SectorLevel, sector_reason AS SectorReason, sector_proof AS SectorProof, siren, identified, overridden,
                 NOT EXISTS (SELECT FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id
-                    WHERE k.org_id = @id AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "siren" || @.authority == "insee:COMM")') AND NOT m.attributes ? '{Organizations.Asked}') AS deduced,
+                    WHERE k.org_id = @id AND m.label <> '' AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "siren" || @.authority == "insee:COMM")') AND NOT m.attributes ? '{Organizations.Asked}') AS deduced,
                 EXISTS (SELECT FROM {Live}.org_member WHERE org_id = @id AND '{Dilemma.Reason}' = ANY (reasons)) AS chosen, (SELECT count(*) FROM {Live}.episode WHERE org_id = @id) AS total,
-                (SELECT array_agg(DISTINCT m.label) FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id WHERE k.org_id = @id) AS names
+                (SELECT array_agg(DISTINCT m.label) FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id WHERE k.org_id = @id AND m.label <> '') AS names
             FROM {Live}.org WHERE id = @id
             """, new { id }, cancellationToken: token));
         // Le ministère des anciennes éditions ne sert que si aucun rattachement plus fin n'est connu.
@@ -184,7 +189,7 @@ internal static class Reads
             """, new { id }, cancellationToken: token));
         var sirenProof = org.Siren is null ? null : await db.ExecuteScalarAsync<Guid?>(new CommandDefinition($"""
             SELECT m.id FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id
-            WHERE k.org_id = @id AND m.identifiers @> jsonb_build_array(jsonb_build_object('authority', 'siren', 'value', @Siren::text)) ORDER BY m.last_seen DESC, m.id LIMIT 1
+            WHERE k.org_id = @id AND m.label <> '' AND m.identifiers @> jsonb_build_array(jsonb_build_object('authority', 'siren', 'value', @Siren::text)) ORDER BY m.last_seen DESC, m.id LIMIT 1
             """, new { id, org.Siren }, cancellationToken: token));
         var same = org.Siren is null ? [] : await db.QueryAsync<(Guid Id, string Name)>(new CommandDefinition(
             $"SELECT id, name FROM {Live}.org WHERE siren = @Siren AND id <> @id ORDER BY name, id LIMIT {PageSize}", new { org.Siren, id }, cancellationToken: token));
@@ -249,7 +254,7 @@ internal static class Reads
                 UNION ALL SELECT sector_proof, id, 'probable', true FROM {Live}.org WHERE sector_proof = @id ORDER BY namesake, org_id LIMIT 1) k
             JOIN {Live}.org o ON o.id = k.org_id JOIN core.org_mention m ON m.id = k.mention_id JOIN core.document d ON d.id = m.document_id
             LEFT JOIN LATERAL (SELECT url, sha256 FROM core.document WHERE source = m.source AND published_on = m.first_seen AND id <> d.id ORDER BY fetched_at DESC, id LIMIT 1) f ON m.first_seen < m.last_seen
-            WHERE m.id = @id AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "siren" || @.authority == "dila" || @.authority starts with "insee:")')
+            WHERE m.id = @id AND m.label <> '' AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "siren" || @.authority == "dila" || @.authority starts with "insee:")')
             """, new { id }, cancellationToken: token));
         return row is null ? null : new(new(id, row.Source, row.File, false, row.License, row.EditionOn, row.CheckedOn, row.Locator, row.Excerpt, ["inscription"], row.Level), row.File, row.Sha256, null, null)
         {

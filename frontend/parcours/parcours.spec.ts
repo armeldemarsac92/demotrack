@@ -65,7 +65,7 @@ test("ouvrir la pièce du numéro SIREN d'un organisme", async ({ page }) => {
   await search(page, "métropole du grand paris", /^Métropole du Grand Paris$/);
   await page.getByRole("link", { name: /Pièce : SIREN/ }).click();
   await expect(page).toHaveURL(/\/preuves\//);
-  await expect(page.getByText(/inscrit dans cette source/)).toBeVisible();
+  await expect(page.getByText(/figure dans cette source/)).toBeVisible();
   await expect(page.getByText(/^[0-9a-f]{64}$/).first()).toBeVisible();
   await fitsTheScreen(page);
 });
@@ -73,10 +73,15 @@ test("ouvrir la pièce du numéro SIREN d'un organisme", async ({ page }) => {
 test("une ancienne adresse mène à une page qui existe", async ({ page }) => {
   await search(page, "retailleau", /Bruno Retailleau/i);
   const person = new URL(page.url()).pathname;
-  for (const [old, now] of [[`${person}/votes`, person], [`${person}/carriere`, person], ["/annuaire", "/recherche"], ["/scrutins/senat/2025-1", "/recherche"], ["/sources", "/methode"]]) {
+  for (const [old, now] of [[`${person}/interets`, person], [`${person}/carriere`, person], ["/annuaire", "/recherche"], ["/scrutins/senat/2025-1", "/recherche"], ["/sources", "/methode"]]) {
     expect((await page.goto(old))?.status()).toBe(200);
     expect(new URL(page.url()).pathname).toBe(now);
   }
+  // Une personne sans amendement n'a pas de liste vide.
+  await search(page, "lecornu", /S.bastien Lecornu/i);
+  const other = new URL(page.url()).pathname;
+  await page.goto(`${other}/amendements`);
+  expect(new URL(page.url()).pathname).toBe(other);
 });
 
 test("Un scrutin montre qui a voté, et la fiche de chacun", async ({ page }) => {
@@ -95,5 +100,94 @@ test("Un scrutin du Sénat dit quand le résultat et les noms diffèrent", async
   await expect(page.getByText("Contre : 206 dans le résultat, 205 dans la liste des noms.")).toBeVisible();
   await page.goto("/scrutins/senat-2026-118");
   await expect(page.getByText("ne donnent pas le même compte")).toHaveCount(0);
+  await fitsTheScreen(page);
+});
+
+test("les votes d'une élue des deux assemblées, filtrés, avec leur pièce officielle", async ({ page }) => {
+  await search(page, "carlotti", /Marie-Arlette Carlotti/i);
+  const tabs = page.getByRole("navigation", { name: "Rubriques de la fiche" });
+  await expect(tabs.getByRole("link", { name: "Carrière" })).toHaveAttribute("aria-current", "page");
+  await tabs.getByRole("link", { name: "Votes" }).click();
+  await expect(page.getByRole("link", { name: /Scrutin officiel/ }).first()).toHaveAttribute("href", /^https:\/\/www\.senat\.fr\/scrutin-public\//);
+  await expect(page.getByRole("link", { name: /Scrutin officiel/ }).last()).toHaveAttribute("href", /^https:\/\/www\.assemblee-nationale\.fr\/dyn\/14\/scrutins\/\d+$/);
+  await fitsTheScreen(page);
+  await page.getByRole("searchbox", { name: "Sujet ou texte" }).fill("introuvable");
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await expect(page.getByText("Aucun vote ne correspond à cette recherche.")).toBeVisible();
+  await page.getByRole("link", { name: "Tout afficher" }).click();
+  await expect(page.getByRole("link", { name: /Scrutin officiel/ }).first()).toBeVisible();
+});
+
+test("les amendements d'une députée, filtrés, avec leur page officielle", async ({ page }) => {
+  await search(page, "voynet", /Dominique Voynet/);
+  await page.getByRole("navigation", { name: "Rubriques de la fiche" }).getByRole("link", { name: "Amendements" }).click();
+  await expect(page.getByRole("link", { name: "Amendement n° CE198" })).toHaveAttribute("href", "https://www.assemblee-nationale.fr/dyn/17/amendements/0772/CION-ECO/CE198");
+  await expect(page.getByRole("link", { name: "Déposés (1)" })).toHaveAttribute("aria-current", "page");
+  await page.getByLabel("De", { exact: true }).fill("2026");
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await expect(page.getByRole("link", { name: "Déposés (0)" })).toBeVisible();
+  await expect(page.getByText(/^[0-9a-f]{64}$/).first()).toBeVisible();
+  await fitsTheScreen(page);
+});
+
+test("un sénateur a les mêmes onglets qu'un député", async ({ page }) => {
+  await search(page, "retailleau", /Bruno Retailleau/i);
+  const tabs = page.getByRole("navigation", { name: "Rubriques de la fiche" });
+  await tabs.getByRole("link", { name: "Votes" }).click();
+  await expect(page.getByRole("link", { name: /Scrutin officiel/ }).first()).toHaveAttribute("href", /^https:\/\/www\.senat\.fr\/scrutin-public\//);
+  await tabs.getByRole("link", { name: "Amendements" }).click();
+  await expect(page.getByText("Au Sénat, depuis 2001.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Amendement n° 194" })).toHaveAttribute("href", "https://www.senat.fr/amendements/2008-2009/145/Amdt_194.html");
+});
+
+test("les intérêts déclarés d'une personne ont leur onglet et leur pièce", async ({ page }) => {
+  await search(page, "larcher", /G.rard Larcher/i);
+  await page.getByRole("navigation", { name: "Rubriques de la fiche" }).getByRole("link", { name: "Intérêts déclarés" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: /Activités et fonctions|Participations/ }).first()).toBeVisible();
+  const step = page.locator("details").filter({ hasText: "Déclaration à la HATVP" }).first();
+  await step.locator("summary").click();
+  await expect(step.locator('a[href^="https://www.hatvp.fr/"]').first()).toBeVisible();
+  await fitsTheScreen(page);
+});
+
+test("voir le lobbying déclaré par un organisme et celui mené pour lui", async ({ page }) => {
+  await search(page, "engie", /^ENGIE$/i);
+  const section = page.getByRole("region", { name: "Lobbying" });
+  await expect(section.getByText("Aucune personne n’est nommée dans le répertoire.").first()).toBeHidden();
+  await section.getByText("Détail").first().click();
+  await expect(section.getByText("Aucune personne n’est nommée dans le répertoire.").first()).toBeVisible();
+  await expect(section.getByRole("table", { name: "Par année de fin d’exercice" }).first()).toBeVisible();
+  await section.getByRole("link", { name: "Voir toutes les actions menées pour cet organisme" }).click();
+  await expect(page.getByRole("link", { name: "Menées pour cet organisme (1)" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("link", { name: "FRANCE GAZ", exact: true })).toBeVisible();
+  await fitsTheScreen(page);
+});
+
+test("les clients d’un lobbyiste mènent à leur fiche", async ({ page }) => {
+  await search(page, "france gaz", /^FRANCE GAZ$/i);
+  const section = page.getByRole("region", { name: "Lobbying" });
+  await section.getByText(/^Clients déclarés/).click();
+  await section.getByRole("link", { name: /^ENGIE$/i }).first().click();
+  await expect(page.getByRole("heading", { level: 1, name: /^ENGIE$/i })).toBeVisible();
+});
+
+test("voir les marchés passés et obtenus par un organisme", async ({ page }) => {
+  // Les deux marchés figurent dans les fichiers de 2024 et de 2026 : ils ne comptent qu’une fois, dans leur dernière version.
+  await search(page, "mairie du cannet", /cannet/i);
+  const section = page.getByRole("region", { name: "Marchés publics" });
+  await expect(section.getByRole("heading", { name: "Marchés passés : 2" })).toBeVisible();
+  await expect(section.getByText("2 modifications")).toHaveCount(2);
+  await search(page, "engie", /^ENGIE$/i);
+  await expect(section.getByRole("table", { name: "Par année de notification" })).toBeVisible();
+  await section.getByRole("link", { name: "Voir tous les marchés obtenus" }).click();
+  await expect(page.getByRole("link", { name: "Obtenus (2)" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByText("1 000 000 €")).toBeVisible();
+  await fitsTheScreen(page);
+});
+
+test("voir le mandat et la fonction exécutive d’une conseillère régionale", async ({ page }) => {
+  await search(page, "pecresse", /p[ée]cresse/i);
+  await expect(page.getByRole("heading", { name: "Conseiller régional" })).toHaveCount(1);
+  await expect(page.getByRole("heading", { name: "Présidente de la Région" })).toBeVisible();
   await fitsTheScreen(page);
 });

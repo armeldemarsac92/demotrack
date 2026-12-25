@@ -78,7 +78,7 @@ internal static class Withdrawals
                 -- Une mention sans nom, un vote par exemple, ne suffit pas à garder une fiche.
                 CREATE TEMP TABLE emptied ON COMMIT DROP AS
                     SELECT id FROM {schema}.person p WHERE NOT EXISTS (SELECT FROM {schema}.person_member k WHERE k.person_id = p.id AND NOT EXISTS (SELECT FROM core.person_mention WHERE id = k.mention_id AND raw_name = ''))
-                    UNION ALL SELECT id FROM {schema}.org o WHERE NOT EXISTS (SELECT FROM {schema}.org_member WHERE org_id = o.id);
+                    UNION ALL SELECT id FROM {schema}.org o WHERE NOT EXISTS (SELECT FROM {schema}.org_member k WHERE k.org_id = o.id AND NOT EXISTS (SELECT FROM core.org_mention WHERE id = k.mention_id AND label = ''));
                 CREATE TEMP TABLE unproven ON COMMIT DROP AS SELECT id FROM {schema}.episode e
                     WHERE NOT EXISTS (SELECT FROM {schema}.episode_evidence WHERE episode_id = e.id)
                         OR person_id IN (SELECT id FROM emptied) OR org_id IN (SELECT id FROM emptied);
@@ -102,6 +102,7 @@ internal static class Withdrawals
                 DELETE FROM {schema}.org_redirect WHERE org_id IN (SELECT id FROM emptied);
                 DELETE FROM {schema}.person_member WHERE person_id IN (SELECT id FROM emptied);
                 DELETE FROM {schema}.person WHERE id IN (SELECT id FROM emptied);
+                DELETE FROM {schema}.org_member WHERE org_id IN (SELECT id FROM emptied);
                 DELETE FROM {schema}.org WHERE id IN (SELECT id FROM emptied);
                 DROP TABLE emptied, unproven;
                 """);

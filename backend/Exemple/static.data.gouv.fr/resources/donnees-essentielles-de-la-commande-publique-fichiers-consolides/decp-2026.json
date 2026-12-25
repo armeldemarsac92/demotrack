@@ -1,0 +1,393 @@
+{
+ "marches": {
+  "marche": [
+   {
+    "id": "2025_08",
+    "acheteur": {
+     "id": "21380562500018"
+    },
+    "nature": "Marché",
+    "objet": "Lot no1 Fourniture et acheminement d'électricité pour le points de livraison Bâtiment et Eclairage public, distribués par Enedis",
+    "codeCPV": "09310000-5",
+    "techniques": {
+     "technique": [
+      "Accord-cadre"
+     ]
+    },
+    "modalitesExecution": {
+     "modaliteExecution": [
+      "Marchés subséquents"
+     ]
+    },
+    "ccag": "Fournitures courantes et services",
+    "offresRecues": 1,
+    "tauxAvance": 0.0,
+    "typeGroupementOperateurs": "Pas de groupement",
+    "procedure": "Appel d'offres ouvert",
+    "lieuExecution": {
+     "code": "38220",
+     "typeCode": "Code postal"
+    },
+    "dureeMois": 36,
+    "dateNotification": "2024-11-24",
+    "datePublicationDonnees": "2026-01-08",
+    "montant": 1000000.0,
+    "typesPrix": {
+     "typePrix": [
+      "Définitif révisable"
+     ]
+    },
+    "formePrix": "Unitaire",
+    "origineUE": 0.0,
+    "origineFrance": 0.0,
+    "titulaires": [
+     {
+      "titulaire": {
+       "typeIdentifiant": "SIRET",
+       "id": "54210765113030"
+      }
+     }
+    ],
+    "considerationsSociales": {
+     "considerationSociale": [
+      "Pas de considération sociale"
+     ]
+    },
+    "considerationsEnvironnementales": {
+     "considerationEnvironnementale": [
+      "Pas de considération environnementale"
+     ]
+    },
+    "source": "data.gouv.fr_pes",
+    "modifications": [
+     {
+      "modification": {
+       "id": 1,
+       "dateNotificationModification": "2026-01-13",
+       "datePublicationDonneesModification": "2026-01-13"
+      }
+     }
+    ]
+   },
+   {
+    "id": "2025_08",
+    "acheteur": {
+     "id": "26381019400013"
+    },
+    "nature": "Marché",
+    "objet": "Lot no1 : Fourniture et acheminement d'électricité pour les points de livraisons Bâtiment et Eclairage distribués par Enedis",
+    "codeCPV": "65310000-9",
+    "techniques": {
+     "technique": [
+      "Sans objet"
+     ]
+    },
+    "modalitesExecution": {
+     "modaliteExecution": [
+      "Marchés subséquents"
+     ]
+    },
+    "ccag": "Fournitures courantes et services",
+    "offresRecues": 1,
+    "tauxAvance": 0.0,
+    "typeGroupementOperateurs": "Pas de groupement",
+    "procedure": "Appel d'offres ouvert",
+    "lieuExecution": {
+     "code": "38220",
+     "typeCode": "Code postal"
+    },
+    "dureeMois": 36,
+    "dateNotification": "2024-11-19",
+    "datePublicationDonnees": "2026-01-13",
+    "montant": 250000.0,
+    "typesPrix": {
+     "typePrix": [
+      "Définitif révisable"
+     ]
+    },
+    "formePrix": "Unitaire",
+    "origineUE": 0.0,
+    "origineFrance": 0.0,
+    "titulaires": [
+     {
+      "titulaire": {
+       "typeIdentifiant": "SIRET",
+       "id": "54210765113030"
+      }
+     }
+    ],
+    "considerationsSociales": {
+     "considerationSociale": [
+      "Pas de considération sociale"
+     ]
+    },
+    "considerationsEnvironnementales": {
+     "considerationEnvironnementale": [
+      "Pas de considération environnementale"
+     ]
+    },
+    "source": "data.gouv.fr_pes",
+    "idAccordCadre": "2026AO12_01"
+   },
+   {
+    "id": "20242400502",
+    "acheteur": {
+     "id": "21060030000011"
+    },
+    "nature": "Marché",
+    "objet": "MISSIONS DE SERVICES CARTOGRAPHIQUES ET TOPOGRAPHIQUES: LEVES TOPOGRAPHIQUES EN ZONE URBAINE",
+    "codeCPV": "71351810-4",
+    "techniques": {
+     "technique": [
+      "Accord-cadre"
+     ]
+    },
+    "modalitesExecution": {
+     "modaliteExecution": [
+      "Bons de commande"
+     ]
+    },
+    "ccag": "Pas de CCAG",
+    "offresRecues": "NC",
+    "tauxAvance": 0.0,
+    "typeGroupementOperateurs": "Pas de groupement",
+    "procedure": "Procédure adaptée",
+    "lieuExecution": {
+     "code": "06110",
+     "typeCode": "Code postal"
+    },
+    "dureeMois": 48,
+    "dateNotification": "2024-06-28",
+    "datePublicationDonnees": "2024-07-05",
+    "montant": 120000.0,
+    "typesPrix": {
+     "typePrix": [
+      "Définitif révisable"
+     ]
+    },
+    "formePrix": "Unitaire",
+    "origineUE": 0.0,
+    "origineFrance": 0.0,
+    "titulaires": [
+     {
+      "titulaire": {
+       "typeIdentifiant": "SIRET",
+       "id": "43407420900017"
+      }
+     }
+    ],
+    "considerationsSociales": {
+     "considerationSociale": [
+      "Pas de considération sociale"
+     ]
+    },
+    "considerationsEnvironnementales": {
+     "considerationEnvironnementale": [
+      "Pas de considération environnementale"
+     ]
+    },
+    "source": "data.gouv.fr_pes",
+    "modifications": [
+     {
+      "modification": {
+       "id": 1,
+       "dateNotificationModification": "2024-07-05",
+       "datePublicationDonneesModification": "2024-07-05"
+      }
+     },
+     {
+      "modification": {
+       "id": 2,
+       "dateNotificationModification": "2026-02-23",
+       "datePublicationDonneesModification": "2026-02-23"
+      }
+     }
+    ],
+    "idAccordCadre": "20242400502"
+   },
+   {
+    "id": "20242402602",
+    "acheteur": {
+     "id": "21060030000011"
+    },
+    "nature": "Marché",
+    "objet": "ENTRETETIEN MAINTENANCE TRAVAUX SIGNALISATION TRICOLORE",
+    "codeCPV": "50232000-0",
+    "techniques": {
+     "technique": [
+      "Accord-cadre"
+     ]
+    },
+    "modalitesExecution": {
+     "modaliteExecution": [
+      "Bons de commande"
+     ]
+    },
+    "ccag": "Pas de CCAG",
+    "offresRecues": "NC",
+    "tauxAvance": 0.0,
+    "typeGroupementOperateurs": "Pas de groupement",
+    "procedure": "Procédure adaptée",
+    "lieuExecution": {
+     "code": "06110",
+     "typeCode": "Code postal"
+    },
+    "dureeMois": 48,
+    "dateNotification": "2024-10-08",
+    "datePublicationDonnees": "2024-12-02",
+    "montant": 2200000.0,
+    "typesPrix": {
+     "typePrix": [
+      "Définitif révisable"
+     ]
+    },
+    "formePrix": "Unitaire",
+    "origineUE": 0.0,
+    "origineFrance": 0.0,
+    "titulaires": [
+     {
+      "titulaire": {
+       "typeIdentifiant": "SIRET",
+       "id": "32851809700030"
+      }
+     }
+    ],
+    "considerationsSociales": {
+     "considerationSociale": [
+      "Pas de considération sociale"
+     ]
+    },
+    "considerationsEnvironnementales": {
+     "considerationEnvironnementale": [
+      "Pas de considération environnementale"
+     ]
+    },
+    "source": "data.gouv.fr_pes",
+    "modifications": [
+     {
+      "modification": {
+       "id": 1,
+       "dateNotificationModification": "2024-12-18",
+       "datePublicationDonneesModification": "2024-12-18"
+      }
+     },
+     {
+      "modification": {
+       "id": 2,
+       "dateNotificationModification": "2026-08-04",
+       "datePublicationDonneesModification": "2026-08-04"
+      }
+     }
+    ],
+    "idAccordCadre": "20242402602"
+   },
+   {
+    "id": "20263540291100",
+    "acheteur": {
+     "id": "24020047700026"
+    },
+    "nature": "Marché",
+    "objet": "Travaux de réhabilitation des réseaux d'assainissement à Soissons et Pommiers (02)\n   Lot n° 2 : Renouvellement de la canalisation unitaire existante, rue Corneille à Soissons",
+    "codeCPV": "45232410-9",
+    "techniques": {
+     "technique": [
+      "Sans objet"
+     ]
+    },
+    "modalitesExecution": {
+     "modaliteExecution": [
+      "Sans objet"
+     ]
+    },
+    "ccag": "Travaux",
+    "offresRecues": 4,
+    "tauxAvance": 0.05,
+    "typeGroupementOperateurs": "Pas de groupement",
+    "procedure": "Procédure adaptée",
+    "lieuExecution": {
+     "code": "02200",
+     "typeCode": "Code postal"
+    },
+    "dureeMois": 4,
+    "dateNotification": "2026-09-08",
+    "datePublicationDonnees": "2026-09-14",
+    "montant": 498918.0,
+    "typesPrix": {
+     "typePrix": [
+      "Définitif révisable"
+     ]
+    },
+    "formePrix": "Unitaire",
+    "origineUE": 0.0,
+    "origineFrance": 0.0,
+    "titulaires": [
+     {
+      "titulaire": {
+       "typeIdentifiant": "SIRET",
+       "id": "404 164 121 00133"
+      }
+     }
+    ],
+    "considerationsSociales": {
+     "considerationSociale": [
+      "Clause sociale"
+     ]
+    },
+    "considerationsEnvironnementales": {
+     "considerationEnvironnementale": [
+      "Critère environnemental"
+     ]
+    },
+    "source": "data.gouv.fr_modula",
+    "marcheInnovant": false,
+    "attributionAvance": true,
+    "sousTraitanceDeclaree": true,
+    "actesSousTraitance": [
+     {
+      "acteSousTraitance": {
+       "id": 1,
+       "sousTraitant": {
+        "id": "317 453 439 00026",
+        "typeIdentifiant": "SIRET"
+       },
+       "dureeMois": 4,
+       "dateNotification": "2026-09-08",
+       "montant": 2720.0,
+       "variationPrix": "Ferme",
+       "datePublicationDonnees": "2026-09-14"
+      }
+     },
+     {
+      "acteSousTraitance": {
+       "id": 2,
+       "sousTraitant": {
+        "id": "331 579 359 00026",
+        "typeIdentifiant": "SIRET"
+       },
+       "dureeMois": 4,
+       "dateNotification": "2026-09-08",
+       "montant": 600.0,
+       "variationPrix": "Ferme",
+       "datePublicationDonnees": "2026-09-14"
+      }
+     },
+     {
+      "acteSousTraitance": {
+       "id": 3,
+       "sousTraitant": {
+        "id": "502 752 264 00015",
+        "typeIdentifiant": "SIRET"
+       },
+       "dureeMois": 4,
+       "dateNotification": "2026-09-08",
+       "montant": 4204.5,
+       "variationPrix": "Ferme",
+       "datePublicationDonnees": "2026-09-14"
+      }
+     }
+    ]
+   }
+  ],
+  "contrat-concession": []
+ }
+}

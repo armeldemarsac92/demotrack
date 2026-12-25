@@ -29,6 +29,25 @@ internal sealed record OrganizationCard(string Name, string? Kind, string? Siren
         }
         return new(linked, ambiguous, unknown);
     }
+
+    // Les mentions sans nom, qui ne donnent qu'un SIRET. L'établissement va à la fiche qui porte ce SIRET.
+    // Sinon à la seule fiche de la personne morale, sauf si elle désigne un autre établissement.
+    internal static IEnumerable<(Organization Mention, int Card, string Reason)> Follow(IReadOnlyList<OrganizationCard> cards, IEnumerable<Organization> nameless)
+    {
+        var sites = cards.SelectMany((card, i) => card.Members.SelectMany(m => m.Mention.Identifiers).Where(n => n.Authority == "siret").Distinct().Select(n => (n.Value, i))).ToLookup(s => s.Value, s => s.i);
+        var located = sites.SelectMany(s => s).ToHashSet();
+        var units = cards.Select((card, i) => (card.Siren, i)).Where(c => c.Siren is not null).ToLookup(c => c.Siren!, c => c.i);
+        foreach (var mention in nameless)
+            foreach (var number in mention.Identifiers)
+            {
+                var found = number.Authority == "siret" ? sites[number.Value] : units[number.Value];
+                if (found.Take(2).ToArray() is [var card] && (number.Authority == "siret" || !located.Contains(card)))
+                {
+                    yield return (mention, card, $"même identifiant officiel ({number.Authority} {number.Value})");
+                    break;
+                }
+            }
+    }
 }
 
 internal sealed record Lookup(long Linked, long Ambiguous, long Unknown);
