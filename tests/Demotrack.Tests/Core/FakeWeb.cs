@@ -9,15 +9,19 @@ internal sealed class FakeWeb : HttpMessageHandler
     internal Dictionary<string, string> Pages { get; } = [];
     internal Dictionary<string, byte[]> Files { get; } = [];
     internal List<string> Requests { get; } = [];
+    // Le nombre de demandes à laisser d'abord sans réponse.
+    internal int Silent { get; set; }
 
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var url = request.RequestUri!.ToString();
         Requests.Add(url);
-        return Task.FromResult(Pages.TryGetValue(url, out var body)
+        if (Silent-- > 0)
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+        return Pages.TryGetValue(url, out var body)
             ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) }
             : Files.TryGetValue(url, out var bytes) ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) }
-            : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+            : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
     }
 }
 
