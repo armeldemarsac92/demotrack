@@ -35,7 +35,7 @@ internal sealed class Fixture : IAsyncDisposable
         return Assert.Single(await ReadAsync(connector));
     }
 
-    internal Task<long> BuildAsync() => new Builder(Database.Source, Clock).RunAsync(default);
+    internal Task<long> BuildAsync() => new Builder(Database.Source, Files, Clock).RunAsync(default);
 
     internal async Task<T[]> ReadAsync<T>(string sql)
     {

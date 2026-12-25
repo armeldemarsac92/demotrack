@@ -67,7 +67,7 @@ internal static class Commands
                 Console.WriteLine("Décision enregistrée. Elle s'applique au prochain calcul.");
                 return 0;
             case ["build", ..]:
-                var builder = new Builder(database, TimeProvider.System) { Step = step => Console.WriteLine($"{DateTime.Now:HH:mm:ss} {step}"), Report = Console.WriteLine };
+                var builder = new Builder(database, FileStore.Open(configuration), TimeProvider.System) { Step = step => Console.WriteLine($"{DateTime.Now:HH:mm:ss} {step}"), Report = Console.WriteLine };
                 try
                 {
                     if (args is [_, "précédent"])

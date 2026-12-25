@@ -22,7 +22,7 @@ public sealed class WithdrawalsTests
         // Ni au calcul suivant, ni à la relecture d'une nouvelle édition, ni en revenant à la version précédente.
         await fixture.BuildAsync();
         Assert.Equal(["Jean Exemple"], await NamesAsync(fixture));
-        await new Builder(fixture.Database.Source, fixture.Clock).RestoreAsync(default);
+        await new Builder(fixture.Database.Source, fixture.Files, fixture.Clock).RestoreAsync(default);
         Assert.Equal(["Jean Exemple"], await NamesAsync(fixture));
         await fixture.DeliverAsync("essai", new(2026, 12, 8), Content + "\n3;Sam;Test;;Chef;Service C;2018");
         await fixture.BuildAsync();
@@ -35,7 +35,7 @@ public sealed class WithdrawalsTests
     {
         await using var fixture = await Fixture.CreateAsync();
         await fixture.DeliverAsync("essai", new(2026, 12, 1), Content);
-        await new Builder(fixture.Database.Source, fixture.Clock)
+        await new Builder(fixture.Database.Source, fixture.Files, fixture.Clock)
         {
             Step = step => { if (step == "publier") WithdrawAsync(fixture, "1").GetAwaiter().GetResult(); }
         }.RunAsync(default);

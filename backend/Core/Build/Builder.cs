@@ -1,4 +1,5 @@
 using Dapper;
+using Demotrack.Core.Collect;
 using Npgsql;
 
 namespace Demotrack.Core.Build;
@@ -8,7 +9,7 @@ internal sealed class BuildInProgressException() : Exception("Un calcul est déj
 internal sealed class BuildBlockedException(string[] problems) : Exception(string.Join(" ", problems));
 
 // Recalcule tout dans un schéma neuf, puis le met en ligne d'un bloc. En cas d'échec, la version en ligne ne change pas.
-internal sealed class Builder(NpgsqlDataSource database, TimeProvider clock)
+internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimeProvider clock)
 {
     private const string Next = "next";
     private const string Previous = "previous";
@@ -117,17 +118,21 @@ internal sealed class Builder(NpgsqlDataSource database, TimeProvider clock)
         var touched = overrides.Touched();
 
         Step("personnes");
-        // Les liens certains seulement, en attendant le score.
-        var candidates = Candidate.Prepare(inputs);
-        var groups = new Groups(candidates, overrides);
-        var people = groups.All().ToArray();
-        var personIds = await AddressAsync("person", [.. people.Select(card => card.Select(i => candidates[i].Id).ToArray())]);
+        var rarity = new Rarity(await Rarity.LoadAsync(db, files, token));
+        var matching = Matcher.Run(Candidate.Prepare(inputs), rarity.Of, overrides);
+        var mentions = inputs.People.ToDictionary(p => p.Id);
+        var personIds = await AddressAsync("person", [.. matching.Cards.Select(card => card.Select(m => m.Mention).ToArray())]);
+        // Le nom affiché vient de la mention la mieux identifiée.
         await WriteAsync("person", ["id", "name", "given_names", "family_name", "usage_name", "level", "overridden"],
-            people.Select((card, i) => (Person: inputs.People[card[0]], card, i)).Select(c => new object?[] { personIds[c.i], c.Person.RawName, c.Person.GivenNames,
-                c.Person.FamilyName, c.Person.UsageName, "établi", c.card.Any(m => touched.Contains(candidates[m].Id)) }));
-        await WriteAsync("person_member", ["mention_id", "source", "record_key", "person_id", "level", "reasons"],
-            people.SelectMany((card, i) => card.Select(m => (Person: inputs.People[m], Reason: groups.Reason(m))).Select(m => new object?[] { m.Person.Id, m.Person.Source,
-                m.Person.Key, personIds[i], "établi", m.Reason is null ? Array.Empty<string>() : [m.Reason] })));
+            matching.Cards.Select((card, i) => (card, i, Shown: card.Select(m => mentions[m.Mention]).MaxBy(p => p.Identifiers.Length)!)).Select(c => new object?[]
+                { personIds[c.i], c.Shown.RawName, c.Shown.GivenNames, c.Shown.FamilyName, c.Shown.UsageName, Level(Matching.IsEstablished(c.card)),
+                    c.card.Any(m => touched.Contains(m.Mention)) }));
+        await WriteAsync("person_member", ["mention_id", "source", "record_key", "person_id", "level", "score", "reasons"],
+            matching.Cards.SelectMany((card, i) => card.Select(m => new object?[] { m.Mention, mentions[m.Mention].Source, mentions[m.Mention].Key, personIds[i],
+                Level(m.Established), m.Score, m.Reasons })));
+        await WriteAsync("edge", ["id", "kind", "from_kind", "from_id", "to_kind", "to_id", "score", "reasons"],
+            matching.Homonyms.Select(h => new object?[] { Ids.From("homonyme", personIds[h.First].ToString(), personIds[h.Second].ToString()), "homonyme possible",
+                "personne", personIds[h.First], "personne", personIds[h.Second], h.Score, new[] { h.Reason } }));
 
         Step("organismes");
         var organizations = overrides.Join(inputs.Organizations, o => o.Id);
@@ -142,6 +147,8 @@ internal sealed class Builder(NpgsqlDataSource database, TimeProvider clock)
         await WriteAsync("org_redirect", ["old_id", "org_id"], redirects["org"].Select(r => new object?[] { r.Old, r.Card }));
         await transaction.CommitAsync(token);
         return null;
+
+        static string Level(bool established) => established ? "établi" : "probable";
 
         async Task<Guid[]> AddressAsync(string kind, Guid[][] cards)
         {

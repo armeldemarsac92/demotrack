@@ -19,7 +19,7 @@ public sealed class MeasuresTests
         await fixture.DeliverAsync("tronquée", new(2026, 12, 2), Lines(8));
 
         var report = "";
-        var builder = new Builder(fixture.Database.Source, fixture.Clock) { Report = text => report = text };
+        var builder = new Builder(fixture.Database.Source, fixture.Files, fixture.Clock) { Report = text => report = text };
         var blocked = await Assert.ThrowsAsync<BuildBlockedException>(() => builder.RunAsync(default));
 
         Assert.Contains("La source tronquée passe de", blocked.Message);
