@@ -35,7 +35,7 @@ Sur deux fiches de qualification ayant le même SIREN, l’API a renvoyé neuf v
 Comment lire le tableau :
 
 - **Décision** : retenue ou écartée, avec la date. Une source écartée n'est ni lue ni publiée.
-- **Envoi au LLM** : ce que permet la licence. L'envoi d'une source à OpenAI demande en plus l'accord daté d'Armel. Il est donné pour `hatvp` (noms d'organismes seulement), le 25 décembre 2026, afin de retrouver l'organisme cité : par lots, projet en région Europe, 10 $ par jour au plus, fichiers effacés après trois jours. Le nom du déclarant n'est jamais envoyé.
+- **Envoi au LLM** : ce que permet la licence. L'envoi d'une source à OpenAI demande en plus l'accord daté d'Armel. Il est donné pour `hatvp` (noms d'organismes seulement), le 25 décembre 2026, afin de retrouver l'organisme cité : par lots, 10 $ par jour au plus, sur le serveur mondial d'OpenAI (la région Europe n'est plus exigée), fichiers effacés après trois jours. Le nom du déclarant n'est jamais envoyé.
 - **LO** : Licence ouverte d'Etalab. Elle permet de copier, transformer et publier, même à titre commercial. Elle impose de citer la source et la date de mise à jour ([texte de la version 2.0](https://github.com/etalab/licence-ouverte/blob/master/LO.md)).
 
 | Source | Licence et lien | Décision | Envoi au LLM | Mention obligatoire | Phrase qui le justifie |
