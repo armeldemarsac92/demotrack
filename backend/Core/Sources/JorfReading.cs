@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Demotrack.Core.Llm;
@@ -47,23 +48,21 @@ internal static partial class JorfReading
         new { type = "object", properties = fields.ToDictionary(f => f.Name, f => f.Value), required = fields.Select(f => f.Name), additionalProperties = false };
 
     // Une longue liste est coupée en plusieurs questions. Chacune rappelle le titre et le dernier intertitre.
-    internal static IReadOnlyList<Question> Ask(string title, IReadOnlyList<string> lines)
+    internal static IReadOnlyList<Question> Ask(string title, IReadOnlyList<string> lines, int year)
     {
-        // Un tableau avec une colonne « Date de naissance » : chaque case est une ligne, et les dates y sont seules.
-        if (lines.Any(l => l.Length < 60 && l.Contains("naissance", StringComparison.OrdinalIgnoreCase)))
-            lines = [.. lines.Select(l => OnlyDate().IsMatch(l) ? "" : l)];
+        (title, lines) = WithoutBirth(title, lines, year);
         var questions = new List<Question>();
         string? heading = null;
         for (var start = 0; start < lines.Count;)
         {
-            var text = new List<string> { $"Titre : {WithoutBirth(title)}" };
+            var text = new List<string> { $"Titre : {title}" };
             if (heading is not null)
-                text.Add($"Intertitre : {WithoutBirth(heading)}");
+                text.Add($"Intertitre : {heading}");
             var size = 0;
             var end = start;
             for (; end < lines.Count && end - start < MostLines && (end == start || size + lines[end].Length <= MostCharacters); end++)
             {
-                text.Add($"{end + 1}| {WithoutBirth(lines[end])}");
+                text.Add($"{end + 1}| {lines[end]}");
                 size += lines[end].Length;
                 if (lines[end].EndsWith(':'))
                     heading = lines[end];
@@ -75,9 +74,10 @@ internal static partial class JorfReading
         return questions;
     }
 
-    // Chaque valeur doit figurer dans l'article. Sinon elle est effacée, et le reste de la ligne demeure.
-    internal static IEnumerable<JorfMeasure> Check(string title, IReadOnlyList<string> lines, JsonElement answer)
+    // Chaque valeur doit figurer dans le texte envoyé. Sinon elle est effacée, et le reste de la ligne demeure.
+    internal static IEnumerable<JorfMeasure> Check(string title, IReadOnlyList<string> lines, int year, JsonElement answer)
     {
+        (title, lines) = WithoutBirth(title, lines, year);
         var whole = Plain(string.Join(' ', lines.Prepend(title)));
         foreach (var item in answer.GetProperty("mesures").EnumerateArray())
         {
@@ -98,11 +98,43 @@ internal static partial class JorfReading
         }
     }
 
-    // Une date de naissance n'est jamais envoyée, ni la ville qui la suit.
-    internal static string WithoutBirth(string line) => Birth().Replace(line, "");
+    // Une date de naissance n'est jamais envoyée. Le texte ne la signale pas toujours : « Fictif (Alix), 12 mars 1960, capitaine ».
+    // Toute date trop ancienne pour être celle d'une mesure est donc retirée, même celle d'une loi.
+    private const int YoungestAge = 15;
 
-    [GeneratedRegex(@"^\W*(?:\d{1,2}(?:er)?\s+\p{L}+\s+\d{4}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4})\W*$")]
+    internal static (string Title, IReadOnlyList<string> Lines) WithoutBirth(string title, IReadOnlyList<string> lines, int year)
+    {
+        // Un tableau avec une colonne « Date de naissance » : chaque case est une ligne, et les dates y sont seules.
+        var column = lines.Any(l => l.Length < 60 && l.Contains("naissance", StringComparison.OrdinalIgnoreCase));
+        return (Clean(title), [.. lines.Select(l => column && OnlyDate().IsMatch(l) ? "" : Clean(l))]);
+
+        string Clean(string line)
+        {
+            var kept = AnyDate().Replace(Birth().Replace(line, ""), m => Old(m.Groups["year"].Value) ? "" : m.Value);
+            // Dans le doute, la ligne entière reste ici.
+            return BornOn().IsMatch(kept) || BornNear().Matches(kept).Any(m => Old(m.Groups["year"].Value)) ? "" : kept;
+        }
+
+        // « 12/03/60 » : deux chiffres désignent une année du XXe siècle.
+        bool Old(string written) => int.Parse(written, CultureInfo.InvariantCulture) is var y && (y < 100 ? y + 1900 : y) <= year - YoungestAge;
+    }
+
+    private const string Day = @"\d{1,2}\s*(?:er)?\s+\p{L}{3,9}\.?\s+\d{4}|\d{1,2}\s*[./-]\s*\d{1,2}\s*[./-]\s*(?:\d{4}|\d{2})";
+    private const string Born = @"(?i:\bnée?s?(?:\(e\))?(?:\(?s\)?)?(?!\w)|\bnaissance\b)";
+    private const string Town = @"(?:\s*,?\s*à\s+(?:(?:l['’]|[Ll]e |[Ll]a |[Ll]es )?\p{Lu}[\p{L}'’\-]*(?:\s+(?:de |du |d['’]|la |le |les |sur |en )*\p{Lu}[\p{L}'’\-]*)*)(?:\s*\([^)]*\))?)?";
+
+    [GeneratedRegex(@"^\W*(?:" + Day + @"|\d{4})\W*$")]
     private static partial Regex OnlyDate();
+
+    // Un jour, un mois ou une année entre parenthèses.
+    [GeneratedRegex(@"(?<!\d)(?:(?:\d{1,2}\s*(?:er)?\s+)?\b(?i:janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[ûu]t|septembre|octobre|novembre|d[ée]cembre)\s+(?<year>\d{4})|\d{1,2}\s*[./-]\s*\d{1,2}\s*[./-]\s*(?<year>\d{4}|\d{2})|(?<=\()\s*(?<year>\d{4})\s*(?=\)))(?!\d)")]
+    private static partial Regex AnyDate();
+
+    [GeneratedRegex(Born + @"\s*:?\s*(?:(?:le|les|en)\s+)?\d")]
+    private static partial Regex BornOn();
+
+    [GeneratedRegex(Born + @"[^;]{0,80}?\b(?<year>\d{4})\b")]
+    private static partial Regex BornNear();
 
     // La casse, les espaces et les variantes d'apostrophe ou de tiret ne font pas une valeur inventée.
     private static string Plain(string text) => Spaces().Replace(text.ToLowerInvariant().Replace('’', '\'').Replace('‑', '-').Replace('–', '-'), " ").Trim(' ', ',', ';', '.');
@@ -114,6 +146,6 @@ internal static partial class JorfReading
     [GeneratedRegex(@"(?<!^)\b\p{Lu}[\p{L}\-]+")]
     private static partial Regex Proper();
 
-    [GeneratedRegex(@"\s*[,(]?\s*\b(?i:née?s?|date de naissance|naissance)\b\s*:?\s*(?:le\s+)?(?:\d{1,2}(?:er)?\s+\p{L}+\s+\d{4}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|en\s+(?:\p{L}+\s+)?\d{4})(?:\s*,?\s*à\s+(?:(?:l['’]|[Ll]e |[Ll]a |[Ll]es )?\p{Lu}[\p{L}'’\-]*(?:\s+(?:de |du |d['’]|la |le |les |sur |en )*\p{Lu}[\p{L}'’\-]*)*)(?:\s*\([^)]*\))?)?\)?", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\s*[,(]?\s*(?i:\bdate de )?" + Born + @"\s*:?\s*(?:le\s+)?(?:" + Day + @"|en\s+(?:\p{L}+\s+)?\d{4})" + Town + @"\)?")]
     private static partial Regex Birth();
 }

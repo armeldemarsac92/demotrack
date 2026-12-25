@@ -16,7 +16,7 @@ internal static partial class JorfActs
     internal static bool NamesSomeone(string? nature, string title, IReadOnlyList<string> lines)
     {
         if (nature is not ("ARRETE" or "DECRET" or "DECISION") || ExcludedTitle().IsMatch(title)
-            || OfficeTitle().IsMatch(title) && !BodyTitle().IsMatch(title))
+            || OfficeTitle().IsMatch(title) && !BodyTitle().IsMatch(title) || lines.Any(l => Honour().IsMatch(l)))
             return false;
         // Le titre suffit à dire la mesure : l'article peut ne contenir que des noms, ou corriger un acte précédent.
         if (MeasureTitle().IsMatch(title))
@@ -68,6 +68,10 @@ internal static partial class JorfActs
 
     [GeneratedRegex(@"\b(?:médailles?|décorations?|notaires?|offices? (?:notari|d['’]huissier|de commissaire)|huissiers?|commissaires?-priseurs?|commissaires? de justice)", Options | RegexOptions.IgnoreCase)]
     private static partial Regex OfficeTitle();
+
+    // Un « décret portant promotion » peut ne dire qu'à ses intertitres qu'il s'agit de décorations.
+    [GeneratedRegex(@"\A\W*(?:au grade (?:de |d['’]\s?)(?:chevalier|officier|commandeur)|à la dignité de grand)[\w\s'’-]{0,20}\W*\z", Options | RegexOptions.IgnoreCase)]
+    private static partial Regex Honour();
 
     // Siéger à la commission des notaires est une fonction, tenir un office n'en est pas une ici.
     [GeneratedRegex(@"\b(?:commissions?|conseils?|comités?|jurys?|caisses?|instituts?|écoles?|cours?|chambres?)\b", Options | RegexOptions.IgnoreCase)]

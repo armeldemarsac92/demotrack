@@ -38,6 +38,13 @@ public sealed class JorfActsTests
     public void TheJobMattersNotTheWordHonour() =>
         Assert.True(JorfActs.NamesSomeone("DECRET", "Décret portant nomination du grand chancelier de la Légion d'honneur", ["M. Jean Martin est nommé grand chancelier."]));
 
+    [Theory]
+    [InlineData("Au grade d'officier", false)]
+    [InlineData("Au grade de commandeur", false)]
+    [InlineData("Au grade de colonel", true)]
+    public void ADecorationIsKnownByItsHeadings(string heading, bool read) =>
+        Assert.Equal(read, JorfActs.NamesSomeone("DECRET", "Décret du 17 mai 1999 portant promotion", [heading, "M. Fictif (Alix)"]));
+
     [Fact]
     public void EveryArticleToReadIsCountedOnceUnderItsYear()
     {

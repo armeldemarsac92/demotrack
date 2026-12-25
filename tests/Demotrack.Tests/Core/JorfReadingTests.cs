@@ -14,25 +14,35 @@ public sealed class JorfReadingTests
     [InlineData("Alix Fictif, date de naissance : 12/03/1960, directeur", "Alix Fictif, directeur")]
     [InlineData("M. Fictif, né le 12 mars 1960 à Lyon est nommé préfet", "M. Fictif est nommé préfet")]
     [InlineData("Mme Fictive, née Durand, est nommée préfète.", "Mme Fictive, née Durand, est nommée préfète.")]
+    [InlineData("Mme Fictive, née Durand, est nommée à compter du 12 mars 2003.", "Mme Fictive, née Durand, est nommée à compter du 12 mars 2003.")]
     [InlineData("à compter du 12 mars 2003", "à compter du 12 mars 2003")]
+    [InlineData("Mme Fictive, né(e) le 12 mars 1960", "Mme Fictive")]
+    [InlineData("Mme Fictive (Alix), née Durand le 12 mars 1960 à Lyon", "Mme Fictive (Alix), née Durand le  à Lyon")]
+    [InlineData("nés les 12 mars 1960 et 3 avril 1962", "nés les  et ")]
+    // Un décret peut donner la date de naissance sans le dire.
+    [InlineData("Fictif (Alix), 1er mars 1923, capitaine. Officier du 7 juillet 1996.", "Fictif (Alix), , capitaine. Officier du 7 juillet 1996.")]
+    [InlineData("Fictif (Alix), 12.03.60, capitaine", "Fictif (Alix), , capitaine")]
+    [InlineData("Fictif (Alix) (1960), capitaine", "Fictif (Alix) (), capitaine")]
+    // Quand rien n'est sûr, la ligne n'est pas envoyée.
+    [InlineData("Mme Fictive, née à Lyon, année 1960, est nommée préfète.", "")]
     public void ADateOfBirthIsNeverSent(string line, string sent)
     {
-        var input = Assert.Single(JorfReading.Ask(Title, [line])).Input;
+        var input = Assert.Single(JorfReading.Ask(Title, [line], 2003)).Input;
         Assert.Equal($"Titre : {Title}\n1| {sent}", input);
     }
 
     [Fact]
     public void AColumnOfBirthDatesIsEmptied() =>
-        Assert.Equal($"Titre : {Title}\n1| NOM\n2| Date de naissance\n3| M. Alix Fictif\n4| ", Assert.Single(JorfReading.Ask(Title, ["NOM", "Date de naissance", "M. Alix Fictif", "12/03/1960"])).Input);
+        Assert.Equal($"Titre : {Title}\n1| NOM\n2| Date de naissance\n3| M. Alix Fictif\n4| ", Assert.Single(JorfReading.Ask(Title, ["NOM", "Date de naissance", "M. Alix Fictif", "12/03/1960"], 2003)).Input);
 
     [Fact]
     public void ALongListIsCutAndKeepsItsHeadingAndLineNumbers()
     {
-        var questions = JorfReading.Ask(Title, ["Sont nommés conseillers :", .. Enumerable.Range(1, 60).Select(i => $"M. Fictif numéro {i} ;")]);
+        var questions = JorfReading.Ask(Title, ["Sont nommés conseillers :", .. Enumerable.Range(1, 60).Select(i => $"M. Fictif numéro {i} ;")], 2003);
         Assert.Equal(2, questions.Count);
         Assert.Contains("Intertitre : Sont nommés conseillers :\n41| M. Fictif numéro 40 ;", questions[1].Input);
         // Une question ne dépend que du texte : relire l'article redonne la même.
-        Assert.Equal(questions[1].Sha256, JorfReading.Ask(Title, ["Sont nommés conseillers :", .. Enumerable.Range(1, 60).Select(i => $"M. Fictif numéro {i} ;")])[1].Sha256);
+        Assert.Equal(questions[1].Sha256, JorfReading.Ask(Title, ["Sont nommés conseillers :", .. Enumerable.Range(1, 60).Select(i => $"M. Fictif numéro {i} ;")], 2003)[1].Sha256);
     }
 
     [Fact]
@@ -56,6 +66,6 @@ public sealed class JorfReadingTests
         string[] names = ["civilite", "prenoms", "nom", "qualite", "fonction", "organisme", "organisme_deduit", "lieu", "date", "fonction_precedente"];
         var item = names.ToDictionary(n => n, n => (object?)values.FirstOrDefault(v => v.Name == n).Value);
         (item["ligne"], item["mesure"]) = (1, "nomination");
-        return [.. JorfReading.Check(Title, lines, JsonSerializer.SerializeToElement(new { mesures = new[] { item } }))];
+        return [.. JorfReading.Check(Title, lines, 2003, JsonSerializer.SerializeToElement(new { mesures = new[] { item } }))];
     }
 }
