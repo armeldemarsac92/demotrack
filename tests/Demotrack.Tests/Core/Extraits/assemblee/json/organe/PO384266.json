@@ -1,0 +1,26 @@
+{
+  "organe": {
+    "@xmlns": "http://schemas.assemblee-nationale.fr/referentiel",
+    "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
+    "@xsi:type": "OrganeParlementaire_Type",
+    "uid": "PO384266",
+    "codeType": "ASSEMBLEE",
+    "libelle": "Assemblée nationale de la 13ème législature",
+    "libelleEdition": "de l'Assemblée",
+    "libelleAbrege": "Assemblée",
+    "libelleAbrev": "AN",
+    "viMoDe": {
+      "dateDebut": "2007-06-20",
+      "dateAgrement": null,
+      "dateFin": "2012-06-19"
+    },
+    "organeParent": null,
+    "chambre": null,
+    "regime": "5ème République",
+    "legislature": "13",
+    "secretariat": {
+      "secretaire01": null,
+      "secretaire02": null
+    }
+  }
+}

@@ -1,0 +1,86 @@
+{
+  "acteur": {
+    "@xmlns": "http://schemas.assemblee-nationale.fr/referentiel",
+    "uid": {
+      "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
+      "@xsi:type": "IdActeur_type",
+      "#text": "PA267460"
+    },
+    "etatCivil": {
+      "ident": {
+        "civ": "M.",
+        "prenom": "Raymond",
+        "nom": "Lancelin",
+        "alpha": "Lancelin",
+        "trigramme": {
+          "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
+          "@xsi:nil": "true"
+        }
+      },
+      "infoNaissance": {
+        "dateNais": "1900-01-01"
+      },
+      "dateDeces": {
+        "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
+        "@xsi:nil": "true"
+      }
+    },
+    "profession": {
+      "libelleCourant": "Cadre bancaire retraité",
+      "socProcINSEE": {
+        "catSocPro": "Cadres d'entreprise",
+        "famSocPro": "Cadres et professions intellectuelles supérieures"
+      }
+    },
+    "uri_hatvp": {
+      "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
+      "@xsi:nil": "true"
+    },
+    "mandats": {
+      "mandat": [
+        {
+          "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
+          "@xsi:type": "MandatParlementaire_type",
+          "uid": "PM429586",
+          "acteurRef": "PA267460",
+          "legislature": "13",
+          "typeOrgane": "ASSEMBLEE",
+          "dateDebut": "2007-06-20",
+          "datePublication": null,
+          "dateFin": "2012-06-16",
+          "preseance": "50",
+          "nominPrincipale": "1",
+          "infosQualite": {
+            "codeQualite": "membre",
+            "libQualite": "membre",
+            "libQualiteSex": "membre"
+          },
+          "organes": {
+            "organeRef": "PO384266"
+          },
+          "suppleants": null,
+          "chambre": null,
+          "election": {
+            "lieu": {
+              "region": "Centre-Val de Loire",
+              "regionType": "Métropolitain",
+              "departement": "Indre-et-Loire",
+              "numDepartement": "37",
+              "numCirco": "2"
+            },
+            "causeMandat": "remplacement d'un député nommé au Gouvernement",
+            "refCirconscription": "PO384439"
+          },
+          "mandature": {
+            "datePriseFonction": "2011-07-30",
+            "causeFin": "Reprise de l'exercice du mandat d'un ancien membre du Gouvernement",
+            "premiereElection": "0",
+            "placeHemicycle": null,
+            "mandatRemplaceRef": null
+          },
+          "collaborateurs": null
+        }
+      ]
+    }
+  }
+}
