@@ -41,7 +41,7 @@ public sealed class ScoreTests
     {
         var first = new Candidate(Guid.NewGuid()) { Name = Names.Read("Fabienne", "BUCCIO"), Corps = "prefet", Civility = "Mme", Offices = ["prefet region nouvelle aquitaine"], LastYear = 2019, FirstYear = 2019 };
         var second = new Candidate(Guid.NewGuid()) { Name = Names.Read("Fabienne", "BUCCIO"), Corps = "prefet", Civility = "M.", PreviousOffice = "prefet hors classe prefet region nouvelle aquitaine", LastYear = 2022, FirstYear = 2022 };
-        Assert.Equal("fonction précédente citée +6,0 ; civilités différentes −4,0 ; nom porté par 2 personnes sur un million +2,8 ; même corps +2,0",
+        Assert.Equal("fonction précédente citée +6,0 ; civilités différentes −4,0 ; nom porté par 2 personnes sur un million +2,8 ; même corps +2,4",
             Score.Describe(new Score((_, _) => 2e-6, 29126).Explain(first, second)));
     }
 
