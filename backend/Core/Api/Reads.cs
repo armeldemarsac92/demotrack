@@ -259,7 +259,7 @@ internal static class Reads
         };
     }
 
-    private static async Task<EpisodeShown[]> EpisodesAsync(NpgsqlConnection db, string filter, object parameters, CancellationToken token)
+    internal static async Task<EpisodeShown[]> EpisodesAsync(NpgsqlConnection db, string filter, object parameters, CancellationToken token)
     {
         var rows = (await db.QueryAsync<EpisodeRow>(new CommandDefinition($"{Episodes} {filter}", parameters, cancellationToken: token))).ToArray();
         var proofs = (await db.QueryAsync<ProofRow>(new CommandDefinition($"{Proofs} WHERE v.episode_id = ANY (@ids) ORDER BY v.source, d.published_on DESC NULLS LAST, v.claim_id",

@@ -140,6 +140,7 @@ export default async function OrganizationPage(props: Props) {
               </>}
             </section>
           )}
+          <p><Link className="text-link" href={`/chemin?de=${id}`} prefetch={false}>Trouver le chemin vers une autre fiche</Link></p>
           <ReportError path={`/organisations/${id}`} />
         </div>
         {(parents.length + children.length + formerParents.length + formerChildren.length + formerNames.length + replaces.length + replacedBy.length > 0 || names.length > 0 || organization.sameLegalUnit.length > 0) && (
