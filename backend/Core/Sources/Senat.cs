@@ -13,7 +13,7 @@ internal sealed class Senat : Source
 
     internal override string Name => "senat";
     internal override string License => "Licence ouverte du Sénat (data.senat.fr/licence) · Sénat";
-    internal override int ReaderVersion => 2;
+    internal override int ReaderVersion => 3;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) =>
         Task.FromResult<IReadOnlyList<RemoteFile>>([new("export_sens", "https://data.senat.fr/data/senateurs/export_sens.zip")]);
@@ -50,8 +50,8 @@ internal sealed class Senat : Source
             yield return person;
         }
 
-        var senate = new OrgMention("senat", $"{tables["elusen"][0].Locator}", "Sénat", "Sénat") { Kind = "assemblée" };
-        var assembly = new OrgMention("assemblee-nationale", $"{tables["eludep"][0].Locator}", "Assemblée nationale", "Assemblée nationale") { Kind = "assemblée" };
+        var senate = new OrgMention("senat", $"{tables["elusen"][0].Locator}", "Sénat", "Sénat") { Kind = "assemblée", Identifiers = [Dila.Senate] };
+        var assembly = new OrgMention("assemblee-nationale", $"{tables["eludep"][0].Locator}", "Assemblée nationale", "Assemblée nationale") { Kind = "assemblée", Identifiers = [Dila.Assembly] };
         var europe = new OrgMention("parlement-europeen", $"{tables["elueur"][0].Locator}", "Parlement européen", "Parlement européen") { Kind = "assemblée" };
         var bureau = new OrgMention("senat:bureau", $"{tables["bur"][0].Locator}", "Bureau du Sénat", "Bureau du Sénat") { Kind = "organe parlementaire" };
         foreach (var institution in new[] { senate, assembly, europe, bureau })
