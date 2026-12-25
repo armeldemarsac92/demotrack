@@ -21,7 +21,7 @@ internal sealed partial class Jorf : Source
 
     internal override string Name => "jorf";
     internal override string License => "Licence ouverte 2.0 · Journal officiel, Légifrance / DILA";
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 2;
 
     // Le stock le plus récent, puis chaque édition publiée depuis.
     internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
@@ -45,9 +45,9 @@ internal sealed partial class Jorf : Source
                 continue;
             var bytes = new MemoryStream();
             entry.DataStream.CopyTo(bytes);
-            // Un tri rapide avant d'ouvrir le XML : le stock contient des millions d'articles.
+            // Un tri rapide avant d'ouvrir le XML : le stock contient des millions d'articles, surtout des textes généraux.
             var text = bytes.GetBuffer().AsSpan(0, (int)bytes.Length);
-            if (text.IndexOf("nommé"u8) < 0 && text.IndexOf("mis fin"u8) < 0 && text.IndexOf("déchargé"u8) < 0)
+            if (text.IndexOf("nature=\"ARRETE\""u8) < 0 && text.IndexOf("nature=\"DECRET\""u8) < 0 && text.IndexOf("nature=\"DECISION\""u8) < 0)
                 continue;
             bytes.Position = 0;
             foreach (var row in ReadArticle(XElement.Load(bytes)))
@@ -62,6 +62,9 @@ internal sealed partial class Jorf : Source
         var textId = act?.Attribute("cid")?.Value;
         var nature = act?.Attribute("nature")?.Value;
         var title = Clean(act?.Elements("TITRE_TXT").FirstOrDefault(t => t.Attribute("id_txt")?.Value == textId)?.Value ?? "");
+        var lines = Lines(article.Element("BLOC_TEXTUEL")?.Element("CONTENU"));
+        if (id is not null && JorfActs.NamesSomeone(nature, title, lines) && Known(act!.Attribute("date_publi")?.Value) is { Length: >= 4 } published)
+            yield return new ToRead(id, id, int.Parse(published[..4], CultureInfo.InvariantCulture));
         if (id is null || textId is null || nature is not ("ARRETE" or "DECRET" or "DECISION") || ExcludedScope().IsMatch(title))
             yield break;
         var government = nature == "DECRET" && GovernmentTitle().IsMatch(title);
@@ -69,7 +72,6 @@ internal sealed partial class Jorf : Source
             yield break;
 
         var nor = act!.Attribute("nor")?.Value.Trim() is { Length: 12 } code ? code : null;
-        var lines = Lines(article.Element("BLOC_TEXTUEL")?.Element("CONTENU"));
         var found = false;
         foreach (var measure in government ? ReadGovernment(lines) : ReadMeasures(lines))
         {

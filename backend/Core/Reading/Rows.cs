@@ -127,6 +127,13 @@ internal sealed record Participation(string Key, string Locator, string Excerpt,
         [Activity.Id(source).ToString(), Role, Person?.Id(source).ToString(), Org?.Id(source).ToString(), Value];
 }
 
+// Un texte que le LLM devra lire. Seul le nombre par année est gardé.
+internal sealed record ToRead(string Key, string Locator, int Year) : Row(Key, Locator, "")
+{
+    internal const string Label = "à lire : ";
+    internal override string?[] Content(string source) => [Year.ToString()];
+}
+
 // Une ligne de la source écartée, avec sa raison. Seul le nombre par raison est gardé.
 internal sealed record Rejection(string Key, string Locator, string Reason) : Row(Key, Locator, "")
 {
