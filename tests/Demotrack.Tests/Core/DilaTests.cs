@@ -56,14 +56,17 @@ public sealed class DilaTests
         await fixture.BuildAsync();
 
         var gone = await ShowAsync("Service des contrôles - RH, santé et affaires publiques");
-        Assert.Equal(new(new(2019, 1, 2), new(2019, 1, 2), false), gone.Listed);
+        Assert.Equal((new(2019, 1, 2), new(2019, 1, 2), false, 1), Dates(gone));
         // Le nom d'aujourd'hui, l'ancien numéro reconnu, et un ministère qui n'est plus donné.
         var kept = await ShowAsync("Direction de l'information légale et administrative");
-        Assert.Equal(new(new(2019, 1, 2), new(2026, 12, 1), true), kept.Listed);
+        // Une pièce pour la première date, une pour la dernière.
+        Assert.Equal((new(2019, 1, 2), new(2026, 12, 1), true, 2), Dates(kept));
         Assert.Contains("Direction de l'information légale et administrative (DILA)", kept.Names);
         Assert.Equal(("Premier ministre", new DateOnly(2019, 1, 2)), kept.FormerParents.Select(p => (p.Name, p.SeenOn)).Single());
         Assert.Empty(kept.Parents);
         Assert.NotEmpty(kept.Children);
+
+        static (DateOnly, DateOnly, bool, int) Dates(OrganizationShown shown) => (shown.Listed!.From, shown.Listed.To, shown.Listed.Current, shown.Listed.Proofs.Length);
 
         async Task<OrganizationShown> ShowAsync(string name)
         {
