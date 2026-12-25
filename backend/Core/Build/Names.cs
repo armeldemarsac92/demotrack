@@ -65,7 +65,7 @@ internal static partial class Names
     }
 
     // Minuscules sans accent. Tout ce qui n'est pas une lettre sépare deux mots.
-    private static string Letters(string text)
+    internal static string Letters(string text)
     {
         var letters = new StringBuilder();
         foreach (var c in text.Replace("œ", "oe").Replace("Œ", "OE").Replace("æ", "ae").Replace("Æ", "AE").Normalize(NormalizationForm.FormD))

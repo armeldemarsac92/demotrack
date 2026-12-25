@@ -1,0 +1,64 @@
+using System.Text.Json;
+using Demotrack.Core.Build;
+using Xunit;
+
+namespace Demotrack.Tests.Core;
+
+public sealed class ScoreTests
+{
+    internal sealed record Reference(int Noms, ReferenceGroup[] Groupes);
+    internal sealed record ReferenceGroup(double Frequence, int?[][] Mentions, double[] Scores, int[] Fiches);
+
+    // Produit par docs/prototype-rapprochement.mjs (45 000 personnes, graine 7) : 60 noms portés par plusieurs personnes.
+    internal static readonly Reference Prototype = JsonSerializer.Deserialize<Reference>(Extrait.Bytes("prototype.json"), JsonSerializerOptions.Web)!;
+
+    internal static Candidate[] Mentions(ReferenceGroup group, int name) => [.. group.Mentions.Select((m, i) => new Candidate(new Guid(name, (short)i, 0, new byte[8]))
+    {
+        Name = new("p", m[5] is { } second ? [$"{second}"] : [], [new($"n{name}", [])]),
+        Corps = m[0]?.ToString(), Ministry = m[1]?.ToString(), Organizations = [$"{m[2]}"], Offices = [$"fonction numero {m[3]}"],
+        PreviousOffice = m[4] is { } previous ? $"fonction numero {previous}" : null, FirstYear = m[6], LastYear = m[6]
+    })];
+
+    [Fact]
+    public void TheScoreIsTheOneOfThePrototype()
+    {
+        var compared = 0;
+        foreach (var (group, name) in Prototype.Groupes.Select((g, i) => (g, i)))
+        {
+            var mentions = Mentions(group, name);
+            var score = new Score((_, _) => group.Frequence, Prototype.Noms);
+            var actual = mentions.SelectMany((a, i) => mentions.Skip(i + 1).Select(b => score.Total(a, b))).ToArray();
+            Assert.Equal(group.Scores.Length, actual.Length);
+            for (var i = 0; i < actual.Length; i++)
+                Assert.InRange(actual[i] - group.Scores[i], -1e-5, 1e-5);
+            compared += actual.Length;
+        }
+        Assert.True(compared > 1000, $"{compared} paires");
+    }
+
+    [Fact]
+    public void AScoreIsExplainedInOneReadableLine()
+    {
+        var first = new Candidate(Guid.NewGuid()) { Name = Names.Read("Fabienne", "BUCCIO"), Corps = "prefet", Civility = "Mme", Offices = ["prefet region nouvelle aquitaine"], LastYear = 2019, FirstYear = 2019 };
+        var second = new Candidate(Guid.NewGuid()) { Name = Names.Read("Fabienne", "BUCCIO"), Corps = "prefet", Civility = "M.", PreviousOffice = "prefet hors classe prefet region nouvelle aquitaine", LastYear = 2022, FirstYear = 2022 };
+        Assert.Equal("fonction précédente citée +6,0 ; civilités différentes −4,0 ; nom porté par 2 personnes sur un million +2,8 ; même corps +2,0",
+            Score.Describe(new Score((_, _) => 2e-6, 29126).Explain(first, second)));
+    }
+
+    [Fact]
+    public void AMissingValueWeighsNothing()
+    {
+        var (first, second) = (new Candidate(Guid.NewGuid()) { Name = Names.Read("Anne", "MARTIN"), Corps = "prefet", Civility = "Mme", Ministry = "INT" },
+            new Candidate(Guid.NewGuid()) { Name = Names.Read("Anne", "MARTIN") });
+        Assert.Single(new Score((_, _) => 1e-5, 1000).Explain(first, second));
+        Assert.Empty(new Score((_, _) => 1e-5, 1000).Explain(first, new(Guid.NewGuid()) { Name = Names.Read("Paul", "MARTIN") }));
+    }
+
+    [Theory]
+    [InlineData("administratrice de l'État", "administrateur de l’Etat")]
+    [InlineData("conseillère des affaires étrangères", "Conseiller des affaires étrangères")]
+    [InlineData("cheffe de cabinet adjointe", "chef de cabinet adjoint")]
+    [InlineData("préfète de la région Nouvelle-Aquitaine", "préfet de la région Nouvelle-Aquitaine")]
+    [InlineData("directrice générale déléguée", "directeur général délégué")]
+    public void TwoSpellingsOfOneOfficeAreEqual(string first, string second) => Assert.Equal(Candidate.Comparable(first), Candidate.Comparable(second));
+}
