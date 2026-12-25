@@ -82,6 +82,10 @@ internal static partial class OrgNames
     }
 
     // Un même service, renommé : la moitié des mots au moins demeure. « Couverture maladie » et « Accès aux soins » n'en ont pas assez.
+    // Un service peut porter le SIREN d'un autre : il n'a l'histoire de cette personne morale que s'il porte un nom proche de l'un des siens.
+    internal static bool Shares(IEnumerable<string> writings, IEnumerable<string> history) =>
+        writings.Select(Read).ToArray() is var own && history.Distinct().Select(Read).Any(past => own.Any(name => Alike(name, past)));
+
     internal static bool Alike(OrgName first, OrgName second)
     {
         var (a, b) = (Words(first), Words(second));

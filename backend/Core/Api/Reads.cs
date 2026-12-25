@@ -9,7 +9,7 @@ internal sealed record DateShown(string? Raw, DateOnly On, string Precision);
 internal sealed record Reference(Guid Id, string Name);
 // Un rattachement que la source ne donne plus, avec la dernière date où elle le donnait.
 internal sealed record FormerLink(Guid Id, string Name, DateOnly SeenOn);
-internal sealed record FormerName(string Name, DateOnly? From, DateOnly Until, string Source, string Excerpt);
+internal sealed record FormerName(string Name, DateOnly? From, DateOnly Until, string Source, string Excerpt, string Next);
 internal sealed record Succession(Guid Id, string Name, DateOnly On);
 internal sealed record Presence(DateOnly From, DateOnly To, bool Current);
 
@@ -136,8 +136,10 @@ internal static class Reads
             WHERE e.kind = 'succession' AND @id IN (e.from_id, e.to_id) ORDER BY e.starts_on DESC, o.name, o.id
             """, new { id }, cancellationToken: token))).ToArray();
         var renamings = org.Siren is null ? [] : await db.QueryAsync<FormerName>(new CommandDefinition("""
-            SELECT title AS name, starts_on AS "from", ends_on AS until, source, excerpt FROM core.claim WHERE kind = 'changement de nom' AND attributes->>'siren' = @Siren ORDER BY ends_on DESC
+            SELECT title AS name, starts_on AS "from", ends_on AS until, source, excerpt, attributes->>'nom_suivant' AS next FROM core.claim WHERE kind = 'changement de nom' AND attributes->>'siren' = @Siren ORDER BY ends_on DESC
             """, new { org.Siren }, cancellationToken: token));
+        if (!OrgNames.Shares((string[]?)org.Names ?? [], renamings.SelectMany(r => new[] { r.Name, r.Next })))
+            renamings = [];
         // Un service de l'annuaire : la première et la dernière édition où il figure.
         var listed = await db.QuerySingleAsync<(DateOnly? From, DateOnly? To, bool Current)>(new CommandDefinition($"""
             SELECT min(m.first_seen), max(m.last_seen), coalesce(max(m.last_seen) >= {Recent}, false) FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id

@@ -166,6 +166,7 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
             f.OrgId is { } org ? orgs[org].Card : null, f.OrgId is { } o ? orgs[o].Label : null, f.OtherPersonId is { } other ? people[other].Card : null,
             prepared[f.PersonId.Value].Acts, prepared[f.PersonId.Value].Ministry)));
         var sirens = organizations.Select((card, i) => (card.Siren, i)).ToDictionary(x => orgIds[x.i], x => x.Siren);
+        var writings = organizations.SelectMany((card, i) => card.Members.Select(m => (m.Mention.Label, i))).Distinct().ToLookup(x => orgIds[x.i], x => x.Label);
         var bySiren = sirens.Where(o => o.Value is not null).ToLookup(o => o.Value!, o => o.Key);
         var written = matching.Cards.SelectMany((card, i) => card.SelectMany(m => Notices.Names(mentions[m.Mention])).Select(name => (Card: personIds[i], name))).Distinct().ToLookup(x => x.Card, x => x.name);
         episodes = Notices.Confirm(episodes, inputs.Facts, id => sirens[id], id => written[id]);
@@ -192,7 +193,9 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
                 p.RawName, $"{p.GivenNames} {p.FamilyName}", p.UsageName is null ? null : $"{p.GivenNames} {p.UsageName}")))
             .Concat(organizations.SelectMany((card, i) => card.Members.SelectMany(m => Texts("organisme", orgIds[i], 1f,
                 m.Mention.Label, m.Mention.Attributes.GetValueOrDefault("sigle"), m.Mention.Attributes.GetValueOrDefault("anciens_noms")))))
-            .Concat(inputs.Facts.Where(f => f.Kind == SireneHistorique.Renaming).SelectMany(f => bySiren[f.Attributes["siren"]].SelectMany(card => Texts("organisme", card, 0.9f, f.Title))));
+            .Concat(inputs.Facts.Where(f => f.Kind == SireneHistorique.Renaming).GroupBy(f => f.Attributes["siren"]).SelectMany(past => bySiren[past.Key]
+                .Where(card => OrgNames.Shares(writings[card], past.SelectMany(f => new[] { f.Title!, f.Attributes[SireneHistorique.Next] })))
+                .SelectMany(card => Texts("organisme", card, 0.9f, [.. past.Select(f => f.Title)]))));
         var offices = episodes.SelectMany(e => Texts("personne", e.Person, 0.5f, e.Org is { } org ? $"{e.Title}, {shownOrgs[org]}" : e.Title));
         await WriteAsync("search_entry", ["kind", "entity_id", "text", "normalized", "weight"],
             names.Concat(offices).Where(e => e.Normalized != "").GroupBy(e => (e.Kind, e.Id, e.Normalized))

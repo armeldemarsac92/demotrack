@@ -48,6 +48,13 @@ public sealed class SireneHistoriqueTests
         Assert.Empty(Edges.Build([], facts.Where(f => f.Kind != SireneHistorique.Closing), id => id, siren => cards[siren]));
     }
 
+    // L'annuaire donne à un service du ministère de la Justice le SIREN de l'Inspection.
+    [Theory]
+    [InlineData("Département Numérique, données et intelligence artificielle", false)]
+    [InlineData("Inspection générale de la justice", true)]
+    public void AServiceWithTheNumberOfAnotherHasNotItsHistory(string label, bool shared) =>
+        Assert.Equal(shared, OrgNames.Shares([label], ["INSP GENERALE DES SERVICES JUDICIAIRES", "INSPECTION GENERALE DE LA JUSTICE"]));
+
     private static Fact Fact(Claim c) => new(c.Id("sirene-historique"), "sirene-historique", c.Key, c.Kind, null, null, null, null, c.Title,
         c.Starts?.Raw, c.Starts?.Value, c.Starts?.Precision, c.Ends?.Raw, c.Ends?.Value, c.Ends?.Precision, c.Attributes, default, default);
 

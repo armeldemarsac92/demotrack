@@ -12,12 +12,13 @@ namespace Demotrack.Core.Sources;
 internal sealed class SireneHistorique : Source
 {
     internal const string Renaming = "changement de nom";
+    internal const string Next = "nom_suivant";
     internal const string Closing = "cessation";
 
     internal override string Name => "sirene-historique";
     internal override string License => "Licence ouverte 2.0 · Insee, base SIRENE";
     internal override TimeSpan Every => TimeSpan.FromDays(7);
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 2;
     internal override string Keeping => "SELECT DISTINCT n->>'value' FROM core.org_mention, jsonb_array_elements(identifiers) n WHERE n->>'authority' = 'siren'";
 
     internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
@@ -74,7 +75,7 @@ internal sealed class SireneHistorique : Source
                 if (end is not null)
                     yield return new Claim($"nom:{company.Key}:{end}", $"siren {company.Key}, dateFin {end}", $"SIREN {company.Key} : « {history[i - 1].Name} » jusqu'au {end}, puis « {history[i].Name} »", Renaming)
                     {
-                        Title = history[i - 1].Name, Starts = SourceDate.Parse(start), Ends = SourceDate.Parse(end), Attributes = Attributes(("siren", company.Key))
+                        Title = history[i - 1].Name, Starts = SourceDate.Parse(start), Ends = SourceDate.Parse(end), Attributes = Attributes(("siren", company.Key), (Next, history[i].Name))
                     };
             }
         }
