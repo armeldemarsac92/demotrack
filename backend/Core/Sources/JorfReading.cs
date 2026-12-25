@@ -48,7 +48,7 @@ internal static partial class JorfReading
     private static object Object(params (string Name, object Value)[] fields) =>
         new { type = "object", properties = fields.ToDictionary(f => f.Name, f => f.Value), required = fields.Select(f => f.Name), additionalProperties = false };
 
-    // Une longue liste est coupée en plusieurs questions. Chacune rappelle le titre et le dernier intertitre.
+    // Une longue liste est coupée en plusieurs questions. Chacune rappelle le titre et le dernier intertitre. Un morceau qui ne nomme personne n'est pas envoyé.
     internal static IReadOnlyList<Question> Ask(string title, IReadOnlyList<string> lines, int year)
     {
         (title, lines) = WithoutBirth(title, lines, year);
@@ -69,7 +69,8 @@ internal static partial class JorfReading
                     heading = lines[end];
             }
             var input = string.Join('\n', text);
-            questions.Add(new(Version, Instructions, input, Schema, 1_500 + 2 * input.Length) { Effort = "low" });
+            if (JorfActs.CitesSomeone(title, lines.Skip(start).Take(end - start)))
+                questions.Add(new(Version, Instructions, input, Schema, 1_500 + 2 * input.Length) { Effort = "low" });
             start = end;
         }
         return questions;

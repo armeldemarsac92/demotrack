@@ -27,13 +27,20 @@ public sealed class JorfReadingTests
     [InlineData("Mme Fictive, née à Lyon, année 1960, est nommée préfète.", "")]
     public void ADateOfBirthIsNeverSent(string line, string sent)
     {
-        var input = Assert.Single(JorfReading.Ask(Title, [line], 2003)).Input;
-        Assert.Equal($"Titre : {Title}\n1| {sent}", input);
+        var input = Assert.Single(JorfReading.Ask(Title, [line, "M. Jean Martin."], 2003)).Input;
+        Assert.Equal($"Titre : {Title}\n1| {sent}\n2| M. Jean Martin.", input);
     }
 
     [Fact]
     public void AColumnOfBirthDatesIsEmptied() =>
         Assert.Equal($"Titre : {Title}\n1| NOM\n2| Date de naissance\n3| M. Alix Fictif\n4| ", Assert.Single(JorfReading.Ask(Title, ["NOM", "Date de naissance", "M. Alix Fictif", "12/03/1960"], 2003)).Input);
+
+    [Fact]
+    public void APieceThatNamesNobodyIsNotSent()
+    {
+        var questions = JorfReading.Ask(Title, [.. Enumerable.Range(1, 80).Select(i => $"{i} % du tarif ;"), "M. Fictif est nommé directeur."], 2003);
+        Assert.Contains("\n81| M. Fictif", Assert.Single(questions).Input, StringComparison.Ordinal);
+    }
 
     [Fact]
     public void ALongListIsCutAndKeepsItsHeadingAndLineNumbers()
