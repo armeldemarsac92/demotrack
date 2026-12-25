@@ -23,6 +23,7 @@ export type Organization = {
   id: string; name: string; kind: string | null; sector: string | null; siren: string | null; identified: boolean; names: string[];
   parents: Reference[]; children: Reference[]; total: number; episodes: Episode[];
 };
+export type Evidence = { proof: Proof; file: string; sha256: string; episode: Episode };
 export type Found = {
   kind: "personne" | "organisme"; id: string; name: string; match: string;
   type: string | null; parent: string | null; people: number | null; latest: Episode | null;

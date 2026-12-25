@@ -14,6 +14,7 @@ public sealed class SenatTests
     {
         var senator = Assert.Single(Rows.OfType<PersonMention>());
         Assert.Equal([new("senat", "04008A"), new("hatvp:page", "daubresse-marc-philippe")], senator.Identifiers);
+        Assert.Equal("https://www.senat.fr/senateur/daubresse_marc_philippe04008a.html", senator.Attributes["page"]);
         var claims = Rows.OfType<Claim>().ToArray();
         Assert.All(claims.Where(c => c.Key.StartsWith("04008A", StringComparison.Ordinal)), c => Assert.Equal(senator, c.Person));
         Assert.Contains(claims, c => c.Kind == "mandat" && c.Org!.Label == "Sénat" && c.Attributes["circonscription"] == "Nord" && c.Ends is null);

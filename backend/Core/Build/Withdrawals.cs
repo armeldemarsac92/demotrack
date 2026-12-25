@@ -23,7 +23,7 @@ internal static class Withdrawals
             INSERT INTO core.withdrawal (source, record_key, reason, withdrawn_at) VALUES (@source, @key, @reason, @now)
             ON CONFLICT (source, record_key) DO NOTHING
             """, new { source, key, reason, now }, transaction, cancellationToken: token));
-        await PurgeReadAsync(db, transaction, token);
+        await PurgeReadAsync(db, transaction, "core", token);
         var removed = await PurgeBuiltAsync(db, transaction, Database.Live, token);
         await transaction.CommitAsync(token);
         return removed;
@@ -34,22 +34,22 @@ internal static class Withdrawals
         db.ExecuteAsync(new CommandDefinition("LOCK TABLE core.withdrawal IN SHARE ROW EXCLUSIVE MODE", transaction: transaction,
             commandTimeout: 0, cancellationToken: token));
 
-    // Ce que disent les pièces. Appelé aussi après chaque lecture : une clé retirée ne revient pas.
-    internal static Task PurgeReadAsync(NpgsqlConnection db, NpgsqlTransaction transaction, CancellationToken token) =>
+    // Ce que disent les pièces : dans la base, ou parmi les lignes d'un fichier avant de les y écrire. Une clé retirée ne revient pas.
+    internal static Task PurgeReadAsync(NpgsqlConnection db, NpgsqlTransaction transaction, string schema, CancellationToken token) =>
         db.ExecuteAsync(new CommandDefinition($"""
             CREATE TEMP TABLE gone ON COMMIT DROP AS
-                SELECT id FROM core.person_mention t WHERE {Withdrawn}
-                UNION ALL SELECT id FROM core.org_mention t WHERE {Withdrawn}
-                UNION ALL SELECT id FROM core.activity t WHERE {Withdrawn};
-            DELETE FROM core.participation t WHERE {Withdrawn}
+                SELECT id FROM {schema}.person_mention t WHERE {Withdrawn}
+                UNION ALL SELECT id FROM {schema}.org_mention t WHERE {Withdrawn}
+                UNION ALL SELECT id FROM {schema}.activity t WHERE {Withdrawn};
+            DELETE FROM {schema}.participation t WHERE {Withdrawn}
                 OR person_id IN (SELECT id FROM gone) OR org_id IN (SELECT id FROM gone) OR activity_id IN (SELECT id FROM gone);
-            DELETE FROM core.claim t WHERE {Withdrawn}
+            DELETE FROM {schema}.claim t WHERE {Withdrawn}
                 OR person_id IN (SELECT id FROM gone) OR org_id IN (SELECT id FROM gone)
                 OR other_person_id IN (SELECT id FROM gone) OR other_org_id IN (SELECT id FROM gone);
-            UPDATE core.activity SET parent_id = NULL WHERE parent_id IN (SELECT id FROM gone);
-            DELETE FROM core.activity WHERE id IN (SELECT id FROM gone);
-            DELETE FROM core.person_mention WHERE id IN (SELECT id FROM gone);
-            DELETE FROM core.org_mention WHERE id IN (SELECT id FROM gone);
+            UPDATE {schema}.activity SET parent_id = NULL WHERE parent_id IN (SELECT id FROM gone);
+            DELETE FROM {schema}.activity WHERE id IN (SELECT id FROM gone);
+            DELETE FROM {schema}.person_mention WHERE id IN (SELECT id FROM gone);
+            DELETE FROM {schema}.org_mention WHERE id IN (SELECT id FROM gone);
             DROP TABLE gone;
             """, transaction: transaction, commandTimeout: 0, cancellationToken: token));
 

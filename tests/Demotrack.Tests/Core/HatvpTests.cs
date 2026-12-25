@@ -60,13 +60,16 @@ public sealed class HatvpTests
         web.Pages["https://www.hatvp.fr/livraison/opendata/liste.csv"] = System.Text.Encoding.UTF8.GetString(Extrait.Bytes("hatvp-liste.csv"));
         using var client = new HttpClient(web);
         var files = await new Hatvp().ListAsync(client, default);
-        // Ni les déclarations de patrimoine, ni les élus sans identifiant parlementaire.
-        Assert.All(files.Skip(2), f => Assert.Matches("-diam?[0-9]+-(depute|senateur)", f.Url));
+        // Toutes les fonctions, mais jamais une déclaration de patrimoine.
+        Assert.All(files.Skip(2), f => Assert.Matches("-dia?m?[0-9]+-", f.Url));
+        Assert.Contains(files, f => f.ExternalId.StartsWith("sadi-abdel-madjid-8238/", StringComparison.Ordinal));
         var link = files.First(f => f.ExternalId.StartsWith("lahmar-abdelkader-27452/", StringComparison.Ordinal));
 
         var index = new Hatvp().Read(new MemoryStream(Extrait.Bytes("hatvp-liste.csv")), new("liste.csv", "", new(2026, 12, 25))).Cast<PersonMention>().ToArray();
         Assert.Contains(index, p => p.Identifiers.SequenceEqual([new("hatvp:page", "lahmar-abdelkader-27452"), new("assemblee", "PA841729")]));
         Assert.Contains(index, p => p.Identifiers[1].Authority == "senat");
+        // L'index ne rattache à une autre source que les parlementaires.
+        Assert.DoesNotContain(index, p => p.Identifiers[0].Value == "sadi-abdel-madjid-8238");
 
         // Le fichier individuel porte le même numéro que la déclaration du fichier complet.
         var declaration = XDocument.Load(new MemoryStream(Extrait.Bytes("hatvp.xml"))).Descendants("declaration").First(d => d.Element("uuid")!.Value == Rows.OfType<PersonMention>().First().Key);
@@ -74,6 +77,7 @@ public sealed class HatvpTests
             new(link.ExternalId, link.Url, new(2026, 12, 25)))));
         Assert.Equal(Rows.OfType<PersonMention>().First().Key, linked.Key);
         Assert.Equal([new("hatvp:page", "lahmar-abdelkader-27452")], linked.Identifiers);
+        Assert.Equal("https://www.hatvp.fr/pages_nominatives/lahmar-abdelkader-27452", linked.Attributes["page"]);
     }
 
     [Fact]

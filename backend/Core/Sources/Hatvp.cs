@@ -25,11 +25,12 @@ internal sealed partial class Hatvp : Source
 
     internal override string Name => "hatvp";
     internal override string License => "Licence ouverte · Haute Autorité pour la transparence de la vie publique";
-    internal override int ReaderVersion => 3;
+    internal override int ReaderVersion => 4;
 
     private const string Site = "https://www.hatvp.fr/livraison/";
+    private const string Nominative = "https://www.hatvp.fr/pages_nominatives/";
 
-    // Toutes les déclarations, l'index, puis le fichier individuel de chaque déclaration d'intérêts d'un parlementaire :
+    // Toutes les déclarations, l'index, puis le fichier individuel de chaque déclaration d'intérêts :
     // lui seul relie la page nominative au numéro de la déclaration.
     internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
     {
@@ -42,17 +43,18 @@ internal sealed partial class Hatvp : Source
     internal override IEnumerable<Row> Read(Stream content, Edition edition) => edition.ExternalId switch
     {
         "declarations.xml" => ReadDeclarations(content),
-        "liste.csv" => ReadIndex(content).DistinctBy(line => (line.Page, line.Parliament)).Select(line => line.Mention($"page:{line.Page}", $"ligne {line.Number}")),
+        "liste.csv" => ReadIndex(content).Where(line => line.Parliament is not null).DistinctBy(line => (line.Page, line.Parliament))
+            .Select(line => line.Mention($"page:{line.Page}", $"ligne {line.Number}")),
         _ => [ReadLink(XElement.Load(content), edition.ExternalId.Split('/')[0])]
     };
 
     private sealed record IndexLine(int Number, string Civility, string Given, string Family, string Quality, string Type, string File,
-        string Page, Identifier Parliament)
+        string Page, Identifier? Parliament)
     {
         internal PersonMention Mention(string key, string locator) =>
-            new(key, locator, $"{Civility} {Given} {Family}, {Quality}. Page {Page}, identifiant {Parliament.Value}.", $"{Given} {Family}", Given, Family)
+            new(key, locator, $"{Civility} {Given} {Family}, {Quality}. Page {Page}, identifiant {Parliament!.Value}.", $"{Given} {Family}", Given, Family)
             {
-                Civility = Civility, Identifiers = [new("hatvp:page", Page), Parliament]
+                Civility = Civility, Identifiers = [new("hatvp:page", Page), Parliament], Attributes = Attributes(("page", Nominative + Page))
             };
     }
 
@@ -65,9 +67,15 @@ internal sealed partial class Hatvp : Source
         {
             string Field(string name) => fields[columns[name]].Trim();
             var page = Field("url_dossier").Replace("/pages_nominatives/", "", StringComparison.Ordinal);
-            if (Field("id_origine") is { Length: > 0 } origin && page.Length > 0 && Field("type_mandat") is "depute" or "senateur")
+            if (page.Length > 0)
                 yield return new(number, Field("civilite"), Field("prenom"), Field("nom"), Field("qualite"), Field("type_document"), Field("open_data"), page,
-                    Field("type_mandat") == "depute" ? new("assemblee", "PA" + origin) : new("senat", origin));
+                    (Field("type_mandat"), Field("id_origine")) switch
+                    {
+                        (_, "") => null,
+                        ("depute", var origin) => new("assemblee", "PA" + origin),
+                        ("senateur", var origin) => new("senat", origin),
+                        _ => null
+                    });
         }
     }
 
@@ -77,7 +85,7 @@ internal sealed partial class Hatvp : Source
             && Label(declaration, "general/declarant/nom") is { } family
             ? new PersonMention(uuid, "/declaration/general/declarant", $"{given} {family}, page {page}, déclaration {uuid}", $"{given} {family}", given, family)
             {
-                Civility = Label(declaration, "general/declarant/civilite"), Identifiers = [new("hatvp:page", page)]
+                Civility = Label(declaration, "general/declarant/civilite"), Identifiers = [new("hatvp:page", page)], Attributes = Attributes(("page", Nominative + page))
             }
             : new Rejection(page, page, "fichier individuel sans déclarant ou sans numéro");
 

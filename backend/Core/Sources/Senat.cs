@@ -13,7 +13,7 @@ internal sealed class Senat : Source
 
     internal override string Name => "senat";
     internal override string License => "Licence ouverte du Sénat (data.senat.fr/licence) · Sénat";
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 2;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) =>
         Task.FromResult<IReadOnlyList<RemoteFile>>([new("export_sens", "https://data.senat.fr/data/senateurs/export_sens.zip")]);
@@ -41,7 +41,8 @@ internal sealed class Senat : Source
             {
                 Civility = row["quacod"], Birth = row["sendatnai"]?.Split(' ')[0],
                 Identifiers = [new("senat", id), .. string.IsNullOrEmpty(page) ? (Identifier[])[] : [new("hatvp:page", page)]],
-                Attributes = Attributes(("profession", row["sendespro"]))
+                Attributes = Attributes(("profession", row["sendespro"]),
+                    ("page", $"https://www.senat.fr/senateur/{Slug(family)}_{Slug(given)}{id.ToLowerInvariant()}.html"))
             };
             people.Add(id, person);
             yield return person;
@@ -130,6 +131,9 @@ internal sealed class Senat : Source
             };
         }
     }
+
+    // L'adresse des pages du Sénat : sans accents, les mots séparés par « _ ».
+    private static string Slug(string name) => Build.Names.Letters(name).Replace(' ', '_');
 
     // La date entière si elle existe, sinon l'année seule.
     private static SourceDate? Date(Line row, string day, string year) => SourceDate.Parse(row[day]?.Split(' ')[0] ?? row[year]);
