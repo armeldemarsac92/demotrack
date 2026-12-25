@@ -1,8 +1,10 @@
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 using Demotrack.Core.Collect;
 using Demotrack.Core.Reading;
+using Microsoft.VisualBasic.FileIO;
 
 namespace Demotrack.Core.Sources;
 
@@ -23,12 +25,63 @@ internal sealed partial class Hatvp : Source
 
     internal override string Name => "hatvp";
     internal override string License => "Licence ouverte · Haute Autorité pour la transparence de la vie publique";
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 2;
 
-    internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) =>
-        Task.FromResult<IReadOnlyList<RemoteFile>>([new("declarations.xml", "https://www.hatvp.fr/livraison/merge/declarations.xml")]);
+    private const string Site = "https://www.hatvp.fr/livraison/";
 
-    internal override IEnumerable<Row> Read(Stream content, Edition edition)
+    // Toutes les déclarations, l'index, puis le fichier individuel de chaque déclaration d'intérêts d'un parlementaire :
+    // lui seul relie la page nominative au numéro de la déclaration.
+    internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
+    {
+        await using var index = await client.GetStreamAsync(Site + "opendata/liste.csv", token);
+        return [new("declarations.xml", Site + "merge/declarations.xml"), new("liste.csv", Site + "opendata/liste.csv"),
+            .. ReadIndex(index).Where(line => line.Type is "di" or "dim" or "dia" or "diam" && line.File.EndsWith(".xml", StringComparison.Ordinal))
+                .Select(line => new RemoteFile($"{line.Page}/{line.File}", $"{Site}dossiers/{Uri.EscapeDataString(line.File)}", Archived: true)).Distinct()];
+    }
+
+    internal override IEnumerable<Row> Read(Stream content, Edition edition) => edition.ExternalId switch
+    {
+        "declarations.xml" => ReadDeclarations(content),
+        "liste.csv" => ReadIndex(content).DistinctBy(line => (line.Page, line.Parliament)).Select(line => line.Mention($"page:{line.Page}", $"ligne {line.Number}")),
+        _ => [ReadLink(XElement.Load(content), edition.ExternalId.Split('/')[0])]
+    };
+
+    private sealed record IndexLine(int Number, string Civility, string Given, string Family, string Quality, string Type, string File,
+        string Page, Identifier Parliament)
+    {
+        internal PersonMention Mention(string key, string locator) =>
+            new(key, locator, $"{Civility} {Given} {Family}, {Quality}. Page {Page}, identifiant {Parliament.Value}.", $"{Given} {Family}", Given, Family)
+            {
+                Civility = Civility, Identifiers = [new("hatvp:page", Page), Parliament]
+            };
+    }
+
+    // L'index ne donne d'identifiant d'origine qu'aux députés et aux sénateurs.
+    private static IEnumerable<IndexLine> ReadIndex(Stream content)
+    {
+        using var csv = new TextFieldParser(content, Encoding.UTF8) { Delimiters = [";"], HasFieldsEnclosedInQuotes = true };
+        var columns = (csv.ReadFields() ?? []).Select((name, i) => (Name: name.TrimStart('\ufeff'), i)).ToDictionary(c => c.Name, c => c.i);
+        for (var number = 2; csv.ReadFields() is { } fields; number++)
+        {
+            string Field(string name) => fields[columns[name]].Trim();
+            var page = Field("url_dossier").Replace("/pages_nominatives/", "", StringComparison.Ordinal);
+            if (Field("id_origine") is { Length: > 0 } origin && page.Length > 0 && Field("type_mandat") is "depute" or "senateur")
+                yield return new(number, Field("civilite"), Field("prenom"), Field("nom"), Field("qualite"), Field("type_document"), Field("open_data"), page,
+                    Field("type_mandat") == "depute" ? new("assemblee", "PA" + origin) : new("senat", origin));
+        }
+    }
+
+    // Même clé que la déclaration du fichier complet : c'est la même pièce, qui gagne sa page nominative.
+    private static Row ReadLink(XElement declaration, string page) =>
+        Text(declaration, "uuid") is { } uuid && Label(declaration, "general/declarant/prenom") is { } given
+            && Label(declaration, "general/declarant/nom") is { } family
+            ? new PersonMention(uuid, "/declaration/general/declarant", $"{given} {family}, page {page}, déclaration {uuid}", $"{given} {family}", given, family)
+            {
+                Civility = Label(declaration, "general/declarant/civilite"), Identifiers = [new("hatvp:page", page)]
+            }
+            : new Rejection(page, page, "fichier individuel sans déclarant ou sans numéro");
+
+    private static IEnumerable<Row> ReadDeclarations(Stream content)
     {
         using var xml = XmlReader.Create(content, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, IgnoreWhitespace = true });
         xml.MoveToContent();
