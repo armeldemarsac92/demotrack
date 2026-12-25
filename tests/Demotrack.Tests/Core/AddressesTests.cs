@@ -6,10 +6,11 @@ namespace Demotrack.Tests.Core;
 public sealed class AddressesTests
 {
     private static Guid Id(int number) => new($"00000000-0000-0000-0000-{number:000000000000}");
-    private static readonly Yesterday Nothing = new(new Dictionary<Guid, Guid>(), new Dictionary<Guid, Guid>());
+    private static readonly Yesterday Nothing = new(Members(), new Dictionary<Guid, Guid>());
+    private static ILookup<Guid, Guid> Members(params (Guid Mention, Guid Card)[] members) => members.ToLookup(m => m.Mention, m => m.Card);
 
     private static Yesterday Next(IReadOnlyList<Guid[]> cards, (Guid[] Ids, (Guid Old, Guid Card)[] Redirects) result) => new(
-        cards.SelectMany((card, i) => card.Select(m => (m, result.Ids[i]))).ToDictionary(m => m.m, m => m.Item2),
+        Members([.. cards.SelectMany((card, i) => card.Select(m => (m, result.Ids[i])))]),
         result.Redirects.ToDictionary(r => r.Old, r => r.Card));
 
     [Fact]
@@ -41,9 +42,17 @@ public sealed class AddressesTests
     [Fact]
     public void AtEqualSharesTheSmallestAddressWinsWhateverTheOrder()
     {
-        var yesterday = new Yesterday(new Dictionary<Guid, Guid> { [Id(1)] = Id(92), [Id(2)] = Id(91) }, new Dictionary<Guid, Guid>());
+        var yesterday = new Yesterday(Members((Id(1), Id(92)), (Id(2), Id(91))), new Dictionary<Guid, Guid>());
         Assert.Equal([Id(91)], Addresses.Assign([[Id(1), Id(2)]], yesterday).Ids);
         Assert.Equal([Id(91)], Addresses.Assign([[Id(2), Id(1)]], yesterday).Ids);
+    }
+
+    // Deux dates de naissance déclarées se contredisent : la même déclaration est sur deux fiches.
+    [Fact]
+    public void TwoCardsThatShareARereadKeyBothKeepTheirAddress()
+    {
+        var yesterday = new Yesterday(Members((Id(1), Id(91)), (Id(1), Id(92)), (Id(2), Id(91)), (Id(2), Id(92))), new Dictionary<Guid, Guid>());
+        Assert.Equal([Id(91), Id(92)], Addresses.Assign([[Id(1)], [Id(2)]], yesterday).Ids.Order());
     }
 
     [Fact]
