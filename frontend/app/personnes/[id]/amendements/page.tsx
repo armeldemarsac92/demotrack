@@ -1,7 +1,8 @@
+import { Fragment } from "react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, ArrowRight, FileText } from "lucide-react";
-import { AmendmentRows } from "@/components/amendments";
+import { AmendmentRows, covered } from "@/components/amendments";
 import { isId, readCore, showDay, sourceNames, type Amendments } from "@/lib/core";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string | string[]; role?: string | string[] }> };
@@ -33,7 +34,7 @@ export default async function AmendmentsPage(props: Props) {
       <header className="page-heading">
         <div className="overline"><FileText size={18} aria-hidden="true" /> Amendements</div>
         <h1>{amendments.name}</h1>
-        <p><Link className="text-link" href={`/personnes/${id}`} prefetch={false}>Voir la fiche</Link></p>
+        <p>{covered(amendments)} <Link className="text-link" href={`/personnes/${id}`} prefetch={false}>Voir la fiche</Link></p>
       </header>
       <nav className="pagination" aria-label="Rôle">
         {([["auteur", "Déposés", amendments.authored], ["cosignataire", "Cosignés", amendments.cosigned]] as const).map(([as, label, count]) => (
@@ -49,11 +50,15 @@ export default async function AmendmentsPage(props: Props) {
         </nav>
       )}
       <dl className="metadata">
-        <div><dt>Source</dt><dd>{sourceNames[amendments.source] ?? amendments.source}</dd></div>
-        <div><dt>Édition</dt><dd>{amendments.editionOn ? showDay(amendments.editionOn) : "Non datée"}</dd></div>
-        <div className="metadata-full"><dt>Licence</dt><dd>{amendments.license}</dd></div>
-        <div className="metadata-full"><dt>Fichier lu</dt><dd><a className="source-url" href={amendments.file} rel="noreferrer">{amendments.file}</a></dd></div>
-        <div className="metadata-full"><dt>Empreinte SHA-256 du fichier</dt><dd><code>{amendments.sha256}</code></dd></div>
+        {amendments.files.map((read) => (
+          <Fragment key={read.source}>
+            <div><dt>Source</dt><dd>{sourceNames[read.source] ?? read.source}</dd></div>
+            <div><dt>Édition</dt><dd>{read.editionOn ? showDay(read.editionOn) : "Non datée"}</dd></div>
+            <div className="metadata-full"><dt>Licence</dt><dd>{read.license}</dd></div>
+            <div className="metadata-full"><dt>Fichier lu</dt><dd><a className="source-url" href={read.file} rel="noreferrer">{read.file}</a></dd></div>
+            <div className="metadata-full"><dt>Empreinte SHA-256 du fichier</dt><dd><code>{read.sha256}</code></dd></div>
+          </Fragment>
+        ))}
       </dl>
     </div>
   );

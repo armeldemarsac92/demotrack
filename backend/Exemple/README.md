@@ -15,5 +15,6 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Scrutins de l'Assemblée : cinq, dont celui du 3 juillet 2012, où Marie-Arlette Carlotti figure parmi les non-votants.
 - Amendements : trois, dont un du Gouvernement et un de Dominique Voynet, avec les textes qu'ils modifient.
 - Scrutins du Sénat : deux, dont un où le résultat et la liste des noms diffèrent d'une voix.
+- Amendements du Sénat : quatre, dont un de Bruno Retailleau et un de Nadine Bellurot, sans leur texte.
 - Associations : neuf lignes du répertoire national, sans les adresses.
 - `records` : la réponse vide du BODACC.

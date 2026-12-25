@@ -45,7 +45,7 @@ export type Ballot = {
 export type Amendments = {
   name: string; authored: number; cosigned: number;
   items: { key: string; title: string; place: string | null; date: PartialDate | null; status: string | null; url: string; bill: string | null; billUrl: string | null }[];
-  source: string; license: string; editionOn: string | null; checkedOn: string; file: string; sha256: string;
+  files: { source: string; license: string; editionOn: string | null; checkedOn: string; file: string; sha256: string }[];
 };
 export type Found = {
   kind: "personne" | "organisme"; id: string; name: string; match: string;
@@ -73,6 +73,7 @@ export const sourceNames: Record<string, string> = {
   "assemblee-amendements": "Amendements de l’Assemblée nationale",
   senat: "Sénat",
   "senat-scrutins": "Scrutins du Sénat",
+  "senat-amendements": "Amendements du Sénat",
   jorf: "Journal officiel",
   rne: "Répertoire national des élus",
 };
