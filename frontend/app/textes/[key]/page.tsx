@@ -33,9 +33,10 @@ function People({ carriers, role }: { carriers: Carrier[]; role?: boolean }) {
 export default async function BillPage(props: Props) {
   const { bill, url, lawUrl, sponsors, steps, ballots, amendments, locator, files } = await read(props);
   // Les étapes qui se suivent dans la même lecture et la même chambre forment une partie.
+  const joint = (step: Bill["steps"][number]) => ["Commission Mixte Paritaire", "Conseil constitutionnel"].includes(step.stage);
   const stages: { name: string; steps: Bill["steps"] }[] = [];
   for (const step of steps) {
-    const name = [step.stage, !["Commission Mixte Paritaire", "Conseil constitutionnel"].includes(step.stage) && step.chamber].filter(Boolean).join(" · ");
+    const name = [step.stage, !joint(step) && step.chamber].filter(Boolean).join(" · ");
     if (stages.at(-1)?.name === name) stages.at(-1)!.steps.push(step);
     else stages.push({ name, steps: [step] });
   }
@@ -62,7 +63,7 @@ export default async function BillPage(props: Props) {
                   <li key={step.key}>
                     <p>{step.title}{step.outcome && <> : <strong>{step.outcome}</strong></>}</p>
                     {step.carriers.length > 0 && <p><People carriers={step.carriers} role /></p>}
-                    <p className="note">{[step.date ? showDate(step.date) : "Date non publiée", step.body && capital(step.body)].filter(Boolean).join(" · ")}</p>
+                    <p className="note">{[step.date ? showDate(step.date) : "Date non publiée", joint(step) ? step.chamber : step.body && capital(step.body)].filter(Boolean).join(" · ")}</p>
                     {step.url && <p><a className="text-link" href={step.url} rel="noreferrer">Décision officielle<ArrowUpRight size={15} aria-hidden="true" /></a></p>}
                   </li>
                 ))}

@@ -104,6 +104,8 @@ test("une loi se suit de son dépôt à sa promulgation, avec ceux qui l'ont por
   const path = page.getByRole("region", { name: "Le parcours du texte" });
   await expect(path.getByRole("heading", { level: 3 })).toHaveText(["1ère lecture · Sénat", "1ère lecture · Assemblée nationale", "Commission Mixte Paritaire", "Conseil constitutionnel", "Promulgation de la loi"]);
   await expect(path.getByText("Partiellement conforme")).toBeVisible();
+  // En commission mixte paritaire, chaque vote dit sa chambre.
+  await expect(path.getByText("18 mars 2025 · Assemblée nationale")).toBeVisible();
   await fitsTheScreen(page);
   await expect(page.getByText("Présenté par")).toContainText("Philippe Tabarot");
   await path.getByRole("link", { name: "Nadine Bellurot" }).first().click();
