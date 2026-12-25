@@ -29,6 +29,8 @@ internal sealed class Clock(DateTimeOffset now) : TimeProvider
 internal class FakeSource(string name, params RemoteFile[] files) : Source
 {
     internal int Version { get; set; } = 1;
+    // Ce qu'un nouveau lecteur extrait en plus : même clé, autre contenu.
+    internal string? Added { get; init; }
     internal override string Name => name;
     internal override string License => "Licence ouverte 2.0";
     internal override int ReaderVersion => Version;
@@ -46,9 +48,10 @@ internal class FakeSource(string name, params RemoteFile[] files) : Source
                 yield return new Rejection(line, locator, "ligne incomplète");
                 continue;
             }
+            var attributes = Attributes(("ajout", Added));
             var person = new PersonMention(key, locator, line, $"{given} {family}", given, family)
-                { Identifiers = id == "" ? [] : [new("essai", id)] };
-            var org = new OrgMention(office, locator, line, office);
+                { Identifiers = id == "" ? [] : [new("essai", id)], Attributes = attributes };
+            var org = new OrgMention(office, locator, line, office) { Attributes = attributes };
             var ballot = new Activity("scrutin", locator, line, "scrutin", "Scrutin fictif");
             yield return person;
             yield return org;

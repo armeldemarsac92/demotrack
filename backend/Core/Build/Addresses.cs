@@ -4,11 +4,15 @@ using Npgsql;
 namespace Demotrack.Core.Build;
 
 // Les fiches de la veille : la fiche de chaque mention, et les anciennes adresses déjà renvoyées.
-internal sealed record Yesterday(IReadOnlyDictionary<Guid, Guid> Members, IReadOnlyDictionary<Guid, Guid> Redirects)
+internal sealed record Yesterday(ILookup<Guid, Guid> Members, IReadOnlyDictionary<Guid, Guid> Redirects)
 {
     internal static async Task<Yesterday> LoadAsync(NpgsqlConnection db, string kind, CancellationToken token) => new(
-        (await db.QueryAsync<(Guid, Guid)>(new CommandDefinition($"SELECT mention_id, {kind}_id FROM {Database.Live}.{kind}_member",
-            commandTimeout: 0, cancellationToken: token))).ToDictionary(m => m.Item1, m => m.Item2),
+        // Une ligne relue par un nouveau lecteur change d'identifiant, pas de clé : elle compte pour chaque fiche où sa clé était la veille.
+        (await db.QueryAsync<(Guid Mention, Guid Card)>(new CommandDefinition($"""
+            SELECT DISTINCT coalesce(same.id, again.id, y.mention_id), y.{kind}_id FROM {Database.Live}.{kind}_member y
+            LEFT JOIN core.{kind}_mention same ON same.id = y.mention_id
+            LEFT JOIN core.{kind}_mention again ON same.id IS NULL AND (again.source, again.record_key) = (y.source, y.record_key)
+            """, commandTimeout: 0, cancellationToken: token))).ToLookup(m => m.Mention, m => m.Card),
         (await db.QueryAsync<(Guid, Guid)>(new CommandDefinition($"SELECT old_id, {kind}_id FROM {Database.Live}.{kind}_redirect",
             commandTimeout: 0, cancellationToken: token))).ToDictionary(r => r.Item1, r => r.Item2));
 }
@@ -23,7 +27,7 @@ internal static class Addresses
         var shared = new Dictionary<(int Card, Guid Old), int>();
         for (var card = 0; card < cards.Count; card++)
             foreach (var mention in cards[card])
-                if (yesterday.Members.TryGetValue(mention, out var old))
+                foreach (var old in yesterday.Members[mention])
                     shared[(card, old)] = shared.GetValueOrDefault((card, old)) + 1;
         var ranked = shared.OrderByDescending(s => s.Value).ThenBy(s => s.Key.Old).ThenBy(s => smallest[s.Key.Card]).ToArray();
 
@@ -38,7 +42,7 @@ internal static class Addresses
         }
 
         // Une fiche neuve tire son adresse de sa plus petite mention, sans jamais reprendre une adresse déjà donnée.
-        used.UnionWith(yesterday.Members.Values);
+        used.UnionWith(yesterday.Members.SelectMany(cards => cards));
         used.UnionWith(yesterday.Redirects.Keys);
         foreach (var card in Enumerable.Range(0, cards.Count).Where(c => ids[c] == default).OrderBy(c => smallest[c]))
             for (var attempt = 0; ids[card] == default; attempt++)
