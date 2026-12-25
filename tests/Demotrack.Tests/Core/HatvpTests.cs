@@ -52,4 +52,27 @@ public sealed class HatvpTests
         var xml = XDocument.Load(new MemoryStream(Extrait.Bytes("hatvp.xml")));
         Assert.All(Rows, row => Assert.Single(xml.XPathSelectElements(row.Locator)));
     }
+
+    [Fact]
+    public async Task AParliamentMemberIsLinkedByTheOfficialPageAndNumbersNotByName()
+    {
+        var web = new FakeWeb();
+        web.Pages["https://www.hatvp.fr/livraison/opendata/liste.csv"] = System.Text.Encoding.UTF8.GetString(Extrait.Bytes("hatvp-liste.csv"));
+        using var client = new HttpClient(web);
+        var files = await new Hatvp().ListAsync(client, default);
+        // Ni les déclarations de patrimoine, ni les élus sans identifiant parlementaire.
+        Assert.All(files.Skip(2), f => Assert.Matches("-diam?[0-9]+-(depute|senateur)", f.Url));
+        var link = files.First(f => f.ExternalId.StartsWith("lahmar-abdelkader-27452/", StringComparison.Ordinal));
+
+        var index = new Hatvp().Read(new MemoryStream(Extrait.Bytes("hatvp-liste.csv")), new("liste.csv", "", new(2026, 12, 25))).Cast<PersonMention>().ToArray();
+        Assert.Contains(index, p => p.Identifiers.SequenceEqual([new("hatvp:page", "lahmar-abdelkader-27452"), new("assemblee", "PA841729")]));
+        Assert.Contains(index, p => p.Identifiers[1].Authority == "senat");
+
+        // Le fichier individuel porte le même numéro que la déclaration du fichier complet.
+        var declaration = XDocument.Load(new MemoryStream(Extrait.Bytes("hatvp.xml"))).Descendants("declaration").First(d => d.Element("uuid")!.Value == Rows.OfType<PersonMention>().First().Key);
+        var linked = Assert.IsType<PersonMention>(Assert.Single(new Hatvp().Read(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(declaration.ToString())),
+            new(link.ExternalId, link.Url, new(2026, 12, 25)))));
+        Assert.Equal(Rows.OfType<PersonMention>().First().Key, linked.Key);
+        Assert.Equal([new("hatvp:page", "lahmar-abdelkader-27452")], linked.Identifiers);
+    }
 }
