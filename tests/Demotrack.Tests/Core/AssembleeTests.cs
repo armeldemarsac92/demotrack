@@ -39,10 +39,20 @@ public sealed class AssembleeTests
     [Fact]
     public void ASubstituteStartsTheDayTheyTakeTheSeatAndTheReasonsAreQuoted()
     {
-        var mandate = Rows.OfType<Claim>().Single(c => c.Person!.Key == "PA267460");
+        var mandate = Rows.OfType<Claim>().Single(c => c.Person!.Key == "PA267460" && c.Kind == "mandat");
         Assert.Equal((new DateOnly(2011, 7, 30), new DateOnly(2012, 6, 16)), (mandate.Starts!.Value, mandate.Ends!.Value));
         Assert.Contains("remplacement d'un député nommé au Gouvernement", mandate.Excerpt);
         Assert.Contains("reprise de l'exercice du mandat d'un ancien membre du Gouvernement", mandate.Excerpt);
+    }
+
+    // Le fichier ne donne que le numéro du suppléant : son nom vient de sa propre fiche, quand il a siégé.
+    [Fact]
+    public void ASubstituteWhoSatIsNamedWithTheDeputyTheyWereElectedWith()
+    {
+        var claim = Assert.Single(Rows.OfType<Claim>(), c => c.Kind == "suppléance");
+        Assert.Equal(("PA267460", "Suppléant", new DateOnly(2007, 6, 20), new DateOnly(2011, 7, 29)), (claim.Person!.Key, claim.Title, claim.Starts!.Value, claim.Ends!.Value));
+        Assert.StartsWith("Raymond Lancelin (PA267460). Suppléant de Claude Greff, Assemblée nationale", claim.Excerpt);
+        Assert.Contains(Rows.OfType<Rejection>(), r => r.Reason == "suppléant sans nom dans le fichier");
     }
 
     [Fact]
