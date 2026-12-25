@@ -25,7 +25,7 @@ internal sealed partial class Hatvp : Source
 
     internal override string Name => "hatvp";
     internal override string License => "Licence ouverte · Haute Autorité pour la transparence de la vie publique";
-    internal override int ReaderVersion => 2;
+    internal override int ReaderVersion => 3;
 
     private const string Site = "https://www.hatvp.fr/livraison/";
 
@@ -173,13 +173,18 @@ internal sealed partial class Hatvp : Source
     }
 
     private static Claim Fact(string key, string locator, string kind, PersonMention person, OrgMention? organization, string? title,
-        string? starts, string? ends, string? filed) =>
-        new(key, locator, string.Concat([$"{person.RawName}. {kind} : ", string.Join(", ", new[] { title, organization?.Label }.OfType<string>()),
+        string? starts, string? ends, string? filed)
+    {
+        // Quelques déclarants ont mis leur date de naissance à la place du début de mandat : elle n'est jamais reprise.
+        if (SourceDate.Parse(person.Birth)?.Value is { } birth && SourceDate.Parse(starts) is { Precision: "day" } day && day.Value == birth)
+            starts = null;
+        return new(key, locator, string.Concat([$"{person.RawName}. {kind} : ", string.Join(", ", new[] { title, organization?.Label }.OfType<string>()),
             starts is null ? "" : $", depuis {starts}", ends is null ? "" : $", jusqu'à {ends}"]), kind)
         {
             Person = person, Org = organization, Title = title, Starts = SourceDate.Parse(starts), Ends = SourceDate.Parse(ends),
             Attributes = Attributes(("déclaré_le", filed))
         };
+    }
 
     private static IEnumerable<(XElement Item, string Key, string Locator)> Items(XElement declaration, string section, string uuid, string locator) =>
         declaration.Elements(section).Elements("items").Elements("items").Select((item, i) =>

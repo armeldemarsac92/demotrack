@@ -14,6 +14,7 @@ internal sealed record When(string? Raw, DateOnly On, string Precision)
 internal sealed record Proof(Fact Fact, string[] Proves, bool Established);
 
 // Une fonction exercée par une personne, et tout ce qui l'atteste.
+// FirstSeen et LastSeen : la première et la dernière date où une pièce dit que la fonction est exercée.
 internal sealed record Episode(Guid Id, Guid Person, Guid? Org, Guid? Other, string Kind, string Title, When? Start, When? End,
     DateOnly FirstSeen, DateOnly LastSeen, bool Established, Proof[] Proofs);
 
@@ -26,6 +27,11 @@ internal sealed record Placed(Fact Fact, Guid Person, bool Established, Guid? Or
     // La date de l'acte : elle situe une nomination sans date d'effet, sans jamais en tenir lieu.
     internal When? Signed => Day(Fact, "signé_le") ?? Day(Fact, "publié_le");
     internal bool EndsOffice => Fact.Attributes.GetValueOrDefault("mesure") == "fin de fonctions";
+
+    // Un acte ou une déclaration vaut pour sa date. Une ligne d'annuaire vaut tant qu'elle y reste.
+    private DateOnly? Stated => (Signed ?? Day(Fact, "déclaré_le"))?.On;
+    internal DateOnly FirstSeen => Stated ?? Fact.FirstSeen;
+    internal DateOnly LastSeen => Stated ?? Fact.LastSeen;
 
     // Un fait sans aucune date dit que la fonction était exercée le jour où la pièce l'énonce.
     internal When? Held => Start is null && End is null && Signed is null ? Day(Fact, "déclaré_le") ?? new(null, Fact.FirstSeen, "day") : null;
@@ -114,7 +120,7 @@ internal static class Episodes
         var ordered = facts.OrderBy(f => f.Org is null).ThenBy(f => f.Start?.Rank ?? 3).ThenBy(f => f.Fact.Id).ToArray();
         var shown = ordered[0];
         return new(Ids.From("épisode", facts.Min(f => f.Fact.Id).ToString()), shown.Person, shown.Org, shown.Other, shown.Fact.Kind, shown.Fact.Title ?? shown.Fact.Kind,
-            Best(f => f.Start), Best(f => f.End), facts.Min(f => f.Fact.FirstSeen), facts.Max(f => f.Fact.LastSeen), facts.Any(f => f.Established),
+            Best(f => f.Start), Best(f => f.End), facts.Min(f => f.FirstSeen), facts.Max(f => f.LastSeen), facts.Any(f => f.Established),
             [.. ordered.Select(f => new Proof(f.Fact, [.. Proves(f)], f.Established))]);
 
         When? Best(Func<Placed, When?> date) => ordered.Select(date).OfType<When>().OrderBy(d => d.Rank).ThenBy(d => d.On).FirstOrDefault();

@@ -252,7 +252,7 @@ CREATE TABLE episode (
     ends_raw         text,
     ends_on          date,
     ends_precision   text,
-    first_seen       date NOT NULL,
+    first_seen       date NOT NULL,              -- première et dernière date où une pièce dit la fonction exercée
     last_seen        date NOT NULL,
     level            text NOT NULL CHECK (level IN ('établi', 'probable'))
 );

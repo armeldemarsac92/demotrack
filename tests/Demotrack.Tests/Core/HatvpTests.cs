@@ -75,4 +75,15 @@ public sealed class HatvpTests
         Assert.Equal(Rows.OfType<PersonMention>().First().Key, linked.Key);
         Assert.Equal([new("hatvp:page", "lahmar-abdelkader-27452")], linked.Identifiers);
     }
+
+    [Fact]
+    public void ABirthDateTypedAsTheStartOfAMandateIsNeverPublished()
+    {
+        var text = System.Text.Encoding.UTF8.GetString(Extrait.Bytes("hatvp.xml"));
+        var birth = System.Text.RegularExpressions.Regex.Match(text, "<dateNaissance>(.*?)</dateNaissance>").Groups[1].Value;
+        text = System.Text.RegularExpressions.Regex.Replace(text, "<dateDebutMandat>.*?</dateDebutMandat>", $"<dateDebutMandat>{birth}</dateDebutMandat>");
+        var claims = new Hatvp().Read(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text)), new("declarations.xml", "", new(2026, 12, 24))).OfType<Claim>().ToArray();
+        Assert.Contains(claims, c => c is { Kind: "mandat", Starts: null } && c.Person!.Birth == birth);
+        Assert.All(claims.Where(c => c.Person!.Birth == birth), c => Assert.DoesNotContain(birth, c.Excerpt, StringComparison.Ordinal));
+    }
 }

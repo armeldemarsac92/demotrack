@@ -16,7 +16,35 @@ internal static class Server
             clock, configuration.GetValue("Demotrack:Night", new TimeOnly(3, 0)), services.GetRequiredService<ILogger<Night>>()) { Pairs = Build.Golden.Read(configuration) });
         var app = builder.Build();
         app.MapGet("/api/etat", (CancellationToken token) => StateAsync(database, token));
+        app.MapGet("/api/recherche", (string? q, int? limite, HttpContext http) => AnswerAsync(database, http,
+            async (db, token) => await Search.RunAsync(db, q is { Length: > LongestSearch } ? q[..LongestSearch] : q ?? "", Math.Clamp(limite ?? 20, 1, 50), token)));
+        app.MapGet("/api/personnes/{id:guid}", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => Reads.PersonAsync(db, id, token)));
+        app.MapGet("/api/organismes/{id:guid}", (Guid id, int? page, HttpContext http) => AnswerAsync(database, http,
+            (db, token) => Reads.OrganizationAsync(db, id, Math.Clamp(page ?? 1, 1, 10_000), token)));
+        app.MapGet("/api/preuves/{id:guid}", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => Reads.EvidenceAsync(db, id, token),
+            "Cette pièce n'est plus en ligne : elle a été retirée, ou remplacée par une version plus récente."));
         return app;
+    }
+
+    private const int LongestSearch = 300;
+
+    // Le numéro du calcul accompagne chaque réponse. Un retrait change aussi l'étiquette : le navigateur ne garde pas une donnée retirée.
+    private static async Task<IResult> AnswerAsync<T>(NpgsqlDataSource database, HttpContext http, Func<NpgsqlConnection, CancellationToken, Task<T?>> read,
+        string missing = "Cette fiche n'existe pas, ou plus.") where T : class
+    {
+        var token = http.RequestAborted;
+        await using var db = await database.OpenConnectionAsync(token);
+        // Une publication pendant la lecture ne mélange pas deux calculs.
+        await using var transaction = await db.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, token);
+        var (build, withdrawals) = await db.QueryFirstOrDefaultAsync<(long, long)>(new CommandDefinition(
+            "SELECT id, (SELECT count(*) FROM core.withdrawal) FROM core.build WHERE state = 'publié'", cancellationToken: token));
+        if (build == 0)
+            return Results.Json(new { message = "Aucune version n'est encore publiée." }, statusCode: 503);
+        var tag = $"\"{build}-{withdrawals}\"";
+        (http.Response.Headers.ETag, http.Response.Headers.CacheControl) = (tag, "no-cache");
+        if (http.Request.Headers.IfNoneMatch.Contains(tag))
+            return Results.StatusCode(304);
+        return await read(db, token) is { } data ? Results.Ok(new { build, data }) : Results.NotFound(new { build, message = missing });
     }
 
     internal sealed record State(BuildState? LastBuild, BuildState? Online, SourceState[] Sources);
