@@ -109,7 +109,7 @@ internal sealed class Lobbying : Source
                     // La fiche porte sur un exercice. Le jour de chaque action n'est pas déclaré.
                     Starts = SourceDate.Parse(Text(period, "dateDebut")), Ends = SourceDate.Parse(Text(period, "dateFin")),
                     Details = Attributes(("domaines", Join(current, "domainesIntervention")), ("catégories_visées", Join(actions, "reponsablesPublics")), ("décisions", Join(actions, "decisionsConcernees")),
-                        ("actions", Join(actions, "actionsMenees")), ("en_propre", served.Any(t => t.EndsWith(Own, StringComparison.Ordinal)) ? "oui" : null), ("page", Page(declarant)))
+                        ("actions", Join(actions, "actionsMenees")), ("en_propre", served.Any(t => t.EndsWith(Own, StringComparison.Ordinal)) ? "oui" : null), (AmendementsAssemblee.Signed, AmendementsAssemblee.Digest(served.Append(declarant.Label).Select(t => (t, Client)))), ("page", Page(declarant)))
                 };
                 yield return activity;
                 yield return new Participation($"{id}:{declarant.Key}", locator, declarant.Label, activity, Declarant) { Org = declarant };

@@ -20,9 +20,8 @@ internal static class Lobby
         if (await Reads.CurrentAsync(db, "org", asked, token) is not { } id)
             return null;
         var rows = (await db.QueryAsync<Row>(new CommandDefinition($"""
-            WITH taken AS MATERIALIZED (SELECT DISTINCT ON (t.record_key) t.activity_id, t.role, t.document_id FROM core.participation t
-                WHERE t.org_id = ANY (ARRAY(SELECT mention_id FROM {Database.Live}.org_member WHERE org_id = @id)) AND t.role IN ('{Lobbying.Declarant}', '{Lobbying.Client}') AND t.{Ballots.Published}
-                ORDER BY t.record_key, t.last_seen DESC, t.id),
+            WITH taken AS MATERIALIZED (SELECT t.activity_id, t.role, t.document_id FROM core.participation t
+                WHERE t.org_id = ANY (ARRAY(SELECT mention_id FROM {Database.Live}.org_member WHERE org_id = @id)) AND t.role IN ('{Lobbying.Declarant}', '{Lobbying.Client}') AND t.{Ballots.Published}),
             listed AS (SELECT DISTINCT a.* FROM taken s JOIN core.activity a ON a.id = s.activity_id WHERE s.role = @role AND a.kind = '{Lobbying.Kind}' ORDER BY a.ends_on DESC NULLS LAST, a.record_key LIMIT @size OFFSET @skip)
             SELECT n.declared, n.served, n.documents, a.id, a.record_key AS key, a.title, a.starts_raw AS startsRaw, a.starts_on AS startsOn, a.starts_precision AS startsPrecision, a.ends_raw AS endsRaw, a.ends_on AS endsOn, a.ends_precision AS endsPrecision,
                 coalesce(a.details ? 'en_propre', false) AS own, a.details->>'catégories_visées' AS targets, a.details->>'décisions' AS decisions, a.details->>'actions' AS actions, a.details->>'page' AS url
@@ -32,7 +31,7 @@ internal static class Lobby
         var shown = rows.Where(r => r.Id is not null).ToArray();
         var parties = (await db.QueryAsync<(Guid Activity, string Role, Guid Id, string Name)>(new CommandDefinition($"""
             SELECT DISTINCT t.activity_id, t.role, o.id, o.name FROM core.participation t JOIN {Database.Live}.org_member k ON k.mention_id = t.org_id JOIN {Database.Live}.org o ON o.id = k.org_id
-            WHERE t.activity_id = ANY (@activities) ORDER BY o.name, o.id
+            WHERE t.activity_id = ANY (@activities) AND t.{Ballots.Published} ORDER BY o.name, o.id
             """, new { activities = shown.Select(r => r.Id!.Value).ToArray() }, cancellationToken: token))).ToLookup(p => (p.Activity, p.Role), p => new Reference(p.Id, p.Name));
         var name = await db.QuerySingleAsync<string>(new CommandDefinition($"SELECT name FROM {Database.Live}.org WHERE id = @id", new { id }, cancellationToken: token));
         return new(name, rows[0].Declared, rows[0].Served,
