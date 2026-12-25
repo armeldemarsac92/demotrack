@@ -15,7 +15,7 @@ internal sealed class Entreprises : LookupSource
     internal override string License => "Licence ouverte 2.0";
     // Sept requêtes par seconde au plus.
     internal override TimeSpan Pause => TimeSpan.FromMilliseconds(150);
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 2;
 
     internal override IEnumerable<RemoteFile> Lookups(IEnumerable<string> labels) =>
         from asked in labels.Select(l => OrgNames.Read(l).Asked).Distinct().Order(StringComparer.Ordinal)
@@ -45,7 +45,7 @@ internal sealed class Entreprises : LookupSource
             {
                 Identifiers = [new("siren", siren)],
                 Attributes = Attributes(
-                    (Organizations.Asked, edition.ExternalId), ("nature_juridique", nature), ("commune", town), ("etat", Text(company, "etat_administratif")),
+                    (Organizations.Asked, edition.ExternalId), ("nature_juridique", nature), ("commune", town), ("etat", Text(company, "etat_administratif")), (Organizations.Closed, Text(company, "date_fermeture")),
                     ("page", $"https://annuaire-entreprises.data.gouv.fr/entreprise/{siren}"),
                     // D'autres réponses n'ont pas été vues : rien ne prouve que ce nom soit le seul.
                     (Organizations.Partial, total > PageSize ? "oui" : null))
