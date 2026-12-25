@@ -11,6 +11,8 @@ namespace Demotrack.Core;
 internal sealed class Night(NpgsqlDataSource database, FileStore files, HttpClient client, IReadOnlyList<Source> sources, TimeProvider clock,
     TimeOnly at, ILogger<Night> logger) : BackgroundService
 {
+    internal string? Pairs { get; init; }
+
     private static readonly TimeZoneInfo Paris = TimeZoneInfo.FindSystemTimeZoneById("Europe/Paris");
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -61,7 +63,7 @@ internal sealed class Night(NpgsqlDataSource database, FileStore files, HttpClie
         foreach (var result in await new Reader(database, files).RunAsync(sources, token))
             logger.Log(result.Error is null ? LogLevel.Information : LogLevel.Error,
                 "Lecture {Source} : {Documents} fichier(s). {Error}", result.Source, result.Documents, result.Error);
-        await new Builder(database, files, clock) { Report = report => logger.LogInformation("{Report}", report) }.RunAsync(token);
+        await new Builder(database, files, clock) { Report = report => logger.LogInformation("{Report}", report), Pairs = Pairs }.RunAsync(token);
         logger.LogInformation("Nuit terminée en {Duration}.", watch.Elapsed);
     }
 }

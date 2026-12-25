@@ -9,6 +9,8 @@ namespace Demotrack.Core.Build;
 internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long People, long Organizations, long Episodes,
     double CardsPerName, Precision? Matching)
 {
+    public Golden? Manual { get; init; }
+
     private const double VolumeKept = 0.90;
     private const double PrecisionFloor = 0.98;
 
@@ -53,6 +55,8 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
         text.AppendLine($"{"Fiches par nom distinct",-28}{CardsPerName,12:0.00}   avant : {previous?.CardsPerName.ToString("0.00") ?? "—"}");
         text.AppendLine($"{"Précision",-28}{Matching?.Value.ToString("P2") ?? "non mesurée",12}   avant : {previous?.Matching?.Value.ToString("P2") ?? "—"}");
         text.AppendLine($"{"Rappel",-28}{Matching?.Recall.ToString("P1") ?? "non mesuré",12}   avant : {previous?.Matching?.Recall.ToString("P1") ?? "—"}");
+        if (Manual is { } manual)
+            text.AppendLine($"{"Précision manuelle",-28}{manual.Precision?.ToString("P1") ?? "—",12}   {manual.Answered} réponses sur {manual.Pairs}, dont {manual.Unsure} sans avis");
         text.AppendLine($"{"Durée",-28}{duration.ToString(@"hh\:mm\:ss"),12}");
         var sources = Volumes.Keys.Union(previous?.Volumes.Keys ?? []).ToArray();
         var moved = sources.Select(s => (Source: s, Now: Volumes.GetValueOrDefault(s), Before: previous?.Volumes.GetValueOrDefault(s) ?? 0))
