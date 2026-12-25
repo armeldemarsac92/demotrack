@@ -24,15 +24,16 @@ export type Person = {
   episodes: Episode[];
 };
 export type Organization = {
-  id: string; name: string; kind: string | null; sector: string | null; siren: string | null; sirenLevel: Level | null; sameLegalUnit: Reference[]; identified: boolean; overridden: boolean; names: string[];
+  id: string; name: string; kind: string | null; sector: string | null; siren: string | null; sirenLevel: Level | null; sirenProof: string | null; sameLegalUnit: Reference[]; identified: boolean; overridden: boolean; names: string[];
   parents: Link[]; children: Link[]; formerParents: FormerLink[]; formerChildren: FormerLink[]; association: { id: string; number: string; created: string | null; closed: string | null } | null; formerNames: { id: string; name: string; from: string | null; until: string }[]; replaces: Succession[]; replacedBy: Succession[];
-  listed: { from: string; to: string; current: boolean } | null; total: number; episodes: Episode[];
+  listed: { from: string; to: string; current: boolean; proofs: string[] } | null; total: number; episodes: Episode[];
 };
 export type Evidence = {
   proof: Proof; file: string; sha256: string; episode: Episode | null;
   statement: { kind: string; from: Reference; to: Reference; start: string | null } | null;
   renaming: { name: string; next: string; until: string } | null;
   registration: { organization: { id: string; name: string }; association: { number: string; created: string | null; closed: string | null } } | null;
+  listing: { organization: Reference; label: string; siren: string | null; from: string; to: string; first: { on: string; file: string; sha256: string } | null } | null;
 };
 // Un scrutin. published : le compte annoncé. named : le nombre de votants nommés.
 export type Ballot = {

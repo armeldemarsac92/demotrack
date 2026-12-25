@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, ArrowRight, Building2, FileText } from "lucide-react";
@@ -22,6 +23,10 @@ export async function generateMetadata(props: Props) {
 
 const plain = (text: string) => text.normalize("NFD").replace(/[^a-z0-9]/gi, "").toLowerCase();
 
+const Proofs = ({ ids, about }: { ids: string[]; about: string }) => ids.map((id, i) => (
+  <Fragment key={id}>{i > 0 && " "}<Link className="text-link" href={`/preuves/${id}`} prefetch={false}>Pièce{ids.length > 1 && ` ${i + 1}`}<span className="visually-hidden"> : {about}</span></Link></Fragment>
+));
+
 // Chaque lien ouvre la pièce qui l'atteste. Une même personne morale se déduit du numéro SIREN affiché.
 function Links({ items }: { items: (Reference | ProvenLink | FormerLink | Succession)[] }) {
   return (
@@ -31,12 +36,7 @@ function Links({ items }: { items: (Reference | ProvenLink | FormerLink | Succes
           <Link className="text-link" href={`/organisations/${item.id}`} prefetch={false}>{item.name}</Link>
           {"seenOn" in item && <p className="note">Jusqu’au {showDay(item.seenOn)} au moins</p>}
           {"on" in item && <p className="note">Le {showDay(item.on)}</p>}
-          {"proofs" in item && (
-            <p className="proof-links">
-              <FileText size={15} aria-hidden="true" />
-              {item.proofs.map((proof, i) => <Link className="text-link" href={`/preuves/${proof}`} prefetch={false} key={proof}>Pièce{item.proofs.length > 1 && ` ${i + 1}`}<span className="visually-hidden"> : {item.name}</span></Link>)}
-            </p>
-          )}
+          {"proofs" in item && <p className="proof-links"><FileText size={15} aria-hidden="true" /><Proofs ids={item.proofs} about={item.name} /></p>}
         </li>
       ))}
     </ul>
@@ -61,16 +61,17 @@ export default async function OrganizationPage(props: Props) {
           <p>
             <a className="text-link" href={`https://annuaire-entreprises.data.gouv.fr/entreprise/${siren}`} rel="noreferrer">SIREN {siren}</a>
             {organization.sirenLevel === "probable" && ", probable : seul organisme de ce nom au répertoire officiel"}
+            {organization.sirenProof && <>{" · "}<Proofs ids={[organization.sirenProof]} about={`SIREN ${siren}`} /></>}
           </p>
         )}
         {association && (
           <p>
             Association n° {association.number}{association.created && `, créée le ${showDay(association.created)}`}{association.closed && `, dissoute le ${showDay(association.closed)}`}.
             {" "}Rapprochement probable : seule association de ce titre au répertoire national.
-            {" "}<Link className="text-link" href={`/preuves/${association.id}`} prefetch={false}>Pièce<span className="visually-hidden"> : inscription au répertoire</span></Link>
+            {" "}<Proofs ids={[association.id]} about="inscription au répertoire" />
           </p>
         )}
-        {listed && !listed.current && <p>L’annuaire de l’administration ne donne plus de service de ce nom. {listed.from === listed.to ? `Il y était le ${showDay(listed.to)}.` : `Il y était du ${showDay(listed.from)} au ${showDay(listed.to)}, d’après les éditions que nous avons lues.`}</p>}
+        {listed && !listed.current && <p>L’annuaire de l’administration ne donne plus de service de ce nom. {listed.from === listed.to ? `Il y était le ${showDay(listed.to)}.` : `Il y était du ${showDay(listed.from)} au ${showDay(listed.to)}, d’après les éditions que nous avons lues.`} <Proofs ids={listed.proofs} about="présence dans l’annuaire" /></p>}
         {!organization.identified && <p>Nom cité dans une déclaration ou un acte. Cet organisme n’est pas encore rattaché à un référentiel officiel.</p>}
       </header>
       {organization.overridden && <Overridden />}

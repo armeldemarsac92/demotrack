@@ -126,6 +126,33 @@ public sealed class ApiTests
         Assert.NotEmpty((await site.GetAsync($"recherche?type=organisme&q={Uri.EscapeDataString("Service A")}")).GetProperty("data").EnumerateArray());
     }
 
+    // Le numéro SIREN et la présence dans l'annuaire ouvrent chacun leur pièce. Une simple citation n'en est pas une.
+    [Fact]
+    public async Task TheSirenAndTheDirectoryDatesOpenTheirProof()
+    {
+        await using var site = await Site.OpenAsync(Content);
+        await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+            await db.ExecuteAsync("""
+                INSERT INTO core.org_mention (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, label)
+                    SELECT '00000000-0000-0000-0000-0000000000c1', source, 'citation', content_hash, document_id, 'ligne 9', excerpt, first_seen, last_seen, label FROM core.org_mention WHERE label = 'Service A' LIMIT 1;
+                UPDATE core.org_mention SET identifiers = '[{"authority": "siren", "value": "123456789"}, {"authority": "dila", "value": "d1"}]', first_seen = '2020-01-01', last_seen = '2021-01-01' WHERE label = 'Service A' AND record_key <> 'citation';
+                """);
+        await site.Fixture.BuildAsync();
+        var id = (await site.GetAsync($"recherche?type=organisme&q={Uri.EscapeDataString("Service A")}")).GetProperty("data")[0].GetProperty("id").GetString();
+        var organization = (await site.GetAsync($"organismes/{id}")).GetProperty("data");
+        var listed = organization.GetProperty("listed");
+        Assert.Equal(("2020-01-01", "2021-01-01"), (listed.GetProperty("from").GetString(), listed.GetProperty("to").GetString()));
+        foreach (var proof in listed.GetProperty("proofs").EnumerateArray().Append(organization.GetProperty("sirenProof")))
+        {
+            var evidence = (await site.GetAsync($"preuves/{proof.GetString()}")).GetProperty("data");
+            Assert.Equal(("123456789", id), (evidence.GetProperty("listing").GetProperty("siren").GetString(), evidence.GetProperty("listing").GetProperty("organization").GetProperty("id").GetString()));
+            Assert.All(new[] { "locator", "excerpt", "url" }, field => Assert.NotEqual("", evidence.GetProperty("proof").GetProperty(field).GetString()));
+            Assert.Equal(64, evidence.GetProperty("sha256").GetString()!.Length);
+        }
+
+        Assert.Equal(HttpStatusCode.NotFound, (await site.Client.GetAsync("preuves/00000000-0000-0000-0000-0000000000c1")).StatusCode);
+    }
+
     // Une dissolution ajoute une seconde version de la même inscription.
     [Fact]
     public async Task ADissolvedAssociationKeepsItsNumberAndOpensItsProof()
