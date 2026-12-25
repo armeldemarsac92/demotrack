@@ -380,6 +380,13 @@ h3, h4 { line-height: 1.28; }
 .graph-filters legend { padding: 0; }
 .graph-filters select, .graph-filters input { min-height: 43px; padding: 6px 9px; border: 1px solid var(--field); border-radius: 7px; background: var(--white); color: var(--ink); }
 .graph-filters input { width: 90px; }
+.graph-filters .list-query { flex: 1 1 230px; }
+.graph-filters .list-query input { width: 100%; }
+.list-filters { margin-top: 18px; }
+.narrow .empty { margin-block: 16px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px 22px; margin-bottom: 30px; border-bottom: 1px solid var(--line); }
+.tabs a { padding: 10px 0; border-bottom: 3px solid transparent; font-weight: 650; }
+.tabs a[aria-current] { border-color: var(--forest); }
 .graph-filters > .text-link { align-self: center; }
 
 @media (max-width: 930px) {

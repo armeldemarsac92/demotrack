@@ -16,20 +16,21 @@ internal static class Amendments
 {
     private sealed record Row(long Authored, long Cosigned, Array? Documents, string? Key, string Title, string? Place, string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision, string? Status, string Url, string? Bill, string? BillUrl);
 
-    internal static async Task<AmendmentsShown?> ReadAsync(NpgsqlConnection db, Guid asked, bool cosigned, int page, int size, CancellationToken token)
+    internal static async Task<AmendmentsShown?> ReadAsync(NpgsqlConnection db, Guid asked, bool cosigned, Wanted wanted, int page, int size, CancellationToken token)
     {
         if (await Reads.CurrentAsync(db, "person", asked, token) is not { } id)
             return null;
-        // Un amendement corrigé garde sa clé : sa version la plus récente l'emporte.
         var rows = (await db.QueryAsync<Row>(new CommandDefinition($"""
-            WITH signed AS MATERIALIZED (SELECT t.activity_id, t.role, t.document_id FROM core.participation t
-                WHERE t.person_id = ANY (ARRAY(SELECT mention_id FROM {Database.Live}.person_member WHERE person_id = @id)) AND t.role IN ('{AmendementsAssemblee.Author}', '{AmendementsAssemblee.Cosigner}') AND t.{Ballots.Published}),
-            listed AS (SELECT a.* FROM signed s JOIN core.activity a ON a.id = s.activity_id WHERE s.role = @role ORDER BY a.starts_on DESC NULLS LAST, a.record_key DESC LIMIT @size OFFSET @skip)
-            SELECT n.authored, n.cosigned, n.documents, a.record_key AS key, a.title, a.details->>'article' AS place, a.starts_raw AS startsRaw, a.starts_on AS startsOn, a.starts_precision AS startsPrecision, a.status, a.details->>'page' AS url, b.title AS bill, b.details->>'page' AS billUrl
-            FROM (SELECT count(*) FILTER (WHERE role = '{AmendementsAssemblee.Author}') AS authored, count(*) FILTER (WHERE role = '{AmendementsAssemblee.Cosigner}') AS cosigned, array_agg(DISTINCT document_id) AS documents FROM signed) n LEFT JOIN listed a ON true
-            LEFT JOIN LATERAL (SELECT title, details FROM core.activity WHERE source = a.source AND record_key = a.details->>'{AmendementsAssemblee.BillKey}' AND {Ballots.Published} ORDER BY last_seen DESC, id LIMIT 1) b ON true
+            WITH taken AS MATERIALIZED ({Votes.Taken($"'{AmendementsAssemblee.Author}', '{AmendementsAssemblee.Cosigner}'")}),
+            matched AS MATERIALIZED (SELECT a.*, t.role, b.title AS bill, b.url AS billUrl FROM taken t JOIN core.activity a ON a.id = t.activity_id
+                LEFT JOIN LATERAL (SELECT title, details->>'page' AS url FROM core.activity WHERE source = a.source AND record_key = a.details->>'{AmendementsAssemblee.BillKey}' AND {Ballots.Published} ORDER BY last_seen DESC, id LIMIT 1) b ON true
+                WHERE {Wanted.Matches("concat_ws(' ', a.title, b.title)", "a.starts_on")}),
+            listed AS (SELECT * FROM matched WHERE role = @role ORDER BY starts_on DESC NULLS LAST, record_key DESC LIMIT @size OFFSET @skip)
+            SELECT n.authored, n.cosigned, (SELECT array_agg(DISTINCT document_id) FROM taken) AS documents, a.record_key AS key, a.title, a.details->>'article' AS place, a.starts_raw AS startsRaw, a.starts_on AS startsOn, a.starts_precision AS startsPrecision,
+                a.status, a.details->>'page' AS url, a.bill, a.billUrl
+            FROM (SELECT count(*) FILTER (WHERE role = '{AmendementsAssemblee.Author}') AS authored, count(*) FILTER (WHERE role = '{AmendementsAssemblee.Cosigner}') AS cosigned FROM matched) n LEFT JOIN listed a ON true
             ORDER BY a.starts_on DESC NULLS LAST, a.record_key DESC
-            """, new { id, role = cosigned ? AmendementsAssemblee.Cosigner : AmendementsAssemblee.Author, size, skip = (long)(page - 1) * size }, cancellationToken: token))).ToArray();
+            """, new { id, words = wanted.Words, from = wanted.From, to = wanted.To, role = cosigned ? AmendementsAssemblee.Cosigner : AmendementsAssemblee.Author, size, skip = (long)(page - 1) * size }, cancellationToken: token))).ToArray();
         var name = await db.QuerySingleAsync<string>(new CommandDefinition($"SELECT name FROM {Database.Live}.person WHERE id = @id", new { id }, cancellationToken: token));
         return new(name, rows[0].Authored, rows[0].Cosigned,
             [.. rows.Where(r => r.Key is not null).Select(r => new AmendmentShown(r.Key!, r.Title, r.Place, r.StartsOn is { } on ? new(r.StartsRaw, on, r.StartsPrecision!) : null, r.Status, r.Url, r.Bill, r.BillUrl))], await FilesAsync(db, rows[0].Documents, token));
