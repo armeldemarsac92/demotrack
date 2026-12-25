@@ -31,6 +31,8 @@ public sealed class JorfNightTests
         Assert.Equal("0", Assert.Single(await night.Fixture.ReadAsync<string>("SELECT coalesce(reading->>'en attente', '0') FROM core.document")));
         await night.Fixture.BuildAsync();
         Assert.Equal(1, Assert.Single(await night.Fixture.ReadAsync<long>("SELECT count(*) FROM live.episode")));
+        // Une personne, un organisme et un fait : les articles à lire ne sont pas des lignes de la source.
+        Assert.Equal(3, Assert.Single(await night.Fixture.ReadAsync<long>("SELECT (measures->'volumes'->>'jorf')::bigint FROM core.build")));
     }
 
     [Fact]

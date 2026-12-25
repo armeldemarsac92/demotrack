@@ -115,7 +115,7 @@ internal static class Organizations
         {
             var reason = same.Select(i => Names.Label(mentions[i].Label)).Distinct().Count() == 1 ? "même libellé" : "même nom, écrit autrement";
             var labels = same.ToLookup(i => mentions[i].Identifiers.FirstOrDefault()?.Authority);
-            var groups = labels.Where(g => !Registries.Contains(g.Key)).Select(g => g.ToArray())
+            var groups = labels.Where(g => !Registries.Contains(g.Key)).SelectMany(g => ByMinistry([.. g]))
                 .Concat(labels.Where(g => Registries.Contains(g.Key)).SelectMany(g => g.GroupBy(i => of[i]).Select(v => v.ToArray()))).ToArray();
             foreach (var group in groups)
                 Join(group, reason, false);
@@ -127,7 +127,7 @@ internal static class Organizations
             // Plusieurs organismes portent ce libellé : rien ne dit lequel est cité.
             var identified = groups.Where(g => mentions[g[0]].Identifiers.Length > 0).ToArray();
             var registered = identified.Where(g => Registries.Contains(mentions[g[0]].Identifiers[0].Authority)).ToArray();
-            if ((registered.Length < 2 || SameLegalUnit(registered))
+            if (identified.Length > 0 && (registered.Length < 2 || SameLegalUnit(registered))
                 && identified.GroupBy(g => mentions[g[0]].Kind).All(kind => kind.Count() == 1))
                 Join([.. groups.OrderByDescending(g => mentions[g[0]].Identifiers.Length > 0).SelectMany(g => g)], reason, false);
             // Un numéro absent du répertoire des communes n'en est pas un : « 75000 » n'est pas Paris.
@@ -145,6 +145,11 @@ internal static class Organizations
         // Un service de l'annuaire et une personne morale du même nom, que leurs SIREN ne contredisent pas.
         bool SameLegalUnit(int[][] pair) => pair.Length == 2 && pair.Count(g => mentions[g[0]].Identifiers[0].Authority == "siren") == 1
             && pair.SelectMany(g => g).SelectMany(i => mentions[i].Identifiers).Where(n => n.Authority == "siren").Distinct().Count() == 1;
+
+        // « Cabinet du ministre » : un nom qu'aucun répertoire ne connaît, dans les actes de plusieurs ministères, désigne plusieurs organismes.
+        IEnumerable<int[]> ByMinistry(int[] same) => mentions[same[0]].Identifiers.Length == 0 && !answers[names[same[0]].Key].Concat(answers[names[same[0]].Asked]).Any()
+            && same.GroupBy(i => mentions[i].Attributes.GetValueOrDefault("ministère")).Where(m => m.Key is not null).Skip(1).Any()
+                ? same.GroupBy(i => mentions[i].Attributes.GetValueOrDefault("ministère")).Select(m => m.ToArray()) : [same];
 
         static string Reason(MentionIdentifier number) => $"même identifiant officiel ({number.Authority} {number.Value})";
 
