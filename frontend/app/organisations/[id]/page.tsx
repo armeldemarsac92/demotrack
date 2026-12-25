@@ -45,7 +45,7 @@ function Links({ items }: { items: (Reference | ProvenLink | FormerLink | Succes
 
 export default async function OrganizationPage(props: Props) {
   const { organization, page } = await read(props);
-  const { id, name, kind, siren, parents, children, formerParents, formerChildren, formerNames, replaces, replacedBy, listed, episodes, total } = organization;
+  const { id, name, kind, siren, association, parents, children, formerParents, formerChildren, formerNames, replaces, replacedBy, listed, episodes, total } = organization;
   const current = episodes.filter(isActive);
   const past = episodes.filter((e) => !isActive(e));
   // Deux écritures qui ne diffèrent que par la casse ou les accents n'apprennent rien.
@@ -61,6 +61,13 @@ export default async function OrganizationPage(props: Props) {
           <p>
             <a className="text-link" href={`https://annuaire-entreprises.data.gouv.fr/entreprise/${siren}`} rel="noreferrer">SIREN {siren}</a>
             {organization.sirenLevel === "probable" && ", probable : seul organisme de ce nom au répertoire officiel"}
+          </p>
+        )}
+        {association && (
+          <p>
+            Association n° {association.number}{association.created && `, créée le ${showDay(association.created)}`}{association.closed && `, dissoute le ${showDay(association.closed)}`}.
+            {" "}Rapprochement probable : seule association de ce titre au répertoire national.
+            {" "}<Link className="text-link" href={`/preuves/${association.id}`} prefetch={false}>Pièce<span className="visually-hidden"> : inscription au répertoire</span></Link>
           </p>
         )}
         {listed && !listed.current && <p>L’annuaire de l’administration ne donne plus de service de ce nom. {listed.from === listed.to ? `Il y était le ${showDay(listed.to)}.` : `Il y était du ${showDay(listed.from)} au ${showDay(listed.to)}, d’après les éditions que nous avons lues.`}</p>}

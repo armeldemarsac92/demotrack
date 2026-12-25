@@ -36,7 +36,7 @@ internal sealed record Lookup(long Linked, long Ambiguous, long Unknown);
 internal static class Organizations
 {
     // Les répertoires où deux numéros désignent toujours deux organismes. Ailleurs, un même ministère change de numéro à chaque législature.
-    private static readonly string[] Registries = ["dila", "siren", "insee:COMM", "insee:DEP", "insee:REG"];
+    private static readonly string[] Registries = ["dila", "siren", "rna", "insee:COMM", "insee:DEP", "insee:REG"];
 
     private const string Recycled = "dila";
 
@@ -52,7 +52,7 @@ internal static class Organizations
         var cited = mentions.TakeWhile(m => !m.Attributes.ContainsKey(Asked)).Count();
         // Un répertoire de communes est complet : il passe avant les réponses par SIREN.
         var answers = Enumerable.Range(cited, mentions.Count - cited).GroupBy(i => mentions[i].Attributes[Asked])
-            .SelectMany(g => g.Any(i => mentions[i].Identifiers[0].Authority != "siren") ? g.Where(i => mentions[i].Identifiers[0].Authority != "siren") : g)
+            .SelectMany(g => g.Any(i => mentions[i].Identifiers[0].Authority == "insee:COMM") ? g.Where(i => mentions[i].Identifiers[0].Authority == "insee:COMM") : g)
             .ToLookup(i => mentions[i].Attributes[Asked]);
         var numbers = Enumerable.Range(0, mentions.Count).Where(i => mentions[i].Identifiers.Length > 0).ToLookup(i => mentions[i].Identifiers[0]);
         var ambiguous = new HashSet<int>();
@@ -86,7 +86,7 @@ internal static class Organizations
         var acronyms = OrgNames.Acronyms(names.Where((_, i) => mentions[i].Identifiers is not [{ Authority: Recycled }, ..] || of[i].All(j => mentions[j].LastSeen <= mentions[i].LastSeen)));
         // Un nom que plusieurs communes portent : le département ou la région du déclarant désigne la sienne.
         for (var i = 0; i < cited; i++)
-            if (names[i].Place is null && Territory(mentions[i]) is { Count: > 0 } territory && answers[names[i].Key].ToArray() is { Length: > 1 } homonyms && Distinct(homonyms) > 1
+            if (names[i].Place is null && Territory(mentions[i]) is { Count: > 0 } territory && answers[names[i].Key].ToArray() is { Length: > 1 } homonyms && Distinct(Preferred(homonyms)) > 1
                 && homonyms.Where(a => territory.Any(t => mentions[a].Attributes.GetValueOrDefault(t.Key) == t.Value)).ToArray() is var near && Distinct(near) == 1)
                 names[i] = names[i] with { Place = near.Select(a => mentions[a].Attributes.GetValueOrDefault("departement")).First(d => d is not null) };
         foreach (var same in Enumerable.Range(0, cited).GroupBy(i => (Key: acronyms.GetValueOrDefault(names[i].Key, names[i].Key), names[i].Place)).Where(g => g.Key.Key.Length > 0)
@@ -127,10 +127,13 @@ internal static class Organizations
 
         static string Reason(MentionIdentifier number) => $"même identifiant officiel ({number.Authority} {number.Value})";
 
+        // SIRENE connaît tous les employeurs. Le répertoire des associations complète, quand SIRENE ne connaît pas ce nom.
+        int[] Preferred(int[] found) => found.Any(i => mentions[i].Identifiers[0].Authority != "rna") ? [.. found.Where(i => mentions[i].Identifiers[0].Authority != "rna")] : found;
+
         int Distinct(int[] found) => found.Select(i => mentions[i].Identifiers[0]).Distinct().Count();
 
         // Deux répertoires donnent deux noms à ce numéro de commune.
-        bool Contradicted(int answer) => mentions[answer].Identifiers[0] is { Authority: not "siren" } number
+        bool Contradicted(int answer) => mentions[answer].Identifiers[0] is { Authority: "insee:COMM" } number
             && numbers[number].Any(i => i >= cited && mentions[i].Attributes[Asked] != mentions[answer].Attributes[Asked]);
 
         static IReadOnlyDictionary<string, string> Territory(Organization mention) =>
@@ -141,10 +144,10 @@ internal static class Organizations
         {
             var name = names[same[0]] with { Key = acronyms.GetValueOrDefault(names[same[0]].Key, names[same[0]].Key) };
             var form = same.Select(i => names[i].Form).FirstOrDefault(f => f is not null);
-            var found = answers[name.Asked].Concat(name.Place is null ? [] : answers[name.Key].Where(i => mentions[i].Attributes.GetValueOrDefault("departement") == name.Place))
-                .Where(i => OrgNames.Fits(form, mentions[i].Attributes.GetValueOrDefault("nature_juridique"))
-                    // Un organisme fermé avant le début de la fonction n'est pas celui où elle est exercée.
-                    && !(mentions[i].Attributes.GetValueOrDefault(Closed) is { } closed && DateOnly.Parse(closed, CultureInfo.InvariantCulture) < same.Max(s => mentions[s].Held))).ToArray();
+            var found = Preferred([.. answers[name.Asked].Concat(name.Place is null ? [] : answers[name.Key].Where(i => mentions[i].Attributes.GetValueOrDefault("departement") == name.Place))
+                .Where(i => OrgNames.Fits(form, mentions[i].Attributes.GetValueOrDefault("nature_juridique")))])
+                // Un organisme fermé avant le début de la fonction n'est pas celui où elle est exercée.
+                .Where(i => !(mentions[i].Attributes.GetValueOrDefault(Closed) is { } closed && DateOnly.Parse(closed, CultureInfo.InvariantCulture) < same.Max(s => mentions[s].Held))).ToArray();
             if (Distinct(found) == 1 && !found.Any(i => mentions[i].Attributes.ContainsKey(Partial) || Contradicted(i)))
                 Join([.. found, .. same], name.Place is null ? "seul organisme de ce nom dans le répertoire" : "seul organisme de ce nom dans ce département", false);
             else if (found.Length > 0)
