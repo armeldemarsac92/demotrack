@@ -140,17 +140,16 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
                 "personne", personIds[h.First], "personne", personIds[h.Second], h.Score, new[] { h.Reason } }));
 
         Step("organismes");
-        var organizations = overrides.Join(inputs.Organizations, o => o.Id);
-        var orgIds = await AddressAsync("org", [.. organizations.Select(card => card.Select(o => o.Id).ToArray())]);
-        await WriteAsync("org", ["id", "name", "kind", "identified", "overridden"],
-            organizations.Select((card, i) => new object?[] { orgIds[i], card[0].Label, card[0].Kind, card[0].Identifiers.Length > 0,
-                card.Any(o => touched.Contains(o.Id)) }));
+        var organizations = Organizations.Build(inputs.Organizations, overrides);
+        var orgIds = await AddressAsync("org", [.. organizations.Select(card => card.Members.Select(m => m.Mention.Id).ToArray())]);
+        await WriteAsync("org", ["id", "name", "kind", "siren", "identified", "overridden"],
+            organizations.Select((card, i) => new object?[] { orgIds[i], card.Name, card.Kind, card.Siren, card.Identified, card.Members.Any(m => touched.Contains(m.Mention.Id)) }));
         await WriteAsync("org_member", ["mention_id", "source", "record_key", "org_id", "level", "reasons"],
-            organizations.SelectMany((card, i) => card.Select(o => new object?[] { o.Id, o.Source, o.Key, orgIds[i], "établi", Array.Empty<string>() })));
+            organizations.SelectMany((card, i) => card.Members.Select(m => new object?[] { m.Mention.Id, m.Mention.Source, m.Mention.Key, orgIds[i], Level(m.Established), m.Reasons })));
 
         Step("épisodes");
         var people = matching.Cards.SelectMany((card, i) => card.Select(m => (m, i))).ToDictionary(x => x.m.Mention, x => (Card: personIds[x.i], x.m.Established));
-        var orgs = organizations.SelectMany((card, i) => card.Select(o => (o, i))).ToDictionary(x => x.o.Id, x => (Card: orgIds[x.i], x.o.Label));
+        var orgs = organizations.SelectMany((card, i) => card.Members.Select(m => (m.Mention, i))).ToDictionary(x => x.Mention.Id, x => (Card: orgIds[x.i], x.Mention.Label));
         var prepared = candidates.ToDictionary(c => c.Id);
         var episodes = Episodes.Build(inputs.Facts.Where(f => f.PersonId is not null).Select(f => new Placed(f, people[f.PersonId!.Value].Card, people[f.PersonId.Value].Established,
             f.OrgId is { } org ? orgs[org].Card : null, f.OrgId is { } o ? orgs[o].Label : null, f.OtherPersonId is { } other ? people[other].Card : null,
