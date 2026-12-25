@@ -489,3 +489,4 @@ h3, h4 { line-height: 1.28; }
 .evidence blockquote { margin: 0 0 8px; padding-left: 12px; border-left: 3px solid var(--line); overflow-wrap: anywhere; }
 .more { margin-top: 14px; }
 .more > summary { cursor: pointer; padding-block: 8px; color: var(--link); font-weight: 650; }
+.profile-sidebar > h3:first-child { margin-top: 0; }

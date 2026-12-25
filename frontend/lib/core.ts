@@ -19,6 +19,12 @@ export type Person = {
   homonyms: { id: string; name: string; reason: string }[];
   episodes: Episode[];
 };
+export type Organization = {
+  id: string; name: string; kind: string | null; sector: string | null; siren: string | null; identified: boolean; names: string[];
+  parents: Reference[]; children: Reference[]; total: number; episodes: Episode[];
+};
+
+export const PAGE_SIZE = 100;
 
 export const sourceNames: Record<string, string> = {
   dila: "Annuaire de l’administration",
@@ -39,6 +45,8 @@ export const readCore = cache(async <T>(path: string): Promise<T | null> => {
 });
 
 export const isId = (id: string) => /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id);
+
+export const isActive = (episode: Episode) => episode.state === "en cours" || episode.state === "à venir";
 
 const formats = {
   day: new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeZone: "UTC" }),
