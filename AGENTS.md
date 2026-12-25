@@ -44,7 +44,7 @@ La surveillance est une tâche planifiée qui contrôle le travail plusieurs foi
 **Signaler.**
 
 - Problème réel hors du ticket : une issue `bug` avec sa preuve, rattachée à l'epic et au jalon. Ne pas le corriger dans la PR en cours.
-- Ticket faux, trop gros ou ambigu, ou trois essais sans progrès : l'expliquer en commentaire, ajouter `question`, passer au suivant. La surveillance le corrige, le découpe ou le transmet à Armel.
+- Ticket faux, trop gros ou ambigu, ou trois essais sans progrès : l'expliquer en commentaire, ajouter `question`, passer au suivant. La surveillance le corrige, le découpe ou tranche. Elle ne transmet à Armel que ce qui l'engage : but, seuil, dépense au-delà du plafond, nouvelle source envoyée au LLM, cadre juridique, mise en ligne, compte ou clé.
 - Ticket `pour: Armel` : ne pas le traiter. Il ne retarde que les tickets qui en dépendent.
 - Ticket `à valider` : ne pas le développer.
 
@@ -166,10 +166,10 @@ Ne jamais écrire une règle pour un scénario particulier. Un cas mal traité s
 | Textes cités par l'annuaire et reliés à leur acte | 54 sur 7 425 | ≥ 80 % |
 
 - **Précision, mesure automatique** à chaque calcul : Répertoire national des élus complet, date de naissance masquée pendant le rapprochement. Même nom et même date : une personne. Dates différentes : deux personnes.
-- **Précision, mesure manuelle** : 100 paires du Journal officiel au même nom, moitié noms rares, moitié noms courants, tirées sans regarder la décision du programme. L'agent les prépare avec les liens vers les pièces, Armel tranche. Fichier dans `tests/golden/`. En attendant, la mesure automatique fait foi.
+- **Précision, mesure manuelle** : 100 paires du Journal officiel au même nom, moitié noms rares, moitié noms courants, tirées sans regarder la décision du programme. L'agent les prépare avec les liens vers les pièces. Tous les contrôles sont confiés à Claude. Un vérificateur séparé tranche. Il ne voit pas la décision du programme, ne reprend pas ses critères et donne ses sources. Sans preuve concrète, il répond « impossible à dire ». Fichier dans `tests/golden/`. En attendant, la mesure automatique fait foi.
 
   Exception faite une fois, dans #577, le 25 décembre 2026 : Armel a tranché 7 paires et a demandé à Claude de trancher les 93 autres, avec des recherches en ligne et sans regarder la décision du programme. Le fichier dit qui a répondu. Une seule des 100 paires réunit deux personnes : cette mesure montre surtout le rappel. La mesure automatique continue de faire foi pour la précision.
-- **Dix numéros** : compter à partir du texte officiel.
+- **Dix numéros** : compter à partir du texte officiel. Le seuil de 90 % vaut pour l'ensemble des lignes et pour la moyenne des dix numéros.
 
 ## Budget de complexité
 

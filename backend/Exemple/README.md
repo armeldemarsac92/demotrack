@@ -20,4 +20,5 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Répertoire du lobbying : trois déclarants, dont Engie, avec une fiche d'activité chacun, sans leurs coordonnées.
 - Marchés publics : six marchés réels, dont deux de la ville du Cannet présents dans deux éditions et deux obtenus par Engie.
 - Associations : neuf lignes du répertoire national, sans les adresses.
-- `records` : la réponse vide du BODACC.
+- `records` : les dépôts de comptes d'Engie depuis 2024, tels que le BODACC les rend. Aucune annonce sur ses dirigeants.
+- Comptes des associations : trois dépôts réels.

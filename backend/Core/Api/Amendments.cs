@@ -24,7 +24,7 @@ internal static class Amendments
             WITH taken AS MATERIALIZED ({Votes.Taken($"'{AmendementsAssemblee.Author}', '{AmendementsAssemblee.Cosigner}'")}),
             matched AS MATERIALIZED (SELECT a.*, t.role, b.title AS bill, b.url AS billUrl FROM taken t JOIN core.activity a ON a.id = t.activity_id
                 LEFT JOIN LATERAL (SELECT title, details->>'page' AS url FROM core.activity WHERE source = a.source AND record_key = a.details->>'{AmendementsAssemblee.BillKey}' AND {Ballots.Published} ORDER BY last_seen DESC, id LIMIT 1) b ON true
-                WHERE {Wanted.Matches("concat_ws(' ', a.title, b.title)", "a.starts_on")}),
+                WHERE {Wanted.Matches("concat_ws(' ', a.title, a.details->>'article', b.title)", "a.starts_on")}),
             listed AS (SELECT * FROM matched WHERE role = @role ORDER BY starts_on DESC NULLS LAST, record_key DESC LIMIT @size OFFSET @skip)
             SELECT n.authored, n.cosigned, (SELECT array_agg(DISTINCT document_id) FROM taken) AS documents, a.record_key AS key, a.title, a.details->>'article' AS place, a.starts_raw AS startsRaw, a.starts_on AS startsOn, a.starts_precision AS startsPrecision,
                 a.status, a.details->>'page' AS url, a.bill, a.billUrl
