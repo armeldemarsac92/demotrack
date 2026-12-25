@@ -9,6 +9,8 @@ namespace Demotrack.Core.Llm;
 // Une question : la consigne et sa version, le texte à lire, la forme JSON attendue et la longueur maximale de la réponse.
 internal sealed record Question(string PromptVersion, string Instructions, string Input, string Schema, int MaxOutputTokens)
 {
+    // L'effort de raisonnement, payé comme du texte écrit. Vide : celui du modèle.
+    internal string? Effort { get; init; }
     internal string Sha256 { get; } = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Input)));
 }
 

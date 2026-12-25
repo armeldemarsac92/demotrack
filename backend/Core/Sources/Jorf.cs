@@ -22,6 +22,7 @@ internal sealed partial class Jorf : Source
     internal override string Name => "jorf";
     internal override string License => "Licence ouverte 2.0 · Journal officiel, Légifrance / DILA";
     internal override int ReaderVersion => 2;
+    internal override bool Sendable => true;
 
     // Le stock le plus récent, puis chaque édition publiée depuis.
     internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
@@ -64,7 +65,7 @@ internal sealed partial class Jorf : Source
         var title = Clean(act?.Elements("TITRE_TXT").FirstOrDefault(t => t.Attribute("id_txt")?.Value == textId)?.Value ?? "");
         var lines = Lines(article.Element("BLOC_TEXTUEL")?.Element("CONTENU"));
         if (id is not null && JorfActs.NamesSomeone(nature, title, lines) && Known(act!.Attribute("date_publi")?.Value) is { Length: >= 4 } published)
-            yield return new ToRead(id, id, int.Parse(published[..4], CultureInfo.InvariantCulture));
+            yield return new ToRead(id, id, int.Parse(published[..4], CultureInfo.InvariantCulture), title, lines);
         if (id is null || textId is null || nature is not ("ARRETE" or "DECRET" or "DECISION") || ExcludedScope().IsMatch(title))
             yield break;
         var government = nature == "DECRET" && GovernmentTitle().IsMatch(title);

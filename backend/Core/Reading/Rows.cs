@@ -128,7 +128,7 @@ internal sealed record Participation(string Key, string Locator, string Excerpt,
 }
 
 // Un texte que le LLM devra lire. Seul le nombre par année est gardé.
-internal sealed record ToRead(string Key, string Locator, int Year) : Row(Key, Locator, "")
+internal sealed record ToRead(string Key, string Locator, int Year, string Title, IReadOnlyList<string> Lines) : Row(Key, Locator, "")
 {
     internal const string Label = "à lire : ";
     internal override string?[] Content(string source) => [Year.ToString()];
