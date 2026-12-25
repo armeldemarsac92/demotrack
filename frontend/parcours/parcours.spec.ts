@@ -73,10 +73,15 @@ test("ouvrir la pièce du numéro SIREN d'un organisme", async ({ page }) => {
 test("une ancienne adresse mène à une page qui existe", async ({ page }) => {
   await search(page, "retailleau", /Bruno Retailleau/i);
   const person = new URL(page.url()).pathname;
-  for (const [old, now] of [[`${person}/votes`, person], [`${person}/amendements`, person], [`${person}/carriere`, person], ["/annuaire", "/recherche"], ["/scrutins/senat/2025-1", "/recherche"], ["/sources", "/methode"]]) {
+  for (const [old, now] of [[`${person}/votes`, person],  [`${person}/carriere`, person], ["/annuaire", "/recherche"], ["/scrutins/senat/2025-1", "/recherche"], ["/sources", "/methode"]]) {
     expect((await page.goto(old))?.status()).toBe(200);
     expect(new URL(page.url()).pathname).toBe(now);
   }
+  // Une personne sans amendement n'a pas de liste vide.
+  await search(page, "lecornu", /S.bastien Lecornu/i);
+  const other = new URL(page.url()).pathname;
+  await page.goto(`${other}/amendements`);
+  expect(new URL(page.url()).pathname).toBe(other);
 });
 
 test("Un scrutin montre qui a voté, et la fiche de chacun", async ({ page }) => {
@@ -105,5 +110,31 @@ test("voir les amendements d'une députée et ouvrir la page officielle", async 
   await section.getByRole("link", { name: "Voir tous les amendements" }).click();
   await expect(page.getByRole("link", { name: "Déposés (1)" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
+  await fitsTheScreen(page);
+});
+
+test("un sénateur a la même liste d'amendements qu'un député", async ({ page }) => {
+  await search(page, "retailleau", /Bruno Retailleau/i);
+  const section = page.getByRole("region", { name: "Amendements" });
+  await expect(section.getByText("Au Sénat, depuis 2001.")).toBeVisible();
+  await expect(section.getByRole("link", { name: "Amendement n° 194" })).toHaveAttribute("href", "https://www.senat.fr/amendements/2008-2009/145/Amdt_194.html");
+});
+
+test("voir le lobbying déclaré par un organisme et celui mené pour lui", async ({ page }) => {
+  await search(page, "engie", /^ENGIE$/i);
+  const section = page.getByRole("region", { name: "Lobbying" });
+  await expect(section.getByText("Aucune personne n’est nommée dans le répertoire.")).toBeHidden();
+  await section.getByText("Détail").first().click();
+  await expect(section.getByText("Aucune personne n’est nommée dans le répertoire.")).toBeVisible();
+  await section.getByRole("link", { name: "Voir toutes les actions" }).click();
+  await page.getByRole("link", { name: "Menées pour cet organisme (1)" }).click();
+  await expect(page.getByRole("link", { name: "FRANCE GAZ", exact: true })).toBeVisible();
+  await fitsTheScreen(page);
+});
+
+test("voir le mandat et la fonction exécutive d’une conseillère régionale", async ({ page }) => {
+  await search(page, "pecresse", /p[ée]cresse/i);
+  await expect(page.getByRole("heading", { name: "Conseiller régional" })).toHaveCount(1);
+  await expect(page.getByRole("heading", { name: "Présidente de la Région" })).toBeVisible();
   await fitsTheScreen(page);
 });

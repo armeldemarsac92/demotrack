@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { UserRound } from "lucide-react";
 import { CareerStep, EpisodeRows, Overridden } from "@/components/episodes";
-import { AmendmentRows } from "@/components/amendments";
+import { AmendmentRows, covered } from "@/components/amendments";
 import { ReportError } from "@/components/report";
 import { isActive, isId, readCore, summarize, type Amendments, type Person } from "@/lib/core";
 
@@ -67,7 +67,7 @@ export default async function PersonPage(props: Props) {
         {amendments && amendments.authored + amendments.cosigned > 0 && (
           <section className="profile-section" aria-labelledby="amendements">
             <h2 id="amendements">Amendements</h2>
-            <p>Pendant la législature en cours : {count(amendments.authored, "déposé")}, {count(amendments.cosigned, "cosigné")}.</p>
+            <p>{covered(amendments)} {count(amendments.authored, "déposé")}, {count(amendments.cosigned, "cosigné")}.</p>
             {amendments.items.length > 0 && <AmendmentRows items={amendments.items} />}
             <p><Link className="text-link" href={`/personnes/${person.id}/amendements${amendments.authored === 0 ? "?role=cosignataire" : ""}`} prefetch={false}>Voir tous les amendements</Link></p>
           </section>

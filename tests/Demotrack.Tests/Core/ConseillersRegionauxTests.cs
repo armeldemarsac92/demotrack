@@ -16,7 +16,7 @@ public sealed class ConseillersRegionauxTests
     [Fact]
     public void ACouncillorHasAMandateAndAnExecutiveOffice()
     {
-        var president = Register.OfType<Claim>().Where(c => c.Person!.FamilyName == "PECRESSE").ToArray();
+        var president = Register.OfType<Claim>().Where(c => c.Person!.FamilyName == "PÉCRESSE").ToArray();
         Assert.Equal([("mandat", "Conseiller régional", "2021-07-02"), ("fonction exécutive", "Président du conseil régional", "2021-07-02")], president.Select(c => (c.Kind, c.Title!, c.Starts!.Raw)));
         Assert.Equal([new Identifier("insee:REG", "11")], president[0].Org!.Identifiers);
         Assert.Contains(Register.OfType<OrgMention>(), o => o.Label == "Conseil régional Pays de la Loire");

@@ -69,12 +69,18 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
                 ALTER SCHEMA {Next} RENAME TO {Database.Live};
                 UPDATE core.build SET state = CASE state WHEN 'publié' THEN 'précédent' ELSE 'remplacé' END WHERE state IN ('publié', 'précédent');
                 UPDATE core.build SET state = 'publié', finished_at = @now, message = @message WHERE id = @id;
-                -- Une activité corrigée remplace la précédente. L'ancienne part quand ni la version en ligne ni la précédente ne la montrent.
-                CREATE TEMP TABLE replaced ON COMMIT DROP AS SELECT id FROM (SELECT id, since_build, max(since_build) FILTER (WHERE since_build <= (SELECT id FROM core.build WHERE state = 'précédent'))
-                    OVER (PARTITION BY source, record_key) AS shown FROM core.activity) a WHERE since_build < shown;
-                DELETE FROM core.participation WHERE activity_id IN (SELECT id FROM replaced);
-                UPDATE core.activity SET parent_id = NULL WHERE parent_id IN (SELECT id FROM replaced);
-                DELETE FROM core.activity WHERE id IN (SELECT id FROM replaced);
+                -- Une activité corrigée remplace la précédente et tout ce qui s'y rattache. L'ancienne part quand la version précédente ne la montre plus.
+                -- La plus récente est celle que montre la dernière édition. Entre deux fichiers encore en vigueur, l'emporte le dernier dans l'ordre des noms : l'année 2026 après 2024.
+                CREATE TEMP TABLE replaced ON COMMIT DROP AS SELECT id FROM (SELECT a.id, row_number() OVER (PARTITION BY a.source, a.record_key
+                    ORDER BY CASE WHEN d.latest THEN 'infinity' ELSE a.last_seen END DESC, d.external_id DESC, a.since_build DESC, a.id) AS rank
+                    FROM core.activity a JOIN (SELECT id, external_id, published_on IS NOT DISTINCT FROM max(published_on) OVER (PARTITION BY source, external_id) AS latest FROM core.document) d
+                    ON d.id = a.document_id WHERE a.since_build <= @id AND a.until_build IS NULL) v WHERE rank > 1;
+                UPDATE core.participation SET until_build = @id WHERE activity_id IN (SELECT id FROM replaced);
+                UPDATE core.activity SET until_build = @id WHERE id IN (SELECT id FROM replaced);
+                CREATE TEMP TABLE gone ON COMMIT DROP AS SELECT id FROM core.activity WHERE until_build <= (SELECT id FROM core.build WHERE state = 'précédent');
+                DELETE FROM core.participation WHERE activity_id IN (SELECT id FROM gone);
+                UPDATE core.activity SET parent_id = NULL WHERE parent_id IN (SELECT id FROM gone);
+                DELETE FROM core.activity WHERE id IN (SELECT id FROM gone);
                 """, new { id, now = clock.GetUtcNow(), message = problems.Length == 0 ? null : $"Publication forcée : {force} ({string.Join(" ", problems)})" },
                 transaction, cancellationToken: token));
             await transaction.CommitAsync(token);

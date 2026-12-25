@@ -148,14 +148,20 @@ internal sealed class Senat : Source
     {
         using var zip = OpenZip(content);
         var entry = zip.Entries.Single();
-        using var reader = new StreamReader(entry.Open(), new UTF8Encoding(false, true));
+        // Le fichier annonce son encodage dans ses premières lignes.
+        Encoding encoding = new UTF8Encoding(false, true);
+        using (var head = new StreamReader(entry.Open(), Encoding.Latin1))
+            for (var i = 0; i < 40 && head.ReadLine() is { } line; i++)
+                if (line == "SET client_encoding = 'LATIN1';")
+                    encoding = Encoding.Latin1;
+        using var reader = new StreamReader(entry.Open(), encoding);
         var seen = new HashSet<string>();
         (string Name, Dictionary<string, int> Columns)? current = null;
         for (var number = 1; reader.ReadLine() is { } line; number++)
             if (current is null && line.StartsWith("COPY ", StringComparison.Ordinal) && line.EndsWith(" FROM stdin;", StringComparison.Ordinal))
             {
                 var (open, close) = (line.IndexOf('('), line.LastIndexOf(')'));
-                current = (line[5..open].Trim(), line[(open + 1)..close].Split(", ").Select((name, i) => (name, i)).ToDictionary(c => c.name, c => c.i));
+                current = (line[5..open].Trim(), line[(open + 1)..close].Replace("\"", "").Split(", ").Select((name, i) => (name, i)).ToDictionary(c => c.name, c => c.i));
             }
             else if (line == @"\.")
                 current = null;
