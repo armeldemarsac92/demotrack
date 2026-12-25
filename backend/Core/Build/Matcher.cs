@@ -6,7 +6,7 @@ internal sealed record Member(Guid Mention, bool Established, double? Score, str
 // Deux fiches, par leur rang, qui pourraient être la même personne, sans que ce soit assez probable pour les réunir.
 internal sealed record Homonym(int First, int Second, double Score, string Reason);
 
-internal sealed record Matching(Member[][] Cards, Homonym[] Homonyms)
+internal sealed record Matching(Member[][] Cards, Homonym[] Homonyms, int Names)
 {
     // Une fiche est établie quand toutes ses mentions le sont.
     internal static bool IsEstablished(Member[] card) => card.All(m => m.Established);
@@ -34,7 +34,7 @@ internal static class Matcher
         var cards = groups.All().ToArray();
         var rank = cards.SelectMany((card, position) => card.Select(i => (i, position))).ToDictionary(c => c.i, c => c.position);
         return new([.. cards.Select(card => Level(card, candidates, groups, certain, score))],
-            [.. homonyms.Select(h => h with { First = rank[h.First], Second = rank[h.Second] })]);
+            [.. homonyms.Select(h => h with { First = rank[h.First], Second = rank[h.Second] })], names);
     }
 
     // Les groupes qui partagent un nom, de proche en proche : une personne peut avoir un nom de naissance et un nom d'usage.

@@ -104,8 +104,8 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
         throw new BuildInProgressException();
     }
 
-    // Rend la précision mesurée du rapprochement, quand elle peut l'être.
-    private async Task<double?> ComputeAsync(NpgsqlConnection db, CancellationToken token)
+    // Rend la précision mesurée du rapprochement, quand le répertoire est là.
+    private async Task<Precision?> ComputeAsync(NpgsqlConnection db, CancellationToken token)
     {
         Step("lire");
         var inputs = await Inputs.LoadAsync(db, token);
@@ -118,7 +118,8 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
         var touched = overrides.Touched();
 
         Step("personnes");
-        var rarity = new Rarity(await Rarity.LoadAsync(db, files, token));
+        var population = await Rarity.LoadAsync(db, files, token);
+        var rarity = new Rarity(population);
         var matching = Matcher.Run(Candidate.Prepare(inputs), rarity.Of, overrides);
         var mentions = inputs.People.ToDictionary(p => p.Id);
         var personIds = await AddressAsync("person", [.. matching.Cards.Select(card => card.Select(m => m.Mention).ToArray())]);
@@ -146,7 +147,8 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
         await WriteAsync("person_redirect", ["old_id", "person_id"], redirects["person"].Select(r => new object?[] { r.Old, r.Card }));
         await WriteAsync("org_redirect", ["old_id", "org_id"], redirects["org"].Select(r => new object?[] { r.Old, r.Card }));
         await transaction.CommitAsync(token);
-        return null;
+        Step("précision");
+        return Precision.Measure(population, rarity);
 
         static string Level(bool established) => established ? "établi" : "probable";
 

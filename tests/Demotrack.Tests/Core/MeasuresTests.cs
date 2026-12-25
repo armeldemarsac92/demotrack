@@ -36,15 +36,15 @@ public sealed class MeasuresTests
     [Fact]
     public void APrecisionUnderTheThresholdBlocks()
     {
-        var measures = new Measures(new Dictionary<string, long>(), 1, 1, 1, 1, 0.979);
+        var measures = new Measures(new Dictionary<string, long>(), 1, 1, 1, 1, new(0.979, 1, 1, []));
         Assert.Contains("précision", Assert.Single(measures.Problems(null)));
-        Assert.Empty((measures with { Precision = 0.98 }).Problems(null));
+        Assert.Empty((measures with { Matching = new(0.98, 1, 1, []) }).Problems(null));
     }
 
     [Fact]
     public void TheReportFitsOnOneScreen()
     {
-        var before = new Measures(Enumerable.Range(1, 40).ToDictionary(i => $"source-{i}", i => 1000L), 1, 1, 1, 1, 0.99);
+        var before = new Measures(Enumerable.Range(1, 40).ToDictionary(i => $"source-{i}", i => 1000L), 1, 1, 1, 1, new(0.99, 1, 1, []));
         var after = before with { Volumes = before.Volumes.ToDictionary(v => v.Key, v => v.Value + 1) };
         Assert.InRange(after.Report(before, TimeSpan.FromMinutes(3)).Split('\n').Length, 1, 24);
     }
