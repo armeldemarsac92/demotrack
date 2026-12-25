@@ -49,6 +49,20 @@ public sealed class OrganizationsTests
         Assert.Equal(("Centre national du livre et de la lecture (CNL)", 4), (card.Name, card.Members.Length));
     }
 
+    [Theory]
+    [InlineData(null, 1)]
+    [InlineData("180043036", 1)]
+    [InlineData("110000015", 2)]
+    public void AServiceMeetsTheLegalUnitOfTheSameName(string? siren, int cards) =>
+        Assert.Equal(cards, Build(Mention("Météo-France", "service", siren is null ? [("dila", "a")] : [("dila", "a"), ("siren", siren)]), Mention("Météo-France", null, ("siren", "180043036"))).Length);
+
+    [Theory]
+    [InlineData(2019, 3)]
+    [InlineData(2025, 2)]
+    public void AServiceGoneBeforeThePieceIsNotTheOneItCites(int year, int cards) =>
+        Assert.Equal(cards, Build(Mention("Commission européenne", "service", ("dila", "a")) with { LastSeen = new(2020, 3, 1) },
+            Mention("Commission européenne", "service", ("dila", "b")) with { LastSeen = new(2026, 12, 1) }, Mention("COMMISSION EUROPEENNE") with { FirstSeen = new(year, 1, 1) }).Length);
+
     [Fact]
     public void ADirectoryPageReusedForAnotherServiceMakesTwoCards()
     {

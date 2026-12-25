@@ -15,6 +15,7 @@ const uses: Record<string, string> = {
   dila: "Les services de l’État, leur hiérarchie et leurs responsables. Une édition par mois est lue pour le passé. Les responsables n’y sont nommés que depuis août 2023.",
   entreprises: "Le numéro officiel des organismes cités par leur seul nom, quand un seul organisme porte ce nom.",
   communes: "Le numéro officiel et le département des communes.",
+  operateurs: "Les opérateurs de l’État, leur programme budgétaire et le ministère qui le porte.",
   bodacc: "Les dirigeants publiés par les entreprises, pour confirmer une fonction déclarée.",
   hatvp: "Les mandats, activités et employeurs que les responsables publics déclarent.",
   assemblee: "Les députés, leurs mandats, leurs commissions et leurs collaborateurs. Les ministres et leurs périodes.",

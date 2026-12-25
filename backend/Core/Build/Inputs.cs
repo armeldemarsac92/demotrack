@@ -17,6 +17,7 @@ internal sealed record Person(Guid Id, string Source, string Key, string RawName
 internal sealed record Organization(Guid Id, string Source, string Key, string Label, string? Kind, MentionIdentifier[] Identifiers,
     IReadOnlyDictionary<string, string> Attributes)
 {
+    internal DateOnly FirstSeen { get; init; }
     internal DateOnly LastSeen { get; init; }
 }
 
@@ -47,8 +48,8 @@ internal sealed record Inputs(IReadOnlyList<Person> People, IReadOnlyList<Organi
                 first_seen, {LastSeen} FROM core.person_mention {From}
             """, r => new Person(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), Text(r, 6),
                 Text(r, 7), Text(r, 8), Identifiers(r, 9), Attributes(r, 10), Date(r, 11)!.Value, Date(r, 12)!.Value), token);
-        var organizations = await ReadAsync(db, $"SELECT m.id, m.source, record_key, label, kind, identifiers, attributes, {LastSeen} FROM core.org_mention {From}",
-            r => new Organization(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), Text(r, 4), Identifiers(r, 5), Attributes(r, 6)) { LastSeen = Date(r, 7)!.Value }, token);
+        var organizations = await ReadAsync(db, $"SELECT m.id, m.source, record_key, label, kind, identifiers, attributes, first_seen, {LastSeen} FROM core.org_mention {From}",
+            r => new Organization(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), Text(r, 4), Identifiers(r, 5), Attributes(r, 6)) { FirstSeen = Date(r, 7)!.Value, LastSeen = Date(r, 8)!.Value }, token);
         var facts = await ReadAsync(db, $"""
             SELECT m.id, m.source, record_key, kind, person_id, org_id, other_person_id, other_org_id, title, starts_raw, starts_on, starts_precision,
                 ends_raw, ends_on, ends_precision, attributes, first_seen, {LastSeen}, document_id, locator, excerpt FROM core.claim {From}
