@@ -29,7 +29,7 @@ export function ContractRows({ items }: { items: Contracts["items"] }) {
               </ul>
             </details>
           )}
-          <p className="note">Dans le <a className="text-link" href={item.file} rel="noreferrer">fichier officiel</a>, {item.locator}</p>
+          <p><Link className="text-link" href={`/preuves/${item.id}`} prefetch={false}>Pièce<span className="visually-hidden"> : {item.subject}</span></Link></p>
         </li>
       ))}
     </ul>

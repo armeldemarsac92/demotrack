@@ -47,7 +47,10 @@ internal sealed record EvidenceShown(ProofShown Proof, string File, string Sha25
     public RenamingShown? Renaming { get; init; }
     public RegistrationShown? Registration { get; init; }
     public ListingShown? Listing { get; init; }
+    public ActivityShown? Activity { get; init; }
 }
+// Un marché ou un amendement, tel que sa ligne le montre.
+internal sealed record ActivityShown(string Kind, string Title, DateShown? Date);
 // Un organisme inscrit dans un référentiel. First : la première édition lue où cette inscription figure, si ce n'est pas la pièce elle-même.
 internal sealed record ListingShown(Reference Organization, string Label, string? Siren, DateOnly From, DateOnly To, EditionShown? First);
 internal sealed record EditionShown(DateOnly On, string File, string Sha256);
@@ -105,6 +108,8 @@ internal static class Reads
     }
     private sealed record LinkRow(string File, string Sha256, string Source, string? Page, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string Excerpt,
         string Kind, Guid FromId, string From, Guid ToId, string To, DateOnly? StartsOn, DateOnly? EndsOn, string? Label, string? Next);
+    private sealed record ActivityRow(string File, string Sha256, string Source, string? Page, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string Excerpt, string Kind, string Title,
+        string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision);
     private sealed record ListingRow(string File, string Sha256, string Source, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string Excerpt, string Level, Guid OrgId, string Org,
         string Label, string? Siren, DateOnly From, DateOnly To, string? FirstFile, string? FirstSha256);
     private sealed record PersonRow(string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden);
@@ -221,7 +226,7 @@ internal static class Reads
             LEFT JOIN core.claim c ON c.id = e.claim_id WHERE e.claim_id = @id ORDER BY e.id LIMIT 1
             """, new { id }, cancellationToken: token));
         if (link is null)
-            return await RegistrationAsync(db, id, token) ?? await ListingAsync(db, id, token);
+            return await RegistrationAsync(db, id, token) ?? await ListingAsync(db, id, token) ?? await ActivityAsync(db, id, token);
         // Un ancien nom relie une fiche à elle-même.
         return link.Next is { } next && link.FromId == link.ToId ? new(Proof(link, "ancien nom"), link.File, link.Sha256, null, null) { Renaming = new(link.Label!, next, link.EndsOn!.Value) }
             : new(Proof(link, "lien"), link.File, link.Sha256, null, new(link.Kind, new(link.FromId, link.From), new(link.ToId, link.To), link.StartsOn));
@@ -256,6 +261,20 @@ internal static class Reads
         return row is null ? null : new(new(id, row.Source, row.File, false, row.License, row.EditionOn, row.CheckedOn, row.Locator, row.Excerpt, ["inscription"], row.Level), row.File, row.Sha256, null, null)
         {
             Listing = new(new(row.OrgId, row.Org), row.Label, row.Siren, row.From, row.To, row.FirstFile is null ? null : new(row.From, row.FirstFile, row.FirstSha256!))
+        };
+    }
+
+    // Un marché ou un amendement : le fichier qui le porte, et non le dernier de sa source.
+    private static async Task<EvidenceShown?> ActivityAsync(NpgsqlConnection db, Guid id, CancellationToken token)
+    {
+        var row = await db.QueryFirstOrDefaultAsync<ActivityRow>(new CommandDefinition($"""
+            SELECT d.url AS file, d.sha256, a.source, a.details->>'page' AS page, d.license, d.published_on AS editionOn, (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn, a.locator, a.excerpt,
+                a.kind, a.title, a.starts_raw AS startsRaw, a.starts_on AS startsOn, a.starts_precision AS startsPrecision
+            FROM core.activity a JOIN core.document d ON d.id = a.document_id WHERE a.id = @id AND a.kind IN ('{Marches.Kind}', '{AmendementsAssemblee.Kind}') AND a.{Ballots.Published}
+            """, new { id }, cancellationToken: token));
+        return row is null ? null : new(new(id, row.Source, row.Page ?? row.File, row.Page is not null, row.License, row.EditionOn, row.CheckedOn, row.Locator, row.Excerpt, [row.Kind], "établi"), row.File, row.Sha256, null, null)
+        {
+            Activity = new(row.Kind, row.Title, Date(row.StartsRaw, row.StartsOn, row.StartsPrecision))
         };
     }
 

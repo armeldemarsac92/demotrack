@@ -35,6 +35,7 @@ export type Evidence = {
   renaming: { name: string; next: string; until: string } | null;
   registration: { organization: { id: string; name: string }; association: { number: string; created: string | null; closed: string | null } } | null;
   listing: { organization: Reference; label: string; siren: string | null; from: string; to: string; first: { on: string; file: string; sha256: string } | null } | null;
+  activity: { kind: string; title: string; date: PartialDate | null } | null;
 };
 // Un scrutin. published : le compte annoncé. named : le nombre de votants nommés.
 export type Ballot = {
@@ -53,7 +54,7 @@ export type Votes = {
 // authored et cosigned : les totaux. items : une page de la liste demandée.
 export type Amendments = {
   name: string; authored: number; cosigned: number;
-  items: { key: string; title: string; place: string | null; date: PartialDate | null; status: string | null; url: string; bill: string | null; billUrl: string | null }[];
+  items: { id: string; key: string; title: string; place: string | null; date: PartialDate | null; status: string | null; url: string; bill: string | null; billUrl: string | null }[];
   files: FileRead[];
 };
 // year : null quand la date publiée est impossible. median : le montant du milieu, pour les marchés.
@@ -69,8 +70,8 @@ export type Party = { id: string | null; name: string | null; number: string };
 export type Contracts = {
   name: string; awarded: number; won: number; years: Year[];
   items: {
-    key: string; number: string; subject: string; date: PartialDate | null; amount: number | null; months: string | null; nature: string | null; procedure: string | null;
-    buyers: Party[]; holders: Party[]; changes: { date: PartialDate | null; subject: string | null; amount: string | null; months: string | null; holders: string | null }[]; locator: string; file: string;
+    id: string; key: string; number: string; subject: string; date: PartialDate | null; amount: number | null; months: string | null; nature: string | null; procedure: string | null;
+    buyers: Party[]; holders: Party[]; changes: { date: PartialDate | null; subject: string | null; amount: string | null; months: string | null; holders: string | null }[];
   }[];
   files: FileRead[];
 };
