@@ -1,3 +1,4 @@
+using System.Globalization;
 using Demotrack.Core.Reading;
 
 namespace Demotrack.Core.Build;
@@ -42,6 +43,7 @@ internal static class Organizations
     // Une réponse de répertoire : le nom qui a été demandé, et si d'autres réponses n'ont pas été vues.
     internal const string Asked = "nom_demande";
     internal const string Partial = "liste_partielle";
+    internal const string Closed = "fermé_le";
 
     internal static OrganizationCard[] Build(IReadOnlyList<Organization> mentions, Overrides overrides)
     {
@@ -140,7 +142,9 @@ internal static class Organizations
             var name = names[same[0]] with { Key = acronyms.GetValueOrDefault(names[same[0]].Key, names[same[0]].Key) };
             var form = same.Select(i => names[i].Form).FirstOrDefault(f => f is not null);
             var found = answers[name.Asked].Concat(name.Place is null ? [] : answers[name.Key].Where(i => mentions[i].Attributes.GetValueOrDefault("departement") == name.Place))
-                .Where(i => OrgNames.Fits(form, mentions[i].Attributes.GetValueOrDefault("nature_juridique"))).ToArray();
+                .Where(i => OrgNames.Fits(form, mentions[i].Attributes.GetValueOrDefault("nature_juridique"))
+                    // Un organisme fermé avant le début de la fonction n'est pas celui où elle est exercée.
+                    && !(mentions[i].Attributes.GetValueOrDefault(Closed) is { } closed && DateOnly.Parse(closed, CultureInfo.InvariantCulture) < same.Max(s => mentions[s].Held))).ToArray();
             if (Distinct(found) == 1 && !found.Any(i => mentions[i].Attributes.ContainsKey(Partial) || Contradicted(i)))
                 Join([.. found, .. same], name.Place is null ? "seul organisme de ce nom dans le répertoire" : "seul organisme de ce nom dans ce département", false);
             else if (found.Length > 0)
