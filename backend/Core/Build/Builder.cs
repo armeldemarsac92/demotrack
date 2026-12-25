@@ -21,6 +21,9 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
     // Le rapport du calcul, écrit avant de publier ou de bloquer.
     internal Action<string> Report { get; init; } = _ => { };
 
+    // Les paires tranchées à la main, quand le fichier est là.
+    internal string? Pairs { get; init; }
+
     // force : motif pour publier malgré une mesure dégradée. Il est enregistré avec le calcul.
     internal async Task<long> RunAsync(CancellationToken token, string? force = null)
     {
@@ -36,7 +39,7 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
             Step("mesurer");
             var previous = Measures.FromJson(await db.ExecuteScalarAsync<string?>(new CommandDefinition(
                 "SELECT measures::text FROM core.build WHERE state = 'publié'", cancellationToken: token)));
-            var measures = await Measures.TakeAsync(db, Next, precision, token);
+            var measures = await Measures.TakeAsync(db, Next, precision, token) with { Manual = Pairs is null ? null : await Golden.TakeAsync(db, Next, Pairs, token) };
             await db.ExecuteAsync(new CommandDefinition("UPDATE core.build SET measures = @measures::jsonb WHERE id = @id",
                 new { id, measures = measures.ToJson() }, cancellationToken: token));
             Report(measures.Report(previous, clock.GetUtcNow() - started));
