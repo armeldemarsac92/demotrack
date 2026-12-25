@@ -74,6 +74,9 @@ export type Contracts = {
   }[];
   files: FileRead[];
 };
+// name : le nom écrit dans le dépôt. closed : la clôture de l'exercice.
+export type Account = { name: string; closed: PartialDate; source: string; url: string; locator: string };
+export type Accounts = { items: Account[]; files: FileRead[] };
 // steps : vide quand aucun chemin n'est trouvé. total : les fonctions qui relient les deux fiches, episodes : les plus récentes.
 export type Node = { kind: "personne" | "organisme"; id: string; name: string };
 export type Path = {
@@ -107,6 +110,8 @@ export const sourceNames: Record<string, string> = {
   senat: "Sénat",
   "senat-scrutins": "Scrutins du Sénat",
   marches: "Marchés publics (données essentielles)",
+  "comptes-associations": "Comptes déposés (Journal officiel des associations)",
+  "comptes-societes": "Comptes déposés (BODACC)",
   "conseillers-regionaux": "Conseillers régionaux (Répertoire national des élus et région Île-de-France)",
   lobbying: "Répertoire du lobbying (HATVP)",
   "senat-amendements": "Amendements du Sénat",
