@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowUpRight, ChevronDown, FileText } from "lucide-react";
-import { capital, explain, showPeriod, sourceNames, type Episode, type Proof } from "@/lib/core";
+import { capital, explain, showDay, showPeriod, sourceNames, type Episode, type Proof } from "@/lib/core";
 
 const states = { "en cours": "En cours", "à venir": "À venir", "terminée": "", "fin inconnue": "" };
 const natures: Record<string, string> = {
@@ -14,7 +14,9 @@ const natures: Record<string, string> = {
   "collaboration parlementaire": "Collaboration parlementaire",
 };
 
-const producer = (proof: Proof) => sourceNames[proof.source] ?? proof.source;
+// Deux pièces d'une même source se distinguent par la date de leur édition.
+const producer = (proof: Proof, among: Proof[] = []) => (sourceNames[proof.source] ?? proof.source)
+  + (proof.editionOn && among.some((other) => other !== proof && other.source === proof.source) ? `, ${showDay(proof.editionOn)}` : "");
 
 export function OfficialLink({ proof }: { proof: Proof }) {
   return (
@@ -36,13 +38,13 @@ function Proofs({ episode }: { episode: Episode }) {
       <summary>
         <FileText size={17} aria-hidden="true" />
         {proofs.length === 1 ? "Voir la preuve" : `Voir les ${proofs.length} preuves`}<Of episode={episode} />
-        <span className="evidence-sources">{[...new Set(proofs.map(producer))].join(" · ")}</span>
+        <span className="evidence-sources">{[...new Set(proofs.map((proof) => producer(proof)))].join(" · ")}</span>
         <ChevronDown className="evidence-chevron" size={17} aria-hidden="true" />
       </summary>
       <ul className="evidence-body evidence-list">
         {proofs.map((proof) => (
           <li key={proof.id}>
-            <h4>{producer(proof)}</h4>
+            <h4>{producer(proof, proofs)}</h4>
             <blockquote>{proof.excerpt}</blockquote>
             <p className="proof-links">
               <OfficialLink proof={proof} />
@@ -94,7 +96,7 @@ export function EpisodeRows({ episodes, people = false }: { episodes: Episode[];
           <Doubt episode={episode} />
           <p className="proof-links">
             <FileText size={15} aria-hidden="true" />
-            {episode.proofs.map((proof) => <Link className="text-link" href={`/preuves/${proof.id}`} prefetch={false} key={proof.id}><span className="visually-hidden">Pièce </span>{producer(proof)}<Of episode={episode} /></Link>)}
+            {episode.proofs.map((proof) => <Link className="text-link" href={`/preuves/${proof.id}`} prefetch={false} key={proof.id}><span className="visually-hidden">Pièce </span>{producer(proof, episode.proofs)}<Of episode={episode} /></Link>)}
           </p>
         </li>
       ))}

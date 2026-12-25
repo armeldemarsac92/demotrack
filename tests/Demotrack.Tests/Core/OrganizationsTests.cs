@@ -42,11 +42,21 @@ public sealed class OrganizationsTests
     public void ARenumberedServiceKeepsOneCardAndItsLastName()
     {
         // Deux numéros du même répertoire, réunis par une mention qui porte les deux.
-        var before = Mention("Bureau du personnel", "service", ("dila", "185")) with { LastSeen = new(2019, 1, 2) };
-        var after = Mention("Bureau des ressources humaines", "service", ("dila", "a"), ("dila", "185"), ("siren", "110000015")) with { LastSeen = new(2026, 12, 1) };
-        var last = Mention("Bureau des carrières", "service", ("dila", "a"), ("siren", "110000015")) with { LastSeen = new(2026, 12, 24) };
-        var card = Assert.Single(Build(before, after, last, Mention("bureau du personnel")));
-        Assert.Equal(("Bureau des carrières", 4), (card.Name, card.Members.Length));
+        var before = Mention("Centre national du livre", "service", ("dila", "185")) with { LastSeen = new(2019, 1, 2) };
+        var after = Mention("Centre national du livre (CNL)", "service", ("dila", "a"), ("dila", "185"), ("siren", "110000015")) with { LastSeen = new(2026, 12, 1) };
+        var last = Mention("Centre national du livre et de la lecture (CNL)", "service", ("dila", "a"), ("siren", "110000015")) with { LastSeen = new(2026, 12, 24) };
+        var card = Assert.Single(Build(before, after, last, Mention("CNL")));
+        Assert.Equal(("Centre national du livre et de la lecture (CNL)", 4), (card.Name, card.Members.Length));
+    }
+
+    [Fact]
+    public void ADirectoryPageReusedForAnotherServiceMakesTwoCards()
+    {
+        // Cas réels : l'annuaire garde le numéro de la page, pas celui du service.
+        var card = Build(Mention("Sous-direction des administrations de l'Etat", "service", ("dila", "a")), Mention("Sous-direction des aléas et des ouvrages hydrauliques", "service", ("dila", "a")));
+        Assert.Equal(2, card.Length);
+        Assert.Equal(2, Build(Mention("Bureau 2A. Couverture maladie universelle", "service", ("dila", "a")), Mention("Bureau 2A. Accès aux soins", "service", ("dila", "a"))).Length);
+        Assert.Single(Build(Mention("Mission Relations internationales", "service", ("dila", "a")), Mention("Mission Relations européennes et internationales", "service", ("dila", "a"))));
     }
 
     [Fact]

@@ -37,6 +37,8 @@ internal static class Organizations
     // Les répertoires où deux numéros désignent toujours deux organismes. Ailleurs, un même ministère change de numéro à chaque législature.
     private static readonly string[] Registries = ["dila", "siren", "insee:COMM", "insee:DEP", "insee:REG"];
 
+    private const string Recycled = "dila";
+
     // Une réponse de répertoire : le nom qui a été demandé, et si d'autres réponses n'ont pas été vues.
     internal const string Asked = "nom_demande";
     internal const string Partial = "liste_partielle";
@@ -60,12 +62,26 @@ internal static class Organizations
 
         foreach (var (first, second) in Known(overrides.Joined))
             Join([first, second], "décision manuelle", true);
+        var names = mentions.Take(cited).Select(m => OrgNames.Read(m.Label)).ToArray();
         // La première autorité est la plus précise : deux services au même SIREN restent deux fiches. Elle a pu renuméroter le même organisme.
         foreach (var same in Enumerable.Range(0, cited).SelectMany(i => mentions[i].Identifiers.TakeWhile(n => n.Authority == mentions[i].Identifiers[0].Authority).Select(n => (Number: n, i))).GroupBy(n => n.Number, n => n.i))
-            Join([.. same], $"même identifiant officiel ({same.Key.Authority} {same.Key.Value})", true);
+        {
+            // L'annuaire réemploie la page d'un service disparu pour un autre : le numéro ne réunit que des noms proches.
+            var left = same.Key.Authority == Recycled ? same.ToList() : [];
+            if (left.Count == 0)
+                Join([.. same], Reason(same.Key), true);
+            while (left.Count > 0)
+            {
+                var alike = new List<int> { left[0] };
+                for (var k = 0; k < alike.Count; k++)
+                    alike.AddRange(left.Where(i => !alike.Contains(i) && OrgNames.Alike(names[alike[k]], names[i])).ToArray());
+                left.RemoveAll(alike.Contains);
+                Join([.. alike], Reason(same.Key), true);
+            }
+        }
 
-        var names = mentions.Take(cited).Select(m => OrgNames.Read(m.Label)).ToArray();
-        var acronyms = OrgNames.Acronyms(names);
+        // Le sigle d'un service renommé vaut pour son dernier nom.
+        var acronyms = OrgNames.Acronyms(names.Where((_, i) => mentions[i].Identifiers is not [{ Authority: Recycled }, ..] || of[i].All(j => mentions[j].LastSeen <= mentions[i].LastSeen)));
         // Un nom que plusieurs communes portent : le département ou la région du déclarant désigne la sienne.
         for (var i = 0; i < cited; i++)
             if (names[i].Place is null && Territory(mentions[i]) is { Count: > 0 } territory && answers[names[i].Key].ToArray() is { Length: > 1 } homonyms && Distinct(homonyms) > 1
@@ -92,10 +108,12 @@ internal static class Organizations
         // Le même numéro sous le même nom. Un numéro qui a changé de nom ne prouve rien.
         for (var i = 0; i < cited; i++)
             if (mentions[i].Identifiers is [var first, ..])
-                Join([i, .. numbers[first].Where(a => a >= cited && mentions[a].Attributes[Asked] == names[i].Key && !Contradicted(a))], $"même identifiant officiel ({first.Authority} {first.Value})", true);
-        foreach (var same in Enumerable.Range(0, mentions.Count).Where(i => (i < cited || of[i].Count > 1) && mentions[i].Identifiers.Length > 0).GroupBy(i => mentions[i].Identifiers[0]))
-            Join([.. same], $"même identifiant officiel ({same.Key.Authority} {same.Key.Value})", true);
+                Join([i, .. numbers[first].Where(a => a >= cited && mentions[a].Attributes[Asked] == names[i].Key && !Contradicted(a))], Reason(first), true);
+        foreach (var same in Enumerable.Range(0, mentions.Count).Where(i => (i < cited || of[i].Count > 1) && mentions[i].Identifiers is [{ Authority: not Recycled }, ..]).GroupBy(i => mentions[i].Identifiers[0]))
+            Join([.. same], Reason(same.Key), true);
         return [.. of.Distinct().Where(members => members.Any(i => i < cited)).Select(Card)];
+
+        static string Reason(MentionIdentifier number) => $"même identifiant officiel ({number.Authority} {number.Value})";
 
         int Distinct(int[] found) => found.Select(i => mentions[i].Identifiers[0]).Distinct().Count();
 

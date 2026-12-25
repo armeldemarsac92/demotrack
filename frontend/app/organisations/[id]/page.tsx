@@ -50,7 +50,7 @@ export default async function OrganizationPage(props: Props) {
             {organization.sirenLevel === "probable" && ", probable : seul organisme de ce nom au répertoire SIRENE"}
           </p>
         )}
-        {listed && !listed.current && <p>Ce service ne figure plus dans l’annuaire de l’administration. {listed.from === listed.to ? `Il y était le ${showDay(listed.to)}.` : `Il y était du ${showDay(listed.from)} au ${showDay(listed.to)}, d’après les éditions que nous avons lues.`}</p>}
+        {listed && !listed.current && <p>L’annuaire de l’administration ne donne plus de service de ce nom. {listed.from === listed.to ? `Il y était le ${showDay(listed.to)}.` : `Il y était du ${showDay(listed.from)} au ${showDay(listed.to)}, d’après les éditions que nous avons lues.`}</p>}
         {!organization.identified && <p>Nom cité dans une déclaration ou un acte. Cet organisme n’est pas encore rattaché à un référentiel officiel.</p>}
       </header>
       <div className="profile-columns">
