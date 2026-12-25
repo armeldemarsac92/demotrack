@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { FileText } from "lucide-react";
 import { OfficialLink, OrganizationDoubt } from "@/components/episodes";
 import { ReportError } from "@/components/report";
-import { capital, explain, isId, readCore, showDay, showPeriod, sourceNames, type Evidence } from "@/lib/core";
+import { capital, explain, isId, readCore, showDate, showDay, showPeriod, sourceNames, type Evidence } from "@/lib/core";
 
 export const metadata = { title: "Pièce", robots: { index: false } };
 
@@ -14,7 +14,7 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
   const { id } = await params;
   const evidence = isId(id) ? await readCore<Evidence>(`preuves/${id}`) : null;
   if (!evidence) notFound();
-  const { proof, episode, statement, renaming, registration, listing } = evidence;
+  const { proof, episode, statement, renaming, registration, listing, activity } = evidence;
 
   return (
     <div className="frame standard-page narrow">
@@ -61,6 +61,7 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
             <p className="note">{listing.from === listing.to ? `Lu dans l’édition du ${showDay(listing.to)}.` : `Lu sans changement du ${showDay(listing.from)} au ${showDay(listing.to)}.`}</p>
           </>
         )}
+        {activity && <p><strong>{activity.title}</strong>{activity.date && `, ${activity.kind === "marché" ? "notifié" : "déposé"} le ${showDate(activity.date)}`}.</p>}
         <h2>Le document</h2>
         <dl className="metadata">
           <div><dt>Édition</dt><dd>{proof.editionOn ? showDay(proof.editionOn) : "Non datée"}</dd></div>

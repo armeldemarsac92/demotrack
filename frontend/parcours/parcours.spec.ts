@@ -121,8 +121,12 @@ test("les votes d'une élue des deux assemblées, filtrés, avec leur pièce off
 test("les amendements d'une députée, filtrés, avec leur page officielle", async ({ page }) => {
   await search(page, "voynet", /Dominique Voynet/);
   await page.getByRole("navigation", { name: "Rubriques de la fiche" }).getByRole("link", { name: "Amendements" }).click();
-  await expect(page.getByRole("link", { name: "Amendement n° CE198" })).toHaveAttribute("href", "https://www.assemblee-nationale.fr/dyn/17/amendements/0772/CION-ECO/CE198");
+  await expect(page.getByRole("link", { name: "Amendement n° CE198", exact: true })).toHaveAttribute("href", "https://www.assemblee-nationale.fr/dyn/17/amendements/0772/CION-ECO/CE198");
   await expect(page.getByRole("link", { name: "Déposés (1)" })).toHaveAttribute("aria-current", "page");
+  await page.getByRole("link", { name: "Pièce : Amendement n° CE198" }).click();
+  await expect(page.getByText("Amendement n° CE198, déposé le")).toBeVisible();
+  await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
+  await page.goBack();
   await page.getByLabel("De", { exact: true }).fill("2026");
   await page.getByRole("button", { name: "Filtrer" }).click();
   await expect(page.getByRole("link", { name: "Déposés (0)" })).toBeVisible();
@@ -137,7 +141,7 @@ test("un sénateur a les mêmes onglets qu'un député", async ({ page }) => {
   await expect(page.getByRole("link", { name: /Scrutin officiel/ }).first()).toHaveAttribute("href", /^https:\/\/www\.senat\.fr\/scrutin-public\//);
   await tabs.getByRole("link", { name: "Amendements" }).click();
   await expect(page.getByText("Au Sénat, depuis 2001.")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Amendement n° 194" })).toHaveAttribute("href", "https://www.senat.fr/amendements/2008-2009/145/Amdt_194.html");
+  await expect(page.getByRole("link", { name: "Amendement n° 194", exact: true })).toHaveAttribute("href", "https://www.senat.fr/amendements/2008-2009/145/Amdt_194.html");
 });
 
 test("les intérêts déclarés d'une personne ont leur onglet et leur pièce", async ({ page }) => {
@@ -182,6 +186,11 @@ test("voir les marchés passés et obtenus par un organisme", async ({ page }) =
   await section.getByRole("link", { name: "Voir tous les marchés obtenus" }).click();
   await expect(page.getByRole("link", { name: "Obtenus (2)" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByText("1 000 000 €")).toBeVisible();
+  await fitsTheScreen(page);
+  await page.getByRole("link", { name: /^Pièce : / }).first().click();
+  await expect(page.locator("blockquote")).toContainText("Marché n°");
+  await expect(page.getByRole("link", { name: /decp-20\d\d\.json$/ })).toBeVisible();
+  await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
   await fitsTheScreen(page);
 });
 

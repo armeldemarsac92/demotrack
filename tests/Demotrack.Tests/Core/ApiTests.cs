@@ -303,6 +303,9 @@ public sealed class ApiTests
             var shown = (await site.GetAsync($"personnes/{id}/amendements")).GetProperty("data");
             var item = Assert.Single(shown.GetProperty("items").EnumerateArray());
             Assert.NotEqual("", item.GetProperty("bill").GetString());
+            var piece = (await site.GetAsync($"preuves/{item.GetProperty("id").GetString()}")).GetProperty("data");
+            Assert.Equal((url, 64, "Amendement n° CE198"), (piece.GetProperty("file").GetString(), piece.GetProperty("sha256").GetString()!.Length, piece.GetProperty("activity").GetProperty("title").GetString()));
+            Assert.NotEqual("", piece.GetProperty("proof").GetProperty("locator").GetString());
             return (item.GetProperty("title").GetString()!, item.GetProperty("status").GetString()!, shown.GetProperty("authored").GetInt32(), shown.GetProperty("cosigned").GetInt32());
         }
         async Task DeliverAsync(DateOnly date, string status, string author = "PA2940")
@@ -335,6 +338,15 @@ public sealed class ApiTests
         Assert.Equal((2, 0), (shown.GetProperty("awarded").GetInt32(), shown.GetProperty("won").GetInt32()));
         Assert.Equal([2, 2], shown.GetProperty("items").EnumerateArray().Select(c => c.GetProperty("changes").GetArrayLength()));
         Assert.Equal("SIRET 32851809700030", shown.GetProperty("items")[0].GetProperty("holders")[0].GetProperty("number").GetString());
+        // Chaque marché ouvre son propre fichier, et non le dernier de la source.
+        foreach (var item in shown.GetProperty("items").EnumerateArray())
+        {
+            var piece = (await site.GetAsync($"preuves/{item.GetProperty("id").GetString()}")).GetProperty("data");
+            var expected = Assert.Single(await site.Fixture.ReadAsync<string>($"SELECT d.url || ' ' || d.sha256 || ' ' || a.locator || ' ' || a.excerpt FROM core.activity a JOIN core.document d ON d.id = a.document_id WHERE a.id = '{item.GetProperty("id").GetString()}'"));
+            Assert.Equal(expected, $"{piece.GetProperty("file").GetString()} {piece.GetProperty("sha256").GetString()} {piece.GetProperty("proof").GetProperty("locator").GetString()} {piece.GetProperty("proof").GetProperty("excerpt").GetString()}");
+            Assert.Equal(item.GetProperty("subject").GetString(), piece.GetProperty("activity").GetProperty("title").GetString());
+        }
+        Assert.Equal(2, (await site.Fixture.ReadAsync<int>("SELECT count(DISTINCT document_id)::int FROM core.activity WHERE source = 'marches'"))[0]);
         // Chaque marché compte dans une année. Une date impossible, comme l'an 204, a sa propre ligne, en dernier.
         var amounts = shown.GetProperty("items").EnumerateArray().Select(c => c.GetProperty("amount").GetDecimal()).Order().ToArray();
         Assert.Equal(2, shown.GetProperty("years").EnumerateArray().Sum(y => y.GetProperty("count").GetInt32()));

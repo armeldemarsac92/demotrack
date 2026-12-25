@@ -5,7 +5,7 @@ using Npgsql;
 namespace Demotrack.Core.Api;
 
 // Bill : le texte modifié, vide quand la source ne donne pas son titre.
-internal sealed record AmendmentShown(string Key, string Title, string? Place, DateShown? Date, string? Status, string Url, string? Bill, string? BillUrl);
+internal sealed record AmendmentShown(Guid Id, string Key, string Title, string? Place, DateShown? Date, string? Status, string Url, string? Bill, string? BillUrl);
 // Authored et Cosigned : les deux totaux. Items : une page de la liste demandée, du plus récent au plus ancien.
 internal sealed record AmendmentsShown(string Name, long Authored, long Cosigned, AmendmentShown[] Items, FileRead[] Files);
 // Le dernier fichier lu de chaque assemblée où la personne a signé.
@@ -14,7 +14,7 @@ internal sealed record FileRead(string Source, string License, DateOnly? Edition
 // Les amendements qu'une personne a déposés ou cosignés. Le Gouvernement signe en son nom : ses amendements n'ont pas d'auteur ici.
 internal static class Amendments
 {
-    private sealed record Row(long Authored, long Cosigned, Array? Documents, string? Key, string Title, string? Place, string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision, string? Status, string Url, string? Bill, string? BillUrl);
+    private sealed record Row(long Authored, long Cosigned, Array? Documents, Guid? Id, string? Key, string Title, string? Place, string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision, string? Status, string Url, string? Bill, string? BillUrl);
 
     internal static async Task<AmendmentsShown?> ReadAsync(NpgsqlConnection db, Guid asked, bool cosigned, Wanted wanted, int page, int size, CancellationToken token)
     {
@@ -26,14 +26,14 @@ internal static class Amendments
                 LEFT JOIN LATERAL (SELECT title, details->>'page' AS url FROM core.activity WHERE source = a.source AND record_key = a.details->>'{AmendementsAssemblee.BillKey}' AND {Ballots.Published} ORDER BY last_seen DESC, id LIMIT 1) b ON true
                 WHERE {Wanted.Matches("concat_ws(' ', a.title, a.details->>'article', b.title)", "a.starts_on")}),
             listed AS (SELECT * FROM matched WHERE role = @role ORDER BY starts_on DESC NULLS LAST, record_key DESC LIMIT @size OFFSET @skip)
-            SELECT n.authored, n.cosigned, (SELECT array_agg(DISTINCT document_id) FROM taken) AS documents, a.record_key AS key, a.title, a.details->>'article' AS place, a.starts_raw AS startsRaw, a.starts_on AS startsOn, a.starts_precision AS startsPrecision,
+            SELECT n.authored, n.cosigned, (SELECT array_agg(DISTINCT document_id) FROM taken) AS documents, a.id, a.record_key AS key, a.title, a.details->>'article' AS place, a.starts_raw AS startsRaw, a.starts_on AS startsOn, a.starts_precision AS startsPrecision,
                 a.status, a.details->>'page' AS url, a.bill, a.billUrl
             FROM (SELECT count(*) FILTER (WHERE role = '{AmendementsAssemblee.Author}') AS authored, count(*) FILTER (WHERE role = '{AmendementsAssemblee.Cosigner}') AS cosigned FROM matched) n LEFT JOIN listed a ON true
             ORDER BY a.starts_on DESC NULLS LAST, a.record_key DESC
             """, new { id, words = wanted.Words, from = wanted.From, to = wanted.To, role = cosigned ? AmendementsAssemblee.Cosigner : AmendementsAssemblee.Author, size, skip = (long)(page - 1) * size }, cancellationToken: token))).ToArray();
         var name = await db.QuerySingleAsync<string>(new CommandDefinition($"SELECT name FROM {Database.Live}.person WHERE id = @id", new { id }, cancellationToken: token));
         return new(name, rows[0].Authored, rows[0].Cosigned,
-            [.. rows.Where(r => r.Key is not null).Select(r => new AmendmentShown(r.Key!, r.Title, r.Place, r.StartsOn is { } on ? new(r.StartsRaw, on, r.StartsPrecision!) : null, r.Status, r.Url, r.Bill, r.BillUrl))], await FilesAsync(db, rows[0].Documents, token));
+            [.. rows.Where(r => r.Key is not null).Select(r => new AmendmentShown(r.Id!.Value, r.Key!, r.Title, r.Place, r.StartsOn is { } on ? new(r.StartsRaw, on, r.StartsPrecision!) : null, r.Status, r.Url, r.Bill, r.BillUrl))], await FilesAsync(db, rows[0].Documents, token));
     }
 
     // Le fichier le plus récent de chaque source, parmi ceux qui portent ces lignes.
