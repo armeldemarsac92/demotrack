@@ -27,22 +27,21 @@ internal static partial class JorfActs
     internal static bool CitesSomeone(string title, IEnumerable<string> lines) => MeasureTitle().IsMatch(title)
         ? lines.Any(l => Someone().IsMatch(l) || FullName().IsMatch(l) || Correction().IsMatch(l)) : lines.Any(l => Someone().IsMatch(l));
 
-    // Estimation : l'ancien moteur a payé 0,099 $ pour 312 articles nominatifs lus en lot.
-    // Le coût réel de chaque réponse est dans core.llm_answer.
-    private const decimal Price = 0.0989843m / 312;
-
-    // Les articles à lire par année de publication, et ce que leur lecture coûterait.
+    // Où en est la lecture, par année de publication, et ce qu'elle a coûté.
     internal static async Task<string> WorkloadAsync(NpgsqlDataSource database, CancellationToken token)
     {
         await using var db = await database.OpenConnectionAsync(token);
-        var years = (await db.QueryAsync<(string Year, long Articles)>(new CommandDefinition("""
-            SELECT replace(key, @Label, ''), sum(value::bigint)::bigint FROM core.document, jsonb_each_text(reading)
-            WHERE source = 'jorf' AND starts_with(key, @Label) GROUP BY 1 ORDER BY 1
-            """, new { ToRead.Label }, cancellationToken: token))).ToArray();
-        var text = new StringBuilder("Articles à lire par le LLM\n");
-        foreach (var (year, articles) in years.Append(("total", years.Sum(y => y.Articles))))
-            text.AppendLine(CultureInfo.GetCultureInfo("fr-FR"), $"  {year,-6}{articles,10:N0}   environ {articles * Price:N2} $");
-        return text.ToString();
+        var years = (await db.QueryAsync<(string Year, long Articles, long Read, long Unreadable)>(new CommandDefinition("""
+            SELECT right(key, 4), (sum(value::bigint) FILTER (WHERE starts_with(key, @Label)))::bigint, coalesce(sum(value::bigint) FILTER (WHERE starts_with(key, @Read)), 0)::bigint,
+                coalesce(sum(value::bigint) FILTER (WHERE starts_with(key, @Unreadable)), 0)::bigint
+            FROM core.document, jsonb_each_text(reading) WHERE source = 'jorf' AND key ~ ' : \d{4}$' GROUP BY 1 ORDER BY 1
+            """, new { ToRead.Label, ToRead.Read, ToRead.Unreadable }, cancellationToken: token))).ToArray();
+        var (cost, waiting) = await db.QuerySingleAsync<(decimal, long)>(new CommandDefinition(
+            "SELECT coalesce(sum(cost_usd), 0), count(*) FILTER (WHERE state = 'envoyé') FROM core.llm_answer WHERE prompt_version = @Version", new { JorfReading.Version }, cancellationToken: token));
+        var text = new StringBuilder($"Journal officiel : articles\n  {"année",-6}{"à lire",10}{"lus",10}{"illisibles",12}{"restants",10}\n");
+        foreach (var (year, articles, read, unreadable) in years.Append(("total", years.Sum(y => y.Articles), years.Sum(y => y.Read), years.Sum(y => y.Unreadable))))
+            text.AppendLine(CultureInfo.GetCultureInfo("fr-FR"), $"  {year,-6}{articles,10:N0}{read,10:N0}{unreadable,12:N0}{articles - read - unreadable,10:N0}");
+        return text.AppendLine(CultureInfo.GetCultureInfo("fr-FR"), $"Dépense : {cost:N2} $, réservations comprises. {waiting:N0} question(s) en attente de réponse.").ToString();
     }
 
     // « Mme Anne MARTIN », « M. de La Tour », « M. le général d'armée Christian MARTIN », « MARTIN (Anne) ».

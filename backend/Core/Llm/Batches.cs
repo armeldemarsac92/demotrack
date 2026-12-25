@@ -40,11 +40,15 @@ internal sealed record Asked(IReadOnlyDictionary<Question, JsonElement> Answers,
 }
 
 // Le seul point d'entrée vers le LLM. Rend les réponses déjà connues, relève les lots terminés et envoie ce qui manque.
-// Une question est réservée en base avant l'envoi, avec son coût maximal : ni un arrêt ni une panne ne la font payer deux fois.
+// Une question est réservée en base avant l'envoi, avec un coût prudent : ni un arrêt ni une panne ne la font payer deux fois.
 internal sealed class Batches(NpgsqlDataSource database, IBatchProvider provider, TimeProvider clock)
 {
     internal const decimal DailyLimit = 10m;
     private const int LotSize = 1_000;
+
+    // Le coût maximal théorique vaut près de dix fois le coût réel. Après assez de réponses à une même consigne, deux fois leur coût moyen suffit.
+    private const int Enough = 500;
+    private const decimal Margin = 2;
     private const long Lock = 7_310_348;
 
     // Un lot introuvable peut avoir été créé à l'instant. Passé ce délai, il n'est jamais parti.
@@ -113,14 +117,18 @@ internal sealed class Batches(NpgsqlDataSource database, IBatchProvider provider
             """, new { provider.Model, shas = questions.Select(q => q.Sha256).Distinct().ToArray(), versions = questions.Select(q => q.PromptVersion).Distinct().ToArray() },
             cancellationToken: token))).ToDictionary(r => (r.Sha, r.Version), r => (r.State, r.Answer));
 
-    // Le lot entier, ou rien si la dépense du jour pouvait dépasser la limite. Une question en attente compte pour son coût maximal.
+    // Le lot entier, ou rien si la dépense du jour pouvait dépasser la limite. Une question en attente compte pour le coût réservé.
     private async Task<Guid?> ReserveAsync(NpgsqlConnection db, Question[] lot, CancellationToken token)
     {
         var id = Guid.NewGuid();
         var now = clock.GetUtcNow();
         var spent = await db.ExecuteScalarAsync<decimal>(new CommandDefinition(
             "SELECT coalesce(sum(cost_usd), 0) FROM core.llm_answer WHERE requested_at >= @day", new { day = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero) }, cancellationToken: token));
-        if (spent + lot.Sum(provider.Bound) > DailyLimit)
+        var usual = (await db.QueryAsync<(string Version, decimal Cost)>(new CommandDefinition(
+            "SELECT prompt_version, avg(cost_usd) FROM core.llm_answer WHERE model = @Model AND answered_at IS NOT NULL GROUP BY 1 HAVING count(*) >= @Enough",
+            new { provider.Model, Enough }, cancellationToken: token))).ToDictionary(v => v.Version, v => v.Cost * Margin);
+        var costs = lot.Select(q => Math.Min(provider.Bound(q), usual.GetValueOrDefault(q.PromptVersion, decimal.MaxValue))).ToArray();
+        if (spent + costs.Sum() > DailyLimit)
             return null;
         await db.ExecuteAsync(new CommandDefinition("""
             INSERT INTO core.llm_answer (input_sha256, prompt_version, model, batch_id, state, cost_usd, requested_at)
@@ -128,7 +136,7 @@ internal sealed class Batches(NpgsqlDataSource database, IBatchProvider provider
             """, new
         {
             provider.Model, id = id.ToString(), now, shas = lot.Select(q => q.Sha256).ToArray(),
-            versions = lot.Select(q => q.PromptVersion).ToArray(), costs = lot.Select(provider.Bound).ToArray()
+            versions = lot.Select(q => q.PromptVersion).ToArray(), costs
         }, cancellationToken: token));
         return id;
     }

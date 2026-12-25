@@ -95,6 +95,22 @@ public sealed partial class BatchesTests
         Assert.Equal(first, await fixture.DumpAsync("live"));
     }
 
+    // La limite reste de 10 $ : seule la réservation suit le coût constaté.
+    [Fact]
+    public async Task AfterEnoughAnswersTwiceTheirMeanCostIsReserved()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var provider = new FakeProvider { Cost = 0.01m };
+        var batches = new Batches(fixture.Database.Source, provider, fixture.Clock);
+        var first = Enumerable.Range(0, 500).Select(i => Ask($"a{i}")).ToArray();
+        Assert.Equal(500, (await batches.AskAsync(first, default)).Sent);
+        foreach (var question in first)
+            provider.Answer(question.Input, cost: 0.001m);
+        // 0,50 $ dépensés. Au coût maximal, 950 questions entreraient encore, donc aucun lot de mille.
+        var asked = await batches.AskAsync([.. Enumerable.Range(0, 6_000).Select(i => Ask($"b{i}"))], default);
+        Assert.Equal((4_000, 2_000), (asked.Sent, asked.Refused));
+    }
+
     // Le contrat d'OpenAI, rejoué : envoi du fichier, création du lot, relève du résultat.
     [Fact]
     public async Task OpenAiReceivesOneLinePerQuestionAndItsRealCostIsKept()
