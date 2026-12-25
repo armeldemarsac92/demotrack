@@ -264,6 +264,10 @@ public sealed class ApiTests
         var id = (await site.GetAsync("recherche?type=personne&q=fictive")).GetProperty("data")[0].GetProperty("id").GetString();
         Assert.Equal(("Amendement n° CE198", "Adopté", 1, 0), await ShowAsync());
 
+        // L'article visé se cherche aussi : « APRÈS ART. 22 ».
+        foreach (var (words, count) in new[] { ("art 22", 1), ("article 7", 0) })
+            Assert.Equal(count, (await site.GetAsync($"personnes/{id}/amendements?q={Uri.EscapeDataString(words)}")).GetProperty("data").GetProperty("authored").GetInt32());
+
         await DeliverAsync(new(2026, 12, 8), "Rejeté");
         Assert.Equal("Adopté", (await ShowAsync()).Status);
         await site.Fixture.BuildAsync();
@@ -330,8 +334,21 @@ public sealed class ApiTests
         Assert.Equal((2, 0), (shown.GetProperty("awarded").GetInt32(), shown.GetProperty("won").GetInt32()));
         Assert.Equal([2, 2], shown.GetProperty("items").EnumerateArray().Select(c => c.GetProperty("changes").GetArrayLength()));
         Assert.Equal("SIRET 32851809700030", shown.GetProperty("items")[0].GetProperty("holders")[0].GetProperty("number").GetString());
+        // Chaque marché compte dans une année. Une date impossible, comme l'an 204, a sa propre ligne, en dernier.
+        var amounts = shown.GetProperty("items").EnumerateArray().Select(c => c.GetProperty("amount").GetDecimal()).Order().ToArray();
+        Assert.Equal(2, shown.GetProperty("years").EnumerateArray().Sum(y => y.GetProperty("count").GetInt32()));
+        await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+        {
+            await db.ExecuteAsync("UPDATE core.activity SET starts_on = '2024-03-01' WHERE source = 'marches'");
+            Assert.Equal([(2024, 2, amounts[0])], await YearsAsync());
+            await db.ExecuteAsync("UPDATE core.activity SET starts_on = '0204-03-01' WHERE source = 'marches' AND amount = @amount", new { amount = amounts[1] });
+            Assert.Equal([(2024, 1, amounts[0]), (null, 1, amounts[1])], await YearsAsync());
+        }
         // Un numéro seul n'ajoute aucun nom à la fiche.
         Assert.Equal(["Service A"], (await site.GetAsync($"organismes/{id}")).GetProperty("data").GetProperty("names").EnumerateArray().Select(n => n.GetString()));
+
+        async Task<(int?, int, decimal)[]> YearsAsync() => [.. (await site.GetAsync($"organismes/{id}/marches")).GetProperty("data").GetProperty("years").EnumerateArray().Select(y =>
+            (y.GetProperty("year").ValueKind == JsonValueKind.Null ? (int?)null : y.GetProperty("year").GetInt32(), y.GetProperty("count").GetInt32(), y.GetProperty("median").GetDecimal()))];
     }
 
     // Le vrai lecteur, sur un fichier d'essai.

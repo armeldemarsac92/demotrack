@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { Megaphone } from "lucide-react";
 import { FilesRead } from "@/components/files";
 import { Pager, Roles } from "@/components/lists";
-import { LobbyRows } from "@/components/lobbying";
+import { Clients, LobbyRows, LobbyYears } from "@/components/lobbying";
 import { isId, readCore, type Lobbies } from "@/lib/core";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string | string[]; role?: string | string[] }> };
@@ -37,6 +37,8 @@ export default async function LobbyingPage(props: Props) {
         <p>Déclarées au répertoire de la HATVP, pour l’année en cours et les cinq précédentes. <Link className="text-link" href={`/organisations/${id}`} prefetch={false}>Voir la fiche</Link></p>
       </header>
       <Roles roles={[["déclarant", "Déclarées", lobbies.declared], ["client", "Menées pour cet organisme", lobbies.served]]} role={role} href={href} />
+      {lobbies.years.length > 0 && <LobbyYears years={lobbies.years} />}
+      {role === "déclarant" && <Clients clients={lobbies.clients} />}
       {lobbies.items.length > 0 ? <LobbyRows items={lobbies.items} /> : <p className="empty">Aucune action dans cette liste.</p>}
       <Pager page={page} pages={Math.ceil((role === "client" ? lobbies.served : lobbies.declared) / SIZE)} href={href} />
       <FilesRead files={lobbies.files} />

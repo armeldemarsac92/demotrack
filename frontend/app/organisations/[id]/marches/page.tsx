@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { FileText } from "lucide-react";
 import { FilesRead } from "@/components/files";
 import { Pager, Roles } from "@/components/lists";
-import { ContractRows } from "@/components/contracts";
+import { ContractRows, ContractYears } from "@/components/contracts";
 import { isId, readCore, type Contracts } from "@/lib/core";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string | string[]; role?: string | string[] }> };
@@ -34,9 +34,10 @@ export default async function ContractsPage(props: Props) {
       <header className="page-heading">
         <div className="overline"><FileText size={18} aria-hidden="true" /> Marchés publics</div>
         <h1>{contracts.name}</h1>
-        <p>D’après les données essentielles de la commande publique, publiées depuis 2019. Tous les acheteurs n’y publient pas tous leurs marchés. <Link className="text-link" href={`/organisations/${id}`} prefetch={false}>Voir la fiche</Link></p>
+        <p>D’après les données essentielles de la commande publique, publiées depuis 2019. <Link className="text-link" href={`/organisations/${id}`} prefetch={false}>Voir la fiche</Link></p>
       </header>
       <Roles roles={[["acheteur", "Passés", contracts.awarded], ["titulaire", "Obtenus", contracts.won]]} role={role} href={href} />
+      {contracts.years.length > 0 && <ContractYears years={contracts.years} />}
       {contracts.items.length > 0 ? <ContractRows items={contracts.items} /> : <p className="empty">Aucun marché dans cette liste.</p>}
       <Pager page={page} pages={Math.ceil((role === "titulaire" ? contracts.won : contracts.awarded) / SIZE)} href={href} />
       <FilesRead files={contracts.files} />
