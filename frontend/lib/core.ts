@@ -17,6 +17,8 @@ export type Episode = {
   start: PartialDate | null; end: PartialDate | null; state: "en cours" | "terminée" | "à venir" | "fin inconnue";
   firstSeen: string; seenOn: string; level: Level; proofs: Proof[]; organizationReasons: string[] | null;
 };
+export type Passage = { before: Episode; after: Episode; months: number | null; level: Level };
+export type Passages = { total: number; established: number; probable: number; items: Passage[] };
 export type Person = {
   id: string; name: string; givenNames: string; familyName: string; usageName: string | null; level: Level; overridden: boolean;
   matches: { source: string; name: string; level: Level; reasons: string[] }[];

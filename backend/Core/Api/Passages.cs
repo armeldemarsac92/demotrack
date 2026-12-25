@@ -1,0 +1,74 @@
+using Dapper;
+using Demotrack.Core.Build;
+using Npgsql;
+
+namespace Demotrack.Core.Api;
+
+// Way : le sens. Office : le type de fonction publique. Sought : des mots des deux fonctions ou des deux organismes, et l'année où la seconde commence, ou celle du cabinet.
+internal sealed record PassageFilter(string? Way, string? Office, string? Level, Wanted Sought);
+// Months : le délai entre les deux, au plus quand la fin de la première n'est pas écrite. Vide quand l'ordre est inconnu.
+internal sealed record PassageShown(EpisodeShown Before, EpisodeShown After, int? Months, string Level);
+internal sealed record PassagesShown(long Total, long Established, long Probable, PassageShown[] Items);
+
+// Les personnes passées du public au privé ou du privé au public, et celles qui ont exercé dans un cabinet et comme représentant d'intérêts.
+internal static class Passages
+{
+    private const string ToPublic = "prive-public", Lobbying = "cabinet-lobbying";
+
+    // Un mandat ou une collaboration parlementaire est public, quel que soit l'organisme rapproché. Une nomination par l'État l'est aussi quand l'organisme n'est pas lu.
+    // Siéger au conseil d'un organisme, être membre d'un groupe ou détenir une part n'est pas un emploi.
+    // Until : la fin écrite, sinon la dernière pièce qui dit la fonction exercée. Held : jusqu'où la personne exerçait déjà dans le même secteur.
+    private const string Steps = $$"""
+        SELECT s.*, max(coalesce(ends_on, 'infinity')) OVER (PARTITION BY person_id, sector ORDER BY since, id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS held
+        FROM (SELECT e.id, e.person_id, e.starts_on, e.ends_on, coalesce(e.starts_on, e.first_seen) AS since, coalesce(e.ends_on, e.last_seen) AS until, e.kind = 'représentation d''intérêts' AS lobbyist,
+                concat_ws(' ', e.title, o.name) AS text, e.level = 'probable' OR o.sector_level IS NOT DISTINCT FROM 'probable' AS doubtful,
+                CASE WHEN e.kind IN ('fonction gouvernementale', 'mandat', 'mandat électif', 'collaboration parlementaire') THEN 'public' WHEN e.kind = 'fonction' THEN coalesce(o.sector, 'public') ELSE o.sector END AS sector,
+                CASE WHEN e.kind = 'fonction gouvernementale' THEN 'gouvernement' WHEN e.kind IN ('mandat', 'mandat électif') THEN 'mandat' WHEN e.kind = 'collaboration parlementaire' THEN 'parlement'
+                    WHEN concat_ws(' ', e.title, o.name) ~* '\mcabinet\M' THEN 'cabinet' ELSE 'administration' END AS office
+            FROM {{Database.Live}}.episode e LEFT JOIN {{Database.Live}}.org o ON o.id = e.org_id
+            WHERE e.kind NOT IN ('fonction parlementaire', 'participation financière', 'direction')) s
+        """;
+
+    // Toutes les pièces ne tiennent à cet organisme que par un rattachement probable.
+    private static string Unsure(string step) => $"""
+        NOT EXISTS (SELECT FROM {Database.Live}.episode_evidence v JOIN core.claim c ON c.id = v.claim_id LEFT JOIN {Database.Live}.org_member n ON n.mention_id = c.org_id
+            WHERE v.episode_id = {step}.id AND n.level IS DISTINCT FROM 'probable')
+        """;
+
+    // Le premier exercice dans le nouveau secteur, et la dernière fonction quittée avant. Rien si la personne y exerçait déjà, ou si les dates ne donnent pas l'ordre.
+    // Quand la fin de la première n'est pas écrite, les deux ont pu se chevaucher : le passage n'est que probable.
+    private static readonly string Following = $"""
+        SELECT DISTINCT ON (b.id) a.id AS before, b.id AS after, b.since, a.text || ' ' || b.text AS text, a.ends_on IS NULL OR a.doubtful OR b.doubtful OR {Unsure("a")} OR {Unsure("b")} AS doubtful,
+            (extract(year FROM age(b.since, a.until)) * 12 + extract(month FROM age(b.since, a.until)))::int AS months
+        FROM steps b JOIN steps a ON a.person_id = b.person_id AND a.since < b.since AND a.until <= b.since
+        WHERE a.sector = @left AND b.sector = @right AND b.starts_on IS NOT NULL AND (b.held IS NULL OR b.held <= a.since)
+            AND (@office::text IS NULL OR CASE WHEN @left = 'public' THEN a.office ELSE b.office END = @office)
+        ORDER BY b.id, a.until DESC, a.id
+        """;
+
+    // Le répertoire des représentants d'intérêts ne date pas les personnes et garde les anciennes : rien ne dit laquelle des deux fonctions vient d'abord.
+    private static readonly string Both = $"""
+        SELECT DISTINCT ON (b.id) a.id AS before, b.id AS after, a.since, a.text || ' ' || b.text AS text, a.doubtful OR b.doubtful OR {Unsure("a")} OR {Unsure("b")} AS doubtful, NULL::int AS months
+        FROM steps b JOIN steps a ON a.person_id = b.person_id AND b.lobbyist AND a.office = 'cabinet' AND a.sector = 'public' AND NOT a.lobbyist
+        ORDER BY b.id, a.since DESC, a.id
+        """;
+
+    internal static async Task<PassagesShown?> ReadAsync(NpgsqlConnection db, PassageFilter filter, int page, int size, CancellationToken token)
+    {
+        var (left, right) = filter.Way == ToPublic ? ("privé", "public") : ("public", "privé");
+        var rows = (await db.QueryAsync<(long Established, long Probable, Guid? Before, Guid? After, int? Months, bool Doubtful)>(new CommandDefinition($"""
+            WITH steps AS MATERIALIZED ({Steps}), found AS MATERIALIZED (SELECT * FROM ({(filter.Way == Lobbying ? Both : Following)}) f WHERE {Wanted.Matches("text", "since")}),
+            listed AS (SELECT * FROM found WHERE @doubtful::boolean IS NULL OR doubtful = @doubtful ORDER BY since DESC, months, after LIMIT @size OFFSET @skip)
+            SELECT (SELECT count(*) FROM found WHERE NOT doubtful), (SELECT count(*) FROM found WHERE doubtful), l.before, l.after, l.months, coalesce(l.doubtful, false)
+            FROM (SELECT 1) one LEFT JOIN listed l ON true ORDER BY l.since DESC, l.months, l.after
+            """, new
+        {
+            left, right, office = filter.Office, doubtful = filter.Level switch { "établi" => false, "probable" => true, _ => (bool?)null },
+            words = filter.Sought.Words, from = filter.Sought.From, to = filter.Sought.To, size, skip = (long)(page - 1) * size
+        }, cancellationToken: token))).ToArray();
+        var episodes = (await Reads.EpisodesAsync(db, "WHERE e.id = ANY (@ids)", new { ids = rows.SelectMany(r => new[] { r.Before, r.After }).OfType<Guid>().Distinct().ToArray() }, token)).ToDictionary(e => e.Id);
+        var (established, probable) = (rows[0].Established, rows[0].Probable);
+        return new(filter.Level switch { "établi" => established, "probable" => probable, _ => established + probable }, established, probable,
+            [.. rows.Where(r => r.After is not null).Select(r => new PassageShown(episodes[r.Before!.Value], episodes[r.After!.Value], r.Months, r.Doubtful ? "probable" : "établi"))]);
+    }
+}
