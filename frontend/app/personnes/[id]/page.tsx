@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { UserRound } from "lucide-react";
 import { CareerStep, EpisodeRows } from "@/components/episodes";
-import { isId, readCore, type Person } from "@/lib/core";
+import { isActive, isId, readCore, type Person } from "@/lib/core";
 
 type Props = { params: Promise<{ id: string }> };
 
@@ -23,7 +23,7 @@ export default async function PersonPage(props: Props) {
   const parliament = person.episodes.filter((e) => e.kind === "fonction parlementaire");
   const interests = person.episodes.filter((e) => e.kind === "participation financière");
   const career = person.episodes.filter((e) => !parliament.includes(e) && !interests.includes(e));
-  const current = parliament.filter((e) => e.state === "en cours" || e.state === "à venir");
+  const current = parliament.filter(isActive);
   const past = parliament.filter((e) => !current.includes(e));
 
   return (

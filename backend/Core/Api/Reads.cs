@@ -38,10 +38,11 @@ internal static class Reads
     private const string Episodes = $"""
         SELECT e.id, e.kind, e.title, e.person_id AS personId, p.name AS person, e.org_id AS orgId, o.name AS org, w.to_id AS employerId, q.name AS employer,
             e.starts_raw AS startsRaw, e.starts_on AS startsOn, e.starts_precision AS startsPrecision, e.ends_raw AS endsRaw, e.ends_on AS endsOn, e.ends_precision AS endsPrecision,
-            {State} AS state, e.last_seen AS seenOn, e.level
+            s.state, e.last_seen AS seenOn, e.level
         FROM {Live}.episode e JOIN {Live}.person p ON p.id = e.person_id LEFT JOIN {Live}.org o ON o.id = e.org_id
         LEFT JOIN {Live}.edge w ON w.episode_id = e.id AND w.kind = 'travaille pour' LEFT JOIN {Live}.person q ON q.id = w.to_id
         CROSS JOIN (SELECT (started_at AT TIME ZONE 'Europe/Paris')::date AS day FROM core.build WHERE state = 'publié') b
+        CROSS JOIN LATERAL (SELECT {State} AS state OFFSET 0) s
         """;
 
     private const string Proofs = $"""
@@ -85,7 +86,7 @@ internal static class Reads
             await EpisodesAsync(db, "WHERE e.person_id = @id ORDER BY coalesce(e.starts_on, e.last_seen) DESC, e.title, e.id", new { id }, token));
     }
 
-    // Les personnes en fonction d'abord, puis les plus récentes.
+    // Les personnes en fonction d'abord, une présidence avant les membres : l'intitulé le plus rare, puis le plus court, passe devant. Puis les plus récentes.
     internal static async Task<OrganizationShown?> OrganizationAsync(NpgsqlConnection db, Guid asked, int page, CancellationToken token)
     {
         if (await CurrentAsync(db, "org", asked, token) is not { } id)
@@ -102,7 +103,10 @@ internal static class Reads
         return new(id, org.Name, org.Kind, org.Sector, org.Siren, org.Identified, (string[]?)org.Names ?? [],
             [.. links.Where(l => l.Parent).Select(l => new Reference(l.Id, l.Name))], [.. links.Where(l => !l.Parent).Select(l => new Reference(l.Id, l.Name))], org.Total,
             await EpisodesAsync(db, $"""
-                WHERE e.org_id = @id ORDER BY {State} NOT IN ('en cours', 'à venir'), coalesce(e.starts_on, e.last_seen) DESC, p.family_name, e.id LIMIT {PageSize} OFFSET @skip
+                WHERE e.org_id = @id ORDER BY s.state NOT IN ('en cours', 'à venir'),
+                    CASE WHEN s.state IN ('en cours', 'à venir') THEN count(*) OVER (PARTITION BY s.state IN ('en cours', 'à venir'), lower(e.title)) END,
+                    CASE WHEN s.state IN ('en cours', 'à venir') THEN length(e.title) END, coalesce(e.starts_on, e.last_seen) DESC, p.family_name, e.id
+                LIMIT {PageSize} OFFSET @skip
                 """, new { id, skip = (long)(page - 1) * PageSize }, token));
     }
 

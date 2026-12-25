@@ -58,4 +58,4 @@ export async function proxy(request: NextRequest) {
     : NextResponse.next({ headers });
 }
 
-export const config = { matcher: ["/recherche", "/sources/:id", "/scrutins/:source/:id", "/organisations/:id", "/organisations/:id/fonctions", "/organisations/:id/marches"] };
+export const config = { matcher: ["/recherche", "/sources/:id"] };

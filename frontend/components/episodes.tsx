@@ -56,14 +56,15 @@ export function CareerStep({ episode }: { episode: Episode }) {
   );
 }
 
-// Les listes longues : une ligne par fonction, la preuve en dessous.
-export function EpisodeRows({ episodes }: { episodes: Episode[] }) {
+// Les listes longues : une ligne par fonction, la preuve en dessous. Sur la fiche d'un organisme, la personne passe devant.
+export function EpisodeRows({ episodes, people = false }: { episodes: Episode[]; people?: boolean }) {
   return (
     <ul className="hierarchy">
       {episodes.map((episode) => (
         <li key={episode.id}>
+          {people && <><Link className="text-link" href={`/personnes/${episode.person.id}`} prefetch={false}>{episode.person.name}</Link>, </>}
           <strong>{capital(episode.title)}</strong>
-          {episode.organization && <>, <Link className="text-link" href={`/organisations/${episode.organization.id}`} prefetch={false}>{episode.organization.name}</Link></>}
+          {!people && episode.organization && <>, <Link className="text-link" href={`/organisations/${episode.organization.id}`} prefetch={false}>{episode.organization.name}</Link></>}
           <p className="note">{showPeriod(episode)}</p>
           <Proofs proofs={episode.proofs} />
         </li>
