@@ -19,6 +19,7 @@ internal static class Server
             clock, configuration.GetValue("Demotrack:Night", new TimeOnly(3, 0)), services.GetRequiredService<ILogger<Night>>()) { Pairs = Golden.Read(configuration), Expected = Appointments.Read(configuration), Llm = OpenAi.Create(Fetcher.Client(configuration), configuration) });
         var app = builder.Build();
         app.MapGet("/api/etat", (CancellationToken token) => StateAsync(database, token));
+        app.MapGet("/api/chemin", (Guid de, Guid a, HttpContext http) => AnswerAsync(database, http, (db, token) => Paths.ReadAsync(db, de, a, token)));
         app.MapGet("/api/recherche", (string? q, string? type, int? de, int? a, int? limite, HttpContext http) => AnswerAsync(database, http,
             async (db, token) => await Search.RunAsync(db, q is { Length: > LongestSearch } ? q[..LongestSearch] : q ?? "", new(type, de, a), Math.Clamp(limite ?? 20, 1, 50), token)));
         app.MapGet("/api/personnes/{id:guid}", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => Reads.PersonAsync(db, id, token)));
@@ -26,6 +27,7 @@ internal static class Server
             (db, token) => Amendments.ReadAsync(db, id, role == AmendementsAssemblee.Cosigner, Sought(q, de, a), Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
         app.MapGet("/api/personnes/{id:guid}/votes", (Guid id, string? q, int? de, int? a, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
             (db, token) => Votes.ReadAsync(db, id, Sought(q, de, a), Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
+        app.MapGet("/api/organismes/{id:guid}/comptes", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => Accounts.ReadAsync(db, id, token)));
         app.MapGet("/api/organismes/{id:guid}/lobbying", (Guid id, string? role, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
             (db, token) => Lobby.ReadAsync(db, id, role == Lobbying.Client, Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
         app.MapGet("/api/organismes/{id:guid}/marches", (Guid id, string? role, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,

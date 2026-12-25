@@ -1,0 +1,50 @@
+[
+ {
+  "id": "392527727_31122019",
+  "titre": "CRECHE PLUME ET BULLE",
+  "dca_siren": "392527727",
+  "dca_datecloture": "2019-12-31T12:00:00+00:00",
+  "dca_rectificatif_version": 0,
+  "dateparution": "2026-07-30"
+ },
+ {
+  "id": "392527727_31122019_rectif1",
+  "titre": "CRECHE PLUME ET BULLE",
+  "dca_siren": "392527727",
+  "dca_datecloture": "2019-12-31T12:00:00+00:00",
+  "dca_rectificatif_version": 1,
+  "dateparution": "2026-07-30"
+ },
+ {
+  "id": "542051180_31122010",
+  "titre": "FONDATION D'ENTREPRISE TOTAL",
+  "dca_siren": "542051180",
+  "dca_datecloture": "2010-12-31T12:00:00+00:00",
+  "dca_rectificatif_version": 0,
+  "dateparution": "2011-07-18"
+ },
+ {
+  "id": "542051180_31122011",
+  "titre": "FONDATION D'ENTREPRISE TOTAL",
+  "dca_siren": "542051180",
+  "dca_datecloture": "2011-12-31T12:00:00+00:00",
+  "dca_rectificatif_version": 0,
+  "dateparution": "2012-07-18"
+ },
+ {
+  "id": "781328000_31122013",
+  "titre": "FEDERAT DEPART BATIM SYNDICAT",
+  "dca_siren": "781328000",
+  "dca_datecloture": "2013-12-31T12:00:00+00:00",
+  "dca_rectificatif_version": 0,
+  "dateparution": "2014-07-30"
+ },
+ {
+  "id": "951970110_02012023",
+  "titre": null,
+  "dca_siren": null,
+  "dca_datecloture": null,
+  "dca_rectificatif_version": 0,
+  "dateparution": null
+ }
+]
