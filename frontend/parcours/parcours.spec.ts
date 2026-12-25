@@ -128,6 +128,6 @@ test("voir le lobbying déclaré par un organisme et celui mené pour lui", asyn
   await expect(section.getByText("Aucune personne n’est nommée dans le répertoire.")).toBeVisible();
   await section.getByRole("link", { name: "Voir toutes les actions" }).click();
   await page.getByRole("link", { name: "Menées pour cet organisme (1)" }).click();
-  await expect(page.getByRole("link", { name: "FRANCE GAZ" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "FRANCE GAZ", exact: true })).toBeVisible();
   await fitsTheScreen(page);
 });
