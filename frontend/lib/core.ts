@@ -6,7 +6,7 @@ export type Reference = { id: string; name: string };
 export type Level = "établi" | "probable";
 export type Proof = {
   id: string; source: string; url: string; exact: boolean; license: string; editionOn: string | null; checkedOn: string;
-  locator: string; excerpt: string; proves: string[]; level: Level;
+  locator: string; excerpt: string; proves: string[]; level: Level; reasons: string[] | null;
 };
 export type Episode = {
   id: string; kind: string; title: string; person: Reference; organization: Reference | null; employer: Reference | null;
@@ -16,7 +16,7 @@ export type Episode = {
 export type Person = {
   id: string; name: string; givenNames: string; familyName: string; usageName: string | null; level: Level; overridden: boolean;
   matches: { source: string; name: string; level: Level; reasons: string[] }[];
-  homonyms: { id: string; name: string; reason: string }[];
+  homonyms: { id: string; name: string; latest: Episode | null }[];
   episodes: Episode[];
 };
 export type Organization = {
@@ -50,6 +50,13 @@ export const readCore = cache(async <T>(path: string): Promise<T | null> => {
 });
 
 export const isId = (id: string) => /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id);
+
+// Le calcul ajoute un score à chaque raison. Le visiteur lit la raison seule.
+export const explain = (reasons: string[]) => reasons.map((reason) => reason.replace(/ [+−]\d+(,\d+)?/g, "").replaceAll(" ; ", ", ")).join(", ");
+
+// La dernière fonction et sa période, en une ligne : de quoi reconnaître une personne.
+export const summarize = (latest: Episode | null) => latest
+  ? `${capital(latest.title)}${latest.organization ? `, ${latest.organization.name}` : ""} · ${showPeriod(latest)}` : "Aucune fonction documentée";
 
 export const isActive = (episode: Episode) => episode.state === "en cours" || episode.state === "à venir";
 

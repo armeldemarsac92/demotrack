@@ -9,14 +9,18 @@ internal sealed record Reference(Guid Id, string Name);
 
 // La pièce d'un fait. Url mène à la page exacte quand le producteur en a une, sinon au fichier.
 internal sealed record ProofShown(Guid Id, string Source, string Url, bool Exact, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string Excerpt,
-    string[] Proves, string Level);
+    string[] Proves, string Level)
+{
+    // Pourquoi cette pièce est rattachée à cette personne, quand ce n'est que probable.
+    public string[]? Reasons { get; init; }
+}
 
 // State : en cours, terminée, à venir ou fin inconnue. SeenOn : la dernière date où une pièce dit la fonction exercée.
 internal sealed record EpisodeShown(Guid Id, string Kind, string Title, Reference Person, Reference? Organization, Reference? Employer, DateShown? Start, DateShown? End,
     string State, DateOnly SeenOn, string Level, ProofShown[] Proofs);
 
 internal sealed record MatchShown(string Source, string Name, string Level, string[] Reasons);
-internal sealed record HomonymShown(Guid Id, string Name, string Reason);
+internal sealed record HomonymShown(Guid Id, string Name, EpisodeShown? Latest);
 internal sealed record PersonShown(Guid Id, string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden,
     MatchShown[] Matches, HomonymShown[] Homonyms, EpisodeShown[] Episodes);
 internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? Siren, bool Identified, string[] Names,
@@ -48,17 +52,18 @@ internal static class Reads
 
     private const string Proofs = $"""
         SELECT v.episode_id AS episodeId, d.url AS file, d.sha256, v.claim_id AS id, v.source, coalesce(v.page, d.url) AS url, v.page IS NOT NULL AS exact, d.license, d.published_on AS editionOn,
-            (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn, v.locator, v.excerpt, v.proves, v.level
+            (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn, v.locator, v.excerpt, v.proves, v.level, m.reasons
         FROM {Live}.episode_evidence v JOIN core.document d ON d.id = v.document_id
+        LEFT JOIN core.claim c ON v.level = 'probable' AND c.id = v.claim_id LEFT JOIN {Live}.person_member m ON m.mention_id = c.person_id
         """;
 
     // Dapper rend un tableau de PostgreSQL sous le type Array.
     private sealed record EpisodeRow(Guid Id, string Kind, string Title, Guid PersonId, string Person, Guid? OrgId, string? Org, Guid? EmployerId, string? Employer,
         string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision, string? EndsRaw, DateOnly? EndsOn, string? EndsPrecision, string State, DateOnly SeenOn, string Level);
     private sealed record ProofRow(Guid EpisodeId, string File, string Sha256, Guid Id, string Source, string Url, bool Exact, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator,
-        string Excerpt, Array Proves, string Level)
+        string Excerpt, Array Proves, string Level, Array? Reasons)
     {
-        internal ProofShown Shown => new(Id, Source, Url, Exact, License, EditionOn, CheckedOn, Locator, Excerpt, (string[])Proves, Level);
+        internal ProofShown Shown => new(Id, Source, Url, Exact, License, EditionOn, CheckedOn, Locator, Excerpt, (string[])Proves, Level) { Reasons = (string[]?)Reasons };
     }
     private sealed record PersonRow(string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden);
     private sealed record OrgRow(string Name, string? Kind, string? Sector, string? Siren, bool Identified, long Total, Array? Names);
@@ -78,12 +83,13 @@ internal static class Reads
             SELECT DISTINCT m.source, p.raw_name, m.level, m.reasons FROM {Live}.person_member m JOIN core.person_mention p ON p.id = m.mention_id
             WHERE m.person_id = @id AND cardinality(m.reasons) > 0 ORDER BY m.level DESC, 1, 2, 4
             """, new { id }, cancellationToken: token));
-        var homonyms = await db.QueryAsync<(Guid, string, string[])>(new CommandDefinition($"""
-            SELECT p.id, p.name, e.reasons FROM {Live}.edge e JOIN {Live}.person p ON p.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
+        var homonyms = (await db.QueryAsync<Reference>(new CommandDefinition($"""
+            SELECT p.id, p.name FROM {Live}.edge e JOIN {Live}.person p ON p.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
             WHERE e.kind = 'homonyme possible' AND (e.from_id = @id OR e.to_id = @id) ORDER BY e.score DESC, p.id
-            """, new { id }, cancellationToken: token));
+            """, new { id }, cancellationToken: token))).ToArray();
+        var latest = await LatestAsync(db, [.. homonyms.Select(h => h.Id)], token);
         return new(id, person.Name, person.GivenNames, person.FamilyName, person.UsageName, person.Level, person.Overridden,
-            [.. matches.Select(m => new MatchShown(m.Item1, m.Item2, m.Item3, m.Item4))], [.. homonyms.Select(h => new HomonymShown(h.Item1, h.Item2, string.Join(" ; ", h.Item3)))],
+            [.. matches.Select(m => new MatchShown(m.Item1, m.Item2, m.Item3, m.Item4))], [.. homonyms.Select(h => new HomonymShown(h.Id, h.Name, latest.GetValueOrDefault(h.Id)))],
             await EpisodesAsync(db, "WHERE e.person_id = @id ORDER BY coalesce(e.starts_on, e.last_seen) DESC, e.title, e.id", new { id }, token));
     }
 

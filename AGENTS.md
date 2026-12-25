@@ -95,7 +95,7 @@ Un épisode réunit les faits d'une fiche qui ont le même organisme et la même
 1. Chaque fait publié renvoie à une pièce : URL, empreinte, repère, extrait.
 2. Aucune date inventée. Garder la valeur brute et sa précision.
 3. Une ligne absente d'une nouvelle édition ne termine pas le fait. Seule une fin attestée le termine.
-4. Un rapprochement est publié avec son niveau et ses raisons. Il n'attend pas une seconde preuve indépendante.
+4. Un rapprochement est publié avec son niveau et ses raisons. Il n'attend pas une seconde preuve indépendante. À partir de 0,90, un rapprochement probable est publié : le site le marque « Probable » et dit pourquoi (choix d'Armel du 24 décembre 2026, #340).
 5. Le rapprochement ne connaît pas le nom des sources. Il reçoit des attributs et des identifiants avec leur autorité.
 6. La date de naissance sert au calcul et n'est jamais publiée. Coordonnées privées, proches et patrimoine détaillé sont hors périmètre.
 7. Un retrait supprime tout de suite en ligne les preuves de la clé, puis les épisodes et liens restés sans preuve. Les calculs suivants écartent cette clé.

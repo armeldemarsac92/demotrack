@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowUpRight, ChevronDown, FileText } from "lucide-react";
-import { capital, showPeriod, sourceNames, type Episode, type Proof } from "@/lib/core";
+import { capital, explain, showPeriod, sourceNames, type Episode, type Proof } from "@/lib/core";
 
 const states = { "en cours": "En cours", "à venir": "À venir", "terminée": "", "fin inconnue": "" };
 const natures: Record<string, string> = {
@@ -49,18 +49,27 @@ function Proofs({ proofs }: { proofs: Proof[] }) {
   );
 }
 
+// Une fonction n'est que probable quand rien n'identifie la personne dans ses pièces. La raison du rapprochement est dite.
+function Doubt({ episode }: { episode: Episode }) {
+  const reasons = episode.proofs.find((proof) => proof.reasons)?.reasons;
+  if (episode.level !== "probable") return null;
+  return <p className="doubt"><strong>Probablement la même personne.</strong>{reasons && ` ${capital(explain(reasons))}.`}</p>;
+}
+
 // Une fonction dans une carrière : ce qui a été exercé, où, quand et d'après quoi.
 export function CareerStep({ episode }: { episode: Episode }) {
   return (
     <li>
       <div className="position-tags">
         <span className="tag">{natures[episode.kind] ?? capital(episode.kind)}</span>
+        {episode.level === "probable" && <span className="tag tag-doubt">Probable</span>}
         {states[episode.state] && <span className="tag tag-current">{states[episode.state]}</span>}
       </div>
       <h3>{capital(episode.title)}</h3>
       {episode.organization && <p><Link className="text-link" href={`/organisations/${episode.organization.id}`} prefetch={false}>{episode.organization.name}</Link></p>}
       {episode.employer && <p>Auprès de <Link className="text-link" href={`/personnes/${episode.employer.id}`} prefetch={false}>{episode.employer.name}</Link></p>}
       <p className="episode-period">{showPeriod(episode)}</p>
+      <Doubt episode={episode} />
       <Proofs proofs={episode.proofs} />
     </li>
   );
@@ -76,6 +85,7 @@ export function EpisodeRows({ episodes, people = false }: { episodes: Episode[];
           <strong>{capital(episode.title)}</strong>
           {!people && episode.organization && <>, <Link className="text-link" href={`/organisations/${episode.organization.id}`} prefetch={false}>{episode.organization.name}</Link></>}
           <p className="note">{showPeriod(episode)}</p>
+          <Doubt episode={episode} />
           <p className="proof-links">
             <FileText size={15} aria-hidden="true" />
             {episode.proofs.map((proof) => <Link className="text-link" href={`/preuves/${proof.id}`} prefetch={false} key={proof.id}>{producer(proof)}</Link>)}
