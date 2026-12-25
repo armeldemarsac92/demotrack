@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { ArrowLeft, ArrowRight, Building2 } from "lucide-react";
-import { EpisodeRows } from "@/components/episodes";
+import { ArrowLeft, ArrowRight, Building2, FileText } from "lucide-react";
+import { EpisodeRows, Overridden } from "@/components/episodes";
 import { ReportError } from "@/components/report";
-import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Organization, type Reference, type Succession } from "@/lib/core";
+import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Link as ProvenLink, type Organization, type Reference, type Succession } from "@/lib/core";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string | string[] }> };
 
@@ -22,10 +22,23 @@ export async function generateMetadata(props: Props) {
 
 const plain = (text: string) => text.normalize("NFD").replace(/[^a-z0-9]/gi, "").toLowerCase();
 
-function Links({ items }: { items: (Reference | FormerLink | Succession)[] }) {
+// Chaque lien ouvre la pièce qui l'atteste. Une même personne morale se déduit du numéro SIREN affiché.
+function Links({ items }: { items: (Reference | ProvenLink | FormerLink | Succession)[] }) {
   return (
     <ul className="hierarchy">
-      {items.map((item) => <li key={item.id}><Link className="text-link" href={`/organisations/${item.id}`} prefetch={false}>{item.name}</Link>{"seenOn" in item && <p className="note">Jusqu’au {showDay(item.seenOn)} au moins</p>}{"on" in item && <p className="note">Le {showDay(item.on)}</p>}</li>)}
+      {items.map((item) => (
+        <li key={item.id}>
+          <Link className="text-link" href={`/organisations/${item.id}`} prefetch={false}>{item.name}</Link>
+          {"seenOn" in item && <p className="note">Jusqu’au {showDay(item.seenOn)} au moins</p>}
+          {"on" in item && <p className="note">Le {showDay(item.on)}</p>}
+          {"proofs" in item && (
+            <p className="proof-links">
+              <FileText size={15} aria-hidden="true" />
+              {item.proofs.map((proof, i) => <Link className="text-link" href={`/preuves/${proof}`} prefetch={false} key={proof}>Pièce{item.proofs.length > 1 && ` ${i + 1}`}<span className="visually-hidden"> : {item.name}</span></Link>)}
+            </p>
+          )}
+        </li>
+      ))}
     </ul>
   );
 }
@@ -53,6 +66,7 @@ export default async function OrganizationPage(props: Props) {
         {listed && !listed.current && <p>L’annuaire de l’administration ne donne plus de service de ce nom. {listed.from === listed.to ? `Il y était le ${showDay(listed.to)}.` : `Il y était du ${showDay(listed.from)} au ${showDay(listed.to)}, d’après les éditions que nous avons lues.`}</p>}
         {!organization.identified && <p>Nom cité dans une déclaration ou un acte. Cet organisme n’est pas encore rattaché à un référentiel officiel.</p>}
       </header>
+      {organization.overridden && <Overridden />}
       <div className="profile-columns">
         <div>
           {current.length > 0 && (

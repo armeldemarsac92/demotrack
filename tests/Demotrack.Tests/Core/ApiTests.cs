@@ -35,6 +35,50 @@ public sealed class ApiTests
     }
 
     [Fact]
+    public async Task EveryLinkBetweenOrganizationsOpensItsProof()
+    {
+        await using var site = await Site.OpenAsync("1;Alix;Fictive;P1;Directrice;Service A;2020\n2;Jean;Exemple;P2;Chef;Service B;2019");
+        await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+            await db.ExecuteAsync("""
+                INSERT INTO live.edge (id, kind, from_kind, from_id, to_kind, to_id, last_seen, claim_id, source, record_key, document_id, locator, excerpt)
+                SELECT gen_random_uuid(), 'rattachement', 'organisme', a.id, 'organisme', b.id, now()::date, gen_random_uuid(), 'essai', 'lien', (SELECT min(id::text)::uuid FROM core.document), 'ligne 9', 'Service A, rattaché à Service B'
+                FROM live.org a, live.org b WHERE a.name = 'Service A' AND b.name = 'Service B'
+                """);
+        foreach (var (name, side, other) in new[] { ("Service A", "parents", "Service B"), ("Service B", "children", "Service A") })
+        {
+            var id = (await site.GetAsync($"recherche?type=organisme&q={Uri.EscapeDataString(name)}")).GetProperty("data")[0].GetProperty("id").GetString();
+            var link = Assert.Single((await site.GetAsync($"organismes/{id}")).GetProperty("data").GetProperty(side).EnumerateArray());
+            Assert.Equal(other, link.GetProperty("name").GetString());
+            var proof = (await site.GetAsync($"preuves/{Assert.Single(link.GetProperty("proofs").EnumerateArray()).GetString()}")).GetProperty("data");
+            Assert.Equal(("ligne 9", "Service A", "Service B"), (proof.GetProperty("proof").GetProperty("locator").GetString(),
+                proof.GetProperty("statement").GetProperty("from").GetProperty("name").GetString(), proof.GetProperty("statement").GetProperty("to").GetProperty("name").GetString()));
+            Assert.Matches("^[0-9a-f]{64}$", proof.GetProperty("sha256").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task AnOrganizationJoinedByItsNameSaysSoAndAManualDecisionToo()
+    {
+        await using var site = await Site.OpenAsync("1;Alix;Fictive;P1;Directrice;Service A;2020\n2;Jean;Exemple;P2;Chef;SERVICE A;2019");
+        async Task<JsonElement> ReadAsync(string kind, string name) => (await site.GetAsync(
+            $"{(kind == "personne" ? "personnes" : "organismes")}/{(await site.GetAsync($"recherche?type={kind}&q={Uri.EscapeDataString(name)}")).GetProperty("data")[0].GetProperty("id").GetString()}")).GetProperty("data");
+
+        // Deux pièces citent ce service : seul son nom les réunit.
+        Assert.Equal("même libellé", Assert.Single((await ReadAsync("personne", "Alix Fictive")).GetProperty("episodes")[0].GetProperty("organizationReasons").EnumerateArray()).GetString());
+        Assert.False((await ReadAsync("organisme", "Service A")).GetProperty("overridden").GetBoolean());
+
+        await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+        {
+            var mentions = (await db.QueryAsync<Guid>("SELECT id FROM core.org_mention ORDER BY id")).ToArray();
+            await Overrides.SaveAsync(site.Fixture.Database.Source, "réunir", mentions[0], mentions[1], "essai", "Même service.", site.Fixture.Clock.Now, default);
+        }
+        await site.Fixture.BuildAsync();
+        Assert.True((await ReadAsync("organisme", "Service A")).GetProperty("overridden").GetBoolean());
+        // La décision est certaine : le doute disparaît.
+        Assert.Equal(JsonValueKind.Null, (await ReadAsync("personne", "Alix Fictive")).GetProperty("episodes")[0].GetProperty("organizationReasons").ValueKind);
+    }
+
+    [Fact]
     public async Task AnOldAddressLeadsToTheCurrentCard()
     {
         await using var site = await Site.OpenAsync(Content);

@@ -1,17 +1,20 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { FileText } from "lucide-react";
-import { OfficialLink } from "@/components/episodes";
+import { OfficialLink, OrganizationDoubt } from "@/components/episodes";
 import { ReportError } from "@/components/report";
 import { capital, explain, isId, readCore, showDay, showPeriod, sourceNames, type Evidence } from "@/lib/core";
 
 export const metadata = { title: "Pièce", robots: { index: false } };
 
+// Du premier organisme vers le second.
+const verbs: Record<string, string> = { rattachement: "dépend de", classement: "est classé dans", "ministère": "dépend du", succession: "a remplacé" };
+
 export default async function ProofPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const evidence = isId(id) ? await readCore<Evidence>(`preuves/${id}`) : null;
   if (!evidence) notFound();
-  const { proof, episode } = evidence;
+  const { proof, episode, statement } = evidence;
 
   return (
     <div className="frame standard-page narrow">
@@ -23,12 +26,25 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
         <blockquote>{proof.excerpt}</blockquote>
         <p><OfficialLink proof={proof} /></p>
         <h2>Ce qu’elle atteste</h2>
-        <p>
-          <Link className="text-link" href={`/personnes/${episode.person.id}`} prefetch={false}>{episode.person.name}</Link>, <strong>{capital(episode.title)}</strong>
-          {episode.organization && <>, <Link className="text-link" href={`/organisations/${episode.organization.id}`} prefetch={false}>{episode.organization.name}</Link></>}
-        </p>
-        <p className="note">{showPeriod(episode)}. Cette pièce atteste : {proof.proves.join(", ")}.</p>
-        {proof.reasons && <p className="doubt"><strong>Probablement la même personne.</strong> {capital(explain(proof.reasons))}.</p>}
+        {episode && (
+          <>
+            <p>
+              <Link className="text-link" href={`/personnes/${episode.person.id}`} prefetch={false}>{episode.person.name}</Link>, <strong>{capital(episode.title)}</strong>
+              {episode.organization && <>, <Link className="text-link" href={`/organisations/${episode.organization.id}`} prefetch={false}>{episode.organization.name}</Link></>}
+            </p>
+            <p className="note">{showPeriod(episode)}. Cette pièce atteste : {proof.proves.join(", ")}.</p>
+            <OrganizationDoubt episode={episode} />
+            {proof.reasons && <p className="doubt"><strong>Probablement la même personne.</strong> {capital(explain(proof.reasons))}.</p>}
+          </>
+        )}
+        {statement && (
+          <p>
+            <Link className="text-link" href={`/organisations/${statement.from.id}`} prefetch={false}>{statement.from.name}</Link>{" "}
+            <strong>{verbs[statement.kind] ?? statement.kind}</strong>{" "}
+            <Link className="text-link" href={`/organisations/${statement.to.id}`} prefetch={false}>{statement.to.name}</Link>
+            {statement.start && `, le ${showDay(statement.start)}`}.
+          </p>
+        )}
         <h2>Le document</h2>
         <dl className="metadata">
           <div><dt>Édition</dt><dd>{proof.editionOn ? showDay(proof.editionOn) : "Non datée"}</dd></div>
