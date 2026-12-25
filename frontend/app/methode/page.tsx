@@ -93,7 +93,7 @@ export default async function MethodPage() {
               </dl>
               <p>Les élus portent un nom complet et un territoire. Les documents plus pauvres peuvent donner de moins bons résultats.</p>
             </> : <p>La précision n’a pas encore été mesurée sur cette version.</p>}
-            {figures?.manualPrecision != null && <p>Une personne a aussi vérifié {number.format(figures.manualPairs ?? 0)} paires du Journal officiel, pièces en main : {percent(figures.manualPrecision)} de rapprochements justes.</p>}
+            {figures?.manualPrecision != null && <p>{number.format(figures.manualPairs ?? 0)} paires du Journal officiel ont aussi été contrôlées une à une, la plupart par un modèle de langage à partir des pièces et de la presse : {percent(figures.manualPrecision)} de rapprochements justes.</p>}
           </section>
           <section id="limites">
             <h2>Les limites</h2>
