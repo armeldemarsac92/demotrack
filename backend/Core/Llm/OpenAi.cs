@@ -13,6 +13,7 @@ internal sealed class OpenAi(HttpClient client, string key, string project, bool
     private const decimal CachedPrice = 0.005m;
     private const decimal CacheWritePrice = 0.0625m;
     private const decimal OutputPrice = 0.25m;
+    private const int LongText = 272_000;
     private const int FileLifetime = 3 * 24 * 60 * 60;
 
     public string Model => "gpt-6-luna";
@@ -22,9 +23,9 @@ internal sealed class OpenAi(HttpClient client, string key, string project, bool
         configuration["OPENAI_API_KEY"] is { Length: > 0 } key && configuration["Demotrack:OpenAi:Project"] is { Length: > 0 } project
             ? new(client, key, project, configuration["Demotrack:OpenAi:Region"] != "Global") : null;
 
-    // Un jeton couvre au moins un octet.
-    public decimal Bound(Question question) =>
-        Price(Encoding.UTF8.GetByteCount(Body(question)), 0, 0, question.MaxOutputTokens, dearest: true);
+    // Un jeton couvre au moins un octet. Au-delà de cette taille, le tarif change : aucun texte n'en approche.
+    public decimal Bound(Question question) => Encoding.UTF8.GetByteCount(Body(question)) is var bytes and <= LongText
+        ? Price(bytes, 0, 0, question.MaxOutputTokens, dearest: true) : throw new ArgumentException($"Texte trop long pour le LLM : {bytes} octets.");
 
     public async Task SubmitAsync(Guid lot, IReadOnlyDictionary<string, Question> questions, CancellationToken token)
     {

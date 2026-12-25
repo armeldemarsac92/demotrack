@@ -87,6 +87,10 @@ public sealed partial class BatchesTests
         Assert.Equal(0.0000825m, await db.ExecuteScalarAsync<decimal>("SELECT cost_usd FROM core.llm_answer"));
     }
 
+    [Fact]
+    public void ATextPricedAtTheLongRateIsRefusedBeforeSending() =>
+        Assert.Throws<ArgumentException>(() => new OpenAi(new HttpClient(), "clé", "projet", europe: true).Bound(Ask(new string('a', 272_001))));
+
     private static Question Ask(string input) => new("1", "Choisir.", input, """{"type":"object"}""", 200);
     private static (int, int, int) Counts(Asked asked) => (asked.Answers.Count, asked.Sent, asked.Waiting);
 
