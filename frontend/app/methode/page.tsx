@@ -20,8 +20,10 @@ const uses: Record<string, string> = {
   operateurs: "Les opérateurs de l’État, leur programme budgétaire et le ministère qui le porte.",
   bodacc: "Les dirigeants publiés par les entreprises, pour confirmer une fonction déclarée.",
   hatvp: "Les mandats, activités et employeurs que les responsables publics déclarent.",
+  "assemblee-scrutins": "Les scrutins publics depuis juillet 2012, avec la position de chaque député nommé. Jusqu’en 2016, une partie des scrutins ne nomme que les députés en désaccord avec leur groupe.",
   assemblee: "Les députés, leurs mandats, leurs commissions et leurs collaborateurs. Les ministres et leurs périodes.",
   senat: "Les sénateurs, leurs mandats et leurs commissions.",
+  "senat-scrutins": "Les scrutins publics depuis octobre 2006, avec la position de chaque sénateur.",
   jorf: "Les nominations publiées, avec leur date et le texte exact.",
   rne: "Sert seulement à mesurer notre précision et à savoir quels noms sont courants. Aucune fiche n’en vient.",
 };
@@ -95,7 +97,7 @@ export default async function MethodPage() {
               </dl>
               <p>Les élus portent un nom complet et un territoire. Les documents plus pauvres peuvent donner de moins bons résultats.</p>
             </> : <p>La précision n’a pas encore été mesurée sur cette version.</p>}
-            {figures?.manualPrecision != null && <p>Une personne a aussi vérifié {number.format(figures.manualPairs ?? 0)} paires du Journal officiel, pièces en main : {percent(figures.manualPrecision)} de rapprochements justes.</p>}
+            {figures?.manualPrecision != null && <p>{number.format(figures.manualPairs ?? 0)} paires du Journal officiel ont aussi été contrôlées une à une, la plupart par un modèle de langage à partir des pièces et de la presse : {percent(figures.manualPrecision)} de rapprochements justes.</p>}
           </section>
           <section id="limites">
             <h2>Les limites</h2>

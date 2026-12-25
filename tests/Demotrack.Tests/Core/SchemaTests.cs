@@ -27,6 +27,16 @@ public sealed class SchemaTests
     }
 
     [Fact]
+    public async Task AnOlderDatabaseReceivesItsMissingColumn()
+    {
+        await using var database = await CoreDatabase.CreateAsync();
+        await using var db = await database.Source.OpenConnectionAsync();
+        await db.ExecuteAsync("ALTER TABLE core.activity DROP since_build; ALTER TABLE core.participation DROP since_build");
+        await Database.PrepareAsync(database.Source, default);
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'core' AND column_name = 'since_build'"));
+    }
+
+    [Fact]
     public async Task TheDatabaseHoldsNoFunctionTriggerOrView()
     {
         await using var database = await CoreDatabase.CreateAsync();
