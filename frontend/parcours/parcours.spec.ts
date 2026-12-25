@@ -64,7 +64,7 @@ test("ouvrir la pièce d'un lien entre deux organismes", async ({ page }) => {
 test("une ancienne adresse mène à une page qui existe", async ({ page }) => {
   await search(page, "retailleau", /Bruno Retailleau/i);
   const person = new URL(page.url()).pathname;
-  for (const [old, now] of [[`${person}/votes`, person], [`${person}/carriere`, person], ["/annuaire", "/recherche"], ["/scrutins/senat/2025-1", "/recherche"], ["/sources", "/methode"]]) {
+  for (const [old, now] of [[`${person}/votes`, person], [`${person}/amendements`, person], [`${person}/carriere`, person], ["/annuaire", "/recherche"], ["/scrutins/senat/2025-1", "/recherche"], ["/sources", "/methode"]]) {
     expect((await page.goto(old))?.status()).toBe(200);
     expect(new URL(page.url()).pathname).toBe(now);
   }
@@ -86,5 +86,15 @@ test("Un scrutin du Sénat dit quand le résultat et les noms diffèrent", async
   await expect(page.getByText("Contre : 206 dans le résultat, 205 dans la liste des noms.")).toBeVisible();
   await page.goto("/scrutins/senat-2026-118");
   await expect(page.getByText("ne donnent pas le même compte")).toHaveCount(0);
+  await fitsTheScreen(page);
+});
+
+test("voir les amendements d'une députée et ouvrir la page officielle", async ({ page }) => {
+  await search(page, "voynet", /Dominique Voynet/);
+  const section = page.getByRole("region", { name: "Amendements" });
+  await expect(section.getByRole("link", { name: "Amendement n° CE198" })).toHaveAttribute("href", "https://www.assemblee-nationale.fr/dyn/17/amendements/0772/CION-ECO/CE198");
+  await section.getByRole("link", { name: "Voir tous les amendements" }).click();
+  await expect(page.getByRole("link", { name: "Déposés (1)" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
   await fitsTheScreen(page);
 });

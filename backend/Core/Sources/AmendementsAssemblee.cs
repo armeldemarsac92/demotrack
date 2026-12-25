@@ -9,6 +9,7 @@ namespace Demotrack.Core.Sources;
 // Les fichiers ne donnent pas les noms : un signataire est une mention sans nom, reliée par son identifiant officiel.
 internal sealed partial class AmendementsAssemblee : Source
 {
+    internal const string Id = "assemblee-amendements";
     internal const string Kind = "amendement";
     internal const string Bill = "texte";
     internal const string Author = "auteur";
@@ -18,7 +19,7 @@ internal sealed partial class AmendementsAssemblee : Source
 
     private const string Site = "https://www.assemblee-nationale.fr/dyn/";
 
-    internal override string Name => "assemblee-amendements";
+    internal override string Name => Id;
     internal override string License => "Licence ouverte · Assemblée nationale";
     internal override int ReaderVersion => 1;
 
@@ -91,7 +92,7 @@ internal sealed partial class AmendementsAssemblee : Source
         if (signer == "Gouvernement")
             yield break;
         var actors = Text(author, "acteurRef") is { } first ? new[] { (Actor: first, Role: Author) } : [];
-        foreach (var (actor, role) in actors.Concat(Assemblee.Each(Assemblee.Child(signed, "cosignataires", "acteurRef"), "").Select(c => (Actor: c.Item1.ToString(), Role: Cosigner))).DistinctBy(s => s.Actor))
+        foreach (var (actor, role) in actors.Concat(Assemblee.Each(Assemblee.Child(signed, "cosignataires", "acteurRef"), "").Select(c => (Actor: c.Item.ToString(), Role: Cosigner))).DistinctBy(s => s.Actor))
         {
             if (!signers.TryGetValue(actor, out var person))
             {

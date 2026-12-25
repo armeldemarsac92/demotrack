@@ -41,6 +41,12 @@ export type Ballot = {
   votes: { official: string; person: Reference | null; position: string; note: string | null }[];
   source: string; url: string; license: string; editionOn: string | null; checkedOn: string; locator: string; file: string; sha256: string;
 };
+// authored et cosigned : les totaux. items : une page de la liste demandée.
+export type Amendments = {
+  name: string; authored: number; cosigned: number;
+  items: { key: string; title: string; place: string | null; date: PartialDate | null; status: string | null; url: string; bill: string | null; billUrl: string | null }[];
+  source: string; license: string; editionOn: string | null; checkedOn: string; file: string; sha256: string;
+};
 export type Found = {
   kind: "personne" | "organisme"; id: string; name: string; match: string;
   type: string | null; parent: string | null; people: number | null; latest: Episode | null;
@@ -64,6 +70,7 @@ export const sourceNames: Record<string, string> = {
   hatvp: "Déclaration à la HATVP",
   assemblee: "Assemblée nationale",
   "assemblee-scrutins": "Scrutins de l’Assemblée nationale",
+  "assemblee-amendements": "Amendements de l’Assemblée nationale",
   senat: "Sénat",
   "senat-scrutins": "Scrutins du Sénat",
   jorf: "Journal officiel",

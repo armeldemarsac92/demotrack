@@ -152,7 +152,7 @@ public sealed class ApiTests
         await using var site = await Site.OpenAsync(Content);
         const string url = "https://exemple.test/scrutins";
         site.Fixture.Web.Files[url] = ((MemoryStream)Extrait.ZipFolder("scrutins")).ToArray();
-        var source = new Ballot(new("17", url, new(2026, 12, 1)));
+        var source = new Copy(new ScrutinsAssemblee(), new("17", url, new(2026, 12, 1)));
         Assert.Null(Assert.Single(await site.Fixture.FetchAsync(true, source)).Error);
         Assert.Null(Assert.Single(await site.Fixture.ReadAsync(source)).Error);
         await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
@@ -181,10 +181,48 @@ public sealed class ApiTests
         static string[] Voters(JsonElement ballot) => [.. ballot.GetProperty("votes").EnumerateArray().Select(v => v.GetProperty("person")).Where(p => p.ValueKind == JsonValueKind.Object).Select(p => p.GetProperty("name").GetString()!)];
     }
 
-    // Le vrai lecteur, sur un fichier d'essai.
-    private sealed class Ballot(RemoteFile file) : Source
+    // Une correction de l'amendement le remplace, sans le compter deux fois. Le calcul précédent garde l'ancienne version.
+    [Fact]
+    public async Task ADeputyListsTheAmendmentsSignedAndACorrectionReplacesTheOldOne()
     {
-        private readonly ScrutinsAssemblee reader = new();
+        await using var site = await Site.OpenAsync(Content);
+        const string url = "https://exemple.test/amendements";
+        await DeliverAsync(new(2026, 12, 1), "Adopté");
+        await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+            await db.ExecuteAsync("""UPDATE core.person_mention SET identifiers = '[{"authority": "assemblee", "value": "PA2940"}]' WHERE raw_name = 'Alix Fictive'""");
+        await site.Fixture.BuildAsync();
+        var id = (await site.GetAsync("recherche?type=personne&q=fictive")).GetProperty("data")[0].GetProperty("id").GetString();
+        Assert.Equal(("Amendement n° CE198", "Adopté", 1, 0), await ShowAsync());
+
+        await DeliverAsync(new(2026, 12, 8), "Rejeté");
+        Assert.Equal("Adopté", (await ShowAsync()).Status);
+        await site.Fixture.BuildAsync();
+        Assert.Equal(("Amendement n° CE198", "Rejeté", 1, 0), await ShowAsync());
+        Assert.Equal(new[] { 2 }, await VersionsAsync());
+        await site.Fixture.BuildAsync();
+        Assert.Equal(new[] { 1 }, await VersionsAsync());
+        Assert.Equal(("Amendement n° CE198", "Rejeté", 1, 0), await ShowAsync());
+
+        Task<int[]> VersionsAsync() => site.Fixture.ReadAsync<int>("SELECT count(*)::int FROM core.activity WHERE title = 'Amendement n° CE198'");
+        async Task<(string, string Status, int, int)> ShowAsync()
+        {
+            var shown = (await site.GetAsync($"personnes/{id}/amendements")).GetProperty("data");
+            var item = Assert.Single(shown.GetProperty("items").EnumerateArray());
+            Assert.NotEqual("", item.GetProperty("bill").GetString());
+            return (item.GetProperty("title").GetString()!, item.GetProperty("status").GetString()!, shown.GetProperty("authored").GetInt32(), shown.GetProperty("cosigned").GetInt32());
+        }
+        async Task DeliverAsync(DateOnly date, string status)
+        {
+            site.Fixture.Web.Files[url] = ((MemoryStream)Extrait.ZipFolder("amendements", text => text.Replace("\"sort\": \"Adopt\\u00e9\"", $"\"sort\": \"{status}\"", StringComparison.Ordinal))).ToArray();
+            var source = new Copy(new AmendementsAssemblee(), new("17", url, date));
+            Assert.Null(Assert.Single(await site.Fixture.FetchAsync(true, source)).Error);
+            Assert.Null(Assert.Single(await site.Fixture.ReadAsync(source)).Error);
+        }
+    }
+
+    // Le vrai lecteur, sur un fichier d'essai.
+    private sealed class Copy(Source reader, RemoteFile file) : Source
+    {
         internal override string Name => reader.Name;
         internal override string License => reader.License;
         internal override int ReaderVersion => reader.ReaderVersion;
