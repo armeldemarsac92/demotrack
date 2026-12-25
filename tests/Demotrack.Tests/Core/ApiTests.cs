@@ -137,7 +137,13 @@ public sealed class ApiTests
         Assert.Null(Assert.Single(await site.Fixture.ReadAsync(source)).Error);
         await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
             await db.ExecuteAsync("""UPDATE core.person_mention SET identifiers = '[{"authority": "assemblee", "value": "PA840159"}]' WHERE raw_name = 'Alix Fictive'""");
+        // Un scrutin lu la nuit ne paraît qu'avec le calcul publié, et repart avec lui.
+        Assert.Equal(HttpStatusCode.NotFound, (await site.Client.GetAsync("scrutins/VTANR5L17V10349")).StatusCode);
         await site.Fixture.BuildAsync();
+        var builder = new Builder(site.Fixture.Database.Source, site.Fixture.Files, site.Fixture.Clock);
+        await builder.RestoreAsync(default);
+        Assert.Equal(HttpStatusCode.NotFound, (await site.Client.GetAsync("scrutins/VTANR5L17V10349")).StatusCode);
+        await builder.RestoreAsync(default);
 
         var ballot = (await site.GetAsync("scrutins/VTANR5L17V10349")).GetProperty("data");
         Assert.All(ballot.GetProperty("tallies").EnumerateArray(), t => Assert.Equal(t.GetProperty("published").GetInt32(), t.GetProperty("named").GetInt32()));
