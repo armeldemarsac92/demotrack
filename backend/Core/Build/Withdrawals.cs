@@ -58,6 +58,9 @@ internal static class Withdrawals
     {
         var removed = await ExecuteAsync($"""
             DELETE FROM {schema}.edge e USING {schema}.episode_evidence t WHERE e.claim_id = t.claim_id AND {Withdrawn};
+            -- Un renvoi entre homonymes repose sur toutes les mentions des deux fiches : le prochain calcul le rétablit s'il tient encore.
+            DELETE FROM {schema}.edge e USING {schema}.person_member t WHERE t.person_id IN (e.from_id, e.to_id)
+                AND e.episode_id IS NULL AND e.claim_id IS NULL AND {Withdrawn};
             DELETE FROM {schema}.episode_evidence t WHERE {Withdrawn};
             DELETE FROM {schema}.person_member t WHERE {Withdrawn};
             DELETE FROM {schema}.org_member t WHERE {Withdrawn};
