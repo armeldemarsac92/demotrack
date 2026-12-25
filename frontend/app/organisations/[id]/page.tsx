@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { ArrowLeft, ArrowRight, Building2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Building2, FileText } from "lucide-react";
 import { EpisodeRows } from "@/components/episodes";
 import { ReportError } from "@/components/report";
-import { isActive, isId, PAGE_SIZE, readCore, type Organization, type Reference } from "@/lib/core";
+import { isActive, isId, PAGE_SIZE, readCore, type Organization, type Link as ProvenLink, type Reference } from "@/lib/core";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string | string[] }> };
 
@@ -22,10 +22,21 @@ export async function generateMetadata(props: Props) {
 
 const plain = (text: string) => text.normalize("NFD").replace(/[^a-z0-9]/gi, "").toLowerCase();
 
-function Links({ items }: { items: Reference[] }) {
+// Chaque lien ouvre la pièce qui l'atteste. Une même personne morale se déduit du numéro SIREN affiché.
+function Links({ items }: { items: (Reference | ProvenLink)[] }) {
   return (
     <ul className="hierarchy">
-      {items.map((item) => <li key={item.id}><Link className="text-link" href={`/organisations/${item.id}`} prefetch={false}>{item.name}</Link></li>)}
+      {items.map((item) => (
+        <li key={item.id}>
+          <Link className="text-link" href={`/organisations/${item.id}`} prefetch={false}>{item.name}</Link>
+          {"proofs" in item && (
+            <p className="proof-links">
+              <FileText size={15} aria-hidden="true" />
+              {item.proofs.map((proof, i) => <Link className="text-link" href={`/preuves/${proof}`} prefetch={false} key={proof}>Pièce{item.proofs.length > 1 && ` ${i + 1}`}<span className="visually-hidden"> : {item.name}</span></Link>)}
+            </p>
+          )}
+        </li>
+      ))}
     </ul>
   );
 }

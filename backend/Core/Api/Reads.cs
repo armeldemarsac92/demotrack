@@ -6,6 +6,8 @@ namespace Demotrack.Core.Api;
 
 internal sealed record DateShown(string? Raw, DateOnly On, string Precision);
 internal sealed record Reference(Guid Id, string Name);
+// Un lien entre deux organismes, avec les faits qui l'attestent : chacun ouvre sa pièce.
+internal sealed record LinkShown(Guid Id, string Name, Guid[] Proofs);
 
 // La pièce d'un fait. Url mène à la page exacte quand le producteur en a une, sinon au fichier.
 internal sealed record ProofShown(Guid Id, string Source, string Url, bool Exact, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string Excerpt,
@@ -24,9 +26,11 @@ internal sealed record HomonymShown(Guid Id, string Name, EpisodeShown? Latest);
 internal sealed record PersonShown(Guid Id, string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden,
     MatchShown[] Matches, HomonymShown[] Homonyms, EpisodeShown[] Episodes);
 internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? Siren, string? SirenLevel, Reference[] SameLegalUnit, bool Identified, string[] Names,
-    Reference[] Parents, Reference[] Children, long Total, EpisodeShown[] Episodes);
+    LinkShown[] Parents, LinkShown[] Children, long Total, EpisodeShown[] Episodes);
 // File et Sha256 : le fichier lu, que le repère situe. Son empreinte prouve qu'il n'a pas changé.
-internal sealed record EvidenceShown(ProofShown Proof, string File, string Sha256, EpisodeShown Episode);
+// Elle atteste une fonction, ou un lien entre deux organismes.
+internal sealed record EvidenceShown(ProofShown Proof, string File, string Sha256, EpisodeShown? Episode, StatementShown? Statement);
+internal sealed record StatementShown(string Kind, Reference From, Reference To, DateOnly? Start);
 
 // Ce que le site lit. Jamais une date de naissance : aucune requête ne touche birth_raw.
 internal static class Reads
@@ -65,6 +69,8 @@ internal static class Reads
     {
         internal ProofShown Shown => new(Id, Source, Url, Exact, License, EditionOn, CheckedOn, Locator, Excerpt, (string[])Proves, Level) { Reasons = (string[]?)Reasons };
     }
+    private sealed record LinkRow(string File, string Sha256, string Source, string? Page, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string Excerpt,
+        string Kind, Guid FromId, string From, Guid ToId, string To, DateOnly? StartsOn);
     private sealed record PersonRow(string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden);
     private sealed record OrgRow(string Name, string? Kind, string? Sector, string? Siren, bool Identified, bool Deduced, long Total, Array? Names);
 
@@ -112,27 +118,38 @@ internal static class Reads
                 (SELECT array_agg(DISTINCT m.label) FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id WHERE k.org_id = @id) AS names
             FROM {Live}.org WHERE id = @id
             """, new { id }, cancellationToken: token));
-        var links = (await db.QueryAsync<(bool Parent, Guid Id, string Name)>(new CommandDefinition($"""
-            SELECT e.from_id = @id, o.id, o.name FROM {Live}.edge e JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
+        var links = (await db.QueryAsync<(bool Parent, Guid Id, string Name, Guid Proof)>(new CommandDefinition($"""
+            SELECT e.from_id = @id, o.id, o.name, e.claim_id FROM {Live}.edge e JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
             WHERE e.kind IN ('rattachement', 'classement') AND (e.from_id = @id OR e.to_id = @id) ORDER BY o.name, o.id
             """, new { id }, cancellationToken: token))).ToArray();
         var same = org.Siren is null ? [] : await db.QueryAsync<(Guid Id, string Name)>(new CommandDefinition(
             $"SELECT id, name FROM {Live}.org WHERE siren = @Siren AND id <> @id ORDER BY name, id LIMIT {PageSize}", new { org.Siren, id }, cancellationToken: token));
         return new(id, org.Name, org.Kind, org.Sector, org.Siren, org.Siren is null ? null : org.Deduced ? "probable" : "établi", [.. same.Select(s => new Reference(s.Id, s.Name))], org.Identified, (string[]?)org.Names ?? [],
-            [.. links.Where(l => l.Parent).Select(l => new Reference(l.Id, l.Name))], [.. links.Where(l => !l.Parent).Select(l => new Reference(l.Id, l.Name))], org.Total,
+            Links(true), Links(false), org.Total,
             await EpisodesAsync(db, $"""
                 WHERE e.org_id = @id ORDER BY s.state NOT IN ('en cours', 'à venir'),
                     CASE WHEN s.state IN ('en cours', 'à venir') THEN count(*) OVER (PARTITION BY s.state IN ('en cours', 'à venir'), lower(e.title)) END,
                     CASE WHEN s.state IN ('en cours', 'à venir') THEN length(e.title) END, coalesce(e.starts_on, e.last_seen) DESC, p.family_name, e.id
                 LIMIT {PageSize} OFFSET @skip
                 """, new { id, skip = (long)(page - 1) * PageSize }, token));
+
+        LinkShown[] Links(bool parent) => [.. links.Where(l => l.Parent == parent).GroupBy(l => (l.Id, l.Name)).Select(l => new LinkShown(l.Key.Id, l.Key.Name, [.. l.Select(x => x.Proof).Distinct()]))];
     }
 
     // La pièce seule, avec le fait qu'elle atteste. Vide quand elle a été retirée ou remplacée.
     internal static async Task<EvidenceShown?> EvidenceAsync(NpgsqlConnection db, Guid id, CancellationToken token)
     {
         var row = await db.QueryFirstOrDefaultAsync<ProofRow>(new CommandDefinition($"{Proofs} WHERE v.claim_id = @id ORDER BY v.episode_id LIMIT 1", new { id }, cancellationToken: token));
-        return row is null ? null : new(row.Shown, row.File, row.Sha256, (await EpisodesAsync(db, "WHERE e.id = @episode", new { episode = row.EpisodeId }, token))[0]);
+        if (row is not null)
+            return new(row.Shown, row.File, row.Sha256, (await EpisodesAsync(db, "WHERE e.id = @episode", new { episode = row.EpisodeId }, token))[0], null);
+        var link = await db.QueryFirstOrDefaultAsync<LinkRow>(new CommandDefinition($"""
+            SELECT d.url AS file, d.sha256, e.source, c.attributes->>'page' AS page, d.license, d.published_on AS editionOn, (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn,
+                e.locator, e.excerpt, e.kind, e.from_id AS fromId, a.name AS "from", e.to_id AS toId, b.name AS "to", e.starts_on AS startsOn
+            FROM {Live}.edge e JOIN core.document d ON d.id = e.document_id JOIN {Live}.org a ON a.id = e.from_id JOIN {Live}.org b ON b.id = e.to_id
+            LEFT JOIN core.claim c ON c.id = e.claim_id WHERE e.claim_id = @id ORDER BY e.id LIMIT 1
+            """, new { id }, cancellationToken: token));
+        return link is null ? null : new(new(id, link.Source, link.Page ?? link.File, link.Page is not null, link.License, link.EditionOn, link.CheckedOn, link.Locator, link.Excerpt, ["lien"], "établi"),
+            link.File, link.Sha256, null, new(link.Kind, new(link.FromId, link.From), new(link.ToId, link.To), link.StartsOn));
     }
 
     private static async Task<EpisodeShown[]> EpisodesAsync(NpgsqlConnection db, string filter, object parameters, CancellationToken token)
