@@ -136,8 +136,9 @@ internal static class Reads
             WHERE (e.kind IN ('rattachement', 'classement') OR e.kind = 'ministère' AND NOT EXISTS (SELECT FROM {Live}.edge d WHERE d.from_id = e.from_id AND d.kind IN ('rattachement', 'classement')))
                 AND (e.from_id = @id OR e.to_id = @id)
             -- Un programme budgétaire ou une catégorie n'est pas une tutelle : le ministère qui les porte l'est.
-            UNION SELECT true, o.id, o.name, least(e.last_seen, f.last_seen), least(e.last_seen, f.last_seen) >= {Recent} FROM {Live}.edge e
+            UNION SELECT true, o.id, o.name, least(e.last_seen, f.last_seen), least(e.last_seen, f.last_seen) >= {Recent}, proof FROM {Live}.edge e
                 JOIN {Live}.org p ON p.id = e.to_id AND p.kind IN ('{Operateurs.Kind}', '{Operateurs.Category.Replace("'", "''")}') JOIN {Live}.edge f ON f.from_id = p.id AND f.kind = 'rattachement' JOIN {Live}.org o ON o.id = f.to_id
+                CROSS JOIN LATERAL unnest(ARRAY[e.claim_id, f.claim_id]) proof
             WHERE e.from_id = @id AND e.kind = 'rattachement' ORDER BY 3, 2
             """, new { id }, cancellationToken: token))).ToArray();
         // Un service de l'annuaire : la première et la dernière édition où il figure.
