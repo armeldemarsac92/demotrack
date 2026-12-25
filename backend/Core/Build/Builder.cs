@@ -38,12 +38,13 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
             """, new { now = started }, cancellationToken: token));
         try
         {
-            var precision = await ComputeAsync(db, token);
+            var (precision, lookup) = await ComputeAsync(db, token);
             Step("mesurer");
             var previous = Measures.FromJson(await db.ExecuteScalarAsync<string?>(new CommandDefinition(
                 "SELECT measures::text FROM core.build WHERE state = 'publié'", cancellationToken: token)));
             var measures = await Measures.TakeAsync(db, Next, precision, token) with
             {
+                Names = lookup,
                 Manual = Pairs is null ? null : await Golden.TakeAsync(db, Next, Pairs, token),
                 Appointments = Expected is null ? null : await Appointments.TakeAsync(db, Expected, token)
             };
@@ -114,8 +115,8 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
         throw new BuildInProgressException();
     }
 
-    // Rend la précision mesurée du rapprochement, quand le répertoire est là.
-    private async Task<Precision?> ComputeAsync(NpgsqlConnection db, CancellationToken token)
+    // Rend la précision mesurée du rapprochement, quand le répertoire est là, et la part de noms d'organismes identifiés.
+    private async Task<(Precision?, Lookup)> ComputeAsync(NpgsqlConnection db, CancellationToken token)
     {
         Step("lire");
         var inputs = await Inputs.LoadAsync(db, token);
@@ -198,7 +199,7 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
             .Select(table => $"{Next}.{table}")), transaction: transaction, commandTimeout: 0, cancellationToken: token));
         await transaction.CommitAsync(token);
         Step("précision");
-        return Precision.Measure(population, rarity);
+        return (Precision.Measure(population, rarity), OrganizationCard.Count(organizations));
 
         static IEnumerable<(string Kind, Guid Id, string Text, string Normalized, float Weight)> Texts(string kind, Guid id, float weight, params string?[] texts) =>
             texts.OfType<string>().Select(text => (kind, id, text, Names.Label(text), weight));

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Demotrack.Core.Reading;
 
 namespace Demotrack.Core.Build;
@@ -6,7 +7,30 @@ namespace Demotrack.Core.Build;
 internal sealed record OrganizationMember(Organization Mention, bool Established, string[] Reasons);
 
 // Une fiche d'organisme. Identified est faux pour un simple libellé, qu'aucune source n'identifie.
-internal sealed record OrganizationCard(string Name, string? Kind, string? Siren, bool Identified, OrganizationMember[] Members);
+internal sealed record OrganizationCard(string Name, string? Kind, string? Siren, bool Identified, OrganizationMember[] Members)
+{
+    // Plusieurs organismes d'un répertoire portent ce nom.
+    internal bool Ambiguous { get; init; }
+
+    // Les noms qu'aucune autre source n'identifie : combien le répertoire en rattache.
+    internal static Lookup Count(IEnumerable<OrganizationCard> cards)
+    {
+        var (linked, ambiguous, unknown) = (0L, 0L, 0L);
+        foreach (var card in cards)
+        {
+            var asked = card.Members.Where(m => m.Mention.Identifiers.Length == 0).Select(m => m.Mention.Label).Distinct().Count();
+            if (card.Members.Any(m => m.Mention.Attributes.ContainsKey(Organizations.Asked)))
+                linked += asked;
+            else if (card.Ambiguous)
+                ambiguous += asked;
+            else if (!card.Identified)
+                unknown += asked;
+        }
+        return new(linked, ambiguous, unknown);
+    }
+}
+
+internal sealed record Lookup(long Linked, long Ambiguous, long Unknown);
 
 // Réunit les mentions d'organismes : même identifiant, puis même nom. Fonction pure.
 internal static class Organizations
@@ -14,9 +38,18 @@ internal static class Organizations
     // Les répertoires où deux numéros désignent toujours deux organismes. Ailleurs, un même ministère change de numéro à chaque législature.
     private static readonly string[] Registries = ["dila", "siren", "insee:COMM", "insee:DEP", "insee:REG"];
 
+    // Une réponse de répertoire : le nom qui a été demandé, et si d'autres réponses n'ont pas été vues.
+    internal const string Asked = "nom_demande";
+    internal const string Partial = "liste_partielle";
+    internal const string Closed = "fermé_le";
+
     internal static OrganizationCard[] Build(IReadOnlyList<Organization> mentions, Overrides overrides)
     {
-        mentions = [.. mentions.OrderBy(m => m.Id)];
+        // Une réponse n'est pas une fiche : elle n'entre que dans celle du nom qu'elle identifie.
+        mentions = [.. mentions.OrderBy(m => m.Attributes.ContainsKey(Asked)).ThenBy(m => m.Id)];
+        var cited = mentions.TakeWhile(m => !m.Attributes.ContainsKey(Asked)).Count();
+        var answers = Enumerable.Range(cited, mentions.Count - cited).ToLookup(i => mentions[i].Attributes[Asked]);
+        var ambiguous = new HashSet<int>();
         var index = mentions.Select((m, i) => (m.Id, i)).ToDictionary(m => m.Id, m => m.i);
         var of = mentions.Select((_, i) => new List<int> { i }).ToArray();
         var reasons = new string?[mentions.Count];
@@ -26,12 +59,12 @@ internal static class Organizations
         foreach (var (first, second) in Known(overrides.Joined))
             Join([first, second], "décision manuelle", true);
         // Le premier identifiant est le plus précis : deux services au même SIREN restent deux fiches.
-        foreach (var same in Enumerable.Range(0, mentions.Count).Where(i => mentions[i].Identifiers.Length > 0).GroupBy(i => mentions[i].Identifiers[0]))
+        foreach (var same in Enumerable.Range(0, cited).Where(i => mentions[i].Identifiers.Length > 0).GroupBy(i => mentions[i].Identifiers[0]))
             Join([.. same], $"même identifiant officiel ({same.Key.Authority} {same.Key.Value})", true);
 
-        var names = mentions.Select(m => OrgNames.Read(m.Label)).ToArray();
+        var names = mentions.Take(cited).Select(m => OrgNames.Read(m.Label)).ToArray();
         var acronyms = OrgNames.Acronyms(names);
-        foreach (var same in Enumerable.Range(0, mentions.Count).GroupBy(i => (Key: acronyms.GetValueOrDefault(names[i].Key, names[i].Key), names[i].Place)).Where(g => g.Key.Key.Length > 0)
+        foreach (var same in Enumerable.Range(0, cited).GroupBy(i => (Key: acronyms.GetValueOrDefault(names[i].Key, names[i].Key), names[i].Place)).Where(g => g.Key.Key.Length > 0)
             .SelectMany(g => g.Where(i => names[i].Form is not null).GroupBy(i => names[i].Form).Count() > 1 ? g.GroupBy(i => names[i].Form).Select(f => f.ToArray()) : [[.. g]]))
         {
             var reason = same.Select(i => Names.Label(mentions[i].Label)).Distinct().Count() == 1 ? "même libellé" : "même nom, écrit autrement";
@@ -45,8 +78,26 @@ internal static class Organizations
             if (identified.Count(g => Registries.Contains(mentions[g[0]].Identifiers[0].Authority)) < 2
                 && identified.GroupBy(g => mentions[g[0]].Kind).All(kind => kind.Count() == 1))
                 Join([.. groups.OrderByDescending(g => mentions[g[0]].Identifiers.Length > 0).SelectMany(g => g)], reason, false);
+            if (identified.Length == 0)
+                Identify([.. same]);
         }
-        return [.. of.Distinct().Select(Card)];
+        foreach (var same in Enumerable.Range(0, mentions.Count).Where(i => (i < cited || of[i].Count > 1) && mentions[i].Identifiers.FirstOrDefault()?.Authority == "siren").GroupBy(i => mentions[i].Identifiers[0].Value))
+            Join([.. same], $"même identifiant officiel (siren {same.Key})", true);
+        return [.. of.Distinct().Where(members => members.Any(i => i < cited)).Select(Card)];
+
+        // Un seul organisme du répertoire porte ce nom, avec une nature juridique compatible.
+        void Identify(int[] same)
+        {
+            var name = names[same[0]] with { Key = acronyms.GetValueOrDefault(names[same[0]].Key, names[same[0]].Key) };
+            var form = same.Select(i => names[i].Form).FirstOrDefault(f => f is not null);
+            var found = answers[name.Asked].Where(i => OrgNames.Fits(form, mentions[i].Attributes["nature_juridique"])
+                // Un organisme fermé avant le début de la fonction n'est pas celui où elle est exercée.
+                && !(mentions[i].Attributes.GetValueOrDefault(Closed) is { } closed && DateOnly.Parse(closed, CultureInfo.InvariantCulture) < same.Max(s => mentions[s].Held))).ToArray();
+            if (found is [var only] && !mentions[only].Attributes.ContainsKey(Partial))
+                Join([only, .. same], "seul organisme de ce nom dans le répertoire", false);
+            else if (found.Length > 0)
+                ambiguous.Add(same[0]);
+        }
 
         IEnumerable<(int First, int Second)> Known(IEnumerable<(Guid First, Guid Second)> pairs) =>
             pairs.Where(p => index.ContainsKey(p.First) && index.ContainsKey(p.Second)).Select(p => (index[p.First], index[p.Second]));
@@ -73,12 +124,12 @@ internal static class Organizations
         {
             // Le nom affiché vient d'un répertoire si possible, sinon de l'écriture la plus fréquente.
             var writings = members.GroupBy(i => mentions[i].Label).ToDictionary(g => g.Key, g => g.Count());
-            var shown = members.Select(i => mentions[i]).OrderByDescending(m => Registries.Contains(m.Identifiers.FirstOrDefault()?.Authority))
+            var shown = members.Where(i => i < cited).Select(i => mentions[i]).OrderByDescending(m => Registries.Contains(m.Identifiers.FirstOrDefault()?.Authority))
                 .ThenByDescending(m => m.Identifiers.Length > 0).ThenByDescending(m => writings[m.Label]).ThenBy(m => m.Label, StringComparer.Ordinal).First();
             var sirens = members.SelectMany(i => mentions[i].Identifiers).Where(i => i.Authority == "siren").Select(i => i.Value).Distinct().Take(2).ToArray();
             return new(shown.Label, shown.Kind, sirens is [var siren] ? siren : null, members.Any(i => mentions[i].Identifiers.Length > 0),
                 [.. members.Order().Select(i => new OrganizationMember(mentions[i], members.Count == 1 || established[i] || mentions[i].Identifiers.Length > 0,
-                    reasons[i] is { } reason ? [reason] : []))]);
+                    reasons[i] is { } reason ? [reason] : []))]) { Ambiguous = members.Any(ambiguous.Contains) };
         }
     }
 }
