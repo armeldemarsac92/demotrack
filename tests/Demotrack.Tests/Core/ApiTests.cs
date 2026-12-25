@@ -60,6 +60,37 @@ public sealed class ApiTests
     }
 
     [Fact]
+    public async Task APathTakesTheFewestLinksAndNeverACardLinkedToEverybody()
+    {
+        // Alix et Paul n'ont en commun que Jean. Le Grand service relie aussi Alix à Zoé, mais il relie tout le monde.
+        var crowd = string.Join('\n', Enumerable.Range(0, 200).Select(i => $"{100 + i};{Letters(i)};Foule{Letters(i)};F{i};Agent;Grand service;2020"));
+        await using var site = await Site.OpenAsync($"""
+            1;Alix;Fictive;P1;Directrice;Service A;2020
+            2;Jean;Exemple;P2;Chef;Service A;2019
+            3;Jean;Exemple;P2;Conseiller;Bureau B;2021
+            4;Paul;Témoin;P3;Membre;Bureau B;2022
+            5;Alix;Fictive;P1;Agent;Grand service;2020
+            6;Zoé;Ailleurs;P4;Agent;Grand service;2020
+            {crowd}
+            """);
+        Assert.Equal(["Alix Fictive", "Service A", "Jean Exemple", "Bureau B", "Paul Témoin"], await PathAsync("Fictive", "Témoin"));
+        Assert.Equal(["Paul Témoin", "Bureau B", "Jean Exemple", "Service A", "Alix Fictive"], await PathAsync("Témoin", "Fictive"));
+        Assert.Equal(["Alix Fictive", "Grand service"], await PathAsync("Fictive", "Grand service"));
+        Assert.Empty(await PathAsync("Fictive", "Ailleurs"));
+        Assert.Empty(await PathAsync("Fictive", "Fictive"));
+        Assert.Equal(HttpStatusCode.NotFound, await site.StatusAsync($"chemin?de={Guid.NewGuid()}&a={Guid.NewGuid()}", "\"\""));
+
+        static string Letters(int i) => $"{(char)('a' + i / 26)}{(char)('a' + i % 26)}";
+        async Task<string?> FindAsync(string name) => (await site.GetAsync($"recherche?q={Uri.EscapeDataString(name)}")).GetProperty("data").EnumerateArray().First(f => f.GetProperty("name").GetString()!.EndsWith(name)).GetProperty("id").GetString();
+        async Task<string[]> PathAsync(string from, string to)
+        {
+            var steps = (await site.GetAsync($"chemin?de={await FindAsync(from)}&a={await FindAsync(to)}")).GetProperty("data").GetProperty("steps").EnumerateArray().ToArray();
+            Assert.All(steps, step => Assert.NotEmpty(step.GetProperty("episodes")[0].GetProperty("proofs").EnumerateArray()));
+            return steps.Length == 0 ? [] : [steps[0].GetProperty("from").GetProperty("name").GetString()!, .. steps.Select(step => step.GetProperty("to").GetProperty("name").GetString()!)];
+        }
+    }
+
+    [Fact]
     public async Task AnOrganizationJoinedByItsNameSaysSoAndAManualDecisionToo()
     {
         await using var site = await Site.OpenAsync("1;Alix;Fictive;P1;Directrice;Service A;2020\n2;Jean;Exemple;P2;Chef;SERVICE A;2019");

@@ -280,6 +280,9 @@ h3, h4 { line-height: 1.28; }
 .filter { border: 1px solid #a6b3a5; border-radius: 20px; padding: 6px 12px; font-size: .89rem; font-weight: 620; text-decoration: none; }
 .filter:hover { background: var(--soft); }
 .filter[aria-current] { border-color: var(--forest); color: var(--white); background: var(--forest); }
+.path { margin-top: 30px; }
+.path > li + li { margin-top: 26px; }
+.path h2 { font-size: 1.35rem; }
 .pagination { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; margin-top: 24px; color: var(--muted); font-size: .88rem; }
 .pagination > :first-child { justify-self: start; }
 .pagination > :last-child { justify-self: end; }
