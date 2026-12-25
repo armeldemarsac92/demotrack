@@ -23,6 +23,9 @@ internal abstract class Source
     internal abstract string License { get; }
     internal virtual TimeSpan Every => TimeSpan.FromDays(1);
 
+    // L'accord d'Armel pour envoyer cette source au LLM, daté dans docs/catalogue-des-sources.md.
+    internal virtual bool Sendable => false;
+
     // Le temps laissé au producteur avant chaque requête.
     internal virtual TimeSpan Pause => TimeSpan.Zero;
 

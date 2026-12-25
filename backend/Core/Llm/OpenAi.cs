@@ -18,9 +18,10 @@ internal sealed class OpenAi(HttpClient client, string key, string project, bool
 
     public string Model => "gpt-6-luna";
 
-    // Sans clé, aucun envoi n'est possible.
+    // Sans clé, ou avec le jeu d'exemple, aucun envoi n'est possible.
     internal static OpenAi? Create(HttpClient client, IConfiguration configuration) =>
         configuration["OPENAI_API_KEY"] is { Length: > 0 } key && configuration["Demotrack:OpenAi:Project"] is { Length: > 0 } project
+            && configuration["Demotrack:Sample"] is not { Length: > 0 }
             ? new(client, key, project, configuration["Demotrack:OpenAi:Region"] != "Global") : null;
 
     // Un jeton couvre au moins un octet. Au-delà de cette taille, le tarif change : aucun texte n'en approche.

@@ -25,6 +25,9 @@ services:
       Demotrack__Files: /fichiers
       Demotrack__Sample: ${DEMOTRACK_SAMPLE-/app/Exemple}
       Demotrack__Night: ${DEMOTRACK_NIGHT:-03:00}
+      # Sans ces deux valeurs, rien n'est envoyé au LLM.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      Demotrack__OpenAi__Project: ${Demotrack__OpenAi__Project:-}
       Telemetry__Console: ${DEMOTRACK_OTEL_CONSOLE:-false}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     volumes:

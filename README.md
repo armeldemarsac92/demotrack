@@ -33,7 +33,7 @@ docker compose logs -f application
 
 | Commande | Effet |
 | --- | --- |
-| `fetch [source]` | Collecte et lit une source, ou toutes. |
+| `fetch [source]` | Collecte et lit une source, ou toutes. `fetch llm` relève les réponses du LLM et envoie les questions nouvelles. |
 | `build` | Recalcule tout et publie, si les mesures sont bonnes. |
 | `build précédent` | Remet en ligne la version précédente. |
 | `build forcer <motif>` | Publie malgré une mesure insuffisante. |

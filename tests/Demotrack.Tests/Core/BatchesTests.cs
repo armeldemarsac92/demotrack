@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Dapper;
+using Demotrack.Core.Build;
 using Demotrack.Core.Llm;
 using Xunit;
 
@@ -64,6 +65,34 @@ public sealed partial class BatchesTests
         Assert.Equal(1, (await batches.AskAsync([Ask("c")], default)).Refused);
         fixture.Clock.Now = fixture.Clock.Now.AddDays(1);
         Assert.Equal(1, (await batches.AskAsync([Ask("c")], default)).Sent);
+    }
+
+    // Du nom cité à la fiche : la question part, la réponse sert au calcul suivant.
+    [Fact]
+    public async Task AnAnsweredDilemmaIdentifiesTheOrganizationInTheNextBuild()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.DeliverAsync("hatvp", new(2026, 12, 1), "1;Alix;Fictive;;Directrice;Exemple;2020-01-01");
+        await fixture.DeliverAsync("entreprises", new(2026, 12, 1), "2;Bo;Fictif;;Gérant;Autre;2020-01-01");
+        await using var db = await fixture.Database.Source.OpenConnectionAsync();
+        await db.ExecuteAsync("""
+            INSERT INTO core.org_mention (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, label, identifiers, attributes)
+            SELECT gen_random_uuid(), source, 'exemple:' || s, s, document_id, 'l', 'e', first_seen, last_seen, 'EXEMPLE', jsonb_build_array(jsonb_build_object('authority', 'siren', 'value', s)), '{"nom_demande":"exemple"}'
+            FROM core.org_mention, unnest(ARRAY['111111118', '222222226']) s WHERE source = 'entreprises'
+            """);
+        var provider = new FakeProvider();
+        Assert.Equal(1, (await Dilemma.AskAsync(fixture.Database.Source, provider, fixture.Clock, default)).Sent);
+        var input = provider.Lots.Values.Single().Values.Single().Input;
+        Assert.DoesNotContain("Fictive", input);
+        await fixture.BuildAsync();
+        Assert.Empty(await fixture.ReadAsync<string>("SELECT siren FROM live.org WHERE siren IS NOT NULL"));
+        provider.Answer(input, """{"choix":"222222226"}""");
+        await Dilemma.AskAsync(fixture.Database.Source, provider, fixture.Clock, default);
+        await fixture.BuildAsync();
+        Assert.Equal(["222222226"], await fixture.ReadAsync<string>("SELECT siren FROM live.org WHERE siren IS NOT NULL"));
+        var first = await fixture.DumpAsync("live");
+        await fixture.BuildAsync();
+        Assert.Equal(first, await fixture.DumpAsync("live"));
     }
 
     // Le contrat d'OpenAI, rejoué : envoi du fichier, création du lot, relève du résultat.

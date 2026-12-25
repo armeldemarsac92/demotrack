@@ -150,7 +150,7 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
                 "personne", personIds[h.First], "personne", personIds[h.Second], h.Score, new[] { h.Reason } }));
 
         Step("organismes");
-        var organizations = Organizations.Build(inputs.Organizations, overrides);
+        var organizations = Organizations.Build(inputs.Organizations, overrides, await Dilemma.LoadAsync(db, token));
         var orgIds = await AddressAsync("org", [.. organizations.Select(card => card.Members.Select(m => m.Mention.Id).ToArray())]);
         await WriteAsync("org", ["id", "name", "kind", "siren", "identified", "overridden"],
             organizations.Select((card, i) => new object?[] { orgIds[i], card.Name, card.Kind, card.Siren, card.Identified, card.Members.Any(m => touched.Contains(m.Mention.Id)) }));

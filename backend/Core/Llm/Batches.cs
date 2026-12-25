@@ -32,7 +32,10 @@ internal interface IBatchProvider
     Task<Lot?> FindAsync(Guid lot, CancellationToken token);
 }
 
-internal sealed record Asked(IReadOnlyDictionary<Question, JsonElement> Answers, int Sent, int Waiting, int Refused, IReadOnlyList<string> Problems);
+internal sealed record Asked(IReadOnlyDictionary<Question, JsonElement> Answers, int Sent, int Waiting, int Refused, IReadOnlyList<string> Problems)
+{
+    internal string Report() => string.Join(" ", [$"LLM : {Answers.Count} réponse(s), {Sent} question(s) envoyée(s), {Waiting} en attente, {Refused} refusée(s) par la limite du jour.", .. Problems]);
+}
 
 // Le seul point d'entrée vers le LLM. Rend les réponses déjà connues, relève les lots terminés et envoie ce qui manque.
 // Une question est réservée en base avant l'envoi, avec son coût maximal : ni un arrêt ni une panne ne la font payer deux fois.

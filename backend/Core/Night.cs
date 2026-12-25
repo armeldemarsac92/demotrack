@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Dapper;
 using Demotrack.Core.Build;
 using Demotrack.Core.Collect;
+using Demotrack.Core.Llm;
 using Demotrack.Core.Reading;
 using Npgsql;
 
@@ -13,6 +14,7 @@ internal sealed class Night(NpgsqlDataSource database, FileStore files, HttpClie
 {
     internal string? Pairs { get; init; }
     internal string? Expected { get; init; }
+    internal IBatchProvider? Llm { get; init; }
 
     private static readonly TimeZoneInfo Paris = TimeZoneInfo.FindSystemTimeZoneById("Europe/Paris");
 
@@ -64,6 +66,16 @@ internal sealed class Night(NpgsqlDataSource database, FileStore files, HttpClie
         foreach (var result in await new Reader(database, files).RunAsync(sources, token))
             logger.Log(result.Error is null ? LogLevel.Information : LogLevel.Error,
                 "Lecture {Source} : {Documents} fichier(s). {Error}", result.Source, result.Documents, result.Error);
+        // Les réponses arrivent en un jour au plus : le calcul se sert de celles qui sont là, et se passe des autres.
+        if (Llm is not null)
+            try
+            {
+                logger.LogInformation("{Report}", (await Dilemma.AskAsync(database, Llm, clock, token)).Report());
+            }
+            catch (Exception failure) when (!token.IsCancellationRequested)
+            {
+                logger.LogError(failure, "Les questions au LLM ont échoué.");
+            }
         await new Builder(database, files, clock) { Report = report => logger.LogInformation("{Report}", report), Pairs = Pairs, Expected = Expected }.RunAsync(token);
         logger.LogInformation("Nuit terminée en {Duration}.", watch.Elapsed);
     }
