@@ -123,6 +123,10 @@ public sealed class EpisodesTests
             Assert.Equal([2, 2], episodes.Select(e => e.Proofs.Length));
             Assert.All(episodes, e => Assert.Equal((Archives, "Ministre"), (e.Org!.Value, e.Title)));
         }
+        // Deux prises de fonctions à huit jours d'écart : chaque acte rejoint la plus proche.
+        Placed[] close = [Office("Ministre", "2025-10-05", "2025-10-10"), Office("Ministre", "2025-10-13", "2026-02-26"),
+            Deduced(Act("ministre de l'intérieur", "ACTE3", "2025-10-05"), Archives), Deduced(Act("ministre de l'intérieur", "ACTE4", "2025-10-12"), Archives)];
+        Assert.Equal([("2025-10-05", "ACTE3"), ("2025-10-13", "ACTE4")], Episodes.Build(close).Select(e => (e.Start!.Raw!, e.Proofs[1].Fact.Key)).Order());
         // Sans autre pièce, l'organisme déduit reste.
         Assert.Equal(Archives, Assert.Single(Episodes.Build([Deduced(acts[0], Archives)])).Org);
     }

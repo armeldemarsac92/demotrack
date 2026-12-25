@@ -112,17 +112,20 @@ internal static class Episodes
 
     // Une pièce qui ne nomme pas l'organisme à part (« ministre de l'intérieur ») dit la même fonction que celle qui a commencé
     // au même moment, si l'une et l'autre emploient les mêmes mots. Entre plusieurs candidates
-    // du même organisme, celle au début le plus précis. Entre plusieurs organismes, aucune.
+    // du même organisme, celle au début le plus précis, puis le plus proche. Entre plusieurs organismes, celui déduit de la fonction, sinon aucun.
+    // Un acte déjà réuni à une ligne d'annuaire sans date suit la même règle, dans son seul organisme.
     private static void JoinSameStart(List<List<Placed>> episodes)
     {
-        foreach (var bare in episodes.Where(e => e[0].Unnamed).OrderBy(e => e.Min(f => f.Fact.Id)).ToArray())
+        foreach (var bare in episodes.Where(e => e[0].Unnamed || e.All(f => f.Start is null) && e.Any(f => f.Signed is not null && !f.EndsOffice)).OrderBy(e => e.Min(f => f.Fact.Id)).ToArray())
         {
-            var found = (from named in episodes where !named[0].Unnamed && named.Any(n => bare.Any(b => StartTogether(n, b))) && !named.Any(n => bare.Any(b => Contradicts(n, b)))
-                         let share = named[0].Function == bare[0].Function || named[0].Org == bare[0].Org && named[0].Function.Split(' ').All(bare[0].Function.Split(' ').Contains) ? 1 : Covered(bare[0], named[0]) < 2 / 3.0 ? 0 : Share(named[0], bare[0]) where share >= 0.5 select (named, share)).ToArray();
+            var found = (from named in episodes where named != bare && !named[0].Unnamed && (bare[0].Unnamed || named[0].Org == bare[0].Org) && named.Any(n => bare.Any(b => StartTogether(n, b))) && !named.Any(n => bare.Any(b => Contradicts(n, b)))
+                         let share = (named[0].Org == bare[0].Org ? 1 : 0) + (named[0].Function == bare[0].Function ? 1 : Covered(bare[0], named[0]) < 2 / 3.0 ? -1 : Share(named[0], bare[0])) where share >= 0.5 select (named, share)).ToArray();
             if (found.Where(f => f.share == found.Max(o => o.share)).GroupBy(f => f.named[0].Org).ToArray() is [var same])
-                Join(episodes, same.MinBy(f => (f.named.Min(n => n.Start?.Rank ?? 3), f.named.Min(n => n.Fact.Id))).named, bare);
+                Join(episodes, found.Where(f => f.named[0].Org == same.Key).MinBy(f => f.named.Where(n => n.Start is not null).Min(n => (n.Start!.Rank, Far(n.Start.On, bare), n.Fact.Id))).named, bare);
         }
     }
+
+    private static int Far(DateOnly start, List<Placed> bare) => bare.Min(b => Began(b) is { } began ? Math.Abs(began.On.DayNumber - start.DayNumber) : int.MaxValue);
 
     // Un acte de nomination est signé au plus un mois avant ou après la prise de fonctions.
     private static bool StartTogether(Placed named, Placed bare) => named.Start is { } start && !bare.EndsOffice
