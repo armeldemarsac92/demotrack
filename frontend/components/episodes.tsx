@@ -24,12 +24,18 @@ export function OfficialLink({ proof }: { proof: Proof }) {
   );
 }
 
-function Proofs({ proofs }: { proofs: Proof[] }) {
+// Sans le contexte visuel, « Voir la preuve » répété dix fois ne dit pas de quoi : le titre suit, pour les lecteurs d'écran.
+function Of({ episode }: { episode: Episode }) {
+  return <span className="visually-hidden"> : {capital(episode.title)}</span>;
+}
+
+function Proofs({ episode }: { episode: Episode }) {
+  const { proofs } = episode;
   return (
     <details className="evidence">
       <summary>
         <FileText size={17} aria-hidden="true" />
-        {proofs.length === 1 ? "Voir la preuve" : `Voir les ${proofs.length} preuves`}
+        {proofs.length === 1 ? "Voir la preuve" : `Voir les ${proofs.length} preuves`}<Of episode={episode} />
         <span className="evidence-sources">{[...new Set(proofs.map(producer))].join(" · ")}</span>
         <ChevronDown className="evidence-chevron" size={17} aria-hidden="true" />
       </summary>
@@ -40,7 +46,7 @@ function Proofs({ proofs }: { proofs: Proof[] }) {
             <blockquote>{proof.excerpt}</blockquote>
             <p className="proof-links">
               <OfficialLink proof={proof} />
-              <Link className="text-link" href={`/preuves/${proof.id}`} prefetch={false}>Détail de la pièce</Link>
+              <Link className="text-link" href={`/preuves/${proof.id}`} prefetch={false}>Détail de la pièce<Of episode={episode} /></Link>
             </p>
           </li>
         ))}
@@ -70,7 +76,7 @@ export function CareerStep({ episode }: { episode: Episode }) {
       {episode.employer && <p>Auprès de <Link className="text-link" href={`/personnes/${episode.employer.id}`} prefetch={false}>{episode.employer.name}</Link></p>}
       <p className="episode-period">{showPeriod(episode)}</p>
       <Doubt episode={episode} />
-      <Proofs proofs={episode.proofs} />
+      <Proofs episode={episode} />
     </li>
   );
 }
@@ -88,7 +94,7 @@ export function EpisodeRows({ episodes, people = false }: { episodes: Episode[];
           <Doubt episode={episode} />
           <p className="proof-links">
             <FileText size={15} aria-hidden="true" />
-            {episode.proofs.map((proof) => <Link className="text-link" href={`/preuves/${proof.id}`} prefetch={false} key={proof.id}>{producer(proof)}</Link>)}
+            {episode.proofs.map((proof) => <Link className="text-link" href={`/preuves/${proof.id}`} prefetch={false} key={proof.id}><span className="visually-hidden">Pièce </span>{producer(proof)}<Of episode={episode} /></Link>)}
           </p>
         </li>
       ))}

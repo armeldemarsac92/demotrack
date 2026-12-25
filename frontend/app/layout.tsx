@@ -29,13 +29,14 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
             </nav>
           </div>
         </header>
-        <main className="site-main" id="contenu">{children}</main>
+        <main className="site-main" id="contenu" tabIndex={-1}>{children}</main>
         <footer className="site-footer">
           <div className="frame footer-inner">
             <div><Brand /><p>Annuaire documenté de l’État</p></div>
             <nav aria-label="Navigation de pied de page">
               <Link href="/methode">Sources et méthode</Link>
               <Link href="/methode#rectification">Signaler une erreur</Link>
+              <Link href="/accessibilite">Accessibilité : non conforme</Link>
             </nav>
           </div>
         </footer>
