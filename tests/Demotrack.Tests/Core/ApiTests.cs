@@ -242,6 +242,12 @@ public sealed class ApiTests
         await site.Fixture.BuildAsync();
         Assert.Equal(1, await AuthoredAsync());
 
+        // Deux corrections lues avant le même calcul : seule la dernière paraît.
+        await DeliverAsync(new(2026, 12, 23), "Adopté");
+        await DeliverAsync(new(2026, 12, 24), "Retiré");
+        await site.Fixture.BuildAsync();
+        Assert.Equal(("Amendement n° CE198", "Retiré", 1, 0), await ShowAsync());
+
         async Task<int> AuthoredAsync() => (await site.GetAsync($"personnes/{id}/amendements")).GetProperty("data").GetProperty("authored").GetInt32();
         Task<int[]> VersionsAsync() => site.Fixture.ReadAsync<int>("SELECT count(*)::int FROM core.activity WHERE title = 'Amendement n° CE198'");
         async Task<(string, string Status, int, int)> ShowAsync()
