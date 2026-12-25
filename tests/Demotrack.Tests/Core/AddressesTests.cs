@@ -57,4 +57,21 @@ public sealed class AddressesTests
         Assert.NotEmpty(first);
         Assert.Equal(first, await fixture.DumpAsync("live"));
     }
+
+    [Fact]
+    public async Task ANewReaderVersionKeepsEveryAddress()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        const string content = "1;Alix;Fictive;P1;Directrice;Service A;2020\n2;Jean;Exemple;;Chef;Service B;2019";
+        const string cards = "SELECT name || ' ' || id FROM live.person UNION ALL SELECT name || ' ' || id FROM live.org ORDER BY 1";
+        const string mentions = "SELECT mention_id::text FROM live.person_member UNION ALL SELECT mention_id::text FROM live.org_member ORDER BY 1";
+        await fixture.DeliverAsync("essai", new(2026, 12, 1), content);
+        await fixture.BuildAsync();
+        var (before, read) = (await fixture.ReadAsync<string>(cards), await fixture.ReadAsync<string>(mentions));
+
+        await fixture.ReadAsync(new FakeSource("essai") { Version = 2, Added = "grade" });
+        await fixture.BuildAsync();
+        Assert.Empty(read.Intersect(await fixture.ReadAsync<string>(mentions)));
+        Assert.Equal(before, await fixture.ReadAsync<string>(cards));
+    }
 }

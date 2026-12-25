@@ -7,8 +7,12 @@ namespace Demotrack.Core.Build;
 internal sealed record Yesterday(IReadOnlyDictionary<Guid, Guid> Members, IReadOnlyDictionary<Guid, Guid> Redirects)
 {
     internal static async Task<Yesterday> LoadAsync(NpgsqlConnection db, string kind, CancellationToken token) => new(
-        (await db.QueryAsync<(Guid, Guid)>(new CommandDefinition($"SELECT mention_id, {kind}_id FROM {Database.Live}.{kind}_member",
-            commandTimeout: 0, cancellationToken: token))).ToDictionary(m => m.Item1, m => m.Item2),
+        // Une ligne relue par un nouveau lecteur change d'identifiant, pas de clé : elle reste sur la fiche de la veille.
+        (await db.QueryAsync<(Guid, Guid)>(new CommandDefinition($"""
+            SELECT DISTINCT ON (coalesce(today.id, y.mention_id)) coalesce(today.id, y.mention_id), y.{kind}_id
+            FROM {Database.Live}.{kind}_member y LEFT JOIN core.{kind}_mention today USING (source, record_key)
+            ORDER BY coalesce(today.id, y.mention_id), y.mention_id = today.id DESC, y.{kind}_id
+            """, commandTimeout: 0, cancellationToken: token))).ToDictionary(m => m.Item1, m => m.Item2),
         (await db.QueryAsync<(Guid, Guid)>(new CommandDefinition($"SELECT old_id, {kind}_id FROM {Database.Live}.{kind}_redirect",
             commandTimeout: 0, cancellationToken: token))).ToDictionary(r => r.Item1, r => r.Item2));
 }
