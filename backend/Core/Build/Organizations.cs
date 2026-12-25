@@ -46,7 +46,11 @@ internal static class Organizations
         // Une réponse n'est pas une fiche : elle n'entre que dans celle du nom qu'elle identifie.
         mentions = [.. mentions.OrderBy(m => m.Attributes.ContainsKey(Asked)).ThenBy(m => m.Id)];
         var cited = mentions.TakeWhile(m => !m.Attributes.ContainsKey(Asked)).Count();
-        var answers = Enumerable.Range(cited, mentions.Count - cited).ToLookup(i => mentions[i].Attributes[Asked]);
+        // Un répertoire de communes est complet : il passe avant les réponses par SIREN.
+        var answers = Enumerable.Range(cited, mentions.Count - cited).GroupBy(i => mentions[i].Attributes[Asked])
+            .SelectMany(g => g.Any(i => mentions[i].Identifiers[0].Authority != "siren") ? g.Where(i => mentions[i].Identifiers[0].Authority != "siren") : g)
+            .ToLookup(i => mentions[i].Attributes[Asked]);
+        var numbers = Enumerable.Range(0, mentions.Count).Where(i => mentions[i].Identifiers.Length > 0).ToLookup(i => mentions[i].Identifiers[0]);
         var ambiguous = new HashSet<int>();
         var index = mentions.Select((m, i) => (m.Id, i)).ToDictionary(m => m.Id, m => m.i);
         var of = mentions.Select((_, i) => new List<int> { i }).ToArray();
@@ -62,6 +66,11 @@ internal static class Organizations
 
         var names = mentions.Take(cited).Select(m => OrgNames.Read(m.Label)).ToArray();
         var acronyms = OrgNames.Acronyms(names);
+        // Un nom que plusieurs communes portent : le département ou la région du déclarant désigne la sienne.
+        for (var i = 0; i < cited; i++)
+            if (names[i].Place is null && Territory(mentions[i]) is { Count: > 0 } territory && answers[names[i].Key].ToArray() is { Length: > 1 } homonyms && Distinct(homonyms) > 1
+                && homonyms.Where(a => territory.Any(t => mentions[a].Attributes.GetValueOrDefault(t.Key) == t.Value)).ToArray() is var near && Distinct(near) == 1)
+                names[i] = names[i] with { Place = near.Select(a => mentions[a].Attributes.GetValueOrDefault("departement")).First(d => d is not null) };
         foreach (var same in Enumerable.Range(0, cited).GroupBy(i => (Key: acronyms.GetValueOrDefault(names[i].Key, names[i].Key), names[i].Place)).Where(g => g.Key.Key.Length > 0)
             .SelectMany(g => g.Where(i => names[i].Form is not null).GroupBy(i => names[i].Form).Count() > 1 ? g.GroupBy(i => names[i].Form).Select(f => f.ToArray()) : [[.. g]]))
         {
@@ -76,21 +85,36 @@ internal static class Organizations
             if (identified.Count(g => Registries.Contains(mentions[g[0]].Identifiers[0].Authority)) < 2
                 && identified.GroupBy(g => mentions[g[0]].Kind).All(kind => kind.Count() == 1))
                 Join([.. groups.OrderByDescending(g => mentions[g[0]].Identifiers.Length > 0).SelectMany(g => g)], reason, false);
-            if (identified.Length == 0)
+            // Un numéro absent du répertoire des communes n'en est pas un : « 75000 » n'est pas Paris.
+            if (identified.All(g => mentions[g[0]].Identifiers[0] is { Authority: "insee:COMM" } number && numbers[number].All(i => i < cited)))
                 Identify([.. same]);
         }
-        foreach (var same in Enumerable.Range(0, mentions.Count).Where(i => (i < cited || of[i].Count > 1) && mentions[i].Identifiers.FirstOrDefault()?.Authority == "siren").GroupBy(i => mentions[i].Identifiers[0].Value))
-            Join([.. same], $"même identifiant officiel (siren {same.Key})", true);
+        // Le même numéro sous le même nom. Un numéro qui a changé de nom ne prouve rien.
+        for (var i = 0; i < cited; i++)
+            if (mentions[i].Identifiers is [var first, ..])
+                Join([i, .. numbers[first].Where(a => a >= cited && mentions[a].Attributes[Asked] == names[i].Key && !Contradicted(a))], $"même identifiant officiel ({first.Authority} {first.Value})", true);
+        foreach (var same in Enumerable.Range(0, mentions.Count).Where(i => (i < cited || of[i].Count > 1) && mentions[i].Identifiers.Length > 0).GroupBy(i => mentions[i].Identifiers[0]))
+            Join([.. same], $"même identifiant officiel ({same.Key.Authority} {same.Key.Value})", true);
         return [.. of.Distinct().Where(members => members.Any(i => i < cited)).Select(Card)];
+
+        int Distinct(int[] found) => found.Select(i => mentions[i].Identifiers[0]).Distinct().Count();
+
+        // Deux répertoires donnent deux noms à ce numéro de commune.
+        bool Contradicted(int answer) => mentions[answer].Identifiers[0] is { Authority: not "siren" } number
+            && numbers[number].Any(i => i >= cited && mentions[i].Attributes[Asked] != mentions[answer].Attributes[Asked]);
+
+        static IReadOnlyDictionary<string, string> Territory(Organization mention) =>
+            mention.Attributes.Where(a => a.Key is "departement" or "region").ToDictionary();
 
         // Un seul organisme du répertoire porte ce nom, avec une nature juridique compatible.
         void Identify(int[] same)
         {
             var name = names[same[0]] with { Key = acronyms.GetValueOrDefault(names[same[0]].Key, names[same[0]].Key) };
             var form = same.Select(i => names[i].Form).FirstOrDefault(f => f is not null);
-            var found = answers[name.Asked].Where(i => OrgNames.Fits(form, mentions[i].Attributes["nature_juridique"])).ToArray();
-            if (found is [var only] && !mentions[only].Attributes.ContainsKey(Partial))
-                Join([only, .. same], "seul organisme de ce nom dans le répertoire", false);
+            var found = answers[name.Asked].Concat(name.Place is null ? [] : answers[name.Key].Where(i => mentions[i].Attributes.GetValueOrDefault("departement") == name.Place))
+                .Where(i => OrgNames.Fits(form, mentions[i].Attributes.GetValueOrDefault("nature_juridique"))).ToArray();
+            if (Distinct(found) == 1 && !found.Any(i => mentions[i].Attributes.ContainsKey(Partial) || Contradicted(i)))
+                Join([.. found, .. same], name.Place is null ? "seul organisme de ce nom dans le répertoire" : "seul organisme de ce nom dans ce département", false);
             else if (found.Length > 0)
                 ambiguous.Add(same[0]);
         }

@@ -28,6 +28,25 @@ public sealed class HatvpTests
     }
 
     [Fact]
+    public void AMunicipalMandateNamesItsTown()
+    {
+        var mandate = Rows.OfType<Claim>().First(c => c.Title == "conseillère municipale déléguée de Saintes");
+        Assert.Equal("Commune de Saintes", mandate.Org!.Label);
+        Assert.Equal(mandate.Title, mandate.Org.Excerpt);
+    }
+
+    [Theory]
+    [InlineData("Maire de Bois d'Arcy", "de Bois d'Arcy")]
+    [InlineData("1ère Adjointe au Maire de la commune de Saint-Simon (46320)", "de Saint-Simon")]
+    [InlineData("Adjoint au Maire d'Aix-en-Provence", "d'Aix-en-Provence")]
+    [InlineData("maire des Lilas", "des Lilas")]
+    [InlineData("Conseiller municipal d'opposition", null)]
+    [InlineData("Conseillère municipale déléguée à la petite enfance", null)]
+    [InlineData("Maire d'une commune", null)]
+    [InlineData("Maire", null)]
+    public void OnlyANamedTownIsRead(string mandate, string? town) => Assert.Equal(town, Hatvp.TownOf(mandate));
+
+    [Fact]
     public void PrivateSectionsNeverLeaveTheReader()
     {
         // Dans l'extrait, conjoint, montants, commentaires et coordonnées ont été remplacés par ce repère.

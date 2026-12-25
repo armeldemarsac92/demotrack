@@ -25,7 +25,7 @@ internal sealed partial class Hatvp : Source
 
     internal override string Name => "hatvp";
     internal override string License => "Licence ouverte · Haute Autorité pour la transparence de la vie publique";
-    internal override int ReaderVersion => 4;
+    internal override int ReaderVersion => 5;
 
     private const string Site = "https://www.hatvp.fr/livraison/";
     private const string Nominative = "https://www.hatvp.fr/pages_nominatives/";
@@ -130,6 +130,7 @@ internal sealed partial class Hatvp : Source
         var organ = ReadOrgan(declaration, uuid, $"{locator}/general/organe");
         if (organ is not null)
             yield return organ;
+        var territory = Territory(declaration);
         var role = Label(declaration, "general/qualiteMandat/labelTypeMandat") ?? Label(declaration, "general/mandat/label");
         var detail = Label(declaration, "general/qualiteDeclarant");
         yield return Fact($"{uuid}:mandat", $"{locator}/general", "mandat", person, organ,
@@ -146,7 +147,7 @@ internal sealed partial class Hatvp : Source
                     yield return new Rejection(key, place, "ligne sans organisme nommé");
                 else
                 {
-                    var organization = new OrgMention(key, place, name, name);
+                    var organization = new OrgMention(key, place, name, name) { Attributes = TownHall().IsMatch(name) ? territory : Attributes() };
                     yield return organization;
                     yield return Fact(key, place, kind, person, organization, titleTag is null ? null : Label(item, titleTag),
                         Text(item, "dateDebut"), Text(item, "dateFin"), filed);
@@ -155,10 +156,28 @@ internal sealed partial class Hatvp : Source
 
         foreach (var (item, key, place) in Items(declaration, "mandatElectifDto", uuid, locator))
             if (Label(item, "descriptionMandat") is { } mandate)
-                yield return Fact(key, place, "mandat électif", person, null, mandate, Text(item, "dateDebut"), Text(item, "dateFin"), filed);
+            {
+                // « Adjointe au maire de Rennes » : le mandat s'exerce à la commune de Rennes.
+                var town = TownOf(mandate) is { } named ? new OrgMention(key, place, mandate, $"Commune {named}") { Attributes = territory } : null;
+                if (town is not null)
+                    yield return town;
+                yield return Fact(key, place, "mandat électif", person, town, mandate, Text(item, "dateDebut"), Text(item, "dateFin"), filed);
+            }
             else
                 yield return new Rejection(key, place, "mandat sans intitulé");
     }
+
+    internal static string? TownOf(string mandate) => Town().Match(mandate) is { Success: true } match ? match.Groups["town"].Value.Trim() : null;
+
+    // Le département ou la région où le déclarant exerce. « 76 » est la Seine-Maritime dans une liste et l'Occitanie dans l'autre.
+    private static IReadOnlyDictionary<string, string> Territory(XElement declaration) =>
+        (Text(declaration, "general/organe/codeListeOrgane"), Text(declaration, "general/organe/codeOrgane")) switch
+        {
+            ("DEP" or "ZEP", { } code) => Attributes(("departement", code)),
+            ("REG", { } code) => Attributes(("region", code)),
+            ("COMM", { Length: 5 } code) when code != "00000" => Attributes(("departement", Communes.Department(code))),
+            _ => Attributes()
+        };
 
     // L'organe du mandat principal. Pour un parlementaire, la source donne la circonscription : l'organe est son assemblée.
     private static OrgMention? ReadOrgan(XElement declaration, string uuid, string locator)
@@ -186,7 +205,7 @@ internal sealed partial class Hatvp : Source
         // Quelques déclarants ont mis leur date de naissance à la place du début de mandat : elle n'est jamais reprise.
         if (SourceDate.Parse(person.Birth)?.Value is { } birth && SourceDate.Parse(starts) is { Precision: "day" } day && day.Value == birth)
             starts = null;
-        return new(key, locator, string.Concat([$"{person.RawName}. {kind} : ", string.Join(", ", new[] { title, organization?.Label }.OfType<string>()),
+        return new(key, locator, string.Concat([$"{person.RawName}. {kind} : ", string.Join(", ", new[] { title, organization?.Excerpt == title ? null : organization?.Label }.OfType<string>()),
             starts is null ? "" : $", depuis {starts}", ends is null ? "" : $", jusqu'à {ends}"]), kind)
         {
             Person = person, Org = organization, Title = title, Starts = SourceDate.Parse(starts), Ends = SourceDate.Parse(ends),
@@ -209,6 +228,14 @@ internal sealed partial class Hatvp : Source
     [GeneratedRegex(@"\A(?:n[ée]ant|non|non renseignée?s?|non applicable|sans objet|n/?a|r\.?\s*a\.?\s*s|rien à signaler|aucune?)[.!]?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Empty();
+
+    [GeneratedRegex(@"\A(?:la )?(?:mairie|commune|ville|municipalité)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex TownHall();
+
+    // La commune nommée juste après le mandat, jusqu'à la première ponctuation.
+    [GeneratedRegex(@"\b(?:maire(?: adjointe?| déléguée?)?|municipale?(?: déléguée?)?)\s+(?:-\s*)?(?:de la (?:commune|ville) |de (?=mairie )|ville )?(?:(?:commune|mairie|ville)\s+)?"
+        + @"(?<town>(?:de |du |des |d['’]\s?)(?!oppos|une |la commune|commune|arrondissement|la majorité|l['’]opposition|la minorité|délégué|quartier|secteur|droite|gauche)[\p{L}][\p{L}\s'’-]*?)(?=\s*(?:\z|[,;:.(/&+\d]|\s-\s|\s(?:et|puis|depuis|jusqu|chargée?|déléguée?|en charge)\b))", RegexOptions.IgnoreCase)]
+    private static partial Regex Town();
 
     [GeneratedRegex(@"\b(?:\+33\s*|0)\d(?:[\s.\-]*\d{2}){4}\b")]
     private static partial Regex Phone();
