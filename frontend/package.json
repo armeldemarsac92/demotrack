@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "node -e \"require('node:fs').cpSync('.next/static', '.next/standalone/.next/static', { recursive: true })\" && node .next/standalone/server.js",
     "lint": "eslint .",
-    "typecheck": "next typegen && tsc --noEmit"
+    "typecheck": "next typegen && tsc --noEmit",
+    "parcours": "playwright test"
   },
   "dependencies": {
     "@fontsource-variable/instrument-sans": "^5.2.6",
@@ -18,6 +19,7 @@
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/node": "^22",
     "@types/react": "^19",
     "@types/react-dom": "^19",
