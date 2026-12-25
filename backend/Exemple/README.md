@@ -7,3 +7,4 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - `elus.csv` : les autres parlementaires du Répertoire national des élus, sans date de naissance. Il ne sert qu'à savoir quels noms sont courants. La précision n'est donc pas mesurée sur l'exemple.
 - `search` : la réponse vide de l'API Recherche d'entreprises. Dans l'exemple, aucun employeur n'est rattaché à SIRENE.
 - Communes : seulement celles que citent ces déclarations.
+- `records` : la réponse vide du BODACC.

@@ -51,15 +51,14 @@ internal sealed class Fetcher(NpgsqlDataSource database, FileStore files, HttpCl
         return last is null || clock.GetUtcNow() - last.Value >= source.Every - TimeSpan.FromHours(1);
     }
 
-    // Les noms lus la veille et jamais demandés. Une collecte interrompue reprend où elle s'est arrêtée.
+    // Les questions jamais posées, ou posées il y a trop longtemps. Une collecte interrompue reprend où elle s'est arrêtée.
     private async Task<IReadOnlyList<RemoteFile>> UnknownAsync(LookupSource source, CancellationToken token)
     {
         await using var db = await database.OpenConnectionAsync(token);
-        var labels = await db.QueryAsync<string>(new CommandDefinition(
-            "SELECT DISTINCT label FROM core.org_mention WHERE identifiers = '[]'", cancellationToken: token));
-        var known = (await db.QueryAsync<string>(new CommandDefinition(
-            "SELECT external_id FROM core.document WHERE source = @Name", new { source.Name }, cancellationToken: token))).ToHashSet();
-        return [.. source.Lookups(labels).Where(f => !known.Contains(f.ExternalId))];
+        var asked = await db.QueryAsync<string>(new CommandDefinition(source.Asking, commandTimeout: 0, cancellationToken: token));
+        var known = (await db.QueryAsync<string>(new CommandDefinition("SELECT external_id FROM core.document WHERE source = @Name AND checked_at > @since",
+            new { source.Name, since = source.Renew is { } renew ? clock.GetUtcNow() - renew : DateTimeOffset.MinValue }, cancellationToken: token))).ToHashSet();
+        return [.. source.Lookups(asked).Where(f => !known.Contains(f.ExternalId))];
     }
 
     // Un producteur saturé dit quand revenir. Au-delà d'une minute, la collecte reprendra la nuit suivante.
