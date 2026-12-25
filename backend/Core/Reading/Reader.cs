@@ -116,6 +116,7 @@ internal sealed class Reader(NpgsqlDataSource database, FileStore files)
                 }
             }
 
+        await Withdrawals.PurgeReadAsync(db, transaction, "pg_temp", token);
         foreach (var table in Tables)
         {
             var columns = string.Join(", ", [.. SharedColumns, .. table.Columns]);
@@ -132,7 +133,6 @@ internal sealed class Reader(NpgsqlDataSource database, FileStore files)
                         ORDER BY v.seen DESC, v.document_id LIMIT 1)
                 """, transaction: transaction, commandTimeout: 0, cancellationToken: token));
         }
-        await Withdrawals.PurgeReadAsync(db, transaction, token);
         await db.ExecuteAsync(new CommandDefinition(
             "UPDATE core.document SET reader_version = @ReaderVersion, reading = @reading::jsonb WHERE id = @document",
             new { source.ReaderVersion, reading = JsonSerializer.Serialize(counts, Row.JsonOptions), document }, transaction, cancellationToken: token));
