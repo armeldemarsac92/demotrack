@@ -26,7 +26,7 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
         var volumes = (await db.QueryAsync<(string Source, long Rows)>(new CommandDefinition("""
             SELECT source, coalesce(sum(rows), 0)::bigint FROM (
                 SELECT DISTINCT ON (source, external_id) source,
-                    (SELECT sum(value::bigint) FROM jsonb_each_text(reading) WHERE key NOT LIKE 'rejet : %') AS rows
+                    (SELECT sum(value::bigint) FROM jsonb_each_text(reading) WHERE key NOT LIKE '% : %') AS rows
                 FROM core.document WHERE reader_version IS NOT NULL
                 ORDER BY source, external_id, checked_at DESC, published_on DESC NULLS LAST, id) latest
             GROUP BY source ORDER BY source

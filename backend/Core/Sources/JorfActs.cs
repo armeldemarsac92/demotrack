@@ -1,0 +1,75 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+using Dapper;
+using Demotrack.Core.Reading;
+using Npgsql;
+
+namespace Demotrack.Core.Sources;
+
+// Quels articles du Journal officiel nomment quelqu'un à un poste, ou l'en retirent. Aucune liste de fonctions :
+// une personne nommée et une mesure qui la concerne suffisent. Le doute garde l'article.
+internal static partial class JorfActs
+{
+    private const RegexOptions Options = RegexOptions.CultureInvariant;
+
+    internal static bool NamesSomeone(string? nature, string title, IReadOnlyList<string> lines)
+    {
+        if (nature is not ("ARRETE" or "DECRET" or "DECISION") || ExcludedTitle().IsMatch(title)
+            || OfficeTitle().IsMatch(title) && !BodyTitle().IsMatch(title))
+            return false;
+        // Le titre suffit à dire la mesure : l'article peut ne contenir que des noms, ou corriger un acte précédent.
+        if (MeasureTitle().IsMatch(title))
+            return lines.Any(l => Someone().IsMatch(l) || FullName().IsMatch(l) || Correction().IsMatch(l));
+        // « Le directeur est nommé par arrêté » : une règle, sans personne.
+        return lines.Any(l => Someone().IsMatch(l)) && lines.Any(l => Measure().IsMatch(l));
+    }
+
+    // Estimation : l'ancien moteur a payé 0,099 $ pour 312 articles nominatifs lus en lot.
+    // Le coût réel de chaque réponse est dans core.llm_answer.
+    private const decimal Price = 0.0989843m / 312;
+
+    // Les articles à lire par année de publication, et ce que leur lecture coûterait.
+    internal static async Task<string> WorkloadAsync(NpgsqlDataSource database, CancellationToken token)
+    {
+        await using var db = await database.OpenConnectionAsync(token);
+        var years = (await db.QueryAsync<(string Year, long Articles)>(new CommandDefinition("""
+            SELECT replace(key, @Label, ''), sum(value::bigint)::bigint FROM core.document, jsonb_each_text(reading)
+            WHERE source = 'jorf' AND starts_with(key, @Label) GROUP BY 1 ORDER BY 1
+            """, new { ToRead.Label }, cancellationToken: token))).ToArray();
+        var text = new StringBuilder("Articles à lire par le LLM\n");
+        foreach (var (year, articles) in years.Append(("total", years.Sum(y => y.Articles))))
+            text.AppendLine(CultureInfo.GetCultureInfo("fr-FR"), $"  {year,-6}{articles,10:N0}   environ {articles * Price:N2} $");
+        return text.ToString();
+    }
+
+    // « Mme Anne MARTIN », « M. de La Tour », « M. le général d'armée Christian MARTIN », « MARTIN (Anne) ».
+    [GeneratedRegex(@"\b(?:MM?\.|Mmes?|Mlles?|Madame|Monsieur|Mesdames|Messieurs|[Dd]octeur|[Pp]rofesseur|[Gg]énéral|[Cc]olonel|[Cc]ommandant|[Cc]apitaine)\s+(?:\p{Ll}[\p{L}\-]*\s+|\p{Ll}+['’]\s*){0,6}\p{Lu}|\p{Lu}[\p{L}'’\-]+ ?\(\p{Lu}\p{L}+", Options)]
+    private static partial Regex Someone();
+
+    // Sans civilité : « Directeur du cabinet : Marion Audoly », « le commissaire divisionnaire Marion Audoly »,
+    // ou un nom en capitales, seul dans la case d'un tableau.
+    [GeneratedRegex(@"\b\p{Lu}\p{Ll}+(?:-\p{Lu}\p{Ll}+)? (?:(?:de|du|des|le|la) |d['’])*\p{Lu}[\p{L}'’\-]+|\A\p{Lu}[\p{Lu}'’ \-]{2,}\z", Options)]
+    private static partial Regex FullName();
+
+    [GeneratedRegex(@"\bau lieu d|\b(?:est|sont) (?:remplacé|complété)", Options | RegexOptions.IgnoreCase)]
+    private static partial Regex Correction();
+
+    [GeneratedRegex(@"\b(?:nominations?|cessations? de fonctions|fins? de fonctions|affectations?|détachements?|réintégrations?|promotions?|titularisations?|admissions? à la retraite|désignations?|délégations? dans les fonctions|fin de délégation|maintien|renouvellement|mutations?|intégrations?|élections?|radiations?|démissions?|mises? en disponibilité|mises? à (?:la )?disposition|attributions? de fonctions|prolongation d['’]activité|situation administrative|composition d|chargée? de|intérim)", Options | RegexOptions.IgnoreCase)]
+    private static partial Regex MeasureTitle();
+
+    [GeneratedRegex(@"\bnomm[ée]e?s?\b|\bnomination|\bmis fin\b|\bdécharg|\bcess(?:e|ent|ation)\b.*\bfonctions|\baffecté|\bdétach|\bréintégr|\bpromue?s?\b|\btitularis|\bretraite\b|\bdésign|\bdéléguée?s? dans\b|\bdélégation\b.*\bfonctions|\brenouvel|\bmaintenue?s?\b|\bmutée?s?\b|\bintégrée?s?\b|\bélue?s?\b|\bradiée?s?\b|\bdémission|\bcomposition\b|\bcomposée?\b|\bchargée?s? (?:de|du|d['’])|\bplacée?s? (?:en|auprès)|\bmise?s? (?:à (?:la )?|en )dispo|\binscrite?s? (?:sur|au) (?:la |le )?(?:liste|tableau)|\bmembres?\b", Options | RegexOptions.IgnoreCase)]
+    private static partial Regex Measure();
+
+    // Naturalisations, décorations et offices ; puis ce qui cite des gens sans mesure sur leur poste.
+    // « Nomination du grand chancelier de la Légion d'honneur » est un poste ; « dans l'ordre de la Légion d'honneur », non.
+    [GeneratedRegex(@"\b(?:naturalis|réintégration dans la nationalité|libération des liens d['’]allégeance|francisation|changements? de noms?\b|dans (?:l['’]ordre|la Légion)|dans les Palmes|dignité de|citation à l['’]ordre|honorariat|officiers? publics?|délégations? de signature|autorisées? à exercer|L\. 562-|Natura 2000)", Options | RegexOptions.IgnoreCase)]
+    private static partial Regex ExcludedTitle();
+
+    [GeneratedRegex(@"\b(?:médailles?|décorations?|notaires?|offices? (?:notari|d['’]huissier|de commissaire)|huissiers?|commissaires?-priseurs?|commissaires? de justice)", Options | RegexOptions.IgnoreCase)]
+    private static partial Regex OfficeTitle();
+
+    // Siéger à la commission des notaires est une fonction, tenir un office n'en est pas une ici.
+    [GeneratedRegex(@"\b(?:commissions?|conseils?|comités?|jurys?|caisses?|instituts?|écoles?|cours?|chambres?)\b", Options | RegexOptions.IgnoreCase)]
+    private static partial Regex BodyTitle();
+}
