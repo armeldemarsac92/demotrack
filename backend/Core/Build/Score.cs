@@ -5,15 +5,17 @@ namespace Demotrack.Core.Build;
 // Un indice, avec son poids et la phrase qui l'explique.
 internal sealed record Clue(string Text, double Weight);
 
-// Poids d'accord et de désaccord de chaque indice. Une valeur absente vaut zéro.
+// Poids d'accord et de désaccord de chaque indice, calculés sur les données réelles (#365). Une valeur absente vaut zéro.
 internal sealed record Weights
 {
-    internal (double Same, double Different) Corps { get; init; } = (2, -1.5);
-    internal (double Same, double Different) Ministry { get; init; } = (1.5, -1);
+    internal (double Same, double Different) Corps { get; init; } = (2.4, -1.6);
+    internal (double Same, double Different) Ministry { get; init; } = (2.4, -0.7);
     internal (double Same, double Different) Organization { get; init; } = (3, 0);
     internal (double Same, double Different) OtherNames { get; init; } = (4, -3);
     internal (double Same, double Different) PreviousOffice { get; init; } = (6, 0);
     internal (double Same, double Different) Civility { get; init; } = (0, -4);
+    // Deux naissances différentes ne se pèsent pas : elles interdisent la réunion.
+    internal (double Same, double Different) Birth { get; init; } = (9, 0);
 }
 
 // Dit si deux mentions de même nom désignent la même personne. Fonction pure : mêmes entrées, même score.
@@ -42,6 +44,7 @@ internal sealed class Score(Func<string, string, double> frequency, int distinct
             : a.Name.Others.Zip(b.Name.Others).All(pair => pair.First == pair.Second));
         Add("fonction précédente citée", "", weights.PreviousOffice, Follows(a, b) || Follows(b, a) ? true : null);
         Add("même civilité", "civilités différentes", weights.Civility, Agree(a.Civility, b.Civility));
+        Add("même naissance", "", weights.Birth, a.Birth is null || b.Birth is null ? null : a.Birth == b.Birth);
         return clues;
 
         void Add(string agreed, string opposed, (double Same, double Different) weight, bool? agree)
@@ -51,7 +54,7 @@ internal sealed class Score(Func<string, string, double> frequency, int distinct
         }
     }
 
-    // « même corps +2,0 » : une ligne lisible, du plus fort au plus faible.
+    // « même corps +2,4 » : une ligne lisible, du plus fort au plus faible.
     internal static string Describe(IEnumerable<Clue> clues) => string.Join(" ; ", clues.OrderByDescending(c => Math.Abs(c.Weight))
         .Select(c => $"{c.Text} {c.Weight.ToString("+0.0;−0.0;0", French)}"));
 

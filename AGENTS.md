@@ -117,14 +117,15 @@ Exemple exécutable, sur population fictive : `docs/prototype-rapprochement.mjs`
 
 | Indice | Accord | Désaccord |
 | --- | --- | --- |
-| Corps ou grade | +2 | −1,5 |
-| Ministère (préfixe du NOR) ou tutelle | +1,5 | −1 |
+| Corps ou grade | +2,4 | −1,6 |
+| Ministère (préfixe du NOR) ou tutelle | +2,4 | −0,7 |
 | Même organisme | +3 | 0 |
 | Prénoms secondaires | +4 | −3 |
 | Fonction précédente citée, égale à la fonction d'un autre acte | +6 | 0 |
 | Civilité | 0 | −4 |
+| Date de naissance | +9 | fusion interdite |
 
-Une valeur absente vaut 0. Ces poids sont des valeurs de départ, essayées sur une population fictive, sauf la civilité. Les recalculer sur les paires déjà liées par identifiant : `ln(m/u)`, où `m` est la fréquence d'accord chez une même personne et `u` chez deux personnes différentes. Un nouvel indice doit améliorer une mesure.
+Une valeur absente vaut 0. Corps, ministère et date de naissance sont calculés sur les données réelles du 25 décembre 2026 (#365). Les autres poids restent ceux de départ, faute de paires suffisantes ou d'effet favorable. Pour les recalculer sur les paires déjà liées : `ln(m/u)`, où `m` est la fréquence d'accord chez une même personne et `u` chez deux personnes différentes. Un nouvel indice doit améliorer une mesure.
 
 6. **Regrouper** par lien moyen. Fusionner tant que le score moyen dépasse 2,2 (probabilité de 0,90) et qu'aucune fusion interdite n'est violée.
 7. **Niveau** : `p = 1 / (1 + e^-score)`. Établi à partir de 0,99 ou avec un lien certain. Probable en dessous. Dans une fiche, le plus grand groupe relié par des liens certains sert de référence, à défaut la mention la plus ancienne. Toute autre mention porte le niveau de son score moyen avec le reste de la fiche.

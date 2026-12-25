@@ -12,7 +12,7 @@ const [PERSONNES = 45000, GRAINE = 7] = options.filter(o => !o.startsWith('--'))
 
 // Poids et seuils : ceux d'AGENTS.md.
 const POIDS = {
-  corps: [2, -1.5], ministere: [1.5, -1], organisme: [3, 0], secondPrenom: [4, -3], fonctionPrecedente: [6, 0],
+  corps: [2.4, -1.6], ministere: [2.4, -0.7], organisme: [3, 0], secondPrenom: [4, -3], fonctionPrecedente: [6, 0],
 };
 const ECART_MAX = 60; // années entre deux faits
 const logit = p => Math.log(p / (1 - p));
