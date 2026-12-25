@@ -149,7 +149,7 @@ internal static partial class JorfReading
         bool Old(string written) => int.Parse(written, CultureInfo.InvariantCulture) is var y && (y < 100 ? y + 1900 : y) <= year - YoungestAge;
     }
 
-    private const string Day = @"\d{1,2}\s*(?:er)?\s+\p{L}{3,9}\.?\s+\d{4}|\d{1,2}\s*[./-]\s*\d{1,2}\s*[./-]\s*(?:\d{4}|\d{2})";
+    private const string Day = @"\d{1,2}\s*(?:er)?\s+\p{L}{3,9}\.?\s+(?:\d{4}|\d{2}\b)|\d{1,2}\s*[./-]\s*\d{1,2}\s*[./-]\s*(?:\d{4}|\d{2})";
     private const string Born = @"(?i:\bnée?s?(?:\(e\))?(?:\(?s\)?)?(?!\w)|\bnaissance\b)";
     private const string Town = @"(?:\s*,?\s*à\s+(?:(?:l['’]|[Ll]e |[Ll]a |[Ll]es )?\p{Lu}[\p{L}'’\-]*(?:\s+(?:de |du |d['’]|la |le |les |sur |en )*\p{Lu}[\p{L}'’\-]*)*)(?:\s*\([^)]*\))?)?";
 
@@ -157,7 +157,7 @@ internal static partial class JorfReading
     private static partial Regex OnlyDate();
 
     // Un jour, un mois ou une année entre parenthèses.
-    [GeneratedRegex(@"(?<!\d)(?:(?:\d{1,2}\s*(?:er)?\s+)?\b(?i:janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[ûu]t|septembre|octobre|novembre|d[ée]cembre)\s+(?<year>\d{4})|\d{1,2}\s*[./-]\s*\d{1,2}\s*[./-]\s*(?<year>\d{4}|\d{2})|(?<=\()\s*(?<year>\d{4})\s*(?=\)))(?!\d)")]
+    [GeneratedRegex(@"(?<!\d)(?:(?:\d{1,2}\s*(?:er)?\s+)?\b(?i:janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[ûu]t|septembre|octobre|novembre|d[ée]cembre)\s+(?<year>\d{4}|\d{2}(?!\s*(?:h\b|heures|%)))|\d{1,2}\s*[./-]\s*\d{1,2}\s*[./-]\s*(?<year>\d{4}|\d{2})|(?<=\()\s*(?<year>\d{4})\s*(?=\)))(?!\d)")]
     private static partial Regex AnyDate();
 
     [GeneratedRegex(Born + @"\s*:?\s*(?:(?:le|les|en)\s+)?\d")]

@@ -16,7 +16,7 @@ internal static partial class JorfActs
     internal static bool NamesSomeone(string? nature, string title, IReadOnlyList<string> lines)
     {
         if (nature is not ("ARRETE" or "DECRET" or "DECISION") || ExcludedTitle().IsMatch(title)
-            || OfficeTitle().IsMatch(title) && !BodyTitle().IsMatch(title) || lines.Any(l => Honour().IsMatch(l)))
+            || OfficeTitle().IsMatch(title) && !BodyTitle().IsMatch(title) || lines.Any(l => Honour().IsMatch(l) || Kin().IsMatch(l)))
             return false;
         // « Le directeur est nommé par arrêté » : une règle, sans personne.
         return CitesSomeone(title, lines) && (MeasureTitle().IsMatch(title) || lines.Any(l => Measure().IsMatch(l)));
@@ -64,11 +64,15 @@ internal static partial class JorfActs
 
     // Naturalisations, décorations et offices ; puis ce qui cite des gens sans mesure sur leur poste.
     // « Nomination du grand chancelier de la Légion d'honneur » est un poste ; « dans l'ordre de la Légion d'honneur », non.
-    [GeneratedRegex(@"\b(?:naturalis|réintégration dans la nationalité|libération des liens d['’]allégeance|francisation|changements? de noms?\b|dans (?:l['’]ordre|la Légion)|dans les Palmes|dignité de|citation à l['’]ordre|honorariat|officiers? publics?|délégations? de signature|autorisées? à exercer|L\. 562-|Natura 2000)", Options | RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(?:naturalis|réintégration dans la nationalité|libération des liens d['’]allégeance|francisation|changements? de noms?\b|dans (?:l['’]ordre|la Légion)|dans les Palmes|dignité de|citation à l['’]ordre|honorariat|officiers? publics?|délégations? de signature|autorisées? à exercer|L\.\s*562\s*-|Natura 2000)", Options | RegexOptions.IgnoreCase)]
     private static partial Regex ExcludedTitle();
 
     [GeneratedRegex(@"\b(?:médailles?|décorations?|notaires?|offices? (?:notari|d['’]huissier|de commissaire)|huissiers?|commissaires?-priseurs?|commissaires? de justice)", Options | RegexOptions.IgnoreCase)]
     private static partial Regex OfficeTitle();
+
+    // Une succession sans héritier donne les parents du défunt : des proches, et aucun poste.
+    [GeneratedRegex(@",\s*(?:fils|fille) (?:de |d['’])|\bfiliation inconnue\b|\bde père et (?:de )?mère", Options | RegexOptions.IgnoreCase)]
+    private static partial Regex Kin();
 
     // Un « décret portant promotion » peut ne dire qu'à ses intertitres qu'il s'agit de décorations.
     [GeneratedRegex(@"\A\W*(?:au grade (?:de |d['’]\s?)(?:chevalier|officier|commandeur)|à la dignité de grand)[\w\s'’-]{0,20}\W*\z", Options | RegexOptions.IgnoreCase)]
