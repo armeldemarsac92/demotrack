@@ -5,17 +5,24 @@ namespace Demotrack.Tests.Core;
 // Extraits réels des sources, dans tests/Demotrack.Tests/Core/Extraits.
 internal static class Extrait
 {
-    internal static byte[] Bytes(string name) =>
-        File.ReadAllBytes(Path.Combine(SchemaTests.Root(), "tests", "Demotrack.Tests", "Core", "Extraits", name));
+    private static readonly string Folder = Path.Combine(SchemaTests.Root(), "tests", "Demotrack.Tests", "Core", "Extraits");
 
-    internal static Stream Zip(params string[] names)
+    internal static byte[] Bytes(string name) => File.ReadAllBytes(Path.Combine(Folder, name));
+
+    internal static Stream Zip(string name) => Zip("", name);
+
+    internal static Stream ZipFolder(string folder) => Zip(folder,
+        [.. Directory.GetFiles(Path.Combine(Folder, folder), "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
+            .Select(file => Path.GetRelativePath(Path.Combine(Folder, folder), file).Replace('\\', '/'))]);
+
+    private static Stream Zip(string folder, params string[] names)
     {
         var output = new MemoryStream();
         using (var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
             foreach (var name in names)
             {
                 using var entry = zip.CreateEntry(name).Open();
-                entry.Write(Bytes(name));
+                entry.Write(Bytes(Path.Combine(folder, name)));
             }
         output.Position = 0;
         return output;
