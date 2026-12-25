@@ -1,0 +1,134 @@
+namespace Demotrack.Core.Build;
+
+// Une date telle que la pièce la donne : sa valeur brute, son premier jour possible et sa précision.
+internal sealed record When(string? Raw, DateOnly On, string Precision)
+{
+    private DateOnly Last => Precision switch { "year" => new(On.Year, 12, 31), "month" => new DateOnly(On.Year, On.Month, 1).AddMonths(1).AddDays(-1), _ => On };
+    private DateOnly First => Precision switch { "year" => new(On.Year, 1, 1), "month" => new(On.Year, On.Month, 1), _ => On };
+
+    internal bool Meets(When other) => First <= other.Last && other.First <= Last;
+    internal bool IsAfter(When other) => First > other.Last;
+    internal int Rank => Precision switch { "day" => 0, "month" => 1, _ => 2 };
+}
+
+internal sealed record Proof(Fact Fact, string[] Proves, bool Established);
+
+// Une fonction exercée par une personne, et tout ce qui l'atteste.
+internal sealed record Episode(Guid Id, Guid Person, Guid? Org, string Kind, string Title, When? Start, When? End,
+    DateOnly FirstSeen, DateOnly LastSeen, bool Established, Proof[] Proofs);
+
+// Un fait rattaché à ses fiches. Acts : l'acte dont il vient, ou ceux qu'il cite.
+internal sealed record Placed(Fact Fact, Guid Person, bool Established, Guid? Org, string? OrgLabel, Guid? Other, IReadOnlyList<string> Acts, string? Ministry)
+{
+    internal string Function { get; } = Candidate.Comparable(Fact.Title ?? Fact.Kind);
+    internal When? Start => Fact.StartsOn is { } on ? new(Fact.StartsRaw, on, Fact.StartsPrecision!) : null;
+    internal When? End => Fact.EndsOn is { } on ? new(Fact.EndsRaw, on, Fact.EndsPrecision!) : null;
+    // La date de l'acte : elle situe une nomination sans date d'effet, sans jamais en tenir lieu.
+    internal When? Signed => Day(Fact, "signé_le") ?? Day(Fact, "publié_le");
+    internal bool EndsOffice => Fact.Attributes.GetValueOrDefault("mesure") == "fin de fonctions";
+
+    // Un fait sans aucune date dit que la fonction était exercée le jour où la pièce l'énonce.
+    internal When? Held => Start is null && End is null && Signed is null ? Day(Fact, "déclaré_le") ?? new(null, Fact.FirstSeen, "day") : null;
+
+    private static When? Day(Fact fact, string name) => DateOnly.TryParseExact(fact.Attributes.GetValueOrDefault(name), "yyyy-MM-dd", out var on) ? new(null, on, "day") : null;
+}
+
+// Réunit les faits d'une fiche qui ont le même organisme et la même fonction, sauf si leurs dates se contredisent.
+// Dans le doute, deux épisodes. Fonction pure.
+internal static class Episodes
+{
+    internal static Episode[] Build(IEnumerable<Placed> facts) =>
+        [.. facts.GroupBy(f => f.Person).OrderBy(g => g.Key).SelectMany(ForPerson).Select(Assemble).OrderBy(e => e.Id)];
+
+    private static List<List<Placed>> ForPerson(IEnumerable<Placed> facts)
+    {
+        var episodes = new List<List<Placed>>();
+        var older = new List<(Placed Old, Placed Current)>();
+        foreach (var group in facts.GroupBy(f => (f.Org, f.Function, f.Other)))
+        {
+            // Un enregistrement corrigé par sa source : seule la dernière version donne ses dates.
+            var versions = group.GroupBy(f => (f.Fact.Source, f.Fact.Key))
+                .Select(v => v.OrderByDescending(f => f.Fact.LastSeen).ThenByDescending(f => f.Fact.FirstSeen).ThenBy(f => f.Fact.Id).ToArray()).ToArray();
+            older.AddRange(versions.SelectMany(v => v.Skip(1).Select(old => (old, v[0]))));
+
+            var same = new List<List<Placed>>();
+            foreach (var fact in versions.Select(v => v[0]).OrderBy(f => f.EndsOffice).ThenBy(f => f.Start?.Rank ?? 3).ThenBy(f => f.Start?.On)
+                .ThenBy(f => f.End?.Rank ?? 3).ThenBy(f => f.End?.On ?? f.Signed?.On).ThenBy(f => f.Fact.Id))
+                if ((fact.EndsOffice ? Ended(same, fact) : Matching(same, fact)) is { } episode)
+                    episode.Add(fact);
+                else
+                    same.Add([fact]);
+            episodes.AddRange(same);
+        }
+        JoinCitedActs(episodes);
+        foreach (var (old, current) in older)
+            episodes.First(e => e.Contains(current)).Add(old with { Fact = old.Fact with { StartsOn = null, EndsOn = null } });
+        return episodes;
+    }
+
+    // Le seul épisode que ce fait ne contredit pas. Plusieurs possibles : aucun.
+    private static List<Placed>? Matching(List<List<Placed>> episodes, Placed fact) =>
+        episodes.Where(e => e.All(f => !Contradicts(f, fact)) && (fact.Org is not null || e.Any(f => f.Start is not null && fact.Start is not null || SameAct(f, fact))))
+            .Take(2).ToArray() is [var only] ? only : null;
+
+    // Une fin de fonctions termine la dernière nomination qui la précède, si aucune fin n'est déjà attestée.
+    private static List<Placed>? Ended(List<List<Placed>> episodes, Placed end) =>
+        episodes.Where(e => !e.Any(f => f.EndsOffice || f.End is not null || Contradicts(f, end)) && e.Any(f => Began(f) is { } began && Until(end) is { } until && !began.IsAfter(until))
+                && e.All(f => f.Ministry is null || end.Ministry is null || f.Ministry == end.Ministry))
+            .MaxBy(e => e.Max(f => Began(f)?.On));
+
+    private static When? Began(Placed fact) => fact.Start ?? fact.Signed;
+    private static When? Until(Placed fact) => fact.End ?? fact.Signed;
+    private static bool SameAct(Placed a, Placed b) => a.Acts.Intersect(b.Acts).Any();
+
+    private static bool Contradicts(Placed a, Placed b) =>
+        a.Start is { } start && b.Start is { } other && !start.Meets(other) || a.End is { } end && b.End is { } last && !end.Meets(last)
+        || Outside(a, b) || Outside(b, a);
+
+    private static bool Outside(Placed a, Placed b) =>
+        a.End is { } end && ((b.Start ?? b.Held)?.IsAfter(end) ?? false) || a.Start is { } start && b.Held is { } held && start.IsAfter(held);
+
+    // Une pièce cite l'acte de nomination sans en reprendre les mots. C'est la même fonction si l'acte contient son intitulé
+    // et au moins la moitié des autres mots de son organisme. Chacun doit être le meilleur choix de l'autre.
+    private static void JoinCitedActs(List<List<Placed>> episodes)
+    {
+        var pairs = (from citing in episodes where citing[0].Org is not null && citing.Any(f => f.Acts.Count > 0)
+                     from act in episodes where act[0].Org is null && citing.Any(c => act.Any(a => SameAct(a, c))) && !citing.Any(c => act.Any(a => Contradicts(a, c)))
+                     let share = Share(citing[0], act[0]) where share >= 0.5 select (citing, act, share)).ToArray();
+        foreach (var (citing, act, share) in pairs.Where(p => pairs.Count(o => (o.citing == p.citing || o.act == p.act) && o.share >= p.share) == 1))
+        {
+            citing.AddRange(act);
+            episodes.Remove(act);
+        }
+    }
+
+    private static double Share(Placed citing, Placed act)
+    {
+        var (title, text) = (citing.Function.Split(' '), act.Function.Split(' ').ToHashSet());
+        var rest = Candidate.Comparable(citing.OrgLabel ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).Except(title).ToArray();
+        return rest.Length == 0 || !title.All(text.Contains) ? 0 : (double)rest.Count(text.Contains) / rest.Length;
+    }
+
+    private static Episode Assemble(List<Placed> facts)
+    {
+        var ordered = facts.OrderBy(f => f.Org is null).ThenBy(f => f.Start?.Rank ?? 3).ThenBy(f => f.Fact.Id).ToArray();
+        var shown = ordered[0];
+        return new(Ids.From("épisode", facts.Min(f => f.Fact.Id).ToString()), shown.Person, shown.Org, shown.Fact.Kind, shown.Fact.Title ?? shown.Fact.Kind,
+            Best(f => f.Start), Best(f => f.End), facts.Min(f => f.Fact.FirstSeen), facts.Max(f => f.Fact.LastSeen), facts.Any(f => f.Established),
+            [.. ordered.Select(f => new Proof(f.Fact, [.. Proves(f)], f.Established))]);
+
+        When? Best(Func<Placed, When?> date) => ordered.Select(date).OfType<When>().OrderBy(d => d.Rank).ThenBy(d => d.On).FirstOrDefault();
+    }
+
+    private static IEnumerable<string> Proves(Placed fact)
+    {
+        yield return "personne";
+        yield return "fonction";
+        if (fact.Org is not null)
+            yield return "organisme";
+        if (fact.Fact.StartsOn is not null)
+            yield return "début";
+        if (fact.Fact.EndsOn is not null || fact.EndsOffice)
+            yield return "fin";
+    }
+}

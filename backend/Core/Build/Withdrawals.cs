@@ -68,10 +68,10 @@ internal static class Withdrawals
         if (removed > 0)
             await ExecuteAsync($"""
                 CREATE TEMP TABLE emptied ON COMMIT DROP AS
-                    SELECT id FROM {schema}.person WHERE id NOT IN (SELECT person_id FROM {schema}.person_member)
-                    UNION ALL SELECT id FROM {schema}.org WHERE id NOT IN (SELECT org_id FROM {schema}.org_member);
-                CREATE TEMP TABLE unproven ON COMMIT DROP AS SELECT id FROM {schema}.episode
-                    WHERE id NOT IN (SELECT episode_id FROM {schema}.episode_evidence)
+                    SELECT id FROM {schema}.person p WHERE NOT EXISTS (SELECT FROM {schema}.person_member WHERE person_id = p.id)
+                    UNION ALL SELECT id FROM {schema}.org o WHERE NOT EXISTS (SELECT FROM {schema}.org_member WHERE org_id = o.id);
+                CREATE TEMP TABLE unproven ON COMMIT DROP AS SELECT id FROM {schema}.episode e
+                    WHERE NOT EXISTS (SELECT FROM {schema}.episode_evidence WHERE episode_id = e.id)
                         OR person_id IN (SELECT id FROM emptied) OR org_id IN (SELECT id FROM emptied);
                 DELETE FROM {schema}.edge WHERE episode_id IN (SELECT id FROM unproven)
                     OR from_id IN (SELECT id FROM emptied) OR to_id IN (SELECT id FROM emptied);
