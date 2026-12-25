@@ -1,0 +1,214 @@
+{
+ "total_count": 19,
+ "results": [
+  {
+   "id": "C202601614335",
+   "parution": "20260161",
+   "numeroannonce": 4335,
+   "typeavis": "annonce",
+   "dateparution": "2026-08-25",
+   "listepersonnes": "{\"personne\": {\"typePersonne\": \"pm\", \"numeroImmatriculation\": {\"numeroIdentification\": \"410 770 457\", \"codeRCS\": \"RCS\", \"nomGreffeImmat\": \"Mulhouse\"}, \"denomination\": \"EMG STORES\", \"formeJuridique\": \"Société à responsabilité limitée\"}}",
+   "depot": "{\"dateCloture\": \"2025-12-31\", \"typeDepot\": \"Comptes annuels et rapports\", \"descriptif\": \"Les comptes annuels sont accompagnés d'une déclaration de confidentialité en application du premier ou deuxième alinéa de l'article L. 232-25.\"}",
+   "parutionavisprecedent": null,
+   "url_complete": "https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:C202601614335"
+  },
+  {
+   "id": "C202501683600",
+   "parution": "20250168",
+   "numeroannonce": 3600,
+   "typeavis": "annonce",
+   "dateparution": "2025-09-03",
+   "listepersonnes": "{\"personne\": {\"typePersonne\": \"pm\", \"numeroImmatriculation\": {\"numeroIdentification\": \"410 770 457\", \"codeRCS\": \"RCS\", \"nomGreffeImmat\": \"Mulhouse\"}, \"denomination\": \"EMG STORES\", \"formeJuridique\": \"Société à responsabilité limitée\"}}",
+   "depot": "{\"dateCloture\": \"2024-12-31\", \"typeDepot\": \"Comptes annuels et rapports\", \"descriptif\": \"Les comptes annuels sont accompagnés d'une déclaration de confidentialité en application du premier ou deuxième alinéa de l'article L. 232-25.\"}",
+   "parutionavisprecedent": null,
+   "url_complete": "https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:C202501683600"
+  },
+  {
+   "id": "C202500674322",
+   "parution": "20250067",
+   "numeroannonce": 4322,
+   "typeavis": "annulation",
+   "dateparution": "2025-04-04",
+   "listepersonnes": "{\"personne\": {\"typePersonne\": \"pm\", \"numeroImmatriculation\": {\"numeroIdentification\": \"410 770 457\", \"codeRCS\": \"RCS\", \"nomGreffeImmat\": \"Mulhouse\"}, \"denomination\": \"EMG STORES\"}}",
+   "depot": null,
+   "parutionavisprecedent": "{\"nomPublication\": \"BODACC C\", \"numeroParution\": \"20240153\", \"dateParution\": \"2024-08-08\", \"numeroAnnonce\": \"8109\"}",
+   "url_complete": "https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:C202500674322"
+  },
+  {
+   "id": "C202500673676",
+   "parution": "20250067",
+   "numeroannonce": 3676,
+   "typeavis": "annonce",
+   "dateparution": "2025-04-04",
+   "listepersonnes": "{\"personne\": {\"typePersonne\": \"pm\", \"numeroImmatriculation\": {\"numeroIdentification\": \"410 770 457\", \"codeRCS\": \"RCS\", \"nomGreffeImmat\": \"Mulhouse\"}, \"denomination\": \"EMG STORES\", \"formeJuridique\": \"Société à responsabilité limitée\"}}",
+   "depot": "{\"dateCloture\": \"2023-12-31\", \"typeDepot\": \"Comptes annuels et rapports\", \"descriptif\": \"Les comptes annuels sont accompagnés d'une déclaration de confidentialité en application du premier ou deuxième alinéa de l'article L. 232-25.\"}",
+   "parutionavisprecedent": null,
+   "url_complete": "https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:C202500673676"
+  },
+  {
+   "id": "C202401538109",
+   "parution": "20240153",
+   "numeroannonce": 8109,
+   "typeavis": "annonce",
+   "dateparution": "2024-08-08",
+   "listepersonnes": "{\"personne\": {\"typePersonne\": \"pm\", \"numeroImmatriculation\": {\"numeroIdentification\": \"410 770 457\", \"codeRCS\": \"RCS\", \"nomGreffeImmat\": \"Mulhouse\"}, \"denomination\": \"EMG STORES\", \"formeJuridique\": \"Société à responsabilité limitée\"}}",
+   "depot": "{\"dateCloture\": \"2022-12-31\", \"typeDepot\": \"Comptes annuels et rapports\", \"descriptif\": \"Les comptes annuels sont accompagnés d'une déclaration de confidentialité en application du premier ou deuxième alinéa de l'article L. 232-25.\"}",
+   "parutionavisprecedent": null,
+   "url_complete": "https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:C202401538109"
+  },
+  {
+   "id": "C202201964278",
+   "parution": "20220196",
+   "numeroannonce": 4278,
+   "typeavis": "annonce",
+   "dateparution": "2022-10-09",
+   "listepersonnes": "{\"personne\": {\"typePersonne\": \"pm\", \"numeroImmatriculation\": {\"numeroIdentification\": \"410 770 457\", \"codeRCS\": \"RCS\", \"nomGreffeImmat\": \"Mulhouse\"}, \"denomination\": \"EMG STORES\", \"formeJuridique\": \"Société à responsabilité limitée\"}}",
+   "depot": "{\"dateCloture\": \"2021-12-31\", \"typeDepot\": \"Comptes annuels et rapports\", \"descriptif\": \"Les comptes annuels sont accompagnés d'une déclaration de confidentialité en application du premier ou deuxième alinéa de l'article L. 232-25.\"}",
+   "parutionavisprecedent": null,
+   "url_complete": "https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:C202201964278"
+  },
+  {
+   "id": "C202001682531",
+   "parution": "20200168",
+   "numeroannonce": 2531,
+   "typeavis": "annonce",
+   "dateparution": "2020-08-30",
+   "listepersonnes": "{\"personne\": {\"typePersonne\": \"pm\", \"numeroImmatriculation\": {\"numeroIdentification\": \"410 770 457\", \"codeRCS\": \"RCS\", \"nomGreffeImmat\": \"Mulhouse\"}, \"denomination\": \"EMG STORES\", \"formeJuridique\": \"Société à responsabilité limitée\"}}",
+   "depot": "{\"dateCloture\": \"2019-12-31\", \"typeDepot\": \"Comptes annuels et rapports\", \"descriptif\": \"Les comptes annuels sont accompagnés d'une déclaration de confidentialité en application du premier alinéa de l'article L. 232-25.\"}",
+   "parutionavisprecedent": null,
+   "url_complete": "https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:C202001682531"
+  },
+  {
+   "id": "C201902161349",
+   "parution": "20190216",
+   "numeroannonce": 1349,
+   "typeavis": "annonce",
+   "dateparution": "2019-11-08",
+   "listepersonnes": "{\"personne\": {\"typePersonne\": \"pm\", \"numeroImmatriculation\": {\"numeroIdentification\": \"410 770 457\", \"codeRCS\": \"RCS\", \"nomGreffeImmat\": \"Mulhouse\"}, \"denomination\": \"EMG STORES\", \"formeJuridique\": \"Société à responsabilité limitée\"}}",
+   "depot": "{\"dateCloture\": \"2018-12-31\", \"typeDepot\": \"Comptes annuels et rapports\", \"descriptif\": \"Les comptes annuels sont accompagnés d'une déclaration de confidentialité en application du premier alinéa de l'article L. 232-25.\"}",
+   "parutionavisprecedent": null,
+   "url_complete": "https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:C201902161349"
+  },
+  {
+   "id": "C201801949373",
+   "parution": "20180194",
+   "numeroannonce": 9373,
+   "typeavis": "annonce",
+   "dateparution": "2018-10-18",
+   "listepersonnes": "{\"personne\": {\"typePersonne\": \"pm\", \"numeroImmatriculation\": {\"numeroIdentification\": \"410 770 457\", \"codeRCS\": \"RCS\", \"nomGreffeImmat\": \"Mulhouse\"}, \"denomination\": \"EMG STORES\", \"formeJuridique\": \"Société à responsabilité limitée\"}}",
+   "depot": "{\"dateCloture\": \"2017-12-31\", \"typeDepot\": \"Comptes annuels et rapports\", \"descriptif\": \"Les comptes annuels sont accompagnés d'une déclaration de confidentialité en application du premier alinéa de l'article L. 232-25.\"}",
+   "parutionavisprecedent": null,
+   "url_complete": "https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:C201801949373"
+  },
+  {
+   "id": "C201700858905",
+   "parution": "20170085",
+   "numeroannonce": 8905,
+   "typeavis": "annonce",
+   "dateparution": "2017-08-25",
+   "listepersonnes": "{\"personne\": {\"typePersonne\": \"pm\", \"numeroImmatriculation\": {\"numeroIdentification\": \"410 770 457\", \"codeRCS\": \"RCS\", \"nomGreffeImmat\": \"Mulhouse\"}, \"denomination\": \"EMG STORES\", \"formeJuridique\": \"SARL\"}}",
+   "depot": "{\"dateCloture\": \"2016-12-31\", \"typeDepot\": \"Comptes annuels et rapports\"}",
+   "parutionavisprecedent": null,
+   "url_complete": "https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:C201700858905"
+  },
+  {
+   "id": "C201601075440",
+   "parution": "20160107",
+   "numeroannonce": 5440,
+   "typeavis": "annonce",
+   "dateparution": "2016-10-07",
+   "listepersonnes": "{\"personne\": {\"typePersonne\": \"pm\", \"numeroImmatriculation\": {\"numeroIdentification\": \"410 770 457\", \"codeRCS\": \"RCS\", \"nomGreffeImmat\": \"Mulhouse\"}, \"denomination\": \"EMG STORES\", \"formeJuridique\": \"SARL\"}}",
+   "depot": "{\"dateCloture\": \"2015-12-31\", \"typeDepot\": \"Comptes annuels et rapports\"}",
+   "parutionavisprecedent": null,
+   "url_complete": "https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:C201601075440"
+  },
+  {
+   "id": "C201501123552",
+   "parution": "20150112",
+   "numeroannonce": 3552,
+   "typeavis": "annonce",
+   "dateparution": "2015-10-31",
+   "listepersonnes": "{\"personne\": {\"typePersonne\": \"pm\", \"numeroImmatriculation\": {\"numeroIdentification\": \"410 770 457\", \"codeRCS\": \"RCS\", \"nomGreffeImmat\": \"Mulhouse\"}, \"denomination\": \"E.M.G. STORES\", \"formeJuridique\": \"S.A.R.L.\"}}",
+   "depot": "{\"dateCloture\": \"2014-12-31\", \"typeDepot\": \"Comptes annuels et rapports\"}",
+   "parutionavisprecedent": null,
+   "url_complete": "https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:C201501123552"
+  },
+  {
+   "id": "C201500012543",
+   "parution": "20150001",
+   "numeroannonce": 2543,
+   "typeavis": "annonce",
+   "dateparution": "2015-01-05",
+   "listepersonnes": "{\"personne\": {\"typePersonne\": \"pm\", \"numeroImmatriculation\": {\"numeroIdentification\": \"410 770 457\", \"codeRCS\": \"RCS\", \"nomGreffeImmat\": \"Mulhouse\"}, \"denomination\": \"E.M.G. STORES\", \"formeJuridique\": \"S.A.R.L.\"}}",
+   "depot": "{\"dateCloture\": \"2013-12-31\", \"typeDepot\": \"Comptes annuels et rapports\"}",
+   "parutionavisprecedent": null,
+   "url_complete": "https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:C201500012543"
+  },
+  {
+   "id": "C201300902736",
+   "parution": "20130090",
+   "numeroannonce": 2736,
+   "typeavis": "annonce",
+   "dateparution": "2013-12-09",
+   "listepersonnes": "{\"personne\": {\"typePersonne\": \"pm\", \"numeroImmatriculation\": {\"numeroIdentification\": \"410 770 457\", \"codeRCS\": \"RCS\", \"nomGreffeImmat\": \"Mulhouse\"}, \"denomination\": \"E.M.G. STORES\", \"formeJuridique\": \"S.A.R.L.\"}}",
+   "depot": "{\"dateCloture\": \"2012-12-31\", \"typeDepot\": \"Comptes annuels et rapports\"}",
+   "parutionavisprecedent": null,
+   "url_complete": "https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:C201300902736"
+  },
+  {
+   "id": "C201200752871",
+   "parution": "20120075",
+   "numeroannonce": 2871,
+   "typeavis": "annonce",
+   "dateparution": "2012-10-18",
+   "listepersonnes": "{\"personne\": {\"typePersonne\": \"pm\", \"numeroImmatriculation\": {\"numeroIdentification\": \"410 770 457\", \"codeRCS\": \"RCS\", \"nomGreffeImmat\": \"Mulhouse\"}, \"denomination\": \"E.M.G. STORES\", \"formeJuridique\": \"S.A.R.L.\"}}",
+   "depot": "{\"dateCloture\": \"2011-12-31\", \"typeDepot\": \"Comptes annuels et rapports\"}",
+   "parutionavisprecedent": null,
+   "url_complete": "https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:C201200752871"
+  },
+  {
+   "id": "C201100872821",
+   "parution": "20110087",
+   "numeroannonce": 2821,
+   "typeavis": "annonce",
+   "dateparution": "2011-12-14",
+   "listepersonnes": "{\"personne\": {\"typePersonne\": \"pm\", \"numeroImmatriculation\": {\"numeroIdentification\": \"410 770 457\", \"codeRCS\": \"RCS\", \"nomGreffeImmat\": \"Mulhouse\"}, \"denomination\": \"E.M.G. STORES\", \"formeJuridique\": \"S.A.R.L\"}}",
+   "depot": "{\"dateCloture\": \"2010-12-31\", \"typeDepot\": \"Comptes annuels et rapports\"}",
+   "parutionavisprecedent": null,
+   "url_complete": "https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:C201100872821"
+  },
+  {
+   "id": "C201100152825",
+   "parution": "20110015",
+   "numeroannonce": 2825,
+   "typeavis": "annonce",
+   "dateparution": "2011-03-21",
+   "listepersonnes": "{\"personne\": {\"typePersonne\": \"pm\", \"numeroImmatriculation\": {\"numeroIdentification\": \"410 770 457\", \"codeRCS\": \"RCS\", \"nomGreffeImmat\": \"Mulhouse\"}, \"denomination\": \"E.M.G. STORES\", \"formeJuridique\": \"S.A.R.L\"}}",
+   "depot": "{\"dateCloture\": \"2009-12-31\", \"typeDepot\": \"Comptes annuels et rapports\"}",
+   "parutionavisprecedent": null,
+   "url_complete": "https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:C201100152825"
+  },
+  {
+   "id": "C200900963396",
+   "parution": "20090096",
+   "numeroannonce": 3396,
+   "typeavis": "annonce",
+   "dateparution": "2009-12-18",
+   "listepersonnes": "{\"personne\": {\"typePersonne\": \"pm\", \"numeroImmatriculation\": {\"numeroIdentification\": \"410 770 457\", \"codeRCS\": \"RCS\", \"nomGreffeImmat\": \"Mulhouse\"}, \"denomination\": \"E.M.G. STORES\", \"formeJuridique\": \"S.A.R.L\"}}",
+   "depot": "{\"dateCloture\": \"2008-12-31\", \"typeDepot\": \"Comptes annuels et rapports\"}",
+   "parutionavisprecedent": null,
+   "url_complete": "https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:C200900963396"
+  },
+  {
+   "id": "C200801122376",
+   "parution": "20080112",
+   "numeroannonce": 2376,
+   "typeavis": "annonce",
+   "dateparution": "2008-12-31",
+   "listepersonnes": "{\"personne\": {\"typePersonne\": \"pm\", \"numeroImmatriculation\": {\"numeroIdentification\": \"410 770 457\", \"codeRCS\": \"RCS\", \"nomGreffeImmat\": \"Mulhouse\"}, \"denomination\": \"E.M.G. STORES\", \"formeJuridique\": \"S.A.R.L\"}}",
+   "depot": "{\"dateCloture\": \"2006-12-31\", \"typeDepot\": \"Comptes annuels et rapports\"}",
+   "parutionavisprecedent": null,
+   "url_complete": "https://www.bodacc.fr/pages/annonces-commerciales-detail/?q.id=id:C200801122376"
+  }
+ ]
+}

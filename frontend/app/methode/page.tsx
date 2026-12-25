@@ -14,6 +14,8 @@ const percent = (value: number) => `${number.format(Math.floor(value * 1000) / 1
 const uses: Record<string, string> = {
   dila: "Les services de l’État, leur hiérarchie et leurs responsables. Une édition par mois est lue pour le passé. Les responsables n’y sont nommés que depuis août 2023.",
   entreprises: "Le numéro officiel des organismes cités par leur seul nom, quand un seul organisme porte ce nom.",
+  "comptes-associations": "Les comptes déposés par les associations et fondations connues : le nom, le numéro SIREN et la date de clôture. Les montants ne sont pas lus.",
+  "comptes-societes": "Les comptes déposés par les sociétés connues : le nom, le numéro SIREN et la date de clôture. Un dépôt annulé n’est pas repris.",
   associations: "Le numéro et les dates des associations citées par leur titre exact, quand une seule le porte.",
   "sirene-historique": "Les anciens noms des organismes et les sociétés reprises par une autre, aux dates du répertoire SIRENE. Elles s’écartent parfois de la date officielle.",
   communes: "Le numéro officiel des communes, leurs fusions depuis 1943 et leurs intercommunalités.",
