@@ -10,6 +10,7 @@ internal sealed record Reference(Guid Id, string Name);
 // Un rattachement que la source ne donne plus, avec la dernière date où elle le donnait.
 internal sealed record FormerLink(Guid Id, string Name, DateOnly SeenOn);
 internal sealed record FormerName(string Name, DateOnly? From, DateOnly Until, string Source, string Excerpt, string Next);
+internal sealed record Registered(string Number, DateOnly? Created, DateOnly? Closed);
 internal sealed record Succession(Guid Id, string Name, DateOnly On);
 internal sealed record Presence(DateOnly From, DateOnly To, bool Current);
 
@@ -30,7 +31,7 @@ internal sealed record HomonymShown(Guid Id, string Name, EpisodeShown? Latest);
 internal sealed record PersonShown(Guid Id, string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden,
     MatchShown[] Matches, HomonymShown[] Homonyms, EpisodeShown[] Episodes);
 internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? Siren, string? SirenLevel, Reference[] SameLegalUnit, bool Identified, string[] Names,
-    Reference[] Parents, Reference[] Children, FormerLink[] FormerParents, FormerLink[] FormerChildren, FormerName[] FormerNames, Succession[] Replaces, Succession[] ReplacedBy, Presence? Listed, long Total, EpisodeShown[] Episodes);
+    Reference[] Parents, Reference[] Children, FormerLink[] FormerParents, FormerLink[] FormerChildren, Registered? Association, FormerName[] FormerNames, Succession[] Replaces, Succession[] ReplacedBy, Presence? Listed, long Total, EpisodeShown[] Episodes);
 // File et Sha256 : le fichier lu, que le repère situe. Son empreinte prouve qu'il n'a pas changé.
 internal sealed record EvidenceShown(ProofShown Proof, string File, string Sha256, EpisodeShown Episode);
 
@@ -135,6 +136,12 @@ internal static class Reads
             SELECT e.from_id = @id, o.id, o.name, e.starts_on FROM {Live}.edge e JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
             WHERE e.kind = 'succession' AND @id IN (e.from_id, e.to_id) ORDER BY e.starts_on DESC, o.name, o.id
             """, new { id }, cancellationToken: token))).ToArray();
+        // Le répertoire des associations, quand un seul numéro est rattaché.
+        var associations = (await db.QueryAsync<Registered>(new CommandDefinition($"""
+            SELECT DISTINCT m.identifiers->0->>'value' AS number, (m.attributes->>'{Associations.Created}')::date AS created, (m.attributes->>'{Organizations.Closed}')::date AS closed
+            FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id WHERE k.org_id = @id AND m.source = 'associations' LIMIT 2
+            """, new { id }, cancellationToken: token))).ToArray();
+        var association = associations is [var one] ? one : null;
         var renamings = org.Siren is null ? [] : await db.QueryAsync<FormerName>(new CommandDefinition("""
             SELECT title AS name, starts_on AS "from", ends_on AS until, source, excerpt, attributes->>'nom_suivant' AS next FROM core.claim WHERE kind = 'changement de nom' AND attributes->>'siren' = @Siren ORDER BY ends_on DESC
             """, new { org.Siren }, cancellationToken: token));
@@ -149,7 +156,7 @@ internal static class Reads
             $"SELECT id, name FROM {Live}.org WHERE siren = @Siren AND id <> @id ORDER BY name, id LIMIT {PageSize}", new { org.Siren, id }, cancellationToken: token));
         return new(id, org.Name, org.Kind, org.Sector, org.Siren, org.Siren is null ? null : org.Deduced ? "probable" : "établi", [.. same.Select(s => new Reference(s.Id, s.Name))], org.Identified, (string[]?)org.Names ?? [],
             [.. links.Where(l => l.Parent && l.Current).Select(l => new Reference(l.Id, l.Name))], [.. links.Where(l => !l.Parent && l.Current).Select(l => new Reference(l.Id, l.Name))],
-            Former(true), Former(false), [.. renamings], Successors(true), Successors(false), listed is ({ } from, { } to, var current) ? new(from, to, current) : null, org.Total,
+            Former(true), Former(false), association, [.. renamings], Successors(true), Successors(false), listed is ({ } from, { } to, var current) ? new(from, to, current) : null, org.Total,
             await EpisodesAsync(db, $"""
                 WHERE e.org_id = @id ORDER BY s.state NOT IN ('en cours', 'à venir'),
                     CASE WHEN s.state IN ('en cours', 'à venir') THEN count(*) OVER (PARTITION BY s.state IN ('en cours', 'à venir'), lower(e.title)) END,
