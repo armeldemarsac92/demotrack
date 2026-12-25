@@ -11,6 +11,7 @@ internal sealed record Reference(Guid Id, string Name);
 internal sealed record LinkShown(Guid Id, string Name, Guid[] Proofs);
 // Un rattachement que la source ne donne plus, avec la dernière date où elle le donnait.
 internal sealed record FormerLink(Guid Id, string Name, Guid[] Proofs, DateOnly SeenOn);
+internal sealed record FormerName(Guid Id, string Name, DateOnly? From, DateOnly Until);
 internal sealed record Succession(Guid Id, string Name, Guid[] Proofs, DateOnly On);
 internal sealed record Presence(DateOnly From, DateOnly To, bool Current);
 
@@ -35,10 +36,14 @@ internal sealed record HomonymShown(Guid Id, string Name, EpisodeShown? Latest);
 internal sealed record PersonShown(Guid Id, string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden,
     MatchShown[] Matches, HomonymShown[] Homonyms, EpisodeShown[] Episodes);
 internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? Siren, string? SirenLevel, Reference[] SameLegalUnit, bool Identified, bool Overridden, string[] Names,
-    LinkShown[] Parents, LinkShown[] Children, FormerLink[] FormerParents, FormerLink[] FormerChildren, Succession[] Replaces, Succession[] ReplacedBy, Presence? Listed, long Total, EpisodeShown[] Episodes);
+    LinkShown[] Parents, LinkShown[] Children, FormerLink[] FormerParents, FormerLink[] FormerChildren, FormerName[] FormerNames, Succession[] Replaces, Succession[] ReplacedBy, Presence? Listed, long Total, EpisodeShown[] Episodes);
 // File et Sha256 : le fichier lu, que le repère situe. Son empreinte prouve qu'il n'a pas changé.
-// Elle atteste une fonction, ou un lien entre deux organismes.
-internal sealed record EvidenceShown(ProofShown Proof, string File, string Sha256, EpisodeShown? Episode, StatementShown? Statement);
+// Elle atteste une fonction, un lien entre deux organismes ou un changement de nom.
+internal sealed record EvidenceShown(ProofShown Proof, string File, string Sha256, EpisodeShown? Episode, StatementShown? Statement)
+{
+    public RenamingShown? Renaming { get; init; }
+}
+internal sealed record RenamingShown(string Name, string Next, DateOnly Until);
 internal sealed record StatementShown(string Kind, Reference From, Reference To, DateOnly? Start);
 
 // Ce que le site lit. Jamais une date de naissance : aucune requête ne touche birth_raw.
@@ -83,7 +88,7 @@ internal static class Reads
         internal ProofShown Shown => new(Id, Source, Url, Exact, License, EditionOn, CheckedOn, Locator, Excerpt, (string[])Proves, Level) { Reasons = (string[]?)Reasons };
     }
     private sealed record LinkRow(string File, string Sha256, string Source, string? Page, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string Excerpt,
-        string Kind, Guid FromId, string From, Guid ToId, string To, DateOnly? StartsOn);
+        string Kind, Guid FromId, string From, Guid ToId, string To, DateOnly? StartsOn, DateOnly? EndsOn, string? Label, string? Next);
     private sealed record PersonRow(string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden);
     private sealed record OrgRow(string Name, string? Kind, string? Sector, string? Siren, bool Identified, bool Overridden, bool Deduced, long Total, Array? Names);
 
@@ -146,6 +151,9 @@ internal static class Reads
             SELECT e.from_id = @id, o.id, o.name, e.starts_on, e.claim_id FROM {Live}.edge e JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
             WHERE e.kind = 'succession' AND @id IN (e.from_id, e.to_id) ORDER BY e.starts_on DESC, o.name, o.id
             """, new { id }, cancellationToken: token))).ToArray();
+        var renamings = await db.QueryAsync<FormerName>(new CommandDefinition($"""
+            SELECT claim_id AS id, label AS name, starts_on AS "from", ends_on AS until FROM {Live}.edge WHERE kind = '{SireneHistorique.Renaming}' AND from_id = @id ORDER BY ends_on DESC, id
+            """, new { id }, cancellationToken: token));
         // Un service de l'annuaire : la première et la dernière édition où il figure.
         var listed = await db.QuerySingleAsync<(DateOnly? From, DateOnly? To, bool Current)>(new CommandDefinition($"""
             SELECT min(m.first_seen), max(m.last_seen), coalesce(max(m.last_seen) >= {Recent}, false) FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id
@@ -155,7 +163,7 @@ internal static class Reads
             $"SELECT id, name FROM {Live}.org WHERE siren = @Siren AND id <> @id ORDER BY name, id LIMIT {PageSize}", new { org.Siren, id }, cancellationToken: token));
         return new(id, org.Name, org.Kind, org.Sector, org.Siren, org.Siren is null ? null : org.Deduced ? "probable" : "établi", [.. same.Select(s => new Reference(s.Id, s.Name))], org.Identified, org.Overridden, (string[]?)org.Names ?? [],
             Links(true), Links(false),
-            Former(true), Former(false), Successors(true), Successors(false), listed is ({ } from, { } to, var current) ? new(from, to, current) : null, org.Total,
+            Former(true), Former(false), [.. renamings], Successors(true), Successors(false), listed is ({ } from, { } to, var current) ? new(from, to, current) : null, org.Total,
             await EpisodesAsync(db, $"""
                 WHERE e.org_id = @id ORDER BY s.state NOT IN ('en cours', 'à venir'),
                     CASE WHEN s.state IN ('en cours', 'à venir') THEN count(*) OVER (PARTITION BY s.state IN ('en cours', 'à venir'), lower(e.title)) END,
@@ -177,12 +185,17 @@ internal static class Reads
             return new(row.Shown, row.File, row.Sha256, (await EpisodesAsync(db, "WHERE e.id = @episode", new { episode = row.EpisodeId }, token))[0], null);
         var link = await db.QueryFirstOrDefaultAsync<LinkRow>(new CommandDefinition($"""
             SELECT d.url AS file, d.sha256, e.source, c.attributes->>'page' AS page, d.license, d.published_on AS editionOn, (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn,
-                e.locator, e.excerpt, e.kind, e.from_id AS fromId, a.name AS "from", e.to_id AS toId, b.name AS "to", e.starts_on AS startsOn
+                e.locator, e.excerpt, e.kind, e.from_id AS fromId, a.name AS "from", e.to_id AS toId, b.name AS "to", e.starts_on AS startsOn, e.ends_on AS endsOn, e.label, c.attributes->>'nom_suivant' AS next
             FROM {Live}.edge e JOIN core.document d ON d.id = e.document_id JOIN {Live}.org a ON a.id = e.from_id JOIN {Live}.org b ON b.id = e.to_id
             LEFT JOIN core.claim c ON c.id = e.claim_id WHERE e.claim_id = @id ORDER BY e.id LIMIT 1
             """, new { id }, cancellationToken: token));
-        return link is null ? null : new(new(id, link.Source, link.Page ?? link.File, link.Page is not null, link.License, link.EditionOn, link.CheckedOn, link.Locator, link.Excerpt, ["lien"], "établi"),
-            link.File, link.Sha256, null, new(link.Kind, new(link.FromId, link.From), new(link.ToId, link.To), link.StartsOn));
+        if (link is null)
+            return null;
+        // Un ancien nom relie une fiche à elle-même.
+        return link.Next is { } next && link.FromId == link.ToId ? new(Proof(link, "ancien nom"), link.File, link.Sha256, null, null) { Renaming = new(link.Label!, next, link.EndsOn!.Value) }
+            : new(Proof(link, "lien"), link.File, link.Sha256, null, new(link.Kind, new(link.FromId, link.From), new(link.ToId, link.To), link.StartsOn));
+
+        ProofShown Proof(LinkRow row, string proves) => new(id, row.Source, row.Page ?? row.File, row.Page is not null, row.License, row.EditionOn, row.CheckedOn, row.Locator, row.Excerpt, [proves], "établi");
     }
 
     private static async Task<EpisodeShown[]> EpisodesAsync(NpgsqlConnection db, string filter, object parameters, CancellationToken token)

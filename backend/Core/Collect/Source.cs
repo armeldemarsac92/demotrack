@@ -10,7 +10,11 @@ namespace Demotrack.Core.Collect;
 internal sealed record RemoteFile(string ExternalId, string Url, DateOnly? PublishedOn = null, bool Archived = false);
 
 // L'édition en cours de lecture.
-internal sealed record Edition(string ExternalId, string Url, DateOnly Date);
+internal sealed record Edition(string ExternalId, string Url, DateOnly Date)
+{
+    // Les numéros à garder, pour une source qui en demande.
+    internal IReadOnlySet<string> Kept { get; init; } = new HashSet<string>();
+}
 
 // Un connecteur : où sont les fichiers, sous quelle licence, à quel rythme les contrôler et comment les lire.
 internal abstract class Source
@@ -26,6 +30,10 @@ internal abstract class Source
 
     // À augmenter quand la lecture change : les lignes sont effacées et les fichiers conservés sont relus.
     internal abstract int ReaderVersion { get; }
+
+    // Un fichier trop grand pour être gardé ligne à ligne : cette requête donne les numéros qui intéressent.
+    // La liste s'allonge chaque nuit, la dernière édition est donc toujours relue.
+    internal virtual string? Keeping => null;
 
     // Une mention est rendue avant les faits qui la citent, une activité avant ses participants.
     internal abstract IEnumerable<Row> Read(Stream content, Edition edition);
@@ -85,5 +93,5 @@ internal abstract class LookupSource : Source
 
 internal static class Registry
 {
-    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp(), new Assemblee(), new Senat(), new Jorf(), new Rne(), new Communes(), new Operateurs(), new Entreprises(), new Bodacc()];
+    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp(), new Assemblee(), new Senat(), new Jorf(), new Rne(), new Communes(), new Operateurs(), new Entreprises(), new Bodacc(), new SireneHistorique()];
 }

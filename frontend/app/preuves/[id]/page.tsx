@@ -14,7 +14,7 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
   const { id } = await params;
   const evidence = isId(id) ? await readCore<Evidence>(`preuves/${id}`) : null;
   if (!evidence) notFound();
-  const { proof, episode, statement } = evidence;
+  const { proof, episode, statement, renaming } = evidence;
 
   return (
     <div className="frame standard-page narrow">
@@ -45,6 +45,7 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
             {statement.start && `, le ${showDay(statement.start)}`}.
           </p>
         )}
+        {renaming && <p>« {renaming.name} » est devenu <strong>{renaming.next}</strong> après le {showDay(renaming.until)}.</p>}
         <h2>Le document</h2>
         <dl className="metadata">
           <div><dt>Édition</dt><dd>{proof.editionOn ? showDay(proof.editionOn) : "Non datée"}</dd></div>
