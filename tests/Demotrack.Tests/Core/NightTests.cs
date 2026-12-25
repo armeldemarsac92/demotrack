@@ -49,7 +49,7 @@ public sealed class NightTests
         fixture.Clock.Now = AfterThree.AddDays(1);
         Assert.True(await Create().IsDueAsync(default));
         bool? due = null;
-        await new Builder(fixture.Database.Source, fixture.Clock)
+        await new Builder(fixture.Database.Source, fixture.Files, fixture.Clock)
             { Step = step => { if (step == "personnes") due = Create().IsDueAsync(default).GetAwaiter().GetResult(); } }.RunAsync(default);
         Assert.False(due);
         Assert.Equal(new[] { 2 }, await fixture.ReadAsync<int>("SELECT count(*)::int FROM core.build"));

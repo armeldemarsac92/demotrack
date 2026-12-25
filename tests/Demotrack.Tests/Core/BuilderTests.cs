@@ -17,7 +17,7 @@ public sealed class BuilderTests
         await fixture.BuildAsync();
         await fixture.DeliverAsync("essai", new(2026, 12, 8), Two);
 
-        await Assert.ThrowsAsync<OperationCanceledException>(() => new Builder(fixture.Database.Source, fixture.Clock)
+        await Assert.ThrowsAsync<OperationCanceledException>(() => new Builder(fixture.Database.Source, fixture.Files, fixture.Clock)
         {
             Step = step => { if (step == "organismes") throw new OperationCanceledException("Coupure à mi-chemin."); }
         }.RunAsync(default));
@@ -34,13 +34,13 @@ public sealed class BuilderTests
     {
         await using var fixture = await Fixture.CreateAsync();
         string? message = null;
-        await new Builder(fixture.Database.Source, fixture.Clock)
+        await new Builder(fixture.Database.Source, fixture.Files, fixture.Clock)
         {
             Step = step =>
             {
                 if (step == "personnes")
                     message = Assert.Throws<BuildInProgressException>(() =>
-                        new Builder(fixture.Database.Source, fixture.Clock).RunAsync(default).GetAwaiter().GetResult()).Message;
+                        new Builder(fixture.Database.Source, fixture.Files, fixture.Clock).RunAsync(default).GetAwaiter().GetResult()).Message;
             }
         }.RunAsync(default);
         Assert.Equal("Un calcul est déjà en cours. Attendre sa fin avant d'en lancer un autre.", message);
@@ -56,7 +56,7 @@ public sealed class BuilderTests
         await fixture.DeliverAsync("essai", new(2026, 12, 8), Two);
         await fixture.BuildAsync();
 
-        var builder = new Builder(fixture.Database.Source, fixture.Clock);
+        var builder = new Builder(fixture.Database.Source, fixture.Files, fixture.Clock);
         await builder.RestoreAsync(default);
         Assert.Equal(new[] { 1 }, await fixture.ReadAsync<int>("SELECT count(*)::int FROM live.person"));
         Assert.Equal(["publié", "précédent"], await fixture.ReadAsync<string>("SELECT state FROM core.build ORDER BY id"));

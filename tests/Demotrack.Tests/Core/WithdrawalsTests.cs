@@ -22,7 +22,7 @@ public sealed class WithdrawalsTests
         // Ni au calcul suivant, ni à la relecture d'une nouvelle édition, ni en revenant à la version précédente.
         await fixture.BuildAsync();
         Assert.Equal(["Jean Exemple"], await NamesAsync(fixture));
-        await new Builder(fixture.Database.Source, fixture.Clock).RestoreAsync(default);
+        await new Builder(fixture.Database.Source, fixture.Files, fixture.Clock).RestoreAsync(default);
         Assert.Equal(["Jean Exemple"], await NamesAsync(fixture));
         await fixture.DeliverAsync("essai", new(2026, 12, 8), Content + "\n3;Sam;Test;;Chef;Service C;2018");
         await fixture.BuildAsync();
@@ -35,7 +35,7 @@ public sealed class WithdrawalsTests
     {
         await using var fixture = await Fixture.CreateAsync();
         await fixture.DeliverAsync("essai", new(2026, 12, 1), Content);
-        await new Builder(fixture.Database.Source, fixture.Clock)
+        await new Builder(fixture.Database.Source, fixture.Files, fixture.Clock)
         {
             Step = step => { if (step == "publier") WithdrawAsync(fixture, "1").GetAwaiter().GetResult(); }
         }.RunAsync(default);
@@ -50,6 +50,27 @@ public sealed class WithdrawalsTests
         await fixture.BuildAsync();
         await WithdrawAsync(fixture, "1");
         Assert.Equal(["Jean Exemple"], await NamesAsync(fixture));
+    }
+
+    [Fact]
+    public async Task AHomonymLinkFallsWithAnyMentionThatSupportsIt()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using (var db = await fixture.Database.Source.OpenConnectionAsync())
+            await db.ExecuteAsync("""
+                INSERT INTO live.person (id, name, given_names, family_name, level) SELECT p, 'Anne Martin', 'Anne', 'Martin', 'établi' FROM unnest(@people) p;
+                INSERT INTO live.person_member (mention_id, source, record_key, person_id, level, reasons) VALUES
+                    (gen_random_uuid(), 'a', '1', @first, 'établi', '{}'), (gen_random_uuid(), 'a', '2', @first, 'établi', '{}'),
+                    (gen_random_uuid(), 'a', '3', @second, 'établi', '{}'), (gen_random_uuid(), 'a', '4', @third, 'établi', '{}');
+                INSERT INTO live.edge (id, kind, from_kind, from_id, to_kind, to_id, score) VALUES
+                    (gen_random_uuid(), 'homonyme possible', 'personne', @first, 'personne', @second, 1),
+                    (gen_random_uuid(), 'homonyme possible', 'personne', @second, 'personne', @third, 2);
+                """, new { people = new[] { new Guid(1, 0, 0, new byte[8]), new Guid(2, 0, 0, new byte[8]), new Guid(3, 0, 0, new byte[8]) },
+                    first = new Guid(1, 0, 0, new byte[8]), second = new Guid(2, 0, 0, new byte[8]), third = new Guid(3, 0, 0, new byte[8]) });
+
+        await WithdrawAsync(fixture, "1", "a");
+        Assert.Equal(["2"], await fixture.ReadAsync<string>("SELECT score::text FROM live.edge"));
+        Assert.Equal(3, (await NamesAsync(fixture)).Length);
     }
 
     [Fact]
@@ -78,7 +99,7 @@ public sealed class WithdrawalsTests
         Assert.Equal(new[] { 0 }, await fixture.ReadAsync<int>("SELECT count(*)::int FROM live.edge"));
     }
 
-    private static Task<int> WithdrawAsync(Fixture fixture, string key) =>
-        Withdrawals.WithdrawAsync(fixture.Database.Source, "essai", key, "Demande reçue.", fixture.Clock.Now, default);
+    private static Task<int> WithdrawAsync(Fixture fixture, string key, string source = "essai") =>
+        Withdrawals.WithdrawAsync(fixture.Database.Source, source, key, "Demande reçue.", fixture.Clock.Now, default);
     private static Task<string[]> NamesAsync(Fixture fixture) => fixture.ReadAsync<string>("SELECT name FROM live.person ORDER BY 1");
 }
