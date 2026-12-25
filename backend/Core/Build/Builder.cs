@@ -150,6 +150,7 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
         Step("épisodes");
         var people = matching.Cards.SelectMany((card, i) => card.Select(m => (m, i))).ToDictionary(x => x.m.Mention, x => (Card: personIds[x.i], x.m.Established));
         var orgs = organizations.SelectMany((card, i) => card.Members.Select(m => (m.Mention, i))).ToDictionary(x => x.Mention.Id, x => (Card: orgIds[x.i], x.Mention.Label));
+        var shownOrgs = organizations.Select((card, i) => (card.Name, i)).ToDictionary(x => orgIds[x.i], x => x.Name);
         var prepared = candidates.ToDictionary(c => c.Id);
         var episodes = Episodes.Build(inputs.Facts.Where(f => f.PersonId is not null).Select(f => new Placed(f, people[f.PersonId!.Value].Card, people[f.PersonId.Value].Established,
             f.OrgId is { } org ? orgs[org].Card : null, f.OrgId is { } o ? orgs[o].Label : null, f.OtherPersonId is { } other ? people[other].Card : null,
@@ -168,11 +169,29 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
             Edges.Build(episodes, inputs.Facts, id => orgs[id].Card).Select(e => new object?[] { e.Id, e.Kind, e.FromPerson ? "personne" : "organisme", e.From,
                 e.ToPerson ? "personne" : "organisme", e.To, e.Label, e.Start, e.End, e.Episode, e.Fact?.Id, e.Fact?.Source, e.Fact?.Key, e.Fact?.Document, e.Fact?.Locator, e.Fact?.Excerpt }));
 
+        Step("recherche");
+        // Une fiche se trouve par chacune de ses écritures, une personne aussi par ses fonctions.
+        var names = matching.Cards.SelectMany((card, i) => card.Select(m => mentions[m.Mention]).SelectMany(p => Texts("personne", personIds[i], 1f,
+                p.RawName, $"{p.GivenNames} {p.FamilyName}", p.UsageName is null ? null : $"{p.GivenNames} {p.UsageName}")))
+            .Concat(organizations.SelectMany((card, i) => card.Members.SelectMany(m => Texts("organisme", orgIds[i], 1f,
+                m.Mention.Label, m.Mention.Attributes.GetValueOrDefault("sigle"), m.Mention.Attributes.GetValueOrDefault("anciens_noms")))));
+        var offices = episodes.SelectMany(e => Texts("personne", e.Person, 0.5f, e.Org is { } org ? $"{e.Title}, {shownOrgs[org]}" : e.Title));
+        await WriteAsync("search_entry", ["kind", "entity_id", "text", "normalized", "weight"],
+            names.Concat(offices).Where(e => e.Normalized != "").GroupBy(e => (e.Kind, e.Id, e.Normalized))
+                .Select(g => g.OrderByDescending(e => e.Weight).ThenBy(e => e.Text, StringComparer.Ordinal).First())
+                .Select(e => new object?[] { e.Kind, e.Id, e.Text, e.Normalized, e.Weight }));
+
         await WriteAsync("person_redirect", ["old_id", "person_id"], redirects["person"].Select(r => new object?[] { r.Old, r.Card }));
         await WriteAsync("org_redirect", ["old_id", "org_id"], redirects["org"].Select(r => new object?[] { r.Old, r.Card }));
+        // Sans ces statistiques, les premières requêtes du matin choisiraient un mauvais plan.
+        await db.ExecuteAsync(new CommandDefinition("ANALYZE " + string.Join(", ", new[] { "person", "person_member", "org", "org_member", "episode", "episode_evidence", "edge", "search_entry" }
+            .Select(table => $"{Next}.{table}")), transaction: transaction, commandTimeout: 0, cancellationToken: token));
         await transaction.CommitAsync(token);
         Step("précision");
         return Precision.Measure(population, rarity);
+
+        static IEnumerable<(string Kind, Guid Id, string Text, string Normalized, float Weight)> Texts(string kind, Guid id, float weight, params string?[] texts) =>
+            texts.OfType<string>().Select(text => (kind, id, text, Names.Label(text), weight));
 
         static string Level(bool established) => established ? "établi" : "probable";
 

@@ -31,6 +31,16 @@ public sealed class WithdrawalsTests
     }
 
     [Fact]
+    public async Task AWithdrawnFunctionIsNoLongerSearchableOnACardThatRemains()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.DeliverAsync("essai", new(2026, 12, 1), "1;ALIX;FICTIVE;P1;Directrice;Service A;2020\n2;Alix;Fictive;P1;Cheffe;Service B;2019");
+        await fixture.BuildAsync();
+        await WithdrawAsync(fixture, "1");
+        Assert.Equal(["ALIX FICTIVE", "Cheffe, Service B"], (await fixture.ReadAsync<string>("SELECT text FROM live.search_entry WHERE kind = 'personne'")).Order());
+    }
+
+    [Fact]
     public async Task AWithdrawalDuringABuildIsApplied()
     {
         await using var fixture = await Fixture.CreateAsync();
