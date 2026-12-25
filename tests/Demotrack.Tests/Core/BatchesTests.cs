@@ -51,22 +51,6 @@ public sealed partial class BatchesTests
         Assert.Single(provider.Lots);
     }
 
-    [Fact]
-    public async Task ALotThatCouldExceedTheDailyLimitIsRefused()
-    {
-        await using var fixture = await Fixture.CreateAsync();
-        var provider = new FakeProvider { Cost = 6m };
-        var batches = new Batches(fixture.Database.Source, provider, fixture.Clock);
-        Assert.Equal((1, 0), ((await batches.AskAsync([Ask("a")], default)) is var first ? (first.Sent, first.Refused) : default));
-        Assert.Equal((0, 1), ((await batches.AskAsync([Ask("b")], default)) is var second ? (second.Sent, second.Refused) : default));
-        // Le coût réel remplace le coût maximal.
-        provider.Answer("a", cost: 1m);
-        Assert.Equal(1, (await batches.AskAsync([Ask("b")], default)).Sent);
-        Assert.Equal(1, (await batches.AskAsync([Ask("c")], default)).Refused);
-        fixture.Clock.Now = fixture.Clock.Now.AddDays(1);
-        Assert.Equal(1, (await batches.AskAsync([Ask("c")], default)).Sent);
-    }
-
     // Du nom cité à la fiche : la question part, la réponse sert au calcul suivant.
     [Fact]
     public async Task AnAnsweredDilemmaIdentifiesTheOrganizationInTheNextBuild()
@@ -95,7 +79,6 @@ public sealed partial class BatchesTests
         Assert.Equal(first, await fixture.DumpAsync("live"));
     }
 
-    // La limite reste de 10 $ : seule la réservation suit le coût constaté.
     [Fact]
     public async Task AfterEnoughAnswersTwiceTheirMeanCostIsReserved()
     {
@@ -106,9 +89,9 @@ public sealed partial class BatchesTests
         Assert.Equal(500, (await batches.AskAsync(first, default)).Sent);
         foreach (var question in first)
             provider.Answer(question.Input, cost: 0.001m);
-        // 0,50 $ dépensés. Au coût maximal, 950 questions entreraient encore, donc aucun lot de mille.
-        var asked = await batches.AskAsync([.. Enumerable.Range(0, 6_000).Select(i => Ask($"b{i}"))], default);
-        Assert.Equal((4_000, 2_000), (asked.Sent, asked.Refused));
+        // Toutes les questions partent, quel que soit leur nombre.
+        Assert.Equal(6_000, (await batches.AskAsync([.. Enumerable.Range(0, 6_000).Select(i => Ask($"b{i}"))], default)).Sent);
+        Assert.Equal(0.002m, Assert.Single(await fixture.ReadAsync<decimal>("SELECT DISTINCT cost_usd FROM core.llm_answer WHERE state = 'envoyé'")));
     }
 
     // Le contrat d'OpenAI, rejoué : envoi du fichier, création du lot, relève du résultat.
