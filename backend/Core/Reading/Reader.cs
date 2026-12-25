@@ -102,6 +102,8 @@ internal sealed class Reader(NpgsqlDataSource database, FileStore files)
             {
                 foreach (var rejection in batch.OfType<Rejection>())
                     Count("rejet : " + rejection.Reason, 1);
+                foreach (var text in batch.OfType<ToRead>())
+                    Count(ToRead.Label + text.Year, 1);
                 foreach (var table in Tables)
                 {
                     var rows = batch.Where(row => row.GetType() == table.Row).DistinctBy(row => row.Id(source.Name)).ToArray();
