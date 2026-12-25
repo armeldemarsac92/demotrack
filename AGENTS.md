@@ -120,6 +120,8 @@ Exemple exécutable, sur population fictive : `docs/prototype-rapprochement.mjs`
 | Corps ou grade | +2,4 | −1,6 |
 | Ministère (préfixe du NOR) ou tutelle | +2,4 | −0,7 |
 | Même organisme | +3 | 0 |
+| Nom composé qui partage un composant, au lieu du même nom | −1,9 | |
+| Une lettre d'écart, au lieu du même nom | −6,6 | |
 | Prénoms secondaires | +4 | −3 |
 | Fonction précédente citée, égale à la fonction d'un autre acte | +6 | 0 |
 | Civilité | 0 | −4 |

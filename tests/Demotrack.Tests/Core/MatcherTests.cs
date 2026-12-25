@@ -86,4 +86,28 @@ public sealed class MatcherTests
     [Fact]
     public void ABirthNameAndAUsageNameLeadToTheSameCard() =>
         Assert.Single(Run(5, Mention(1, "Françoise", "OBRY"), Mention(2, "Françoise", "RAGUENEAU née OBRY")).Cards);
+
+    // Un nom proche doit apporter plus de preuves qu'un nom égal.
+    [Theory]
+    [InlineData("MARTIN", "MARTIN-DURAND", 5.0, 1)]
+    [InlineData("MARTIN", "MARTIN-DURAND", 3.0, 2)]
+    [InlineData("LEFEBVRE", "LEFEBVRES", 11.0, 1)]
+    [InlineData("LEFEBVRE", "LEFEVRE", 5.0, 2)]
+    [InlineData("MARTIN", "BERNARD", 9.0, 2)]
+    [InlineData("LE GOFF", "LE ROUX", 9.0, 2)]
+    [InlineData("DE SAINT FICTIF", "DE SAINT EXEMPLE", 9.0, 2)]
+    public void ACloseNameIsComparedAndCostsMore(string first, string second, double score, int cards) =>
+        Assert.Equal(cards, Run(score, Mention(1, family: first), Mention(2, family: second)).Cards.Length);
+
+    [Fact]
+    public void ACloseNameLeavesAReferenceWhenItIsNotEnough()
+    {
+        var homonym = Assert.Single(Run(3, Mention(1, family: "MARTIN"), Mention(2, family: "MARTIN-DURAND")).Homonyms);
+        Assert.StartsWith("nom proche", homonym.Reason, StringComparison.Ordinal);
+    }
+
+    // « Laurent » est courant : le partager ne rapproche pas deux noms composés rares.
+    [Fact]
+    public void ACommonSharedPartProvesLittle() =>
+        Assert.Equal(2, Matcher.Run([Mention(1, family: "BOULAY LAURENT"), Mention(2, family: "LAURENT-ATTHALIN")], (_, family) => family == "laurent" ? 0.1 : 1e-6, None).Cards.Length);
 }
