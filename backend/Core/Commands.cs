@@ -2,6 +2,7 @@ using Demotrack.Core.Api;
 using Demotrack.Core.Build;
 using Demotrack.Core.Collect;
 using Demotrack.Core.Reading;
+using Demotrack.Core.Sources;
 
 namespace Demotrack.Core;
 
@@ -45,6 +46,8 @@ internal static class Commands
                         Console.WriteLine($"{reading.Source} : {reading.Documents} fichier(s) lu(s). " +
                             string.Join(", ", reading.Counts.Select(c => $"{c.Key} {c.Value}")) +
                             (reading.Error is null ? "" : $". ÉCHEC : {reading.Error}"));
+                    if (chosen.Any(s => s.Name == "jorf"))
+                        Console.Write(await JorfActs.WorkloadAsync(database, stop.Token));
                     return results.Any(r => r.Error is not null) || readings.Any(r => r.Error is not null) ? 1 : 0;
                 }
             case ["serve"]:
