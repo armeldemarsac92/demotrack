@@ -8,7 +8,7 @@ namespace Demotrack.Core.Reading;
 // Le contenu, sans le repère ni l'extrait, donne l'empreinte de la ligne et son identifiant.
 internal abstract record Row(string Key, string Locator, string Excerpt)
 {
-    internal static readonly JsonSerializerOptions Json = new()
+    internal static readonly JsonSerializerOptions JsonOptions = new()
     {
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
@@ -20,10 +20,10 @@ internal abstract record Row(string Key, string Locator, string Excerpt)
 
     // Les clés sont triées : l'ordre d'écriture ne change pas l'empreinte.
     protected static string Write(IReadOnlyDictionary<string, string> values) => JsonSerializer.Serialize(
-        new SortedDictionary<string, string>(values.ToDictionary(), StringComparer.Ordinal), Json);
+        new SortedDictionary<string, string>(values.ToDictionary(), StringComparer.Ordinal), JsonOptions);
     protected static string Write(IReadOnlyList<Identifier> values) => JsonSerializer.Serialize(
         values.OrderBy(i => i.Authority, StringComparer.Ordinal).ThenBy(i => i.Value, StringComparer.Ordinal)
-            .Select(i => new { authority = i.Authority, value = i.Value }), Json);
+            .Select(i => new { authority = i.Authority, value = i.Value }), JsonOptions);
 
     internal static readonly IReadOnlyDictionary<string, string> None = new Dictionary<string, string>();
 }

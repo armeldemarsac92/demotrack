@@ -1,6 +1,7 @@
 using System.Reflection;
 using Dapper;
 using Npgsql;
+using NpgsqlTypes;
 
 namespace Demotrack.Core;
 
@@ -40,6 +41,34 @@ internal static class Database
             transaction: transaction, cancellationToken: token));
     }
 
+    internal static async Task CopyAsync(NpgsqlConnection connection, string table, string[] columns, IEnumerable<object?[]> rows,
+        CancellationToken token)
+    {
+        await using var writer = await connection.BeginBinaryImportAsync(
+            $"COPY {table} ({string.Join(", ", columns)}) FROM STDIN (FORMAT binary)", token);
+        foreach (var row in rows)
+        {
+            await writer.StartRowAsync(token);
+            foreach (var value in row)
+                await (value switch
+                {
+                    null => writer.WriteNullAsync(token),
+                    Json json => writer.WriteAsync(json.Text, NpgsqlDbType.Jsonb, token),
+                    // PostgreSQL refuse le caractère nul.
+                    string text => writer.WriteAsync(text.Replace("\0", ""), NpgsqlDbType.Text, token),
+                    string[] texts => writer.WriteAsync(texts, NpgsqlDbType.Array | NpgsqlDbType.Text, token),
+                    Guid id => writer.WriteAsync(id, NpgsqlDbType.Uuid, token),
+                    DateOnly date => writer.WriteAsync(date, NpgsqlDbType.Date, token),
+                    decimal number => writer.WriteAsync(number, NpgsqlDbType.Numeric, token),
+                    double number => writer.WriteAsync(number, NpgsqlDbType.Double, token),
+                    float number => writer.WriteAsync(number, NpgsqlDbType.Real, token),
+                    bool flag => writer.WriteAsync(flag, NpgsqlDbType.Boolean, token),
+                    _ => throw new InvalidOperationException($"Type inattendu : {value.GetType()}.")
+                });
+        }
+        await writer.CompleteAsync(token);
+    }
+
     private static string Read()
     {
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Core.schema.sql")!;
@@ -47,3 +76,5 @@ internal static class Database
         return reader.ReadToEnd();
     }
 }
+
+internal sealed record Json(string Text);

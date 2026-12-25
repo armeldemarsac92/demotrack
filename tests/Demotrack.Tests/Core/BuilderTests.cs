@@ -1,0 +1,72 @@
+using Dapper;
+using Demotrack.Core.Build;
+using Xunit;
+
+namespace Demotrack.Tests.Core;
+
+public sealed class BuilderTests
+{
+    private const string One = "1;Alix;Fictive;P1;Directrice;Service A;2020-03-01";
+    private const string Two = One + "\n2;Jean;Exemple;;Chef de bureau;Service B;2019";
+
+    [Fact]
+    public async Task ABuildInterruptedHalfwayLeavesTheOldVersionOnline()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.DeliverAsync("essai", new(2026, 12, 1), One);
+        await fixture.BuildAsync();
+        await fixture.DeliverAsync("essai", new(2026, 12, 8), Two);
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => new Builder(fixture.Database.Source, fixture.Clock)
+        {
+            Step = step => { if (step == "organismes") throw new OperationCanceledException("Coupure à mi-chemin."); }
+        }.RunAsync(default));
+
+        Assert.Equal(["Alix Fictive"], await fixture.ReadAsync<string>("SELECT name FROM live.person"));
+        Assert.Equal(["publié", "échoué"], await fixture.ReadAsync<string>("SELECT state FROM core.build ORDER BY id"));
+        // Le calcul suivant repart normalement.
+        await fixture.BuildAsync();
+        Assert.Equal(["Alix Fictive", "Jean Exemple"], await fixture.ReadAsync<string>("SELECT name FROM live.person ORDER BY 1"));
+    }
+
+    [Fact]
+    public async Task ASecondBuildStopsWithAClearMessage()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        string? message = null;
+        await new Builder(fixture.Database.Source, fixture.Clock)
+        {
+            Step = step =>
+            {
+                if (step == "personnes")
+                    message = Assert.Throws<BuildInProgressException>(() =>
+                        new Builder(fixture.Database.Source, fixture.Clock).RunAsync(default).GetAwaiter().GetResult()).Message;
+            }
+        }.RunAsync(default);
+        Assert.Equal("Un calcul est déjà en cours. Attendre sa fin avant d'en lancer un autre.", message);
+        Assert.Equal(["publié"], await fixture.ReadAsync<string>("SELECT state FROM core.build"));
+    }
+
+    [Fact]
+    public async Task ThePreviousVersionComesBackInOneCommand()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.DeliverAsync("essai", new(2026, 12, 1), One);
+        await fixture.BuildAsync();
+        await fixture.DeliverAsync("essai", new(2026, 12, 8), Two);
+        await fixture.BuildAsync();
+
+        var builder = new Builder(fixture.Database.Source, fixture.Clock);
+        await builder.RestoreAsync(default);
+        Assert.Equal(new[] { 1 }, await fixture.ReadAsync<int>("SELECT count(*)::int FROM live.person"));
+        Assert.Equal(["publié", "précédent"], await fixture.ReadAsync<string>("SELECT state FROM core.build ORDER BY id"));
+        await builder.RestoreAsync(default);
+        Assert.Equal(new[] { 2 }, await fixture.ReadAsync<int>("SELECT count(*)::int FROM live.person"));
+
+        // Retour au premier, troisième calcul, retour : c'est de nouveau le premier qui est en ligne.
+        await builder.RestoreAsync(default);
+        await fixture.BuildAsync();
+        await builder.RestoreAsync(default);
+        Assert.Equal(["publié", "remplacé", "précédent"], await fixture.ReadAsync<string>("SELECT state FROM core.build ORDER BY id"));
+    }
+}

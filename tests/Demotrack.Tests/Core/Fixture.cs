@@ -1,3 +1,5 @@
+using Dapper;
+using Demotrack.Core.Build;
 using Demotrack.Core.Collect;
 using Demotrack.Core.Reading;
 using Xunit;
@@ -31,6 +33,14 @@ internal sealed class Fixture : IAsyncDisposable
         var connector = new FakeSource(source, new RemoteFile(source, url, date)) { Version = version };
         Assert.Null(Assert.Single(await FetchAsync(true, connector)).Error);
         return Assert.Single(await ReadAsync(connector));
+    }
+
+    internal Task<long> BuildAsync() => new Builder(Database.Source, Clock).RunAsync(default);
+
+    internal async Task<T[]> ReadAsync<T>(string sql)
+    {
+        await using var db = await Database.Source.OpenConnectionAsync();
+        return [.. await db.QueryAsync<T>(sql)];
     }
 
     public async ValueTask DisposeAsync()

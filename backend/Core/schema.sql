@@ -172,7 +172,7 @@ CREATE TABLE IF NOT EXISTS core.build (
     id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     started_at  timestamptz NOT NULL,
     finished_at timestamptz,
-    state       text NOT NULL CHECK (state IN ('en cours', 'publié', 'bloqué', 'échoué', 'remplacé')),
+    state       text NOT NULL CHECK (state IN ('en cours', 'publié', 'bloqué', 'échoué', 'précédent', 'remplacé')),
     message     text,
     measures    jsonb NOT NULL DEFAULT '{}'
 );

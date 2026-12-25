@@ -1,3 +1,4 @@
+using Demotrack.Core.Build;
 using Demotrack.Core.Collect;
 using Demotrack.Core.Reading;
 
@@ -6,7 +7,8 @@ namespace Demotrack.Core;
 internal static class Commands
 {
     // « withdraw » existe aussi dans l'ancien moteur, avec deux arguments au lieu de trois.
-    internal static bool Handles(string[] args) => args is ["init"] or ["fetch"] or ["fetch", _];
+    internal static bool Handles(string[] args) => args is ["init"] or ["fetch"] or ["fetch", _]
+        or ["build"] or ["build", "précédent"];
 
     internal static async Task<int> RunAsync(string[] args)
     {
@@ -42,6 +44,24 @@ internal static class Commands
                             string.Join(", ", reading.Counts.Select(c => $"{c.Key} {c.Value}")) +
                             (reading.Error is null ? "" : $". ÉCHEC : {reading.Error}"));
                     return results.Any(r => r.Error is not null) || readings.Any(r => r.Error is not null) ? 1 : 0;
+                }
+            case ["build", ..]:
+                var builder = new Builder(database, TimeProvider.System) { Step = step => Console.WriteLine($"{DateTime.Now:HH:mm:ss} {step}") };
+                try
+                {
+                    if (args.Length == 2)
+                    {
+                        await builder.RestoreAsync(stop.Token);
+                        Console.WriteLine("La version précédente est en ligne.");
+                    }
+                    else
+                        Console.WriteLine($"Le calcul {await builder.RunAsync(stop.Token)} est en ligne.");
+                    return 0;
+                }
+                catch (Exception failure) when (failure is BuildInProgressException or InvalidOperationException)
+                {
+                    Console.Error.WriteLine(failure.Message);
+                    return 1;
                 }
             default:
                 Console.WriteLine("La base est prête.");
