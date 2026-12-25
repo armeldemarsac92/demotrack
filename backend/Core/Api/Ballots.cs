@@ -40,7 +40,7 @@ internal static class Ballots
             """, new { ballot.Id }, cancellationToken: token)))
             .Select(v => (v, Parts: v.Value.Split(", ", 2))).Select(x => new VoteShown(x.v.Official, x.v.Id is { } id ? new(id, x.v.Name!) : null, x.Parts[0], x.Parts.ElementAtOrDefault(1))).ToArray();
         return new(ballot.Key, details["numéro"], ballot.Title, ballot.StartsOn is { } on ? new(ballot.StartsRaw, on, ballot.StartsPrecision!) : null, ballot.Status, details.GetValueOrDefault("type"),
-            details.GetValueOrDefault("publication") == "DecompteNominatif",
+            details.GetValueOrDefault("publication") == ScrutinsAssemblee.EveryName,
             [.. ScrutinsAssemblee.Positions.Select(p => new Tally(p.Position, int.TryParse(details.GetValueOrDefault(p.Position), out var published) ? published : null, votes.Count(v => v.Position == p.Position)))],
             votes, ballot.Source, details["page"], ballot.License, ballot.EditionOn, ballot.CheckedOn, ballot.Locator, ballot.File, ballot.Sha256);
     }

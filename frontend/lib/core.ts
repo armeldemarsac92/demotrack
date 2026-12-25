@@ -65,6 +65,7 @@ export const sourceNames: Record<string, string> = {
   assemblee: "Assemblée nationale",
   "assemblee-scrutins": "Scrutins de l’Assemblée nationale",
   senat: "Sénat",
+  "senat-scrutins": "Scrutins du Sénat",
   jorf: "Journal officiel",
   rne: "Répertoire national des élus",
 };

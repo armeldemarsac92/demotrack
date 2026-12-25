@@ -23,6 +23,7 @@ const uses: Record<string, string> = {
   "assemblee-scrutins": "Les scrutins publics depuis juillet 2012, avec la position de chaque député nommé. Jusqu’en 2016, une partie des scrutins ne nomme que les députés en désaccord avec leur groupe.",
   assemblee: "Les députés, leurs mandats, leurs commissions et leurs collaborateurs. Les ministres et leurs périodes.",
   senat: "Les sénateurs, leurs mandats et leurs commissions.",
+  "senat-scrutins": "Les scrutins publics depuis octobre 2006, avec la position de chaque sénateur.",
   jorf: "Les nominations publiées, avec leur date et le texte exact.",
   rne: "Sert seulement à mesurer notre précision et à savoir quels noms sont courants. Aucune fiche n’en vient.",
 };
