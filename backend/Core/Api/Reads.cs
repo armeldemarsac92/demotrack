@@ -155,8 +155,8 @@ internal static class Reads
         var org = await db.QuerySingleAsync<OrgRow>(new CommandDefinition($"""
             SELECT name, kind, sector, siren, identified, overridden,
                 NOT EXISTS (SELECT FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id
-                    WHERE k.org_id = @id AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "siren" || @.authority == "insee:COMM")') AND NOT m.attributes ? '{Organizations.Asked}') AS deduced, (SELECT count(*) FROM {Live}.episode WHERE org_id = @id) AS total,
-                (SELECT array_agg(DISTINCT m.label) FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id WHERE k.org_id = @id) AS names
+                    WHERE k.org_id = @id AND m.label <> '' AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "siren" || @.authority == "insee:COMM")') AND NOT m.attributes ? '{Organizations.Asked}') AS deduced, (SELECT count(*) FROM {Live}.episode WHERE org_id = @id) AS total,
+                (SELECT array_agg(DISTINCT m.label) FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id WHERE k.org_id = @id AND m.label <> '') AS names
             FROM {Live}.org WHERE id = @id
             """, new { id }, cancellationToken: token));
         // Le ministère des anciennes éditions ne sert que si aucun rattachement plus fin n'est connu.
@@ -188,7 +188,7 @@ internal static class Reads
             """, new { id }, cancellationToken: token));
         var sirenProof = org.Siren is null ? null : await db.ExecuteScalarAsync<Guid?>(new CommandDefinition($"""
             SELECT m.id FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id
-            WHERE k.org_id = @id AND m.identifiers @> jsonb_build_array(jsonb_build_object('authority', 'siren', 'value', @Siren::text)) ORDER BY m.last_seen DESC, m.id LIMIT 1
+            WHERE k.org_id = @id AND m.label <> '' AND m.identifiers @> jsonb_build_array(jsonb_build_object('authority', 'siren', 'value', @Siren::text)) ORDER BY m.last_seen DESC, m.id LIMIT 1
             """, new { id, org.Siren }, cancellationToken: token));
         var same = org.Siren is null ? [] : await db.QueryAsync<(Guid Id, string Name)>(new CommandDefinition(
             $"SELECT id, name FROM {Live}.org WHERE siren = @Siren AND id <> @id ORDER BY name, id LIMIT {PageSize}", new { org.Siren, id }, cancellationToken: token));
@@ -251,7 +251,7 @@ internal static class Reads
                 m.label, jsonb_path_query_first(m.identifiers, '$[*] ? (@.authority == "siren").value') #>> ARRAY[]::text[] AS siren, m.first_seen AS "from", m.last_seen AS "to", f.url AS firstFile, f.sha256 AS firstSha256
             FROM {Live}.org_member k JOIN {Live}.org o ON o.id = k.org_id JOIN core.org_mention m ON m.id = k.mention_id JOIN core.document d ON d.id = m.document_id
             LEFT JOIN LATERAL (SELECT url, sha256 FROM core.document WHERE source = m.source AND published_on = m.first_seen AND id <> d.id ORDER BY fetched_at DESC, id LIMIT 1) f ON m.first_seen < m.last_seen
-            WHERE m.id = @id AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "siren" || @.authority == "dila")')
+            WHERE m.id = @id AND m.label <> '' AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "siren" || @.authority == "dila")')
             """, new { id }, cancellationToken: token));
         return row is null ? null : new(new(id, row.Source, row.File, false, row.License, row.EditionOn, row.CheckedOn, row.Locator, row.Excerpt, ["inscription"], row.Level), row.File, row.Sha256, null, null)
         {

@@ -278,6 +278,31 @@ public sealed class ApiTests
         }
     }
 
+    // Le même marché est dans les fichiers de deux années, avec une modification de plus dans le second.
+    [Fact]
+    public async Task AContractInTwoEditionsCountsOnceInItsLatestVersion()
+    {
+        await using var site = await Site.OpenAsync(Content);
+        await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+            await db.ExecuteAsync("""UPDATE core.org_mention SET identifiers = '[{"authority": "siren", "value": "210600300"}]' WHERE label = 'Service A'""");
+        foreach (var year in new[] { "2026", "2024" })
+        {
+            var url = $"https://exemple.test/decp-{year}.json";
+            site.Fixture.Web.Files[url] = Extrait.Bytes($"marches-{year}.json");
+            var source = new Copy(new Marches(), new(year, url, new(2026, 12, 14)));
+            Assert.Null(Assert.Single(await site.Fixture.FetchAsync(true, source)).Error);
+            Assert.Null(Assert.Single(await site.Fixture.ReadAsync(source)).Error);
+        }
+        await site.Fixture.BuildAsync();
+        var id = (await site.GetAsync("recherche?type=organisme&q=service a")).GetProperty("data")[0].GetProperty("id").GetString();
+        var shown = (await site.GetAsync($"organismes/{id}/marches")).GetProperty("data");
+        Assert.Equal((2, 0), (shown.GetProperty("awarded").GetInt32(), shown.GetProperty("won").GetInt32()));
+        Assert.Equal([2, 2], shown.GetProperty("items").EnumerateArray().Select(c => c.GetProperty("changes").GetArrayLength()));
+        Assert.Equal("SIRET 32851809700030", shown.GetProperty("items")[0].GetProperty("holders")[0].GetProperty("number").GetString());
+        // Un numéro seul n'ajoute aucun nom à la fiche.
+        Assert.Equal(["Service A"], (await site.GetAsync($"organismes/{id}")).GetProperty("data").GetProperty("names").EnumerateArray().Select(n => n.GetString()));
+    }
+
     // Le vrai lecteur, sur un fichier d'essai.
     private sealed class Copy(Source reader, RemoteFile file) : Source
     {

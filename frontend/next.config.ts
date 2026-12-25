@@ -9,7 +9,7 @@ const config: NextConfig = {
   // Les pages de l'ancien site mènent à la fiche ou à la recherche, en attendant leurs données. Rien de définitif : certaines reviendront.
   redirects: async () => [
     ["/personnes/:id/(carriere|collaborations|collaborations-declarees|decisions)", "/personnes/:id"],
-    ["/organisations/:id/(fonctions|marches)", "/organisations/:id"],
+    ["/organisations/:id/fonctions", "/organisations/:id"],
     ["/(annuaire|explorer|personnes)", "/recherche"],
     ["/recherche/(collaborations|employeurs-communs)", "/recherche"],
     ["/scrutins", "/recherche"],

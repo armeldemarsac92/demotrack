@@ -39,7 +39,7 @@ internal sealed partial record SourceDate(string Raw, DateOnly? Value, string? P
         raw = raw?.Trim();
         if (string.IsNullOrEmpty(raw))
             return null;
-        // Une heure éventuelle est écartée : « 2024-07-18T00:00:00.000+02:00 ».
+        // Une heure ou un fuseau est écarté : « 2024-07-18T00:00:00.000+02:00 », « 2022-01-28+01:00 ».
         var text = DateTimePart().Replace(raw, "$1");
         foreach (var (format, precision) in Formats)
             if (DateOnly.TryParseExact(text, format, CultureInfo.InvariantCulture, DateTimeStyles.None, out var value))
@@ -50,7 +50,7 @@ internal sealed partial record SourceDate(string Raw, DateOnly? Value, string? P
     private static readonly (string, string)[] Formats =
         [("yyyy-MM-dd", "day"), ("dd/MM/yyyy", "day"), ("dd-MM-yyyy", "day"), ("yyyy-MM", "month"), ("MM/yyyy", "month"), ("yyyy", "year")];
 
-    [GeneratedRegex(@"^(\d{4}-\d{2}-\d{2}|\d{2}/\d{2}/\d{4})[T ].*$")]
+    [GeneratedRegex(@"^(\d{4}-\d{2}-\d{2}|\d{2}/\d{2}/\d{4})[T +].*$")]
     private static partial Regex DateTimePart();
 }
 

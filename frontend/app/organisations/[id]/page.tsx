@@ -3,9 +3,10 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, ArrowRight, Building2, FileText } from "lucide-react";
 import { EpisodeRows, Overridden } from "@/components/episodes";
+import { ContractRows } from "@/components/contracts";
 import { LobbyRows } from "@/components/lobbying";
 import { ReportError } from "@/components/report";
-import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Link as ProvenLink, type Lobbies, type Organization, type Reference, type Succession } from "@/lib/core";
+import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Link as ProvenLink, type Contracts, type Lobbies, type Organization, type Reference, type Succession } from "@/lib/core";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string | string[] }> };
 
@@ -47,7 +48,7 @@ function Links({ items }: { items: (Reference | ProvenLink | FormerLink | Succes
 export default async function OrganizationPage(props: Props) {
   const { organization, page } = await read(props);
   const { id, name, kind, siren, association, parents, children, formerParents, formerChildren, formerNames, replaces, replacedBy, listed, episodes, total } = organization;
-  const lobbies = page === 1 ? await readCore<Lobbies>(`organismes/${id}/lobbying?limite=3`) : null;
+  const [lobbies, contracts] = page === 1 ? await Promise.all([readCore<Lobbies>(`organismes/${id}/lobbying?limite=3`), readCore<Contracts>(`organismes/${id}/marches?limite=3`)]) : [];
   const current = episodes.filter(isActive);
   const past = episodes.filter((e) => !isActive(e));
   // Deux écritures qui ne diffèrent que par la casse ou les accents n'apprennent rien.
@@ -106,6 +107,14 @@ export default async function OrganizationPage(props: Props) {
               <p>Déclaré au répertoire de la HATVP, pour l’année en cours et les cinq précédentes. Actions déclarées : {lobbies.declared.toLocaleString("fr-FR")}. Actions menées par un autre pour cet organisme : {lobbies.served.toLocaleString("fr-FR")}.</p>
               {lobbies.items.length > 0 && <LobbyRows items={lobbies.items} />}
               <p><Link className="text-link" href={`/organisations/${id}/lobbying${lobbies.declared === 0 ? "?role=client" : ""}`} prefetch={false}>Voir toutes les actions</Link></p>
+            </section>
+          )}
+          {contracts && contracts.awarded + contracts.won > 0 && (
+            <section className="profile-section" aria-labelledby="marches">
+              <h2 id="marches">Marchés publics</h2>
+              <p>Marchés passés : {contracts.awarded.toLocaleString("fr-FR")}. Marchés obtenus : {contracts.won.toLocaleString("fr-FR")}. Tous les acheteurs ne publient pas tous leurs marchés.</p>
+              {contracts.items.length > 0 && <ContractRows items={contracts.items} />}
+              <p><Link className="text-link" href={`/organisations/${id}/marches${contracts.awarded === 0 ? "?role=titulaire" : ""}`} prefetch={false}>Voir tous les marchés</Link></p>
             </section>
           )}
           <ReportError path={`/organisations/${id}`} />
