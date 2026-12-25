@@ -85,5 +85,5 @@ internal abstract class LookupSource : Source
 
 internal static class Registry
 {
-    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp(), new Assemblee(), new Senat(), new Jorf(), new Rne(), new Communes(), new Entreprises(), new Bodacc()];
+    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp(), new Assemblee(), new Senat(), new Jorf(), new Rne(), new Communes(), new Operateurs(), new Entreprises(), new Bodacc()];
 }

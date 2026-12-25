@@ -98,9 +98,15 @@ internal static class Organizations
                 .Concat(labels.Where(g => Registries.Contains(g.Key)).SelectMany(g => g.GroupBy(i => of[i]).Select(v => v.ToArray()))).ToArray();
             foreach (var group in groups)
                 Join(group, reason, false);
+            // Un service disparu avant toutes les pièces qui citent ce nom n'est pas celui qu'elles citent, si un homonyme lui a survécu.
+            var cites = same.Where(i => mentions[i].Identifiers is not [{ Authority: Recycled }, ..]).Select(i => mentions[i].FirstSeen).DefaultIfEmpty().Min();
+            var survivors = groups.Where(g => mentions[g[0]].Identifiers is [{ Authority: Recycled }, ..] && of[g[0]].Max(i => mentions[i].LastSeen) >= cites).ToArray();
+            if (survivors.Length > 0)
+                groups = [.. groups.Where(g => mentions[g[0]].Identifiers is not [{ Authority: Recycled }, ..] || survivors.Contains(g))];
             // Plusieurs organismes portent ce libellé : rien ne dit lequel est cité.
             var identified = groups.Where(g => mentions[g[0]].Identifiers.Length > 0).ToArray();
-            if (identified.Count(g => Registries.Contains(mentions[g[0]].Identifiers[0].Authority)) < 2
+            var registered = identified.Where(g => Registries.Contains(mentions[g[0]].Identifiers[0].Authority)).ToArray();
+            if ((registered.Length < 2 || SameLegalUnit(registered))
                 && identified.GroupBy(g => mentions[g[0]].Kind).All(kind => kind.Count() == 1))
                 Join([.. groups.OrderByDescending(g => mentions[g[0]].Identifiers.Length > 0).SelectMany(g => g)], reason, false);
             // Un numéro absent du répertoire des communes n'en est pas un : « 75000 » n'est pas Paris.
@@ -114,6 +120,10 @@ internal static class Organizations
         foreach (var same in Enumerable.Range(0, mentions.Count).Where(i => (i < cited || of[i].Count > 1) && mentions[i].Identifiers is [{ Authority: not Recycled }, ..]).GroupBy(i => mentions[i].Identifiers[0]))
             Join([.. same], Reason(same.Key), true);
         return [.. of.Distinct().Where(members => members.Any(i => i < cited)).Select(Card)];
+
+        // Un service de l'annuaire et une personne morale du même nom, que leurs SIREN ne contredisent pas.
+        bool SameLegalUnit(int[][] pair) => pair.Length == 2 && pair.Count(g => mentions[g[0]].Identifiers[0].Authority == "siren") == 1
+            && pair.SelectMany(g => g).SelectMany(i => mentions[i].Identifiers).Where(n => n.Authority == "siren").Distinct().Count() == 1;
 
         static string Reason(MentionIdentifier number) => $"même identifiant officiel ({number.Authority} {number.Value})";
 

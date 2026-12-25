@@ -46,6 +46,7 @@ export const PAGE_SIZE = 100;
 export const sourceNames: Record<string, string> = {
   entreprises: "Répertoire SIRENE des entreprises",
   communes: "Répertoire des communes (INSEE et DGCL)",
+  operateurs: "Opérateurs de l’État (Direction du budget)",
   bodacc: "Annonces commerciales (BODACC)",
   dila: "Annuaire de l’administration",
   hatvp: "Déclaration à la HATVP",
