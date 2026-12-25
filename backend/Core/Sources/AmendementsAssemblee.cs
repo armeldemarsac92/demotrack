@@ -1,0 +1,111 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Demotrack.Core.Collect;
+using Demotrack.Core.Reading;
+
+namespace Demotrack.Core.Sources;
+
+// Les amendements de la législature, avec leur auteur et leurs cosignataires, et les textes qu'ils modifient.
+// Les fichiers ne donnent pas les noms : un signataire est une mention sans nom, reliée par son identifiant officiel.
+internal sealed partial class AmendementsAssemblee : Source
+{
+    internal const string Id = "assemblee-amendements";
+    internal const string Kind = "amendement";
+    internal const string Bill = "texte";
+    internal const string Author = "auteur";
+    internal const string Cosigner = "cosignataire";
+    // Sous cette clé, l'amendement garde le numéro officiel du texte qu'il modifie.
+    internal const string BillKey = "texte";
+
+    private const string Site = "https://www.assemblee-nationale.fr/dyn/";
+
+    internal override string Name => Id;
+    internal override string License => "Licence ouverte · Assemblée nationale";
+    // Quatre millions de signatures : une lecture par semaine suffit.
+    internal override TimeSpan Every => TimeSpan.FromDays(7);
+    internal override int ReaderVersion => 1;
+
+    internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
+    {
+        const string folder = "https://data.assemblee-nationale.fr/static/openData/repository/17/loi/";
+        return Task.FromResult<IReadOnlyList<RemoteFile>>(
+            [new("17-textes", folder + "dossiers_legislatifs/Dossiers_Legislatifs.json.zip"), new("17", folder + "amendements_div_legis/Amendements.json.zip")]);
+    }
+
+    internal override DateOnly? PublishedOn(Stream content)
+    {
+        using var zip = OpenZip(content);
+        return DateOnly.FromDateTime(zip.Entries.Max(e => e.LastWriteTime).DateTime);
+    }
+
+    internal override IEnumerable<Row> Read(Stream content, Edition edition)
+    {
+        using var zip = OpenZip(content);
+        var signers = new Dictionary<string, PersonMention>(StringComparer.Ordinal);
+        foreach (var entry in zip.Entries.Where(e => e.Name.EndsWith(".json", StringComparison.Ordinal)))
+        {
+            using var json = Parse(entry);
+            var rows = Assemblee.Child(json.RootElement, "amendement") is { } amendment ? ReadAmendment(amendment, entry.FullName, signers)
+                : Assemblee.Child(json.RootElement, "document") is { } document ? ReadBill(document, entry.FullName) : [];
+            foreach (var row in rows)
+                yield return row;
+        }
+    }
+
+    // Un rapport ou un avis n'est pas amendé : seuls les textes sont gardés.
+    private static IEnumerable<Row> ReadBill(JsonElement document, string file)
+    {
+        if (Text(document, "uid") is not { } id || !Amended().IsMatch(id) || Assemblee.Child(document, "titres") is not { } titles || Text(titles, "titrePrincipal") is not { } title)
+            yield break;
+        var page = Text(document, "dossierRef") is { } folder ? $"{Site}{Text(document, "legislature")}/dossiers/{folder}" : null;
+        yield return new Activity(id, file, title, Bill, title)
+        {
+            Starts = SourceDate.Parse(Assemblee.Child(document, "cycleDeVie", "chrono") is { } dates ? Text(dates, "dateDepot") : null),
+            Details = Attributes(("numéro", Amended().Match(id).Groups["number"].Value), ("page", page))
+        };
+    }
+
+    private static IEnumerable<Row> ReadAmendment(JsonElement amendment, string file, Dictionary<string, PersonMention> signers)
+    {
+        var identification = Assemblee.Child(amendment, "identification");
+        var signatures = Assemblee.Child(amendment, "signataires");
+        if (Text(amendment, "uid") is not { } id || Text(amendment, "texteLegislatifRef") is not { } bill || identification is not { } named || Text(named, "numeroLong") is not { } number
+            || signatures is not { } signed || Assemblee.Child(signed, "auteur") is not { } author)
+        {
+            yield return new Rejection(file, file, "amendement sans numéro, sans texte ou sans auteur");
+            yield break;
+        }
+        var life = Assemblee.Child(amendment, "cycleDeVie") ?? default;
+        var handled = Assemblee.Child(life, "etatDesTraitements") ?? default;
+        var status = Text(life, "sort") ?? (Assemblee.Child(handled, "etat") is { } state ? Text(state, "libelle") : null);
+        var place = Assemblee.Child(amendment, "pointeurFragmentTexte", "division") is { } division ? Text(division, "articleDesignationCourte") ?? Text(division, "titre") : null;
+        // « 86 (Rect) » : la page officielle porte le numéro seul.
+        var page = Amended().Match(bill) is { Success: true } numbered && Text(named, "prefixeOrganeExamen") is { } scope
+            ? $"{Site}{Text(amendment, "legislature")}/amendements/{int.Parse(numbered.Groups["number"].Value):D4}/{scope}/{number.Split(' ')[0]}" : $"{Site}opendata/{id}.json";
+        var signer = Text(author, "typeAuteur");
+        var activity = new Activity(id, file, $"Amendement n° {number}{(place is null ? "" : $", {place}")}", Kind, $"Amendement n° {number}")
+        {
+            Starts = SourceDate.Parse(Text(life, "dateDepot")), Status = status,
+            Details = Attributes((BillKey, bill), ("article", place), ("déposé_par", signer), ("page", page))
+        };
+        yield return activity;
+
+        // Le Gouvernement signe en son nom : aucune personne n'en est l'auteur.
+        if (signer == "Gouvernement")
+            yield break;
+        var actors = Text(author, "acteurRef") is { } first ? new[] { (Actor: first, Role: Author) } : [];
+        foreach (var (actor, role) in actors.Concat(Assemblee.Each(Assemblee.Child(signed, "cosignataires", "acteurRef"), "").Select(c => (Actor: c.Item.ToString(), Role: Cosigner))).DistinctBy(s => s.Actor))
+        {
+            if (!signers.TryGetValue(actor, out var person))
+            {
+                signers.Add(actor, person = new(actor, $"{file}, {actor}", actor, "", "", "") { Identifiers = [new("assemblee", actor)] });
+                yield return person;
+            }
+            yield return new Participation($"{id}:{actor}", "signataires", role, activity, role) { Person = person };
+        }
+    }
+
+    // « PRJLANR5L17B0772 », « PIONANR5L17BTC2200 » : un texte de loi ou de résolution, et son numéro.
+    [GeneratedRegex(@"^(?:PRJL|PION|PNRE)ANR5L\d+B(?:TC|TA)?(?<number>\d+)$")]
+    private static partial Regex Amended();
+}

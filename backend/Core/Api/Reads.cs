@@ -111,7 +111,7 @@ internal static class Reads
     private sealed record OrgRow(string Name, string? Kind, string? Sector, string? Siren, bool Identified, bool Overridden, bool Deduced, long Total, Array? Names);
 
     // La fiche actuelle, même quand l'adresse demandée est une ancienne.
-    private static Task<Guid?> CurrentAsync(NpgsqlConnection db, string kind, Guid id, CancellationToken token) => db.ExecuteScalarAsync<Guid?>(new CommandDefinition($"""
+    internal static Task<Guid?> CurrentAsync(NpgsqlConnection db, string kind, Guid id, CancellationToken token) => db.ExecuteScalarAsync<Guid?>(new CommandDefinition($"""
         SELECT id FROM {Live}.{kind} WHERE id = @id UNION ALL SELECT {kind}_id FROM {Live}.{kind}_redirect WHERE old_id = @id LIMIT 1
         """, new { id }, cancellationToken: token));
 

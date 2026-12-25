@@ -19,7 +19,7 @@ internal static class Ballots
         DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string File, string Sha256);
 
     // Seulement ce que le calcul en ligne connaissait.
-    private const string Published = "since_build <= (SELECT id FROM core.build WHERE state = 'publié')";
+    internal const string Published = "since_build <= (SELECT id FROM core.build WHERE state = 'publié')";
 
     internal static async Task<BallotShown?> ReadAsync(NpgsqlConnection db, string key, CancellationToken token)
     {

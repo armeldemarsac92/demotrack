@@ -1,4 +1,5 @@
 using Dapper;
+using Demotrack.Core.Sources;
 using Demotrack.Core.Build;
 using Demotrack.Core.Collect;
 using Npgsql;
@@ -20,6 +21,8 @@ internal static class Server
         app.MapGet("/api/recherche", (string? q, string? type, int? de, int? a, int? limite, HttpContext http) => AnswerAsync(database, http,
             async (db, token) => await Search.RunAsync(db, q is { Length: > LongestSearch } ? q[..LongestSearch] : q ?? "", new(type, de, a), Math.Clamp(limite ?? 20, 1, 50), token)));
         app.MapGet("/api/personnes/{id:guid}", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => Reads.PersonAsync(db, id, token)));
+        app.MapGet("/api/personnes/{id:guid}/amendements", (Guid id, string? role, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
+            (db, token) => Amendments.ReadAsync(db, id, role == AmendementsAssemblee.Cosigner, Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
         app.MapGet("/api/organismes/{id:guid}", (Guid id, int? page, HttpContext http) => AnswerAsync(database, http,
             (db, token) => Reads.OrganizationAsync(db, id, Math.Clamp(page ?? 1, 1, 10_000), token)));
         app.MapGet("/api/preuves/{id:guid}", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => Reads.EvidenceAsync(db, id, token),
