@@ -63,15 +63,18 @@ public sealed class ApiTests
     [InlineData("2020-01-01", null, "2026-12-01", "en cours")]
     [InlineData("2020-01-01", null, "2026-06-01", "fin inconnue")]
     [InlineData("2020-01-01", "2024-01-01", "2026-12-01", "terminée")]
-    [InlineData("2020-01-01", "2027-01-01", "2026-12-01", "en cours")]
+    [InlineData("2020-01-01", "2027-01-01", "2026-06-01", "en cours")]
+    [InlineData("2020-01-01", "2026-12-01", "2026-06-01", "en cours", "month")]
+    [InlineData("2020-01-01", "2026-11-01", "2026-06-01", "terminée", "month")]
+    [InlineData("2020-01-01", "2026-01-01", "2026-06-01", "en cours", "year")]
     [InlineData("2027-01-01", null, "2026-12-01", "à venir")]
-    public async Task TheStateSaysWhatThePiecesAllow(string starts, string? ends, string seen, string state)
+    public async Task TheStateSaysWhatThePiecesAllow(string starts, string? ends, string seen, string state, string precision = "day")
     {
         await using var site = await Site.OpenAsync(Content);
         await using var db = await site.Fixture.Database.Source.OpenConnectionAsync();
         await db.ExecuteAsync("""
-            UPDATE live.episode SET starts_on = @starts::date, starts_precision = 'day', ends_on = @ends::date, ends_precision = 'day', last_seen = @seen::date
-            """, new { starts, ends, seen });
+            UPDATE live.episode SET starts_on = @starts::date, starts_precision = 'day', ends_on = @ends::date, ends_precision = @precision, last_seen = @seen::date
+            """, new { starts, ends, seen, precision });
         Assert.All((await Reads.PersonAsync(db, await db.ExecuteScalarAsync<Guid>("SELECT id FROM live.person LIMIT 1"), default))!.Episodes, e => Assert.Equal(state, e.State));
     }
 

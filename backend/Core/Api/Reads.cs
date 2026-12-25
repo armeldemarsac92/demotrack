@@ -29,10 +29,10 @@ internal static class Reads
     private const string Live = Database.Live;
     internal const int PageSize = 100;
 
-    // Une fonction vue il y a moins d'un mois est encore exercée. Au-delà, sa fin est inconnue.
+    // Une fin « 08/2021 » n'est acquise qu'au dernier jour du mois. Sans fin connue, une fonction vue il y a moins d'un mois est encore exercée.
     private const string State = $"""
-        CASE WHEN e.ends_on <= b.day OR e.ends_on IS NULL AND EXISTS (SELECT FROM {Live}.episode_evidence f WHERE f.episode_id = e.id AND 'fin' = ANY (f.proves)) THEN 'terminée'
-            WHEN e.starts_on > b.day THEN 'à venir' WHEN e.last_seen >= b.day - 31 THEN 'en cours' ELSE 'fin inconnue' END
+        CASE WHEN e.ends_on + CASE e.ends_precision WHEN 'year' THEN interval '1 year' WHEN 'month' THEN interval '1 month' ELSE interval '1 day' END <= b.day + 1 OR e.ends_on IS NULL AND EXISTS (SELECT FROM {Live}.episode_evidence f WHERE f.episode_id = e.id AND 'fin' = ANY (f.proves)) THEN 'terminée'
+            WHEN e.starts_on > b.day THEN 'à venir' WHEN e.ends_on IS NOT NULL OR e.last_seen >= b.day - 31 THEN 'en cours' ELSE 'fin inconnue' END
         """;
 
     private const string Episodes = $"""
