@@ -119,3 +119,15 @@ test("un sénateur a la même liste d'amendements qu'un député", async ({ page
   await expect(section.getByText("Au Sénat, depuis 2001.")).toBeVisible();
   await expect(section.getByRole("link", { name: "Amendement n° 194" })).toHaveAttribute("href", "https://www.senat.fr/amendements/2008-2009/145/Amdt_194.html");
 });
+
+test("voir le lobbying déclaré par un organisme et celui mené pour lui", async ({ page }) => {
+  await search(page, "engie", /^ENGIE$/i);
+  const section = page.getByRole("region", { name: "Lobbying" });
+  await expect(section.getByText("Aucune personne n’est nommée dans le répertoire.")).toBeHidden();
+  await section.getByText("Détail").first().click();
+  await expect(section.getByText("Aucune personne n’est nommée dans le répertoire.")).toBeVisible();
+  await section.getByRole("link", { name: "Voir toutes les actions" }).click();
+  await page.getByRole("link", { name: "Menées pour cet organisme (1)" }).click();
+  await expect(page.getByRole("link", { name: "FRANCE GAZ" })).toBeVisible();
+  await fitsTheScreen(page);
+});

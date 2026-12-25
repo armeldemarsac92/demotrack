@@ -48,7 +48,7 @@ internal sealed partial record SourceDate(string Raw, DateOnly? Value, string? P
     }
 
     private static readonly (string, string)[] Formats =
-        [("yyyy-MM-dd", "day"), ("dd/MM/yyyy", "day"), ("yyyy-MM", "month"), ("MM/yyyy", "month"), ("yyyy", "year")];
+        [("yyyy-MM-dd", "day"), ("dd/MM/yyyy", "day"), ("dd-MM-yyyy", "day"), ("yyyy-MM", "month"), ("MM/yyyy", "month"), ("yyyy", "year")];
 
     [GeneratedRegex(@"^(\d{4}-\d{2}-\d{2}|\d{2}/\d{2}/\d{4})[T ].*$")]
     private static partial Regex DateTimePart();

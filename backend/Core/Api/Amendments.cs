@@ -32,11 +32,13 @@ internal static class Amendments
             ORDER BY a.starts_on DESC NULLS LAST, a.record_key DESC
             """, new { id, role = cosigned ? AmendementsAssemblee.Cosigner : AmendementsAssemblee.Author, size, skip = (long)(page - 1) * size }, cancellationToken: token))).ToArray();
         var name = await db.QuerySingleAsync<string>(new CommandDefinition($"SELECT name FROM {Database.Live}.person WHERE id = @id", new { id }, cancellationToken: token));
-        var files = await db.QueryAsync<FileRead>(new CommandDefinition("""
-            SELECT DISTINCT ON (source) source, license, published_on AS editionOn, (checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn, url AS file, sha256 FROM core.document
-            WHERE id = ANY (@documents) ORDER BY source, published_on DESC NULLS LAST, id
-            """, new { documents = (Guid[]?)rows[0].Documents ?? [] }, cancellationToken: token));
         return new(name, rows[0].Authored, rows[0].Cosigned,
-            [.. rows.Where(r => r.Key is not null).Select(r => new AmendmentShown(r.Key!, r.Title, r.Place, r.StartsOn is { } on ? new(r.StartsRaw, on, r.StartsPrecision!) : null, r.Status, r.Url, r.Bill, r.BillUrl))], [.. files]);
+            [.. rows.Where(r => r.Key is not null).Select(r => new AmendmentShown(r.Key!, r.Title, r.Place, r.StartsOn is { } on ? new(r.StartsRaw, on, r.StartsPrecision!) : null, r.Status, r.Url, r.Bill, r.BillUrl))], await FilesAsync(db, rows[0].Documents, token));
     }
+
+    // Le fichier le plus récent de chaque source, parmi ceux qui portent ces lignes.
+    internal static async Task<FileRead[]> FilesAsync(NpgsqlConnection db, Array? documents, CancellationToken token) => [.. await db.QueryAsync<FileRead>(new CommandDefinition("""
+        SELECT DISTINCT ON (source) source, license, published_on AS editionOn, (checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn, url AS file, sha256 FROM core.document
+        WHERE id = ANY (@documents) ORDER BY source, published_on DESC NULLS LAST, id
+        """, new { documents = (Guid[]?)documents ?? [] }, cancellationToken: token))];
 }
