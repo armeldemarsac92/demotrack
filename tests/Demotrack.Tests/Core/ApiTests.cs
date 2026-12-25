@@ -1,0 +1,113 @@
+using System.Net;
+using System.Text.Json;
+using Dapper;
+using Demotrack.Core.Api;
+using Demotrack.Core.Build;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace Demotrack.Tests.Core;
+
+public sealed class ApiTests
+{
+    private const string Content = "1;Alix;Fictive;P1;Directrice;Service A;2020\n2;Jean;Exemple;P2;Chef;Service A;2019";
+
+    [Fact]
+    public async Task ACardAnOrganizationAndAProofAreReadWithTheBuildNumber()
+    {
+        await using var site = await Site.OpenAsync(Content);
+        var found = (await site.GetAsync("recherche?q=fictive")).GetProperty("data")[0];
+        var answer = await site.GetAsync($"personnes/{found.GetProperty("id").GetString()}");
+        Assert.Equal(1, answer.GetProperty("build").GetInt64());
+        var episode = Assert.Single(answer.GetProperty("data").GetProperty("episodes").EnumerateArray());
+        Assert.Equal(("Directrice", "Service A", "2020"), (episode.GetProperty("title").GetString(), episode.GetProperty("organization").GetProperty("name").GetString(),
+            episode.GetProperty("start").GetProperty("raw").GetString()));
+
+        var organization = (await site.GetAsync($"organismes/{episode.GetProperty("organization").GetProperty("id").GetString()}")).GetProperty("data");
+        Assert.Equal(["Alix Fictive", "Jean Exemple"], organization.GetProperty("episodes").EnumerateArray().Select(e => e.GetProperty("person").GetProperty("name").GetString()));
+        var proof = (await site.GetAsync($"preuves/{episode.GetProperty("proofs")[0].GetProperty("id").GetString()}")).GetProperty("data");
+        Assert.Equal(("ligne 1", "Alix Fictive"), (proof.GetProperty("proof").GetProperty("locator").GetString(), proof.GetProperty("episode").GetProperty("person").GetProperty("name").GetString()));
+    }
+
+    [Fact]
+    public async Task AnOldAddressLeadsToTheCurrentCard()
+    {
+        await using var site = await Site.OpenAsync(Content);
+        var old = Guid.NewGuid();
+        await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+            await db.ExecuteAsync("INSERT INTO live.person_redirect SELECT @old, id FROM live.person WHERE name = 'Alix Fictive'", new { old });
+        Assert.Equal("Alix Fictive", (await site.GetAsync($"personnes/{old}")).GetProperty("data").GetProperty("name").GetString());
+        Assert.Equal(HttpStatusCode.NotFound, (await site.Client.GetAsync($"personnes/{Guid.NewGuid()}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task AWithdrawnRecordLeavesTheApiAndTheBrowserCacheAtOnce()
+    {
+        await using var site = await Site.OpenAsync(Content);
+        var id = (await site.GetAsync("recherche?q=fictive")).GetProperty("data")[0].GetProperty("id").GetString();
+        var card = await site.GetAsync($"personnes/{id}");
+        var proof = card.GetProperty("data").GetProperty("episodes")[0].GetProperty("proofs")[0].GetProperty("id").GetString();
+        var tag = (await site.Client.GetAsync($"personnes/{id}")).Headers.ETag!;
+        Assert.Equal(HttpStatusCode.NotModified, await site.StatusAsync($"personnes/{id}", tag.Tag));
+
+        await Withdrawals.WithdrawAsync(site.Fixture.Database.Source, "essai", "1", "Demande reçue.", site.Fixture.Clock.Now, default);
+        Assert.Equal(HttpStatusCode.NotFound, await site.StatusAsync($"personnes/{id}", tag.Tag));
+        Assert.Contains("retirée", await (await site.Client.GetAsync($"preuves/{proof}")).Content.ReadAsStringAsync());
+        Assert.Empty((await site.GetAsync("recherche?q=fictive")).GetProperty("data").EnumerateArray());
+    }
+
+    [Theory]
+    [InlineData("2020-01-01", null, "2026-12-01", "en cours")]
+    [InlineData("2020-01-01", null, "2026-06-01", "fin inconnue")]
+    [InlineData("2020-01-01", "2024-01-01", "2026-12-01", "terminée")]
+    [InlineData("2020-01-01", "2027-01-01", "2026-06-01", "en cours")]
+    [InlineData("2020-01-01", "2026-12-01", "2026-06-01", "en cours", "month")]
+    [InlineData("2020-01-01", "2026-11-01", "2026-06-01", "terminée", "month")]
+    [InlineData("2020-01-01", "2026-01-01", "2026-06-01", "en cours", "year")]
+    [InlineData("2027-01-01", null, "2026-12-01", "à venir")]
+    public async Task TheStateSaysWhatThePiecesAllow(string starts, string? ends, string seen, string state, string precision = "day")
+    {
+        await using var site = await Site.OpenAsync(Content);
+        await using var db = await site.Fixture.Database.Source.OpenConnectionAsync();
+        await db.ExecuteAsync("""
+            UPDATE live.episode SET starts_on = @starts::date, starts_precision = 'day', ends_on = @ends::date, ends_precision = @precision, last_seen = @seen::date
+            """, new { starts, ends, seen, precision });
+        Assert.All((await Reads.PersonAsync(db, await db.ExecuteScalarAsync<Guid>("SELECT id FROM live.person LIMIT 1"), default))!.Episodes, e => Assert.Equal(state, e.State));
+    }
+
+    private sealed class Site(Fixture fixture, WebApplication server, HttpClient client) : IAsyncDisposable
+    {
+        internal Fixture Fixture => fixture;
+        internal HttpClient Client => client;
+
+        internal static async Task<Site> OpenAsync(string content)
+        {
+            var fixture = await Fixture.CreateAsync();
+            await fixture.DeliverAsync("essai", new(2026, 12, 1), content);
+            await fixture.BuildAsync();
+            var server = Server.Create(["--urls=http://127.0.0.1:0", $"--Demotrack:Files={fixture.Folder}"], fixture.Database.Source, [], fixture.Clock);
+            await server.StartAsync();
+            var address = server.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+            return new(fixture, server, new() { BaseAddress = new($"{address}/api/") });
+        }
+
+        internal async Task<JsonElement> GetAsync(string path) => JsonDocument.Parse(await client.GetStringAsync(path)).RootElement;
+
+        internal async Task<HttpStatusCode> StatusAsync(string path, string tag)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.TryAddWithoutValidation("If-None-Match", tag);
+            return (await client.SendAsync(request)).StatusCode;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            client.Dispose();
+            await server.DisposeAsync();
+            await fixture.DisposeAsync();
+        }
+    }
+}

@@ -1,0 +1,127 @@
+using Dapper;
+using Demotrack.Core.Build;
+using Npgsql;
+
+namespace Demotrack.Core.Api;
+
+internal sealed record DateShown(string? Raw, DateOnly On, string Precision);
+internal sealed record Reference(Guid Id, string Name);
+
+// La pièce d'un fait. Url mène à la page exacte quand le producteur en a une, sinon au fichier.
+internal sealed record ProofShown(Guid Id, string Source, string Url, bool Exact, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string Excerpt,
+    string[] Proves, string Level);
+
+// State : en cours, terminée, à venir ou fin inconnue. SeenOn : la dernière date où une pièce dit la fonction exercée.
+internal sealed record EpisodeShown(Guid Id, string Kind, string Title, Reference Person, Reference? Organization, Reference? Employer, DateShown? Start, DateShown? End,
+    string State, DateOnly SeenOn, string Level, ProofShown[] Proofs);
+
+internal sealed record MatchShown(string Source, string Name, string Level, string[] Reasons);
+internal sealed record HomonymShown(Guid Id, string Name, string Reason);
+internal sealed record PersonShown(Guid Id, string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden,
+    MatchShown[] Matches, HomonymShown[] Homonyms, EpisodeShown[] Episodes);
+internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? Siren, bool Identified, string[] Names,
+    Reference[] Parents, Reference[] Children, long Total, EpisodeShown[] Episodes);
+internal sealed record EvidenceShown(ProofShown Proof, string Sha256, EpisodeShown Episode);
+
+// Ce que le site lit. Jamais une date de naissance : aucune requête ne touche birth_raw.
+internal static class Reads
+{
+    private const string Live = Database.Live;
+    internal const int PageSize = 100;
+
+    // Une fin « 08/2021 » n'est acquise qu'au dernier jour du mois. Sans fin connue, une fonction vue il y a moins d'un mois est encore exercée.
+    private const string State = $"""
+        CASE WHEN e.ends_on + CASE e.ends_precision WHEN 'year' THEN interval '1 year' WHEN 'month' THEN interval '1 month' ELSE interval '1 day' END <= b.day + 1 OR e.ends_on IS NULL AND EXISTS (SELECT FROM {Live}.episode_evidence f WHERE f.episode_id = e.id AND 'fin' = ANY (f.proves)) THEN 'terminée'
+            WHEN e.starts_on > b.day THEN 'à venir' WHEN e.ends_on IS NOT NULL OR e.last_seen >= b.day - 31 THEN 'en cours' ELSE 'fin inconnue' END
+        """;
+
+    private const string Episodes = $"""
+        SELECT e.id, e.kind, e.title, e.person_id AS personId, p.name AS person, e.org_id AS orgId, o.name AS org, w.to_id AS employerId, q.name AS employer,
+            e.starts_raw AS startsRaw, e.starts_on AS startsOn, e.starts_precision AS startsPrecision, e.ends_raw AS endsRaw, e.ends_on AS endsOn, e.ends_precision AS endsPrecision,
+            {State} AS state, e.last_seen AS seenOn, e.level
+        FROM {Live}.episode e JOIN {Live}.person p ON p.id = e.person_id LEFT JOIN {Live}.org o ON o.id = e.org_id
+        LEFT JOIN {Live}.edge w ON w.episode_id = e.id AND w.kind = 'travaille pour' LEFT JOIN {Live}.person q ON q.id = w.to_id
+        CROSS JOIN (SELECT (started_at AT TIME ZONE 'Europe/Paris')::date AS day FROM core.build WHERE state = 'publié') b
+        """;
+
+    private const string Proofs = $"""
+        SELECT v.episode_id AS episodeId, d.sha256, v.claim_id AS id, v.source, coalesce(v.page, d.url) AS url, v.page IS NOT NULL AS exact, d.license, d.published_on AS editionOn,
+            (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn, v.locator, v.excerpt, v.proves, v.level
+        FROM {Live}.episode_evidence v JOIN core.document d ON d.id = v.document_id
+        """;
+
+    // Dapper rend un tableau de PostgreSQL sous le type Array.
+    private sealed record EpisodeRow(Guid Id, string Kind, string Title, Guid PersonId, string Person, Guid? OrgId, string? Org, Guid? EmployerId, string? Employer,
+        string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision, string? EndsRaw, DateOnly? EndsOn, string? EndsPrecision, string State, DateOnly SeenOn, string Level);
+    private sealed record ProofRow(Guid EpisodeId, string Sha256, Guid Id, string Source, string Url, bool Exact, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator,
+        string Excerpt, Array Proves, string Level)
+    {
+        internal ProofShown Shown => new(Id, Source, Url, Exact, License, EditionOn, CheckedOn, Locator, Excerpt, (string[])Proves, Level);
+    }
+    private sealed record PersonRow(string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden);
+    private sealed record OrgRow(string Name, string? Kind, string? Sector, string? Siren, bool Identified, long Total, Array? Names);
+
+    // La fiche actuelle, même quand l'adresse demandée est une ancienne.
+    private static Task<Guid?> CurrentAsync(NpgsqlConnection db, string kind, Guid id, CancellationToken token) => db.ExecuteScalarAsync<Guid?>(new CommandDefinition($"""
+        SELECT id FROM {Live}.{kind} WHERE id = @id UNION ALL SELECT {kind}_id FROM {Live}.{kind}_redirect WHERE old_id = @id LIMIT 1
+        """, new { id }, cancellationToken: token));
+
+    internal static async Task<PersonShown?> PersonAsync(NpgsqlConnection db, Guid asked, CancellationToken token)
+    {
+        if (await CurrentAsync(db, "person", asked, token) is not { } id)
+            return null;
+        var person = await db.QuerySingleAsync<PersonRow>(new CommandDefinition($"SELECT name, given_names AS givenNames, family_name AS familyName, usage_name AS usageName, level, overridden FROM {Live}.person WHERE id = @id",
+            new { id }, cancellationToken: token));
+        var matches = await db.QueryAsync<(string, string, string, string[])>(new CommandDefinition($"""
+            SELECT DISTINCT m.source, p.raw_name, m.level, m.reasons FROM {Live}.person_member m JOIN core.person_mention p ON p.id = m.mention_id
+            WHERE m.person_id = @id AND cardinality(m.reasons) > 0 ORDER BY m.level DESC, 1, 2, 4
+            """, new { id }, cancellationToken: token));
+        var homonyms = await db.QueryAsync<(Guid, string, string[])>(new CommandDefinition($"""
+            SELECT p.id, p.name, e.reasons FROM {Live}.edge e JOIN {Live}.person p ON p.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
+            WHERE e.kind = 'homonyme possible' AND (e.from_id = @id OR e.to_id = @id) ORDER BY e.score DESC, p.id
+            """, new { id }, cancellationToken: token));
+        return new(id, person.Name, person.GivenNames, person.FamilyName, person.UsageName, person.Level, person.Overridden,
+            [.. matches.Select(m => new MatchShown(m.Item1, m.Item2, m.Item3, m.Item4))], [.. homonyms.Select(h => new HomonymShown(h.Item1, h.Item2, string.Join(" ; ", h.Item3)))],
+            await EpisodesAsync(db, "WHERE e.person_id = @id ORDER BY e.starts_on DESC NULLS LAST, e.last_seen DESC, e.id", new { id }, token));
+    }
+
+    // Les personnes en fonction d'abord, puis les plus récentes.
+    internal static async Task<OrganizationShown?> OrganizationAsync(NpgsqlConnection db, Guid asked, int page, CancellationToken token)
+    {
+        if (await CurrentAsync(db, "org", asked, token) is not { } id)
+            return null;
+        var org = await db.QuerySingleAsync<OrgRow>(new CommandDefinition($"""
+            SELECT name, kind, sector, siren, identified, (SELECT count(*) FROM {Live}.episode WHERE org_id = @id) AS total,
+                (SELECT array_agg(DISTINCT m.label) FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id WHERE k.org_id = @id) AS names
+            FROM {Live}.org WHERE id = @id
+            """, new { id }, cancellationToken: token));
+        var links = (await db.QueryAsync<(bool Parent, Guid Id, string Name)>(new CommandDefinition($"""
+            SELECT e.from_id = @id, o.id, o.name FROM {Live}.edge e JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
+            WHERE e.kind IN ('rattachement', 'classement') AND (e.from_id = @id OR e.to_id = @id) ORDER BY o.name, o.id
+            """, new { id }, cancellationToken: token))).ToArray();
+        return new(id, org.Name, org.Kind, org.Sector, org.Siren, org.Identified, (string[]?)org.Names ?? [],
+            [.. links.Where(l => l.Parent).Select(l => new Reference(l.Id, l.Name))], [.. links.Where(l => !l.Parent).Select(l => new Reference(l.Id, l.Name))], org.Total,
+            await EpisodesAsync(db, $"""
+                WHERE e.org_id = @id ORDER BY {State} NOT IN ('en cours', 'à venir'), coalesce(e.starts_on, e.last_seen) DESC, p.family_name, e.id LIMIT {PageSize} OFFSET @skip
+                """, new { id, skip = (long)(page - 1) * PageSize }, token));
+    }
+
+    // La pièce seule, avec le fait qu'elle atteste. Vide quand elle a été retirée ou remplacée.
+    internal static async Task<EvidenceShown?> EvidenceAsync(NpgsqlConnection db, Guid id, CancellationToken token)
+    {
+        var row = await db.QueryFirstOrDefaultAsync<ProofRow>(new CommandDefinition($"{Proofs} WHERE v.claim_id = @id ORDER BY v.episode_id LIMIT 1", new { id }, cancellationToken: token));
+        return row is null ? null : new(row.Shown, row.Sha256, (await EpisodesAsync(db, "WHERE e.id = @episode", new { episode = row.EpisodeId }, token))[0]);
+    }
+
+    private static async Task<EpisodeShown[]> EpisodesAsync(NpgsqlConnection db, string filter, object parameters, CancellationToken token)
+    {
+        var rows = (await db.QueryAsync<EpisodeRow>(new CommandDefinition($"{Episodes} {filter}", parameters, cancellationToken: token))).ToArray();
+        var proofs = (await db.QueryAsync<ProofRow>(new CommandDefinition($"{Proofs} WHERE v.episode_id = ANY (@ids) ORDER BY v.source, v.claim_id",
+            new { ids = rows.Select(r => r.Id).ToArray() }, cancellationToken: token))).ToLookup(p => p.EpisodeId, p => p.Shown);
+        return [.. rows.Select(r => new EpisodeShown(r.Id, r.Kind, r.Title, new(r.PersonId, r.Person), Refer(r.OrgId, r.Org), Refer(r.EmployerId, r.Employer),
+            Date(r.StartsRaw, r.StartsOn, r.StartsPrecision), Date(r.EndsRaw, r.EndsOn, r.EndsPrecision), r.State, r.SeenOn, r.Level, [.. proofs[r.Id]]))];
+    }
+
+    private static Reference? Refer(Guid? id, string? name) => id is { } known ? new(known, name!) : null;
+    private static DateShown? Date(string? raw, DateOnly? on, string? precision) => on is { } day ? new(raw, day, precision!) : null;
+}
