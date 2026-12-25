@@ -21,6 +21,7 @@ const uses: Record<string, string> = {
   bodacc: "Les dirigeants publiés par les entreprises, pour confirmer une fonction déclarée.",
   hatvp: "Les mandats, activités et employeurs que les responsables publics déclarent.",
   "assemblee-scrutins": "Les scrutins publics depuis juillet 2012, avec la position de chaque député nommé. Jusqu’en 2016, une partie des scrutins ne nomme que les députés en désaccord avec leur groupe.",
+  "assemblee-amendements": "Les amendements de la législature en cours, avec leur auteur, leurs cosignataires et le texte visé. Ceux du Gouvernement ne sont attribués à personne.",
   assemblee: "Les députés, leurs mandats, leurs commissions et leurs collaborateurs. Les ministres et leurs périodes.",
   senat: "Les sénateurs, leurs mandats et leurs commissions.",
   "senat-scrutins": "Les scrutins publics depuis octobre 2006, avec la position de chaque sénateur.",

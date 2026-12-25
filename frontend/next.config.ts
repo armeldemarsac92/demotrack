@@ -8,7 +8,7 @@ const config: NextConfig = {
   turbopack: { root: __dirname },
   // Les pages de l'ancien site mènent à la fiche ou à la recherche, en attendant leurs données. Rien de définitif : certaines reviendront.
   redirects: async () => [
-    ["/personnes/:id/(amendements|carriere|collaborations|collaborations-declarees|decisions|interets|votes)", "/personnes/:id"],
+    ["/personnes/:id/(carriere|collaborations|collaborations-declarees|decisions|interets|votes)", "/personnes/:id"],
     ["/organisations/:id/(fonctions|lobbying|marches)", "/organisations/:id"],
     ["/(annuaire|explorer|personnes)", "/recherche"],
     ["/recherche/(collaborations|employeurs-communs)", "/recherche"],

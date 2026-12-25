@@ -3,6 +3,7 @@
 Extraits réels des sources, rangés à l'adresse où l'application les demande. Éditions du 24 décembre 2026, sous les licences ouvertes affichées par le site.
 
 - Huit responsables publics : Nadine Bellurot, Marie-Arlette Carlotti, Marie-Claire Carrère-Gée, Françoise Gatel, Gérard Larcher, Sébastien Lecornu, Bruno Retailleau et Philippe Tabarot.
+- Une députée de la législature en cours, Dominique Voynet, avec ses seuls mandats de 2024, pour les amendements.
 - Retirés : dates de naissance, coordonnées, collaborateurs, montants et rubriques que l'application ne lit pas.
 - `elus.csv` : les autres parlementaires du Répertoire national des élus, sans date de naissance. Il ne sert qu'à savoir quels noms sont courants. La précision n'est donc pas mesurée sur l'exemple.
 - Une ancienne édition de l'annuaire, celle du 2 janvier 2019, réduite à quatre services.
@@ -12,6 +13,7 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Fusions et intercommunalités : trois exemples.
 - Historique SIRENE : douze organismes, dont Orange, Engie et le Crédit du Nord.
 - Scrutins de l'Assemblée : cinq, dont celui du 3 juillet 2012, où Marie-Arlette Carlotti figure parmi les non-votants.
+- Amendements : trois, dont un du Gouvernement et un de Dominique Voynet, avec les textes qu'ils modifient.
 - Scrutins du Sénat : deux, dont un où le résultat et la liste des noms diffèrent d'une voix.
 - Associations : neuf lignes du répertoire national, sans les adresses.
 - `records` : la réponse vide du BODACC.

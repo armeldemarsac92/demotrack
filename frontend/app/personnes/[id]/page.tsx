@@ -2,10 +2,13 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { UserRound } from "lucide-react";
 import { CareerStep, EpisodeRows, Overridden } from "@/components/episodes";
+import { AmendmentRows } from "@/components/amendments";
 import { ReportError } from "@/components/report";
-import { isActive, isId, readCore, summarize, type Person } from "@/lib/core";
+import { isActive, isId, readCore, summarize, type Amendments, type Person } from "@/lib/core";
 
 type Props = { params: Promise<{ id: string }> };
+
+const count = (value: number, word: string) => `${value.toLocaleString("fr-FR")} ${word}${value > 1 ? "s" : ""}`;
 
 async function read({ params }: Props) {
   const { id } = await params;
@@ -23,6 +26,7 @@ export async function generateMetadata(props: Props) {
 export default async function PersonPage(props: Props) {
   const person = await read(props);
   const parliament = person.episodes.filter((e) => e.kind === "fonction parlementaire");
+  const amendments = parliament.length > 0 ? await readCore<Amendments>(`personnes/${person.id}/amendements?limite=5`) : null;
   const interests = person.episodes.filter((e) => e.kind === "participation financière");
   const career = person.episodes.filter((e) => !parliament.includes(e) && !interests.includes(e));
   const current = parliament.filter(isActive);
@@ -58,6 +62,14 @@ export default async function PersonPage(props: Props) {
                 <EpisodeRows episodes={past} />
               </details>
             )}
+          </section>
+        )}
+        {amendments && amendments.authored + amendments.cosigned > 0 && (
+          <section className="profile-section" aria-labelledby="amendements">
+            <h2 id="amendements">Amendements</h2>
+            <p>Pendant la législature en cours : {count(amendments.authored, "déposé")}, {count(amendments.cosigned, "cosigné")}.</p>
+            {amendments.items.length > 0 && <AmendmentRows items={amendments.items} />}
+            <p><Link className="text-link" href={`/personnes/${person.id}/amendements${amendments.authored === 0 ? "?role=cosignataire" : ""}`} prefetch={false}>Voir tous les amendements</Link></p>
           </section>
         )}
         {interests.length > 0 && (

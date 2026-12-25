@@ -69,6 +69,12 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
                 ALTER SCHEMA {Next} RENAME TO {Database.Live};
                 UPDATE core.build SET state = CASE state WHEN 'publié' THEN 'précédent' ELSE 'remplacé' END WHERE state IN ('publié', 'précédent');
                 UPDATE core.build SET state = 'publié', finished_at = @now, message = @message WHERE id = @id;
+                -- Une activité corrigée remplace la précédente. L'ancienne part quand ni la version en ligne ni la précédente ne la montrent.
+                CREATE TEMP TABLE replaced ON COMMIT DROP AS SELECT id FROM (SELECT id, since_build, max(since_build) FILTER (WHERE since_build <= (SELECT id FROM core.build WHERE state = 'précédent'))
+                    OVER (PARTITION BY source, record_key) AS shown FROM core.activity) a WHERE since_build < shown;
+                DELETE FROM core.participation WHERE activity_id IN (SELECT id FROM replaced);
+                UPDATE core.activity SET parent_id = NULL WHERE parent_id IN (SELECT id FROM replaced);
+                DELETE FROM core.activity WHERE id IN (SELECT id FROM replaced);
                 """, new { id, now = clock.GetUtcNow(), message = problems.Length == 0 ? null : $"Publication forcée : {force} ({string.Join(" ", problems)})" },
                 transaction, cancellationToken: token));
             await transaction.CommitAsync(token);
