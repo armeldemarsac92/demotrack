@@ -43,6 +43,16 @@ public sealed class WithdrawalsTests
     }
 
     [Fact]
+    public async Task AKeyAlsoWithdrawsItsSubKeysButNotItsNeighbours()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.DeliverAsync("essai", new(2026, 12, 1), "1:a;Alix;Fictive;;Chef;Service A;2020\n1:b;Sam;Test;;Chef;Service A;2020\n10;Jean;Exemple;;Chef;Service B;2019");
+        await fixture.BuildAsync();
+        await WithdrawAsync(fixture, "1");
+        Assert.Equal(["Jean Exemple"], await NamesAsync(fixture));
+    }
+
+    [Fact]
     public async Task AFactWithAnotherProofStaysWithThatProof()
     {
         await using var fixture = await Fixture.CreateAsync();

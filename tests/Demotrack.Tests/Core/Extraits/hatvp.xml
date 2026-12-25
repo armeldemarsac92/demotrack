@@ -1,0 +1,379 @@
+<?xml version='1.0' encoding='utf-8'?>
+<declarations>
+ <declaration>
+  <dateDepot>31/07/2024 16:00:16</dateDepot>
+  <uuid>6a267ff4-0dc9-44bb-aca8-8b8fd8fa08a0</uuid>
+  <activConsultantDto>
+   <neant>true</neant>
+  </activConsultantDto>
+  <activProfCinqDerniereDto>
+   <items>
+    <items>
+     <motif>
+      <id>CREATION</id>
+      <label />
+     </motif>
+     <commentaire>RUBRIQUE PRIVEE</commentaire>
+     <conservee>true</conservee>
+     <description>Avocat Associé Droit Sociétés</description>
+     <employeur>ACG Société Avocats</employeur>
+     <remuneration>RUBRIQUE PRIVEE</remuneration>
+     <dateDebut>01/2019</dateDebut>
+     <dateFin>07/2022</dateFin>
+    </items>
+    <items>
+     <motif>
+      <id>CREATION</id>
+      <label />
+     </motif>
+     <commentaire>RUBRIQUE PRIVEE</commentaire>
+     <conservee>true</conservee>
+     <description>Enseignant Vacataire</description>
+     <employeur>URCA</employeur>
+     <remuneration>RUBRIQUE PRIVEE</remuneration>
+     <dateDebut>01/2019</dateDebut>
+     <dateFin>07/2024</dateFin>
+    </items>
+   </items>
+   <neant>false</neant>
+  </activProfCinqDerniereDto>
+  <activProfConjointDto>
+   <items>
+    <items>
+     <motif>
+      <id>CREATION</id>
+      <label />
+     </motif>
+     <commentaire>RUBRIQUE PRIVEE</commentaire>
+     <nomConjoint>RUBRIQUE PRIVEE</nomConjoint>
+     <employeurConjoint>RUBRIQUE PRIVEE</employeurConjoint>
+     <activiteProf>RUBRIQUE PRIVEE</activiteProf>
+    </items>
+   </items>
+   <neant>false</neant>
+  </activProfConjointDto>
+  <mandatElectifDto>
+   <items>
+    <items>
+     <motif>
+      <id>CREATION</id>
+      <label />
+     </motif>
+     <commentaire>RUBRIQUE PRIVEE</commentaire>
+     <descriptionMandat>Vice Président Conseil Régional GrandEST</descriptionMandat>
+     <remuneration>RUBRIQUE PRIVEE</remuneration>
+     <dateDebut>01/2019</dateDebut>
+     <dateFin>06/2021</dateFin>
+    </items>
+    <items>
+     <motif>
+      <id>CREATION</id>
+      <label />
+     </motif>
+     <commentaire>RUBRIQUE PRIVEE</commentaire>
+     <conservee>true</conservee>
+     <descriptionMandat>Conseiller Communautaire Délégué Grand Reims</descriptionMandat>
+     <remuneration>RUBRIQUE PRIVEE</remuneration>
+     <dateDebut>01/2019</dateDebut>
+     <dateFin>06/2024</dateFin>
+    </items>
+   </items>
+   <neant>false</neant>
+  </mandatElectifDto>
+  <participationDirigeantDto>
+   <items>
+    <items>
+     <motif>
+      <id>CREATION</id>
+      <label />
+     </motif>
+     <commentaire>RUBRIQUE PRIVEE</commentaire>
+     <conservee>true</conservee>
+     <nomSociete>Saem Agencia</nomSociete>
+     <activite>Société Aménagement</activite>
+     <remuneration>RUBRIQUE PRIVEE</remuneration>
+     <dateDebut>01/2019</dateDebut>
+     <dateFin>07/2024</dateFin>
+    </items>
+    <items>
+     <motif>
+      <id>CREATION</id>
+      <label />
+     </motif>
+     <commentaire>RUBRIQUE PRIVEE</commentaire>
+     <conservee>true</conservee>
+     <nomSociete>URCA</nomSociete>
+     <activite>Membre Conseil Administration</activite>
+     <remuneration>RUBRIQUE PRIVEE</remuneration>
+     <dateDebut>01/2019</dateDebut>
+     <dateFin>07/2024</dateFin>
+    </items>
+   </items>
+   <neant>false</neant>
+  </participationDirigeantDto>
+  <participationFinanciereDto>
+   <items>
+    <items>
+     <motif>
+      <id>CREATION</id>
+      <label />
+     </motif>
+     <commentaire>RUBRIQUE PRIVEE</commentaire>
+     <nomSociete>SC 
+        [Données non publiées]
+    </nomSociete>
+     <evaluation>RUBRIQUE PRIVEE</evaluation>
+     <remuneration>RUBRIQUE PRIVEE</remuneration>
+     <capitalDetenu>RUBRIQUE PRIVEE</capitalDetenu>
+     <nombreParts>RUBRIQUE PRIVEE</nombreParts>
+     <actiConseil>Non</actiConseil>
+    </items>
+    <items>
+     <motif>
+      <id>CREATION</id>
+      <label />
+     </motif>
+     <commentaire>RUBRIQUE PRIVEE</commentaire>
+     <nomSociete>SCI 
+        [Données non publiées]
+    </nomSociete>
+     <evaluation>RUBRIQUE PRIVEE</evaluation>
+     <remuneration>RUBRIQUE PRIVEE</remuneration>
+     <capitalDetenu>RUBRIQUE PRIVEE</capitalDetenu>
+     <nombreParts>RUBRIQUE PRIVEE</nombreParts>
+     <actiConseil>Non</actiConseil>
+    </items>
+   </items>
+   <neant>false</neant>
+  </participationFinanciereDto>
+  <general>
+   <typeDeclaration>
+    <id>DIA</id>
+    <label>Déclaration d'intérêts et d'activités</label>
+   </typeDeclaration>
+   <mandat>
+    <label>Député ou sénateur</label>
+   </mandat>
+   <qualiteMandat>
+    <typeMandat>Député</typeMandat>
+    <codCategorieMandat>PAR</codCategorieMandat>
+    <nomCategorieMandat>Député ou sénateur</nomCategorieMandat>
+    <codTypeMandatFichier>depute</codTypeMandatFichier>
+    <labelTypeMandat>Député</labelTypeMandat>
+    <labelOrgane>Département d'élection</labelOrgane>
+    <codeListeOrgane>ZEP</codeListeOrgane>
+   </qualiteMandat>
+   <organe>
+    <codeOrgane>51</codeOrgane>
+    <codeListeOrgane>ZEP</codeListeOrgane>
+    <nomListeOrgane>Zones d'élection des parlementaires</nomListeOrgane>
+    <labelOrgane>Marne(51)</labelOrgane>
+    <labelDeclaration />
+    <organeParent />
+    <horsLoi3DS>false</horsLoi3DS>
+   </organe>
+   <qualiteDeclarant />
+   <qualiteDeclarantForPDF>Député/Marne(51)</qualiteDeclarantForPDF>
+   <dateDebutMandat>07/07/2024</dateDebutMandat>
+   <dateFinMandat />
+   <dateDernDeclar />
+   <regimeMatrimonial />
+   <regimeMatrimonialComments />
+   <nomSociete />
+   <nomSocieteMere />
+   <chiffreAffaire />
+   <nbLogements />
+   <declarationModificative>false</declarationModificative>
+   <etablissement />
+   <declarant>
+    <civilite>M.</civilite>
+    <nom>Albertini</nom>
+    <prenom>Xavier</prenom>
+    <email>RUBRIQUE PRIVEE</email>
+    <dateNaissance>01/01/1900</dateNaissance>
+    <pieceIdentite />
+    <telephoneDec>RUBRIQUE PRIVEE</telephoneDec>
+    <adresseDec>
+     <voie>RUBRIQUE PRIVEE</voie>
+     <complement>RUBRIQUE PRIVEE</complement>
+     <codePostal>RUBRIQUE PRIVEE</codePostal>
+     <ville>RUBRIQUE PRIVEE</ville>
+     <pays>RUBRIQUE PRIVEE</pays>
+    </adresseDec>
+   </declarant>
+  </general>
+ </declaration>
+ <declaration>
+  <dateDepot>17/08/2021 00:09:05</dateDepot>
+  <uuid>3e209d45-8656-45ac-a8c8-451542abe786</uuid>
+  <activConsultantDto>
+   <neant>true</neant>
+  </activConsultantDto>
+  <activProfCinqDerniereDto>
+   <items>
+    <items>
+     <motif>
+      <id>CREATION</id>
+      <label />
+     </motif>
+     <commentaire>RUBRIQUE PRIVEE</commentaire>
+     <description>chargée de ressources humaines dans un syndicat public</description>
+     <employeur>SOLURIS</employeur>
+     <remuneration>RUBRIQUE PRIVEE</remuneration>
+     <dateDebut>08/2019</dateDebut>
+     <dateFin>09/2021</dateFin>
+    </items>
+    <items>
+     <motif>
+      <id>CREATION</id>
+      <label />
+     </motif>
+     <commentaire>RUBRIQUE PRIVEE</commentaire>
+     <description>chargée de mission emploi</description>
+     <employeur>Département de la Vienne</employeur>
+     <remuneration>RUBRIQUE PRIVEE</remuneration>
+     <dateDebut>07/2016</dateDebut>
+     <dateFin>08/2019</dateFin>
+    </items>
+   </items>
+   <neant>false</neant>
+  </activProfCinqDerniereDto>
+  <activProfConjointDto>
+   <items>
+    <items>
+     <motif>
+      <id>CREATION</id>
+      <label />
+     </motif>
+     <commentaire>RUBRIQUE PRIVEE</commentaire>
+     <nomConjoint>RUBRIQUE PRIVEE</nomConjoint>
+     <employeurConjoint>RUBRIQUE PRIVEE</employeurConjoint>
+     <activiteProf>RUBRIQUE PRIVEE</activiteProf>
+    </items>
+   </items>
+   <neant>false</neant>
+  </activProfConjointDto>
+  <mandatElectifDto>
+   <items>
+    <items>
+     <motif>
+      <id>CREATION</id>
+      <label />
+     </motif>
+     <commentaire>RUBRIQUE PRIVEE</commentaire>
+     <descriptionMandat>conseillère municipale déléguée de Saintes</descriptionMandat>
+     <remuneration>RUBRIQUE PRIVEE</remuneration>
+     <dateDebut>07/2020</dateDebut>
+     <dateFin>08/2021</dateFin>
+    </items>
+    <items>
+     <motif>
+      <id>CREATION</id>
+      <label />
+     </motif>
+     <commentaire>RUBRIQUE PRIVEE</commentaire>
+     <descriptionMandat>conseillère communautaire déléguée</descriptionMandat>
+     <remuneration>RUBRIQUE PRIVEE</remuneration>
+     <dateDebut>07/2020</dateDebut>
+     <dateFin>08/2021</dateFin>
+    </items>
+   </items>
+   <neant>false</neant>
+  </mandatElectifDto>
+  <participationDirigeantDto>
+   <items>
+    <items>
+     <motif>
+      <id>CREATION</id>
+      <label />
+     </motif>
+     <commentaire>RUBRIQUE PRIVEE</commentaire>
+     <nomSociete>EPIC tourisme de Saintes</nomSociete>
+     <activite>mise en place de la stratégie touristique de la collectivité</activite>
+     <remuneration>RUBRIQUE PRIVEE</remuneration>
+     <dateDebut>07/2020</dateDebut>
+     <dateFin>08/2021</dateFin>
+    </items>
+    <items>
+     <motif>
+      <id>CREATION</id>
+      <label />
+     </motif>
+     <commentaire>RUBRIQUE PRIVEE</commentaire>
+     <nomSociete>Erequasol</nomSociete>
+     <activite>régie de quarter</activite>
+     <remuneration>RUBRIQUE PRIVEE</remuneration>
+     <dateDebut>07/2020</dateDebut>
+     <dateFin>08/2021</dateFin>
+    </items>
+   </items>
+   <neant>false</neant>
+  </participationDirigeantDto>
+  <participationFinanciereDto>
+   <neant>true</neant>
+  </participationFinanciereDto>
+  <general>
+   <typeDeclaration>
+    <id>DI</id>
+    <label>Déclaration d'intérêts</label>
+   </typeDeclaration>
+   <mandat>
+    <label>Elu local ou membre d’un établissement public de coopération intercommunale</label>
+   </mandat>
+   <qualiteMandat>
+    <typeMandat>Elu départemental</typeMandat>
+    <codCategorieMandat>LOC</codCategorieMandat>
+    <nomCategorieMandat>Elu local ou membre d’EPCI</nomCategorieMandat>
+    <codTypeMandatFichier>departement</codTypeMandatFichier>
+    <labelTypeMandat>Elu départemental</labelTypeMandat>
+    <labelOrgane>Département</labelOrgane>
+    <codeListeOrgane>DEP</codeListeOrgane>
+   </qualiteMandat>
+   <organe>
+    <codeOrgane>17</codeOrgane>
+    <codeListeOrgane>DEP</codeListeOrgane>
+    <nomListeOrgane>Départements</nomListeOrgane>
+    <labelOrgane>Charente-Maritime (17)</labelOrgane>
+    <labelDeclaration />
+    <organeParent>75</organeParent>
+   </organe>
+   <qualiteDeclarant />
+   <qualiteDeclarantForPDF>Elu départemental/Charente-Maritime (17)</qualiteDeclarantForPDF>
+   <dateDebutMandat>27/06/2021</dateDebutMandat>
+   <dateFinMandat />
+   <dateDernDeclar />
+   <regimeMatrimonial />
+   <regimeMatrimonialComments />
+   <nomSociete />
+   <nomSocieteMere />
+   <chiffreAffaire />
+   <nbLogements />
+   <declarationModificative>false</declarationModificative>
+   <declarant>
+    <civilite>Mme</civilite>
+    <nom>ABELIN-DRAPRON</nom>
+    <prenom>Véronique</prenom>
+    <email>RUBRIQUE PRIVEE</email>
+    <dateNaissance>01/01/1900</dateNaissance>
+    <pieceIdentite />
+    <telephoneDec>RUBRIQUE PRIVEE</telephoneDec>
+    <adresseDec>
+     <voie>RUBRIQUE PRIVEE</voie>
+     <complement>RUBRIQUE PRIVEE</complement>
+     <codePostal>RUBRIQUE PRIVEE</codePostal>
+     <ville>RUBRIQUE PRIVEE</ville>
+     <pays>RUBRIQUE PRIVEE</pays>
+    </adresseDec>
+   </declarant>
+  </general>
+ </declaration>
+ <declaration>
+  <uuid>2f2a28b3-7cd9-44ab-a086-ea80c0bde58e</uuid>
+  <general>
+   <typeDeclaration>
+    <id>DSP</id>
+    <label>Déclaration de situation patrimoniale</label>
+   </typeDeclaration>
+  </general>
+ </declaration>
+</declarations>
