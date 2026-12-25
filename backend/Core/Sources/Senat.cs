@@ -10,10 +10,12 @@ internal sealed class Senat : Source
 {
     private static readonly HashSet<string> Tables =
         ["sen", "elusen", "eludep", "elueur", "minind", "com", "typorg", "memcom", "foncom", "fonmemcom", "bur", "senbur", "dpt"];
+    // Pourquoi un mandat commence ou finit. L'export peut ne pas les contenir.
+    private static readonly HashSet<string> Reasons = ["etadebman", "etafinman"];
 
     internal override string Name => "senat";
     internal override string License => "Licence ouverte du Sénat (data.senat.fr/licence) · Sénat";
-    internal override int ReaderVersion => 3;
+    internal override int ReaderVersion => 4;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) =>
         Task.FromResult<IReadOnlyList<RemoteFile>>([new("export_sens", "https://data.senat.fr/data/senateurs/export_sens.zip")]);
@@ -27,8 +29,8 @@ internal sealed class Senat : Source
 
     internal override IEnumerable<Row> Read(Stream content, Edition edition)
     {
-        var tables = Tables.ToDictionary(t => t, _ => new List<Line>());
-        foreach (var line in Lines(content, Tables))
+        var tables = Tables.Concat(Reasons).ToDictionary(t => t, _ => new List<Line>());
+        foreach (var line in Lines(content, Tables, Reasons))
             tables[line.Table].Add(line);
         var people = new Dictionary<string, PersonMention>(StringComparer.Ordinal);
         foreach (var row in tables["sen"])
@@ -82,9 +84,12 @@ internal sealed class Senat : Source
         }
 
         var departments = Index(tables["dpt"], "dptnum");
+        var (entries, exits) = (Index(tables["etadebman"], "etadebmancod"), Index(tables["etafinman"], "etafinmancod"));
         foreach (var row in tables["elusen"])
             yield return Fact(row, "eluid", "mandat", senate, "Sénateur", "elu",
-                row["dptnum"] is { } number && departments.TryGetValue(number, out var department) ? department["dptlib"] : null);
+                row["dptnum"] is { } number && departments.TryGetValue(number, out var department) ? department["dptlib"] : null, null,
+                // Le commentaire dit qui est remplacé, et pourquoi.
+                row["evelil"] ?? Cause(entries, row["etadebmancod"], "etadebmanlic"), Cause(exits, row["etafinmancod"], "etafinmanlic"));
         foreach (var row in tables["eludep"])
             yield return Fact(row, "eluid", "mandat", assembly, "Député", "elu");
         foreach (var row in tables["elueur"])
@@ -117,7 +122,7 @@ internal sealed class Senat : Source
         OrgMention? Committee(Line row) => row["orgcod"] is { } id ? committees.GetValueOrDefault(id) : null;
 
         // Les colonnes de dates portent toutes le même suffixe après le nom de la table.
-        Row Fact(Line row, string idColumn, string kind, OrgMention? organization, string? title, string prefix, string? seat = null, string? senator = null)
+        Row Fact(Line row, string idColumn, string kind, OrgMention? organization, string? title, string prefix, string? seat = null, string? senator = null, string? entry = null, string? exit = null)
         {
             if ((senator ?? row["senmat"]) is not { } id || !people.TryGetValue(id, out var person))
                 return new Rejection(row.Locator, row.Locator, "sénateur absent du fichier");
@@ -126,13 +131,15 @@ internal sealed class Senat : Source
                 return new Rejection(row.Locator, row.Locator, "fin antérieure au début");
             return new Claim($"{id}:{row.Table}:{row[idColumn]}", row.Locator,
                 $"{person.RawName}. {string.Join(", ", new[] { title, organization?.Label, seat }.OfType<string>())}"
-                + (starts is null ? "" : $", depuis {starts.Raw}") + (ends is null ? "" : $", jusqu'à {ends.Raw}"), kind)
+                + (starts is null ? "" : $", depuis {starts.Raw}") + Assemblee.Reason(entry) + (ends is null ? "" : $", jusqu'à {ends.Raw}{Assemblee.Reason(exit)}"), kind)
             {
                 Person = person, Org = organization, Title = title, Starts = starts, Ends = ends,
                 Attributes = Attributes(("circonscription", seat))
             };
         }
     }
+
+    private static string? Cause(Dictionary<string, Line> causes, string? code, string column) => code is not null && causes.TryGetValue(code, out var cause) ? cause[column] : null;
 
     // L'adresse des pages du Sénat : sans accents, les mots séparés par « _ ».
     private static string Slug(string name) => Build.Names.Letters(name).Replace(' ', '_');
@@ -144,7 +151,7 @@ internal sealed class Senat : Source
         rows.Where(r => r[column] is not null).ToDictionary(r => r[column]!, StringComparer.Ordinal);
 
     // Les lignes de ces tables, dans l'ordre du fichier.
-    internal static IEnumerable<Line> Lines(Stream content, HashSet<string> wanted)
+    internal static IEnumerable<Line> Lines(Stream content, HashSet<string> wanted, HashSet<string>? optional = null)
     {
         using var zip = OpenZip(content);
         var entry = zip.Entries.Single();
@@ -165,13 +172,13 @@ internal sealed class Senat : Source
             }
             else if (line == @"\.")
                 current = null;
-            else if (current is { } table && wanted.Contains(table.Name) && line.Length > 0)
+            else if (current is { } table && (wanted.Contains(table.Name) || optional?.Contains(table.Name) == true) && line.Length > 0)
             {
                 seen.Add(table.Name);
                 yield return new(table.Name, $"{entry.Name}#L{number}", table.Columns, line.Split('\t'));
             }
         // Un fichier tronqué laisse un bloc ouvert ou une table absente.
-        if (current is not null || !seen.SetEquals(wanted))
+        if (current is not null || !wanted.IsSubsetOf(seen))
             throw new InvalidDataException("L'export du Sénat est incomplet.");
     }
 
