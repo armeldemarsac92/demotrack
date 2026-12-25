@@ -11,8 +11,12 @@ internal sealed record Reference(Guid Id, string Name);
 internal sealed record LinkShown(Guid Id, string Name, Guid[] Proofs);
 // Un rattachement que la source ne donne plus, avec la dernière date où elle le donnait.
 internal sealed record FormerLink(Guid Id, string Name, Guid[] Proofs, DateOnly SeenOn);
+<<<<<<< HEAD
 internal sealed record FormerName(Guid Id, string Name, DateOnly? From, DateOnly Until, string Source, string Excerpt, string Next);
 internal sealed record Registered(string Number, DateOnly? Created, DateOnly? Closed);
+=======
+internal sealed record FormerName(Guid Id, string Name, DateOnly? From, DateOnly Until);
+>>>>>>> refonte/9a5-sirene-historique
 internal sealed record Succession(Guid Id, string Name, Guid[] Proofs, DateOnly On);
 internal sealed record Presence(DateOnly From, DateOnly To, bool Current);
 
@@ -89,7 +93,7 @@ internal static class Reads
         internal ProofShown Shown => new(Id, Source, Url, Exact, License, EditionOn, CheckedOn, Locator, Excerpt, (string[])Proves, Level) { Reasons = (string[]?)Reasons };
     }
     private sealed record LinkRow(string File, string Sha256, string Source, string? Page, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string Excerpt,
-        string Kind, Guid FromId, string From, Guid ToId, string To, DateOnly? StartsOn);
+        string Kind, Guid FromId, string From, Guid ToId, string To, DateOnly? StartsOn, DateOnly? EndsOn, string? Label, string? Next);
     private sealed record PersonRow(string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden);
     private sealed record OrgRow(string Name, string? Kind, string? Sector, string? Siren, bool Identified, bool Overridden, bool Deduced, long Total, Array? Names);
 
@@ -152,6 +156,7 @@ internal static class Reads
             SELECT e.from_id = @id, o.id, o.name, e.starts_on, e.claim_id FROM {Live}.edge e JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
             WHERE e.kind = 'succession' AND @id IN (e.from_id, e.to_id) ORDER BY e.starts_on DESC, o.name, o.id
             """, new { id }, cancellationToken: token))).ToArray();
+<<<<<<< HEAD
         // Le répertoire des associations, quand un seul numéro est rattaché.
         var associations = (await db.QueryAsync<Registered>(new CommandDefinition($"""
             SELECT DISTINCT m.identifiers->0->>'value' AS number, (m.attributes->>'{Associations.Created}')::date AS created, (m.attributes->>'{Organizations.Closed}')::date AS closed
@@ -163,6 +168,11 @@ internal static class Reads
             """, new { org.Siren }, cancellationToken: token));
         if (!OrgNames.Shares((string[]?)org.Names ?? [], renamings.SelectMany(r => new[] { r.Name, r.Next })))
             renamings = [];
+=======
+        var renamings = await db.QueryAsync<FormerName>(new CommandDefinition($"""
+            SELECT claim_id AS id, label AS name, starts_on AS "from", ends_on AS until FROM {Live}.edge WHERE kind = '{SireneHistorique.Renaming}' AND from_id = @id ORDER BY ends_on DESC, id
+            """, new { id }, cancellationToken: token));
+>>>>>>> refonte/9a5-sirene-historique
         // Un service de l'annuaire : la première et la dernière édition où il figure.
         var listed = await db.QuerySingleAsync<(DateOnly? From, DateOnly? To, bool Current)>(new CommandDefinition($"""
             SELECT min(m.first_seen), max(m.last_seen), coalesce(max(m.last_seen) >= {Recent}, false) FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id
@@ -194,19 +204,15 @@ internal static class Reads
             return new(row.Shown, row.File, row.Sha256, (await EpisodesAsync(db, "WHERE e.id = @episode", new { episode = row.EpisodeId }, token))[0], null);
         var link = await db.QueryFirstOrDefaultAsync<LinkRow>(new CommandDefinition($"""
             SELECT d.url AS file, d.sha256, e.source, c.attributes->>'page' AS page, d.license, d.published_on AS editionOn, (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn,
-                e.locator, e.excerpt, e.kind, e.from_id AS fromId, a.name AS "from", e.to_id AS toId, b.name AS "to", e.starts_on AS startsOn
+                e.locator, e.excerpt, e.kind, e.from_id AS fromId, a.name AS "from", e.to_id AS toId, b.name AS "to", e.starts_on AS startsOn, e.ends_on AS endsOn, e.label, c.attributes->>'nom_suivant' AS next
             FROM {Live}.edge e JOIN core.document d ON d.id = e.document_id JOIN {Live}.org a ON a.id = e.from_id JOIN {Live}.org b ON b.id = e.to_id
             LEFT JOIN core.claim c ON c.id = e.claim_id WHERE e.claim_id = @id ORDER BY e.id LIMIT 1
             """, new { id }, cancellationToken: token));
-        if (link is not null)
-            return new(Proof(link, "lien"), link.File, link.Sha256, null, new(link.Kind, new(link.FromId, link.From), new(link.ToId, link.To), link.StartsOn));
-        // Un ancien nom n'est pas un lien : il se lit dans le fait lui-même.
-        var renamed = await db.QueryFirstOrDefaultAsync<LinkRow>(new CommandDefinition("""
-            SELECT d.url AS file, d.sha256, c.source, c.attributes->>'page' AS page, d.license, d.published_on AS editionOn, (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn,
-                c.locator, c.excerpt, c.kind, c.id AS fromId, c.title AS "from", c.id AS toId, c.attributes->>'nom_suivant' AS "to", c.ends_on AS startsOn
-            FROM core.claim c JOIN core.document d ON d.id = c.document_id WHERE c.id = @id AND c.kind = 'changement de nom'
-            """, new { id }, cancellationToken: token));
-        return renamed is null ? null : new(Proof(renamed, "ancien nom"), renamed.File, renamed.Sha256, null, null) { Renaming = new(renamed.From, renamed.To, renamed.StartsOn!.Value) };
+        if (link is null)
+            return null;
+        // Un ancien nom relie une fiche à elle-même.
+        return link.Next is { } next && link.FromId == link.ToId ? new(Proof(link, "ancien nom"), link.File, link.Sha256, null, null) { Renaming = new(link.Label!, next, link.EndsOn!.Value) }
+            : new(Proof(link, "lien"), link.File, link.Sha256, null, new(link.Kind, new(link.FromId, link.From), new(link.ToId, link.To), link.StartsOn));
 
         ProofShown Proof(LinkRow row, string proves) => new(id, row.Source, row.Page ?? row.File, row.Page is not null, row.License, row.EditionOn, row.CheckedOn, row.Locator, row.Excerpt, [proves], "établi");
     }
