@@ -22,6 +22,10 @@ public sealed class JorfReadingTests
     }
 
     [Fact]
+    public void AColumnOfBirthDatesIsEmptied() =>
+        Assert.Equal($"Titre : {Title}\n1| NOM\n2| Date de naissance\n3| M. Alix Fictif\n4| ", Assert.Single(JorfReading.Ask(Title, ["NOM", "Date de naissance", "M. Alix Fictif", "12/03/1960"])).Input);
+
+    [Fact]
     public void ALongListIsCutAndKeepsItsHeadingAndLineNumbers()
     {
         var questions = JorfReading.Ask(Title, ["Sont nommés conseillers :", .. Enumerable.Range(1, 60).Select(i => $"M. Fictif numéro {i} ;")]);

@@ -49,6 +49,9 @@ internal static partial class JorfReading
     // Une longue liste est coupée en plusieurs questions. Chacune rappelle le titre et le dernier intertitre.
     internal static IReadOnlyList<Question> Ask(string title, IReadOnlyList<string> lines)
     {
+        // Un tableau avec une colonne « Date de naissance » : chaque case est une ligne, et les dates y sont seules.
+        if (lines.Any(l => l.Length < 60 && l.Contains("naissance", StringComparison.OrdinalIgnoreCase)))
+            lines = [.. lines.Select(l => OnlyDate().IsMatch(l) ? "" : l)];
         var questions = new List<Question>();
         string? heading = null;
         for (var start = 0; start < lines.Count;)
@@ -97,6 +100,9 @@ internal static partial class JorfReading
 
     // Une date de naissance n'est jamais envoyée, ni la ville qui la suit.
     internal static string WithoutBirth(string line) => Birth().Replace(line, "");
+
+    [GeneratedRegex(@"^\W*(?:\d{1,2}(?:er)?\s+\p{L}+\s+\d{4}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4})\W*$")]
+    private static partial Regex OnlyDate();
 
     // La casse, les espaces et les variantes d'apostrophe ou de tiret ne font pas une valeur inventée.
     private static string Plain(string text) => Spaces().Replace(text.ToLowerInvariant().Replace('’', '\'').Replace('‑', '-').Replace('–', '-'), " ").Trim(' ', ',', ';', '.');
