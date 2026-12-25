@@ -66,6 +66,16 @@ public sealed class CommunesTests
         Assert.True(link.Org!.Attributes.ContainsKey(Organizations.Asked));
     }
 
+    [Fact]
+    public void AnOfficialCodeProvesTheSirenOfTheTown()
+    {
+        // Le nom désigne déjà la commune. Son code, donné par une source, en fait une certitude.
+        var town = Registry().First(m => m.Identifiers.Length == 2);
+        var cited = Cited($"Commune {town.Label} ({town.Attributes["departement"]})", "", "") with { Identifiers = [town.Identifiers[0]] };
+        var member = Assert.Single(Organizations.Build([cited, .. Registry()], None)).Members.Single(m => m.Mention.Identifiers.Length == 2);
+        Assert.StartsWith("même identifiant officiel", Assert.Single(member.Reasons), StringComparison.Ordinal);
+    }
+
     private static Row[] Read(string file) => [.. new Communes().Read(new MemoryStream(Extrait.Bytes($"communes-{file}.csv")), new(file, "", default))];
 
     private static Organization Cited(string label, string territory, string value) =>
