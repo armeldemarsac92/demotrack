@@ -34,25 +34,4 @@ internal sealed record Overrides(IReadOnlyList<(Guid First, Guid Second)> Joined
     }
 
     internal HashSet<Guid> Touched() => [.. Joined.Concat(Separated).SelectMany(pair => new[] { pair.First, pair.Second })];
-
-    // Réunit les mentions liées par une décision « réunir », de proche en proche.
-    internal T[][] Join<T>(IReadOnlyList<T> mentions, Func<T, Guid> id)
-    {
-        var index = mentions.Select((mention, i) => (Id: id(mention), i)).ToDictionary(m => m.Id, m => m.i);
-        var parent = Enumerable.Range(0, mentions.Count).ToArray();
-        foreach (var (first, second) in Joined)
-            if (index.TryGetValue(first, out var a) && index.TryGetValue(second, out var b))
-            {
-                (a, b) = (Find(a), Find(b));
-                parent[Math.Max(a, b)] = Math.Min(a, b);
-            }
-        return [.. mentions.Select((mention, i) => (mention, Root: Find(i))).GroupBy(m => m.Root).Select(g => g.Select(m => m.mention).ToArray())];
-
-        int Find(int i)
-        {
-            while (parent[i] != i)
-                i = parent[i] = parent[parent[i]];
-            return i;
-        }
-    }
 }

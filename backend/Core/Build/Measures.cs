@@ -11,6 +11,9 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
 {
     public Golden? Manual { get; init; }
 
+    // Les simples libellés, qu'aucune source n'identifie.
+    public long? Unidentified { get; init; }
+
     private const double VolumeKept = 0.90;
     private const double PrecisionFloor = 0.98;
 
@@ -26,12 +29,12 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
                 ORDER BY source, external_id, checked_at DESC, published_on DESC NULLS LAST, id) latest
             GROUP BY source ORDER BY source
             """, cancellationToken: token))).ToDictionary(v => v.Source, v => v.Rows);
-        var (people, names, organizations, episodes) = await db.QuerySingleAsync<(long, long, long, long)>(new CommandDefinition($"""
+        var (people, names, organizations, unidentified, episodes) = await db.QuerySingleAsync<(long, long, long, long, long)>(new CommandDefinition($"""
             SELECT (SELECT count(*) FROM {schema}.person),
                 (SELECT count(DISTINCT lower(public.unaccent(split_part(given_names, ' ', 1) || ' ' || family_name))) FROM {schema}.person),
-                (SELECT count(*) FROM {schema}.org), (SELECT count(*) FROM {schema}.episode)
+                (SELECT count(*) FROM {schema}.org), (SELECT count(*) FROM {schema}.org WHERE NOT identified), (SELECT count(*) FROM {schema}.episode)
             """, commandTimeout: 0, cancellationToken: token));
-        return new(volumes, people, organizations, episodes, names == 0 ? 0 : Math.Round((double)people / names, 3), precision);
+        return new(volumes, people, organizations, episodes, names == 0 ? 0 : Math.Round((double)people / names, 3), precision) { Unidentified = unidentified };
     }
 
     internal string[] Problems(Measures? previous)
@@ -51,6 +54,7 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
         var text = new StringBuilder();
         Line("Personnes", People, previous?.People);
         Line("Organismes", Organizations, previous?.Organizations);
+        Line("Organismes non identifiés", Unidentified ?? 0, previous?.Unidentified);
         Line("Épisodes", Episodes, previous?.Episodes);
         text.AppendLine($"{"Fiches par nom distinct",-28}{CardsPerName,12:0.00}   avant : {previous?.CardsPerName.ToString("0.00") ?? "—"}");
         text.AppendLine($"{"Précision",-28}{Matching?.Value.ToString("P2") ?? "non mesurée",12}   avant : {previous?.Matching?.Value.ToString("P2") ?? "—"}");

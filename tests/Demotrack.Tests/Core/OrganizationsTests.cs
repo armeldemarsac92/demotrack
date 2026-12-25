@@ -1,0 +1,67 @@
+using Demotrack.Core.Build;
+using Xunit;
+
+namespace Demotrack.Tests.Core;
+
+public sealed class OrganizationsTests
+{
+    private static readonly Overrides None = new([], []);
+
+    [Fact]
+    public void AMinistryOfTheDirectoryMeetsTheSameMinistryNamedElsewhere()
+    {
+        var card = Assert.Single(Build(Mention("Ministère de la Culture", "service", ("dila", "a")), Mention("MINISTERE DE LA CULTURE"), Mention("Ministère de la culture")));
+        Assert.Equal(("Ministère de la Culture", "service", true), (card.Name, card.Kind, card.Identified));
+        Assert.Equal([(true, "même libellé"), (false, "même libellé"), (false, "même libellé")],
+            card.Members.Select(m => (m.Established, m.Reasons.Single())).OrderByDescending(m => m.Established));
+    }
+
+    [Fact]
+    public void ADifferentLabelStaysUnidentified()
+    {
+        var cards = Build(Mention("Ministère de la Culture", "service", ("dila", "a")), Mention("Ministère de la Culture et du Patrimoine"));
+        Assert.Equal(["Ministère de la Culture et du Patrimoine"], cards.Where(c => !c.Identified).Select(c => c.Name));
+    }
+
+    [Fact]
+    public void TwoServicesWithTheSameLabelOrSirenStayApart()
+    {
+        // « Bureau du personnel », cité sans autre précision, ne désigne aucun des deux.
+        var cards = Build(Mention("Bureau du personnel", "service", ("dila", "a"), ("siren", "110000015")), Mention("Bureau du personnel", "service", ("dila", "b"), ("siren", "110000015")),
+            Mention("Bureau du personnel"), Mention("bureau du personnel"));
+        Assert.Equal([(true, 1, "110000015"), (true, 1, "110000015"), (false, 2, null)], cards.OrderByDescending(c => c.Identified).Select(c => (c.Identified, c.Members.Length, c.Siren)));
+    }
+
+    [Theory]
+    [InlineData("SDIS 01", "SDIS 02", 2)]
+    [InlineData("Commission mixte paritaire : loi de finances pour 2025", "Commission mixte paritaire : loi de finances pour 2026", 2)]
+    [InlineData("S.D.I.S. 01", "S D I S  01", 1)]
+    public void ANumberIsPartOfTheLabel(string first, string second, int cards) => Assert.Equal(cards, Build(Mention(first), Mention(second)).Length);
+
+    [Fact]
+    public void ASirenAloneMakesOneCard() => Assert.Single(Build(Mention("Exemple SA", null, ("siren", "552100554")), Mention("EXEMPLE", null, ("siren", "552100554"))));
+
+    [Fact]
+    public void AMinistryRenumberedAtEachLegislatureIsOneCard() =>
+        Assert.Single(Build(Mention("Ministère de la justice", "ministère", ("assemblee:organe", "PO1")), Mention("Ministère de la justice", "ministère", ("assemblee:organe", "PO2"))));
+
+    [Fact]
+    public void TheCommissionsOfTheTwoAssembliesStayApart() =>
+        Assert.Equal(2, Build(Mention("Commission des affaires sociales", "organe parlementaire", ("assemblee:organe", "PO1")),
+            Mention("Commission des affaires sociales", "organe parlementaire", ("senat:organe", "7"))).Length);
+
+    [Fact]
+    public void AManualDecisionWinsAndTheOrderDoesNotMatter()
+    {
+        var (a, b, c) = (Mention("Agence A"), Mention("Agence A"), Mention("Agence du même nom"));
+        Assert.Equal(2, Organizations.Build([a, b], new([], [(a.Id, b.Id)])).Length);
+        var card = Assert.Single(Organizations.Build([a, b, c], new([(a.Id, c.Id)], [])));
+        Assert.Equal(3, card.Members.Length);
+        Assert.Equal(card.Members.Select(m => m.Mention.Id), Assert.Single(Organizations.Build([c, b, a], new([(a.Id, c.Id)], []))).Members.Select(m => m.Mention.Id));
+    }
+
+    private static OrganizationCard[] Build(params Organization[] mentions) => Organizations.Build(mentions, None);
+
+    private static Organization Mention(string label, string? kind = null, params (string Authority, string Value)[] identifiers) =>
+        new(Guid.NewGuid(), "source", Guid.NewGuid().ToString(), label, kind, [.. identifiers.Select(i => new MentionIdentifier(i.Authority, i.Value))], new Dictionary<string, string>());
+}
