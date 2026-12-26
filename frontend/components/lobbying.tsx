@@ -24,7 +24,7 @@ export function LobbyRows({ items }: { items: Lobbies["items"] }) {
             {item.decisions.length > 0 && <><h4>Décisions concernées</h4><ul>{item.decisions.map((decision) => <li key={decision}>{decision}</li>)}</ul></>}
             {item.actions.length > 0 && <><h4>Actions menées</h4><ul>{item.actions.map((action) => <li key={action}>{action}</li>)}</ul></>}
           </details>
-          <p><a className="text-link" href={item.url} rel="noreferrer">Page officielle du déclarant, fiche {item.key}<ArrowUpRight size={15} aria-hidden="true" /></a></p>
+          <p><a className="text-link" href={item.url} rel="noreferrer">Page officielle du déclarant, fiche {item.key}<ArrowUpRight size={15} aria-hidden="true" /></a> <Link className="text-link" href={`/preuves/${item.id}`} prefetch={false}>Pièce<span className="visually-hidden"> : {item.subject}</span></Link></p>
         </li>
       ))}
     </ul>

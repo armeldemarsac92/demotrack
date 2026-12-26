@@ -52,7 +52,7 @@ export type Carrier = { official: string; person: Reference | null; role: string
 // amendments : le nombre d'amendements par sort publié.
 export type Bill = {
   bill: BillListed; url: string; lawUrl: string | null; sponsors: Carrier[]; locator: string; files: FileRead[];
-  steps: { key: string; stage: string; chamber: string | null; title: string; date: PartialDate | null; outcome: string | null; body: string | null; url: string | null; carriers: Carrier[] }[];
+  steps: { id: string; key: string; stage: string; chamber: string | null; title: string; date: PartialDate | null; outcome: string | null; body: string | null; url: string | null; carriers: Carrier[] }[];
   ballots: { key: string; number: string; title: string; date: PartialDate | null; outcome: string | null; source: string }[];
   amendments: { source: string; status: string | null; count: number }[];
 };
@@ -73,7 +73,7 @@ export type Year = { year: number | null; count: number; median: number | null }
 // declared et served : les totaux. targets : des catégories de responsables, jamais des personnes.
 export type Lobbies = {
   name: string; declared: number; served: number; years: Year[]; clients: { id: string; name: string; actions: number; doubt: string[] | null }[];
-  items: { key: string; subject: string; from: PartialDate | null; to: PartialDate | null; declarants: Reference[]; clients: Reference[]; own: boolean; targets: string[]; decisions: string[]; actions: string[]; url: string; doubts: Doubt[] }[];
+  items: { id: string; key: string; subject: string; from: PartialDate | null; to: PartialDate | null; declarants: Reference[]; clients: Reference[]; own: boolean; targets: string[]; decisions: string[]; actions: string[]; url: string; doubts: Doubt[] }[];
   files: FileRead[];
 };
 // awarded et won : les totaux. id : null quand aucune fiche ne porte ce numéro.
@@ -87,7 +87,7 @@ export type Contracts = {
   files: FileRead[];
 };
 // name : le nom écrit dans le dépôt. closed : la clôture de l'exercice.
-export type Account = { name: string; closed: PartialDate; source: string; url: string; locator: string };
+export type Account = { id: string; name: string; closed: PartialDate; source: string; url: string; locator: string };
 export type Accounts = { items: Account[]; files: FileRead[] };
 // steps : vide quand aucun chemin n'est trouvé. total : les fonctions qui relient les deux fiches, episodes : les plus récentes.
 export type Node = { kind: "personne" | "organisme" | "activité"; id: string; name: string };
