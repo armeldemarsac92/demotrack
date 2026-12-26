@@ -43,6 +43,20 @@ public sealed class VotesEuropeensTests
             rows.OfType<Participation>().Select(p => $"{p.Person!.Key} {p.Value}"));
     }
 
+    // Début 2019, la liste publiée est « person/ ». Un amendement devenu caduc n'a ni nombre ni votant.
+    [Fact]
+    public void AnEmptyListNamesNobodyAndAnUnvotedTextIsNotABallot()
+    {
+        var rows = Read("MTG-PL-2019-03-14", """
+            {"data":[{"activity_id":"MTG-PL-2019-03-14-DEC-1","activity_date":"2019-03-14","activity_label":{"fr":"Am 13"},"decision_method":"def/ep-decision-methods/VOTE_ELECTRONIC_ROLLCALL",
+              "number_of_votes_favor":96,"had_voter_favor":["person/"]},
+             {"activity_id":"MTG-PL-2019-03-14-DEC-2","activity_date":"2019-03-14","activity_label":{"fr":"§ 88"},"decision_method":"def/ep-decision-methods/VOTE_ELECTRONIC_ROLLCALL","decision_outcome":"def/ep-statuses/LAPSED"}]}
+            """, "1");
+        Assert.Equal(("96", "0"), (Assert.Single(rows.OfType<Activity>()).Details["pour"], Assert.Single(rows.OfType<Activity>()).Details[VotesEuropeens.Counted + "pour"]));
+        Assert.Equal("MTG-PL-2019-03-14-DEC-2", Assert.Single(rows.OfType<Rejection>()).Key);
+        Assert.Empty(rows.OfType<Participation>());
+    }
+
     [Fact]
     public void AttendanceIsReadOnlyWhenTheListIsPublished()
     {

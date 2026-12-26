@@ -59,7 +59,7 @@ internal sealed partial class VotesEuropeens : Source
     internal override string Name => "parlement-europeen-votes";
     internal override string License => "CC BY 4.0 · Parlement européen";
     internal override TimeSpan Pause => TimeSpan.FromSeconds(1);
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 2;
 
     // Les numéros des élus de France, et le titre de chaque texte voté.
     internal override string Keeping => $"""
@@ -115,6 +115,12 @@ internal sealed partial class VotesEuropeens : Source
                 yield return new Rejection(place, place, sittings ? "séance sans date" : "vote sans date ou sans intitulé");
                 continue;
             }
+            // Un amendement devenu caduc garde sa ligne au procès-verbal, sans avoir été voté.
+            if (!sittings && !Positions.Any(p => Text(item, "number_of_votes_" + p.Name) is not null || Voters(item, p.Name).Any()))
+            {
+                yield return new Rejection(id, place, "texte non mis aux voix");
+                continue;
+            }
             var activity = sittings ? Sitting(item, id, day, label, place) : Ballot(item, id, day, label, place, titles);
             yield return activity;
             if (sittings)
@@ -152,7 +158,7 @@ internal sealed partial class VotesEuropeens : Source
             Starts = SourceDate.Parse(day), Status = Last(Text(vote, "decision_outcome")) switch { "ADOPTED" => "adopté", "REJECTED" => "rejeté", _ => null },
             Details = Attributes([("numéro", number), ("page", minutes is null ? "https://www.europarl.europa.eu/plenary/fr/votes.html" : $"https://www.europarl.europa.eu/doceo/document/{minutes}_FR.html"),
                 ("type", "vote par appel nominal"), ("publication", French), .. Positions.Select(p => (p.Position, Text(vote, "number_of_votes_" + p.Name))),
-                .. Positions.Select(p => (Counted + p.Position, (string?)Strings(vote, "had_voter_" + p.Name).Count().ToString(CultureInfo.InvariantCulture)))])
+                .. Positions.Select(p => (Counted + p.Position, (string?)Voters(vote, p.Name).Count().ToString(CultureInfo.InvariantCulture)))])
         };
     }
 
@@ -162,12 +168,15 @@ internal sealed partial class VotesEuropeens : Source
     // Un élu peut déclarer après coup ce qu'il voulait voter. Le résultat ne change pas : les deux sont dits.
     private static IEnumerable<(string Number, string Role, string? Value)> Votes(JsonElement vote)
     {
-        var meant = Positions.SelectMany(p => Strings(vote, "had_voter_intended_" + p.Name).Select(v => (Number: Last(v)!, Note: "a déclaré avoir voulu " + (p.Position == "abstention" ? "s'abstenir" : $"voter {p.Position}"))))
+        var meant = Positions.SelectMany(p => Voters(vote, "intended_" + p.Name).Select(v => (Number: Last(v)!, Note: "a déclaré avoir voulu " + (p.Position == "abstention" ? "s'abstenir" : $"voter {p.Position}"))))
             .GroupBy(v => v.Number).ToDictionary(g => g.Key, g => g.First().Note);
-        var cast = Positions.SelectMany(p => Strings(vote, "had_voter_" + p.Name).Select(v => (Number: Last(v)!, p.Position))).DistinctBy(v => v.Number).ToArray();
+        var cast = Positions.SelectMany(p => Voters(vote, p.Name).Select(v => (Number: Last(v)!, p.Position))).DistinctBy(v => v.Number).ToArray();
         return cast.Select(v => (v.Number, ScrutinsAssemblee.Voter, (string?)(meant.TryGetValue(v.Number, out var note) ? $"{v.Position}, {note}" : v.Position)))
             .Concat(meant.Where(m => cast.All(c => c.Number != m.Key)).Select(m => (m.Key, ScrutinsAssemblee.Voter, (string?)$"{Participation.NonVoter}, {m.Value}")));
     }
+
+    // Début 2019, la liste publiée tient en un numéro vide : aucun votant n'est nommé.
+    private static IEnumerable<string> Voters(JsonElement vote, string position) => Strings(vote, "had_voter_" + position).Where(v => Last(v) is not (null or ""));
 
     private static string? Last(string? path) => path?[(path.LastIndexOf('/') + 1)..];
 
