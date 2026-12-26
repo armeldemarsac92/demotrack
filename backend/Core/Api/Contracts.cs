@@ -9,7 +9,7 @@ namespace Demotrack.Core.Api;
 // Id est vide quand aucune fiche ne porte ce numéro : restent le numéro, et le nom si le fichier le donne.
 internal sealed record PartyShown(Guid? Id, string? Name, string Number);
 internal sealed record ChangeShown(DateShown? Date, string? Subject, string? Amount, string? Months, string? Holders);
-internal sealed record ContractShown(string Key, string Number, string Subject, DateShown? Date, decimal? Amount, string? Months, string? Nature, string? Procedure, PartyShown[] Buyers, PartyShown[] Holders, ChangeShown[] Changes, string Locator, string File);
+internal sealed record ContractShown(Guid Id, string Key, string Number, string Subject, DateShown? Date, decimal? Amount, string? Months, string? Nature, string? Procedure, PartyShown[] Buyers, PartyShown[] Holders, ChangeShown[] Changes);
 // Median : le montant du milieu. Year est vide quand la date publiée est impossible.
 internal sealed record YearShown(int? Year, long Count, decimal? Median);
 // Years : les marchés de la liste demandée, par année de notification. Awarded et Won : les marchés passés par l'organisme, et ceux qu'il a obtenus. Items : une page de la liste demandée.
@@ -19,7 +19,7 @@ internal sealed record ContractsShown(string Name, long Awarded, long Won, YearS
 internal static class Contracts
 {
     private sealed record Row(long Awarded, long Won, Array? Documents, Guid? Id, string? Key, string Number, string Title, string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision, decimal? Amount, string? Months, string? Nature,
-        string? Procedure, string? Changes, string Locator, string File);
+        string? Procedure, string? Changes);
 
     internal static async Task<ContractsShown?> ReadAsync(NpgsqlConnection db, Guid asked, bool won, int page, int size, CancellationToken token)
     {
@@ -32,9 +32,9 @@ internal static class Contracts
                 WHERE t.org_id = ANY (ARRAY(SELECT mention_id FROM {Database.Live}.org_member WHERE org_id = @id)) AND t.role IN ('{Marches.Buyer}', '{Marches.Holder}') AND t.{Ballots.Published}),
             listed AS (SELECT a.* FROM core.activity a WHERE a.id IN (SELECT activity_id FROM taken WHERE role = @role) AND a.kind = '{Marches.Kind}' ORDER BY {order} LIMIT @size OFFSET @skip)
             SELECT n.awarded, n.won, n.documents, a.id, a.record_key AS key, a.details->>'numéro' AS number, a.title, a.starts_raw AS startsRaw, a.starts_on AS startsOn, a.starts_precision AS startsPrecision, a.amount, a.details->>'durée_mois' AS months,
-                a.details->>'nature' AS nature, a.details->>'procédure' AS procedure, a.details->>'{Marches.Changes}' AS changes, a.locator, d.url AS file
+                a.details->>'nature' AS nature, a.details->>'procédure' AS procedure, a.details->>'{Marches.Changes}' AS changes
             FROM (SELECT count(DISTINCT activity_id) FILTER (WHERE role = '{Marches.Buyer}') AS awarded, count(DISTINCT activity_id) FILTER (WHERE role = '{Marches.Holder}') AS won, array_agg(DISTINCT document_id) AS documents FROM taken) n
-            LEFT JOIN listed a ON true LEFT JOIN core.document d ON d.id = a.document_id ORDER BY {order}
+            LEFT JOIN listed a ON true ORDER BY {order}
             """, new { id, role = won ? Marches.Holder : Marches.Buyer, size, skip = (long)(page - 1) * size }, cancellationToken: token))).ToArray();
         var shown = rows.Where(r => r.Id is not null).ToArray();
         var parties = (await db.QueryAsync<(Guid Activity, string Role, Guid? Id, string? Name, string Number)>(new CommandDefinition($"""
@@ -51,8 +51,8 @@ internal static class Contracts
             """, new { id, role = won ? Marches.Holder : Marches.Buyer }, cancellationToken: token));
         var name = await db.QuerySingleAsync<string>(new CommandDefinition($"SELECT name FROM {Database.Live}.org WHERE id = @id", new { id }, cancellationToken: token));
         return new(name, rows[0].Awarded, rows[0].Won, [.. years],
-            [.. shown.Select(r => new ContractShown(r.Key!, r.Number, r.Title, r.StartsOn is { } on ? new(r.StartsRaw, on, r.StartsPrecision!) : null, r.Amount, r.Months, r.Nature, r.Procedure,
-                [.. parties[(r.Id!.Value, Marches.Buyer)]], [.. parties[(r.Id!.Value, Marches.Holder)]], Changes(r.Changes), r.Locator, r.File))],
+            [.. shown.Select(r => new ContractShown(r.Id!.Value, r.Key!, r.Number, r.Title, r.StartsOn is { } on ? new(r.StartsRaw, on, r.StartsPrecision!) : null, r.Amount, r.Months, r.Nature, r.Procedure,
+                [.. parties[(r.Id!.Value, Marches.Buyer)]], [.. parties[(r.Id!.Value, Marches.Holder)]], Changes(r.Changes)))],
             await Amendments.FilesAsync(db, rows[0].Documents, token));
 
         static ChangeShown[] Changes(string? json) => json is null ? [] : [.. JsonSerializer.Deserialize<ContractChange[]>(json)!.Select(c =>

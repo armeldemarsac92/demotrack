@@ -14,6 +14,7 @@ public sealed class ScrutinsAssembleeTests
     {
         var ballot = Rows.OfType<Activity>().Single(a => a.Key == "VTANR5L17V10349");
         Assert.Equal("https://www.assemblee-nationale.fr/dyn/17/scrutins/10349", ballot.Details["page"]);
+        Assert.Equal("DLR5L16N46821", ballot.Details[DossiersLegislatifs.Key]);
         Assert.All(ScrutinsAssemblee.Positions, p => Assert.Equal(ballot.Details[p.Position], $"{Votes(ballot.Key).Count(v => v.Value!.Split(", ")[0] == p.Position)}"));
         Assert.Equal(4, Votes(ballot.Key).Count(v => v.Value!.EndsWith(", par délégation", StringComparison.Ordinal)));
     }

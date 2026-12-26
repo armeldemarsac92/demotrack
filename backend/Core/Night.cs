@@ -90,6 +90,6 @@ internal sealed class Night(NpgsqlDataSource database, FileStore files, HttpClie
         foreach (var result in await reader.RunAsync(sources.Where(s => s.Asks), token))
             if (result.Error is not null)
                 throw new InvalidOperationException($"{result.Source} : {result.Error}");
-        return [await Dilemma.AskAsync(database, llm, clock, token), await batches.AskAsync(reader.Missing, token)];
+        return [await Sectors.AskAsync(database, llm, clock, token), await batches.AskAsync(reader.Missing, token)];
     }
 }

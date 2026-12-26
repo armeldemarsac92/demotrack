@@ -1,0 +1,35 @@
+% Requête :select s.senmat as "Matricule", s.quacod as "Qualité", s.sennomuse as "Nom usuel", s.senprenomuse as "Prénom usuel", s.etasencod as "État Sénateur",
+%   es.eluid as "Identifiant mandat", 
+%   es.eludatelu as "Date d'élection", es.eludatdeb as "Date de début de mandat", es.eluanndeb as "Année de début de mandat", edm.ETADEBMANLIC as "Motif début de mandat",
+%   es.eludatfin as "Date de fin de mandat", es.eluannfin as "Année de fin de mandat", efm.ETAFINMANLIC as "Motif fin de mandat",
+%   es.evelil as "Commentaire"
+% from senateurs.sen s
+% inner join senateurs.elusen es ON s.senmat = es.senmat
+% inner join senateurs.etadebman edm on es.ETADEBMANCOD = edm.ETADEBMANCOD
+% inner join senateurs.etafinman efm on es.etafinmancod = efm.etafinmancod
+% where s.etasencod in ('ACTIF', 'ANCIEN') and es.TEMVALCOD <> 'FUTUR'
+% order by s.sennomuse, s.senprenomuse, s.senmat, es.eluid
+% Aucun paramètre
+% 3735 ligne(s) de résultat
+Matricule,Qualité,Nom usuel,Prénom usuel,État Sénateur,Identifiant mandat,Date d'élection,Date de début de mandat,Année de début de mandat,Motif début de mandat,Date de fin de mandat,Année de fin de mandat,Motif fin de mandat,Commentaire
+20022R,Mme,Bellurot,Nadine,ACTIF,51828,2020-09-27 00:00:00.0,2020-10-01 00:00:00.0,,Election,2026-09-30 00:00:00.0,,Fin de mandat,
+20022R,Mme,Bellurot,Nadine,ACTIF,54965,2026-09-27 00:00:00.0,2026-10-01 00:00:00.0,,Renouvellement 1,,,En Cours,
+12028B,Mme,Carlotti,Marie-Arlette,ACTIF,51941,2020-09-27 00:00:00.0,2020-10-01 00:00:00.0,,Election,2026-09-30 00:00:00.0,,Fin de mandat,
+12028B,Mme,Carlotti,Marie-Arlette,ACTIF,55023,2026-09-27 00:00:00.0,2026-10-01 00:00:00.0,,Renouvellement 1,,,En Cours,
+21090J,Mme,Carrère-Gée,Marie-Claire,ACTIF,53357,2023-09-24 00:00:00.0,2023-10-02 00:00:00.0,,Election,2024-10-21 00:00:00.0,2024,De droit (membre du Gouvernement),
+21090J,Mme,Carrère-Gée,Marie-Claire,ACTIF,54748,2025-01-14 00:00:00.0,2025-01-14 00:00:00.0,,Reprise suite à fin fon. membre Gvt,,,En Cours,
+14231L,Mme,Gatel,Françoise,ANCIEN,14173,2014-09-28 00:00:00.0,2014-10-01 00:00:00.0,,Election,2020-09-30 00:00:00.0,,Fin de mandat,
+14231L,Mme,Gatel,Françoise,ANCIEN,51917,2020-09-27 00:00:00.0,2020-10-01 00:00:00.0,,Renouvellement,2024-10-21 00:00:00.0,2024,De droit (membre du Gouvernement),
+14231L,Mme,Gatel,Françoise,ANCIEN,55062,2026-09-27 00:00:00.0,2026-10-01 00:00:00.0,,Réélection,2026-11-01 00:00:00.0,2026,De droit (membre du Gouvernement),
+86034E,M.,Larcher,Gérard,ACTIF,335,1986-09-28 00:00:00.0,1986-10-02 00:00:00.0,,Election,1995-10-01 00:00:00.0,,Fin de mandat,
+86034E,M.,Larcher,Gérard,ACTIF,336,1995-09-24 00:00:00.0,1995-10-02 00:00:00.0,,Renouvellement 1,2004-04-30 00:00:00.0,,Membre Gouvernement,
+86034E,M.,Larcher,Gérard,ACTIF,11286,,2007-10-01 00:00:00.0,,Remplace,2011-09-30 00:00:00.0,,Fin de mandat,"En remplacement de Mme Adeline Gousseau, démissionnaire"
+86034E,M.,Larcher,Gérard,ACTIF,12729,2011-09-25 00:00:00.0,2011-10-01 00:00:00.0,,Renouvellement 2,2017-10-01 00:00:00.0,,Fin de mandat,
+86034E,M.,Larcher,Gérard,ACTIF,51230,2017-09-24 00:00:00.0,2017-10-02 00:00:00.0,,Renouvellement 3,2023-10-01 00:00:00.0,2023,Fin de mandat,
+86034E,M.,Larcher,Gérard,ACTIF,53323,2023-09-24 00:00:00.0,2023-10-02 00:00:00.0,,Renouvellement 4,,,En Cours,
+04033B,M.,Retailleau,Bruno,ACTIF,10759,2004-09-26 00:00:00.0,2004-10-01 00:00:00.0,,Election,2014-09-30 00:00:00.0,,Fin de mandat,
+04033B,M.,Retailleau,Bruno,ACTIF,14085,2014-09-28 00:00:00.0,2014-10-01 00:00:00.0,,Renouvellement,2020-09-30 00:00:00.0,,Fin de mandat,
+04033B,M.,Retailleau,Bruno,ACTIF,51908,2020-09-27 00:00:00.0,2020-10-01 00:00:00.0,,Renouvellement 2,2024-10-21 00:00:00.0,2024,De droit (membre du Gouvernement),
+04033B,M.,Retailleau,Bruno,ACTIF,54842,2025-11-13 00:00:00.0,2025-11-13 00:00:00.0,,Reprise suite à fin fon. membre Gvt,2026-09-30 00:00:00.0,,Fin de mandat,
+04033B,M.,Retailleau,Bruno,ACTIF,55046,2026-09-27 00:00:00.0,2026-10-01 00:00:00.0,,Renouvellement 1,,,En Cours,
+20136B,M.,Tabarot,Philippe,ANCIEN,51966,2020-09-27 00:00:00.0,2020-10-01 00:00:00.0,,Election,2025-01-23 00:00:00.0,2025,De droit (membre du Gouvernement),

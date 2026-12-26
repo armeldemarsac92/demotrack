@@ -29,7 +29,7 @@ export function ContractRows({ items }: { items: Contracts["items"] }) {
               </ul>
             </details>
           )}
-          <p className="note">Dans le <a className="text-link" href={item.file} rel="noreferrer">fichier officiel</a>, {item.locator}</p>
+          <p><Link className="text-link" href={`/preuves/${item.id}`} prefetch={false}>Pièce<span className="visually-hidden"> : {item.subject}</span></Link></p>
         </li>
       ))}
     </ul>
@@ -40,7 +40,7 @@ export function ContractYears({ years }: { years: Contracts["years"] }) {
   return (
     <>
       <Years years={years} caption="Par année de notification" unit="Marchés" />
-      <p className="note">Tous les acheteurs ne publient pas tous leurs marchés, et la dernière année est incomplète. Les montants sont des estimations ou des plafonds, parfois fictifs : leur somme serait fausse. Le montant médian partage la liste en deux moitiés.</p>
+      <p className="note">Tous les acheteurs ne publient pas tous leurs marchés, et la dernière année est incomplète. Les montants sont des estimations ou des plafonds, parfois fictifs : leur somme serait fausse. Le montant médian partage la liste en deux moitiés. Quand un acheteur republie un marché en corrigeant son objet ou son titulaire, ce marché compte deux fois : environ 1 sur 200, d’après les fichiers lus le 25 décembre 2026.</p>
     </>
   );
 }

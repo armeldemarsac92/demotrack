@@ -1,3 +1,4 @@
+using Demotrack.Core.Llm;
 using System.Formats.Tar;
 using System.IO.Compression;
 using System.Text;
@@ -22,12 +23,12 @@ public sealed class JorfNightTests
         Assert.Equal(["Joël LE LEUR|sous-directeur à l'administration centrale||2000-09-01"], await night.FactsAsync());
 
         await night.AskAsync();
-        var question = Assert.Single(night.Llm.Lots.Values.SelectMany(l => l.Values));
+        var question = Assert.Single(night.Readings);
         night.Answer(question.Input, new { ligne = 1, nom = "LE LEUR", prenoms = "Joël", fonction = "sous-directeur", organisme = "administration centrale", date = "à compter du 1er septembre 2000" });
         await night.AskAsync();
         Assert.Equal(["Joël LE LEUR|sous-directeur|administration centrale|2000-09-01"], await night.FactsAsync());
         // La question n'est jamais reposée, et le fichier n'est plus relu.
-        Assert.Single(night.Llm.Lots);
+        Assert.Single(night.Readings);
         Assert.Equal("0", Assert.Single(await night.Fixture.ReadAsync<string>("SELECT coalesce(reading->>'en attente', '0') FROM core.document")));
         await night.Fixture.BuildAsync();
         Assert.Equal(1, Assert.Single(await night.Fixture.ReadAsync<long>("SELECT count(*) FROM live.episode")));
@@ -84,7 +85,9 @@ public sealed class JorfNightTests
     private sealed record Nights(Fixture Fixture) : IAsyncDisposable
     {
         internal BatchesTests.FakeProvider Llm { get; } = new();
-        internal string Last => Llm.Lots.Values.Last().Values.Last().Input;
+        // Les articles à lire, sans les noms d'organismes à classer.
+        internal Question[] Readings => [.. Llm.Lots.Values.SelectMany(l => l.Values).Where(q => q.PromptVersion == JorfReading.Version)];
+        internal string Last => Readings[^1].Input;
 
         internal static async Task<Nights> StartAsync() => new(await Fixture.CreateAsync());
 

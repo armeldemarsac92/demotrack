@@ -13,9 +13,9 @@ internal sealed record Weights
     internal (double Same, double Different) Organization { get; init; } = (3, 0);
     internal (double Same, double Different) OtherNames { get; init; } = (4, -3);
     internal (double Same, double Different) PreviousOffice { get; init; } = (6, 0);
-    // Un nom de famille proche au lieu d'un nom égal. Mesuré sur 5 387 paires de même prénom et de même naissance (#583).
-    internal double Compound { get; init; } = -1.9;
-    internal double Letter { get; init; } = -6.6;
+    // Un nom de famille proche au lieu d'un nom égal. Mesuré sur des paires de même prénom et de même naissance (AGENTS.md).
+    internal double Compound { get; init; } = -2.0;
+    internal double Letter { get; init; } = -7.4;
     internal (double Same, double Different) Civility { get; init; } = (0, -4);
     // Deux naissances différentes ne se pèsent pas : elles interdisent la réunion.
     internal (double Same, double Different) Birth { get; init; } = (9, 0);

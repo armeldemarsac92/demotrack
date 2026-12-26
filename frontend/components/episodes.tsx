@@ -8,6 +8,7 @@ const natures: Record<string, string> = {
   "fonction gouvernementale": "Fonction publique",
   "mandat": "Mandat",
   "mandat électif": "Mandat déclaré",
+  "suppléance": "Suppléance",
   "activité professionnelle": "Activité déclarée",
   "conseil": "Activité déclarée",
   "direction": "Activité déclarée",

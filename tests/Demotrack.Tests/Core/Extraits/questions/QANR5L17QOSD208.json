@@ -1,0 +1,91 @@
+{
+ "question": {
+  "@xmlns": "http://schemas.assemblee-nationale.fr/referentiel",
+  "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
+  "@xsi:type": "QuestionOrale_Type",
+  "uid": "QANR5L17QOSD208",
+  "identifiant": {
+   "numero": "208",
+   "regime": "5eme Republique",
+   "legislature": "17"
+  },
+  "type": "QOSD",
+  "indexationAN": {
+   "rubrique": "immigration",
+   "teteAnalyse": null,
+   "analyses": {
+    "analyse": "Simplification des demandes de visas des Afghanes en France"
+   }
+  },
+  "auteur": {
+   "identite": {
+    "acteurRef": "PA2940",
+    "mandatRef": "PM842531"
+   },
+   "groupe": {
+    "organeRef": "PO845439",
+    "abrege": "ECOS",
+    "developpe": "Écologiste et Social"
+   }
+  },
+  "minInt": {
+   "organeRef": "PO855077",
+   "abrege": "Intérieur",
+   "developpe": "Ministère de l'intérieur"
+  },
+  "minAttribs": {
+   "minAttrib": {
+    "infoJO": {
+     "typeJO": "JO_QUESTION",
+     "dateJO": "2025-03-04",
+     "pageJO": null,
+     "numJO": null,
+     "urlLegifrance": null,
+     "referenceNOR": null
+    },
+    "denomination": {
+     "organeRef": "PO855077",
+     "abrege": "Intérieur",
+     "developpe": "Ministère de l'intérieur"
+    }
+   }
+  },
+  "textesQuestion": {
+   "texteQuestion": {
+    "infoJO": {
+     "typeJO": "JO_QUESTION",
+     "dateJO": "2025-03-04",
+     "pageJO": null,
+     "numJO": "20250009",
+     "urlLegifrance": null,
+     "referenceNOR": null
+    }
+   }
+  },
+  "textesReponse": {
+   "texteReponse": {
+    "infoJO": {
+     "typeJO": "JO_DEBAT",
+     "dateJO": "2025-03-12",
+     "pageJO": "2015",
+     "numJO": null,
+     "urlLegifrance": null,
+     "referenceNOR": null
+    }
+   }
+  },
+  "cloture": {
+   "codeCloture": "REP_PUB",
+   "libelleCloture": "Réponse publiée",
+   "dateCloture": "2025-03-12",
+   "infoJO": {
+    "typeJO": "JO_DEBAT",
+    "dateJO": "2025-03-12",
+    "pageJO": "2015",
+    "numJO": null,
+    "urlLegifrance": null,
+    "referenceNOR": null
+   }
+  }
+ }
+}
