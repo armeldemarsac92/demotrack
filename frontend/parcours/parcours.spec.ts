@@ -88,7 +88,7 @@ test("Un scrutin montre qui a voté, et la fiche de chacun", async ({ page }) =>
   await page.goto("/scrutins/VTANR5L14V1");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Scrutin n° 1 du 3 juillet 2012");
   // Le groupe du jour ouvre sa fiche et sa pièce.
-  const group = page.getByRole("listitem").filter({ hasText: "Groupe ce jour-là : Socialiste, républicain et citoyen" });
+  const group = page.locator("li li").filter({ hasText: "Groupe ce jour-là : Socialiste, républicain et citoyen" });
   await expect(group).toHaveCount(1);
   for (const [link, path] of [["Socialiste, républicain et citoyen", "/organisations/"], ["Pièce : groupe Socialiste, républicain et citoyen", "/preuves/"]]) {
     const href = await group.getByRole("link", { name: link, exact: true, includeHidden: true }).getAttribute("href");
