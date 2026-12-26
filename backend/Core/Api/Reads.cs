@@ -1,5 +1,6 @@
 using Dapper;
 using Demotrack.Core.Build;
+using Demotrack.Core.Reading;
 using Demotrack.Core.Sources;
 using Npgsql;
 
@@ -143,7 +144,7 @@ internal static class Reads
             """, new { id }, cancellationToken: token))).ToArray();
         var latest = await LatestAsync(db, [.. homonyms.Select(h => h.Id)], token);
         var (votes, amendments, questions, presences, colleagues) = await db.QuerySingleAsync<(bool, bool, bool, bool, bool)>(new CommandDefinition($"""
-            SELECT {Any($"'{ScrutinsAssemblee.Voter}'")}, {Any($"'{AmendementsAssemblee.Author}', '{AmendementsAssemblee.Cosigner}'")}, {Any($"'{QuestionsAssemblee.Asker}'")}, {Any($"'{ReunionsAssemblee.Present}', '{ReunionsAssemblee.Excused}', '{ReunionsAssemblee.Absent}'")}, {Colleagues.Any}
+            SELECT {Any($"'{ScrutinsAssemblee.Voter}'")}, {Any($"'{AmendementsAssemblee.Author}', '{AmendementsAssemblee.Cosigner}'")}, {Any($"'{QuestionsAssemblee.Asker}'")}, {Any($"'{Participation.Present}', '{Participation.Excused}', '{Participation.Absent}'")}, {Colleagues.Any}
             """, new { id }, cancellationToken: token));
         return new(id, person.Name, person.GivenNames, person.FamilyName, person.UsageName, person.Level, person.Overridden,
             [.. matches.Select(m => new MatchShown(m.Item1, m.Item2, m.Item3, m.Item4))], [.. homonyms.Select(h => new HomonymShown(h.Id, h.Name, latest.GetValueOrDefault(h.Id)))], votes, amendments, questions, presences, colleagues,
