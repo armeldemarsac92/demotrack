@@ -65,7 +65,7 @@ test("ouvrir la pièce du numéro SIREN d'un organisme", async ({ page }) => {
   await search(page, "métropole du grand paris", /^Métropole du Grand Paris$/);
   await page.getByRole("link", { name: /Pièce : SIREN/ }).click();
   await expect(page).toHaveURL(/\/preuves\//);
-  await expect(page.getByText(/inscrit dans cette source/)).toBeVisible();
+  await expect(page.getByText(/figure dans cette source/)).toBeVisible();
   await expect(page.getByText(/^[0-9a-f]{64}$/).first()).toBeVisible();
   await fitsTheScreen(page);
 });
@@ -87,11 +87,42 @@ test("une ancienne adresse mène à une page qui existe", async ({ page }) => {
 test("Un scrutin montre qui a voté, et la fiche de chacun", async ({ page }) => {
   await page.goto("/scrutins/VTANR5L14V1");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Scrutin n° 1 du 3 juillet 2012");
+  // Le groupe du jour ouvre sa fiche et sa pièce.
+  const group = page.locator("li").filter({ hasText: "Groupe ce jour-là : Socialiste, républicain et citoyen" });
+  await expect(group).toHaveCount(1);
+  for (const [link, path] of [["Socialiste, républicain et citoyen", "/organisations/"], ["Pièce : groupe Socialiste, républicain et citoyen", "/preuves/"]]) {
+    const href = await group.getByRole("link", { name: link, exact: true, includeHidden: true }).getAttribute("href");
+    expect(href).toContain(path);
+    expect((await page.request.get(href!)).status()).toBe(200);
+  }
   const absent = page.getByRole("region", { name: "Non-votants (26)" });
   await expect(absent).toContainText("La source ne dit pas qu’elles étaient absentes");
   await absent.getByText("Voir les noms (26)").click();
   await absent.getByRole("link", { name: /Carlotti/i }).click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText(/Carlotti/i);
+});
+
+test("une loi se suit de son dépôt à sa promulgation, avec ceux qui l'ont portée", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Textes de loi" }).click();
+  await page.getByRole("searchbox", { name: "Sujet ou numéro de loi" }).fill("2025-379");
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await page.getByRole("link", { name: /sûreté dans les transports/ }).click();
+  await expect(page.getByText("Loi n° 2025-379 du 28 avril 2025")).toBeVisible();
+  const path = page.getByRole("region", { name: "Le parcours du texte" });
+  await expect(path.getByRole("heading", { level: 3 })).toHaveText(["1ère lecture · Sénat", "1ère lecture · Assemblée nationale", "Commission Mixte Paritaire", "Conseil constitutionnel", "Promulgation de la loi"]);
+  await expect(path.getByText("Partiellement conforme")).toBeVisible();
+  // En commission mixte paritaire, chaque vote dit sa chambre.
+  await expect(path.getByText("18 mars 2025 · Assemblée nationale")).toBeVisible();
+  await fitsTheScreen(page);
+  await expect(page.getByText("Présenté par")).toContainText("Philippe Tabarot");
+  await path.getByRole("link", { name: "Nadine Bellurot" }).first().click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Nadine Bellurot");
+  await page.goBack();
+  await page.getByRole("main").getByRole("link", { name: /^Pièce : 1ère lecture · Sénat, / }).first().click();
+  await expect(page.locator("blockquote")).toBeVisible();
+  await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
+  expect((await page.goto("/textes/inconnu"))?.status()).toBe(404);
 });
 
 test("Un scrutin du Sénat dit quand le résultat et les noms diffèrent", async ({ page }) => {
@@ -118,11 +149,34 @@ test("les votes d'une élue des deux assemblées, filtrés, avec leur pièce off
   await expect(page.getByRole("link", { name: /Scrutin officiel/ }).first()).toBeVisible();
 });
 
+test("les questions d'une députée : la réponse, ou le temps écoulé sans elle", async ({ page }) => {
+  await search(page, "voynet", /Dominique Voynet/);
+  await page.getByRole("link", { name: "Questions", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Questions au Gouvernement" })).toBeVisible();
+  await expect(page.getByText(/^Réponse le .+, après [\d\s]+ jours?$/).first()).toBeVisible();
+  await fitsTheScreen(page);
+  await page.getByRole("link", { name: /^Sans réponse \(/ }).click();
+  await expect(page.getByText(/^Sans réponse depuis [\d\s]+ jours?$/).first()).toBeVisible();
+  await expect(page.getByText(/^Réponse le/)).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /^Pièce : / }).first()).toHaveAttribute("href", /^\/preuves\//);
+});
+
 test("les amendements d'une députée, filtrés, avec leur page officielle", async ({ page }) => {
   await search(page, "voynet", /Dominique Voynet/);
   await page.getByRole("navigation", { name: "Rubriques de la fiche" }).getByRole("link", { name: "Amendements" }).click();
-  await expect(page.getByRole("link", { name: "Amendement n° CE198" })).toHaveAttribute("href", "https://www.assemblee-nationale.fr/dyn/17/amendements/0772/CION-ECO/CE198");
+  await expect(page.getByRole("link", { name: "Amendement n° CE198", exact: true })).toHaveAttribute("href", "https://www.assemblee-nationale.fr/dyn/17/amendements/0772/CION-ECO/CE198");
   await expect(page.getByRole("link", { name: "Déposés (1)" })).toHaveAttribute("aria-current", "page");
+  await page.getByRole("link", { name: "Pièce : Amendement n° CE198" }).click();
+  await expect(page.getByText(/^Amendement n° CE198 \(/)).toBeVisible();
+  await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
+  await page.goBack();
+  await page.getByRole("combobox", { name: "Sort" }).selectOption("Rejeté");
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await expect(page.getByRole("link", { name: "Déposés (0)" })).toBeVisible();
+  await page.getByRole("combobox", { name: "Sort" }).selectOption("Adopté");
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await expect(page.getByRole("link", { name: "Déposés (1)" })).toBeVisible();
+  await expect(page.getByText(/Adopté le \d/)).toBeVisible();
   await page.getByLabel("De", { exact: true }).fill("2026");
   await page.getByRole("button", { name: "Filtrer" }).click();
   await expect(page.getByRole("link", { name: "Déposés (0)" })).toBeVisible();
@@ -137,7 +191,7 @@ test("un sénateur a les mêmes onglets qu'un député", async ({ page }) => {
   await expect(page.getByRole("link", { name: /Scrutin officiel/ }).first()).toHaveAttribute("href", /^https:\/\/www\.senat\.fr\/scrutin-public\//);
   await tabs.getByRole("link", { name: "Amendements" }).click();
   await expect(page.getByText("Au Sénat, depuis 2001.")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Amendement n° 194" })).toHaveAttribute("href", "https://www.senat.fr/amendements/2008-2009/145/Amdt_194.html");
+  await expect(page.getByRole("link", { name: "Amendement n° 194", exact: true })).toHaveAttribute("href", "https://www.senat.fr/amendements/2008-2009/145/Amdt_194.html");
 });
 
 test("les intérêts déclarés d'une personne ont leur onglet et leur pièce", async ({ page }) => {
@@ -156,11 +210,14 @@ test("voir le lobbying déclaré par un organisme et celui mené pour lui", asyn
   await expect(section.getByText("Aucune personne n’est nommée dans le répertoire.").first()).toBeHidden();
   await section.getByText("Détail").first().click();
   await expect(section.getByText("Aucune personne n’est nommée dans le répertoire.").first()).toBeVisible();
-  await expect(section.getByRole("table", { name: "Par année de fin d’exercice" }).first()).toBeVisible();
+  await expect(section.getByRole("table", { name: "Par année de début d’exercice" }).first()).toBeVisible();
   await section.getByRole("link", { name: "Voir toutes les actions menées pour cet organisme" }).click();
   await expect(page.getByRole("link", { name: "Menées pour cet organisme (1)" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("link", { name: "FRANCE GAZ", exact: true })).toBeVisible();
   await fitsTheScreen(page);
+  await page.getByRole("main").getByRole("link", { name: /^Pièce : / }).first().click();
+  await expect(page.locator("blockquote")).toBeVisible();
+  await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
 });
 
 test("les clients d’un lobbyiste mènent à leur fiche", async ({ page }) => {
@@ -183,6 +240,11 @@ test("voir les marchés passés et obtenus par un organisme", async ({ page }) =
   await expect(page.getByRole("link", { name: "Obtenus (2)" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByText("1 000 000 €")).toBeVisible();
   await fitsTheScreen(page);
+  await page.getByRole("link", { name: /^Pièce : / }).first().click();
+  await expect(page.locator("blockquote")).toContainText("Marché n°");
+  await expect(page.getByRole("link", { name: /decp-20\d\d\.json$/ })).toBeVisible();
+  await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
+  await fitsTheScreen(page);
 });
 
 test("voir le mandat et la fonction exécutive d’une conseillère régionale", async ({ page }) => {
@@ -197,6 +259,53 @@ test("un dépôt de comptes confirme le nom d’un organisme à une date", async
   const section = page.getByRole("region", { name: "Comptes déposés" });
   await expect(section.getByText("FONDATION D'ENTREPRISE TOTAL").first()).toBeVisible();
   await expect(section.getByRole("link", { name: /exercice clos le 31 décembre 2011/ })).toHaveAttribute("href", "https://www.journal-officiel.gouv.fr/pages/associations-detail-annonce/?q.id=id:542051180_31122011");
+  await page.getByRole("main").getByRole("link", { name: /^Pièce : comptes clos le / }).first().click();
+  await expect(page.locator("blockquote")).toBeVisible();
+  await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
+});
+
+test("les fiches reliées à une personne, puis ce qu'elle partage avec une autre", async ({ page }) => {
+  await search(page, "voynet", /Dominique Voynet/);
+  await page.getByRole("link", { name: "Voir les fiches reliées" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Dominique Voynet" })).toBeVisible();
+  const functions = page.getByRole("region", { name: "Mandat", exact: true });
+  await expect(functions.getByRole("link", { name: /^Pièce : Assemblée nationale/ })).toHaveAttribute("href", /^\/preuves\//);
+  await fitsTheScreen(page);
+  // Un type choisi reste choisi d'une page à l'autre.
+  await page.goto(`${page.url().split("?")[0]}?type=mandat&filtre=1`);
+  await expect(functions.getByRole("link", { name: "En commun avec Assemblée nationale" })).toHaveAttribute("href", /type=mandat/);
+  await functions.getByRole("link", { name: "En commun avec Assemblée nationale" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Dominique Voynet et Assemblée nationale" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Liens directs" }).getByRole("link", { name: /^Pièce/ }).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Fiches reliées aux deux/ })).toBeVisible();
+  await fitsTheScreen(page);
+});
+
+test("les personnes qui cumulent deux rôles, avec la pièce de chacun", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Navigation principale" }).getByRole("link", { name: "Croisements" }).click();
+  await page.getByLabel("Premier rôle").selectOption("Votant (scrutin)");
+  await page.getByLabel("Second rôle").selectOption("Mandat");
+  await page.getByRole("button", { name: "Croiser" }).click();
+  const results = page.getByRole("region", { name: "Résultats" });
+  await expect(results.getByRole("link", { name: /^Pièce : .*Votant \(scrutin\)/ }).first()).toHaveAttribute("href", /^\/preuves\//);
+  await fitsTheScreen(page);
+  await results.getByRole("link", { name: /^Pièce : .*Mandat/ }).first().click();
+  await expect(page.getByRole("heading", { level: 2, name: "Ce qu’elle atteste" })).toBeVisible();
+});
+
+test("partir d'une activité pour rejoindre une personne", async ({ page }) => {
+  await search(page, "voynet", /Dominique Voynet/);
+  await page.getByRole("navigation", { name: "Rubriques de la fiche" }).getByRole("link", { name: "Amendements" }).click();
+  await page.getByRole("link", { name: "Pièce : Amendement n° CE198" }).click();
+  await page.getByRole("link", { name: "Trouver le chemin vers une fiche" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Depuis Amendement n° CE198" })).toBeVisible();
+  await page.getByRole("searchbox", { name: "Chercher l’autre fiche" }).fill("voynet");
+  await page.getByRole("button", { name: "Chercher" }).click();
+  await page.getByRole("region", { name: "Résultats" }).getByRole("link", { name: /Dominique Voynet/ }).click();
+  await expect(page.locator("ol.path > li")).toHaveCount(1);
+  await expect(page.getByText("Dominique Voynet : auteur")).toBeVisible();
+  await fitsTheScreen(page);
 });
 
 test("trouver le chemin entre deux personnes, chaque étape avec sa période et sa pièce", async ({ page }) => {
@@ -210,6 +319,24 @@ test("trouver le chemin entre deux personnes, chaque étape avec sa période et 
   await expect(steps).toHaveCount(4);
   for (const step of await steps.all()) await expect(step.getByRole("link", { name: /^Pièce/ }).first()).toHaveAttribute("href", /^\/preuves\//);
   await fitsTheScreen(page);
+  // Un type décoché le reste. Avant leurs fonctions, il n'y a pas de chemin.
+  await page.getByText("Types de lien").first().click();
+  await page.getByRole("checkbox", { name: "Action de lobbying", exact: true }).uncheck();
+  await expect(page.getByRole("checkbox", { name: "Participation financière" })).not.toBeChecked();
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await expect(steps).toHaveCount(4);
+  await page.getByText("Types de lien").first().click();
+  await expect(page.getByRole("checkbox", { name: "Action de lobbying", exact: true })).not.toBeChecked();
+  for (const box of await page.getByRole("checkbox", { checked: true }).all().then((all) => all.reverse())) await box.uncheck();
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await expect(page.getByText(/^Aucun chemin en quatre liens au plus/)).toBeVisible();
+  await page.goBack();
+  await expect(steps).toHaveCount(4);
+  await page.getByRole("spinbutton", { name: "À" }).fill("1960");
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await expect(page.getByText(/^Aucun chemin en quatre liens au plus/)).toBeVisible();
+  await expect(page.getByText("Un lien sans date est écarté.")).toBeVisible();
+  await page.goBack();
   await steps.first().getByRole("link", { name: /^Pièce/ }).first().click();
   await expect(page.getByRole("link", { name: /officiel/ }).first()).toBeVisible();
 });

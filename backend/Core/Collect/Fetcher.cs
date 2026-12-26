@@ -9,7 +9,7 @@ internal sealed record FetchResult(string Source, int New, int Unchanged, string
 internal sealed class Fetcher(NpgsqlDataSource database, FileStore files, HttpClient client, TimeProvider clock)
 {
     // Demotrack__Sample désigne le dossier du jeu d'exemple. Sans lui, les vraies sources sont lues.
-    internal static HttpClient Client(IConfiguration configuration) => new(configuration["Demotrack:Sample"] is { Length: > 0 } sample ? new Sample(sample) : new SocketsHttpHandler())
+    internal static HttpClient Client(IConfiguration configuration) => new(configuration["Demotrack:Sample"] is { Length: > 0 } sample ? new Sample(sample) : Steady.Handler(TimeSpan.FromMinutes(2)))
     {
         Timeout = TimeSpan.FromMinutes(60),
         DefaultRequestHeaders = { { "User-Agent", "open-data-client/1.0" } }
@@ -61,7 +61,7 @@ internal sealed class Fetcher(NpgsqlDataSource database, FileStore files, HttpCl
         return [.. source.Lookups(asked).Where(f => !known.Contains(f.ExternalId))];
     }
 
-    // Le temps laissé au producteur pour commencer à répondre. Le téléchargement qui suit n'est pas compté.
+    // Le temps laissé au producteur pour commencer à répondre. Le téléchargement qui suit peut durer, tant qu'il avance (Steady).
     internal TimeSpan Patience { get; init; } = TimeSpan.FromMinutes(2);
 
     // Une question restée sans réponse est reposée. Un producteur saturé dit quand revenir. Au-delà d'une minute, la collecte reprendra la nuit suivante.

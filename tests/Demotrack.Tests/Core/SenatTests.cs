@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text;
 using Demotrack.Core.Reading;
 using Demotrack.Core.Sources;
@@ -25,6 +26,26 @@ public sealed class SenatTests
         Assert.Contains(claims, c => c.Kind == "fonction gouvernementale" && c.Title == "Ministre de la jeunesse et des solidarités actives"
             && c.Starts == new SourceDate("2010-03-22", new(2010, 3, 22), "day"));
         Assert.Contains(claims, c => c.Kind == "mandat" && c.Org!.Label == "Assemblée nationale");
+    }
+
+    // L'export n'a pas toujours les libellés des causes : sans eux, le mandat se lit quand même.
+    [Fact]
+    public void AMandateSaysWhyItStartsAndEnds()
+    {
+        Assert.Contains(Rows.OfType<Claim>(), c => c.Excerpt.EndsWith("Sénateur, Sénat, Nord, depuis 2017-10-02 (election), jusqu'à 2023-10-01 (fin de mandat)", StringComparison.Ordinal));
+        var text = Encoding.UTF8.GetString(Extrait.Bytes("export_sens.sql"));
+        var replaced = Read(text[..text.IndexOf("COPY etadebman", StringComparison.Ordinal)].Replace("ANCIEN\t\\N\tNouveau\t\\N", "ANCIEN\t\\N\tNouveau\tEn remplacement de M. Fictif, démissionnaire", StringComparison.Ordinal));
+        Assert.Contains(replaced.OfType<Claim>(), c => c.Excerpt.EndsWith("depuis 2017-10-02 (en remplacement de M. Fictif, démissionnaire), jusqu'à 2023-10-01", StringComparison.Ordinal));
+
+        static Row[] Read(string sql)
+        {
+            var file = new MemoryStream();
+            using (var zip = new ZipArchive(file, ZipArchiveMode.Create, true))
+            using (var writer = new StreamWriter(zip.CreateEntry("export_sens.sql").Open()))
+                writer.Write(sql);
+            file.Position = 0;
+            return [.. new Senat().Read(file, new("export_sens", "https://exemple.test", new(2026, 12, 24)))];
+        }
     }
 
     [Fact]

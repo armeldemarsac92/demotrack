@@ -108,6 +108,9 @@ internal sealed record Claim(string Key, string Locator, string Excerpt, string 
 // Un objet public daté : scrutin, amendement, marché, action de lobbying, avis…
 internal sealed record Activity(string Key, string Locator, string Excerpt, string Kind, string Title) : Row(Key, Locator, Excerpt)
 {
+    // L'état d'une activité que sa source a annulée : elle ne compte plus.
+    internal const string Cancelled = "annulé";
+
     internal SourceDate? Starts { get; init; }
     internal SourceDate? Ends { get; init; }
     internal string? Status { get; init; }
@@ -123,6 +126,9 @@ internal sealed record Activity(string Key, string Locator, string Excerpt, stri
 // Qui prend part à une activité : une personne ou un organisme.
 internal sealed record Participation(string Key, string Locator, string Excerpt, Activity Activity, string Role) : Row(Key, Locator, Excerpt)
 {
+    // La valeur, ou son début avant une virgule, de qui est nommé sans avoir pris part au vote. Ce n'est pas un votant.
+    internal const string NonVoter = "non-votant";
+
     internal PersonMention? Person { get; init; }
     internal OrgMention? Org { get; init; }
     internal string? Value { get; init; }

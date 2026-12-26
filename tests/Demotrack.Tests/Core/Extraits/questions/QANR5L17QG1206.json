@@ -1,0 +1,80 @@
+{
+ "question": {
+  "@xmlns": "http://schemas.assemblee-nationale.fr/referentiel",
+  "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
+  "@xsi:type": "QuestionGouvernement_Type",
+  "uid": "QANR5L17QG1206",
+  "identifiant": {
+   "numero": "1206",
+   "regime": "5eme Republique",
+   "legislature": "17"
+  },
+  "type": "QG",
+  "indexationAN": {
+   "rubrique": "animaux",
+   "teteAnalyse": null,
+   "analyses": {
+    "analyse": "Protection du lynx boréal"
+   }
+  },
+  "auteur": {
+   "identite": {
+    "acteurRef": "PA2940",
+    "mandatRef": "PM842531"
+   },
+   "groupe": {
+    "organeRef": "PO845439",
+    "abrege": "ECOS",
+    "developpe": "Écologiste et Social"
+   }
+  },
+  "minInt": {
+   "organeRef": "PO873722",
+   "abrege": "Transition écologique",
+   "developpe": "Ministère délégué auprès de la ministre de la transition écologique, de la biodiversité et des négociations internationales sur le climat et la nature, chargé de la transition écologique"
+  },
+  "minAttribs": {
+   "minAttrib": {
+    "infoJO": {
+     "typeJO": "JO_DEBAT",
+     "dateJO": "2026-01-21",
+     "pageJO": null,
+     "numJO": null,
+     "urlLegifrance": null,
+     "referenceNOR": null
+    },
+    "denomination": {
+     "organeRef": "PO873722",
+     "abrege": "Transition écologique",
+     "developpe": "Ministère délégué auprès de la ministre de la transition écologique, de la biodiversité et des négociations internationales sur le climat et la nature, chargé de la transition écologique"
+    }
+   }
+  },
+  "textesQuestion": null,
+  "textesReponse": {
+   "texteReponse": {
+    "infoJO": {
+     "typeJO": "JO_DEBAT",
+     "dateJO": "2026-01-21",
+     "pageJO": null,
+     "numJO": null,
+     "urlLegifrance": null,
+     "referenceNOR": null
+    }
+   }
+  },
+  "cloture": {
+   "codeCloture": "REP_PUB",
+   "libelleCloture": "Réponse publiée",
+   "dateCloture": "2026-01-21",
+   "infoJO": {
+    "typeJO": "JO_DEBAT",
+    "dateJO": "2026-01-21",
+    "pageJO": null,
+    "numJO": null,
+    "urlLegifrance": null,
+    "referenceNOR": null
+   }
+  }
+ }
+}

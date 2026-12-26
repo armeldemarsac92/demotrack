@@ -1,0 +1,75 @@
+{
+ "question": {
+  "@xmlns": "http://schemas.assemblee-nationale.fr/referentiel",
+  "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
+  "@xsi:type": "QuestionEcrite_Type",
+  "uid": "QANR5L17QE10339",
+  "identifiant": {
+   "numero": "10339",
+   "regime": "5eme Republique",
+   "legislature": "17"
+  },
+  "type": "QE",
+  "indexationAN": {
+   "rubrique": "énergie et carburants",
+   "teteAnalyse": null,
+   "analyses": {
+    "analyse": "Remplacement des anciens appareils de chauffage à bois"
+   }
+  },
+  "auteur": {
+   "identite": {
+    "acteurRef": "PA793322",
+    "mandatRef": "PM840246"
+   },
+   "groupe": {
+    "organeRef": "PO872880",
+    "abrege": "UDR",
+    "developpe": "Union des droites pour la République"
+   }
+  },
+  "minInt": {
+   "organeRef": "PO873679",
+   "abrege": "Transition écologique, biodiversité et négociations internationales",
+   "developpe": "Ministère de la transition écologique, de la biodiversité et des négociations internationales sur le climat et la nature"
+  },
+  "minAttribs": {
+   "minAttrib": {
+    "infoJO": {
+     "typeJO": "JO_QUESTION",
+     "dateJO": "2025-10-21",
+     "pageJO": null,
+     "numJO": null,
+     "urlLegifrance": null,
+     "referenceNOR": null
+    },
+    "denomination": {
+     "organeRef": "PO873679",
+     "abrege": "Transition écologique, biodiversité et négociations internationales",
+     "developpe": "Ministère de la transition écologique, de la biodiversité et des négociations internationales sur le climat et la nature"
+    }
+   }
+  },
+  "textesQuestion": {
+   "texteQuestion": {
+    "infoJO": {
+     "typeJO": "JO_QUESTION",
+     "dateJO": "2025-10-21",
+     "pageJO": "8590",
+     "numJO": "20250042",
+     "urlLegifrance": null,
+     "referenceNOR": null
+    }
+   }
+  },
+  "textesReponse": null,
+  "cloture": {
+   "codeCloture": "AU",
+   "libelleCloture": "Retrait à l'initiative de l'auteur",
+   "dateCloture": "2025-12-23",
+   "infoJO": null
+  },
+  "signalement": null,
+  "renouvellements": null
+ }
+}

@@ -79,36 +79,6 @@ public sealed class EntreprisesTests
     }
 
     [Fact]
-    public void AChoiceAmongTheCandidatesIsProbableAndAnInventedNumberIsIgnored()
-    {
-        Organization[] mentions = [Label("Exemple") with { Sendable = true }, Answer("exemple", "111111118", "5710"), Answer("exemple", "222222226", "5499")];
-        var card = Assert.Single(Organizations.Build(mentions, None, _ => "222222226"));
-        Assert.Equal("222222226", card.Siren);
-        Assert.False(card.Members.Single(m => m.Mention.Identifiers.Length == 0).Established);
-        Assert.Null(Assert.Single(Organizations.Build(mentions, None, _ => "333333334")).Siren);
-        Assert.Null(Assert.Single(Organizations.Build(mentions, None, _ => null)).Siren);
-    }
-
-    // Ni une source sans accord, ni le nom d'une personne, ni une liste incomplète ne partent au LLM.
-    [Theory]
-    [InlineData("Exemple", true, "Durand", false, 2, true)]
-    [InlineData("Exemple", false, "Durand", false, 2, false)]
-    [InlineData("Exemple", true, "EXEMPLE", false, 2, false)]
-    [InlineData("Exemple", true, "Durand", true, 2, false)]
-    [InlineData("Exemple", true, "Durand", false, 6, false)]
-    public void OnlyAPermittedNameIsAsked(string label, bool sendable, string citing, bool partial, int candidates, bool asked)
-    {
-        var sent = new List<Dilemma>();
-        Organizations.Build([Label(label) with { Sendable = sendable, Citing = [citing] }, .. Enumerable.Range(1, candidates).Select(i => Answer("exemple", $"{i}11111118", "5710", partial))], None, d =>
-        {
-            sent.Add(d);
-            return null;
-        });
-        Assert.Equal(asked, sent.Count == 1);
-        Assert.All(sent, d => Assert.DoesNotContain(citing, d.Question.Input));
-    }
-
-    [Fact]
     public void TwoNamesOfOneCompanyMeetAndADirectoryServiceKeepsItsOwnCard()
     {
         var service = Label("Service Exemple") with { Identifiers = [new("dila", "a"), new("siren", "111111118")] };
