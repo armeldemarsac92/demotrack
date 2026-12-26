@@ -59,7 +59,7 @@ export function LobbyMeans({ means }: { means: Lobbies["means"] }) {
           const period = `exercice du ${showDate(year.from)} au ${showDate(year.to)}`;
           return (
             <li key={year.id}>
-              <strong>{spending(year.spending)}</strong>{year.staff && `, ${Number(year.staff).toLocaleString("fr-FR")} personne${Number(year.staff) >= 2 ? "s" : ""} employée${Number(year.staff) >= 2 ? "s" : ""}`}
+              Dépenses : <strong>{spending(year.spending)}</strong>{year.staff && `, ${Number(year.staff).toLocaleString("fr-FR")} personne${Number(year.staff) >= 2 ? "s" : ""} employée${Number(year.staff) >= 2 ? "s" : ""}`}
               <p className="note">{period[0].toUpperCase() + period.slice(1)}</p>
               {year.subjects.length > 0 && (
                 <details className="more">
