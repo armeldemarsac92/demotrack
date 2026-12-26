@@ -46,7 +46,7 @@ export default async function LinksPage(props: Props) {
               <li key={other.id}>
                 <Name node={other} />
                 <LinkLine link={link} names={other.name} />
-                <Link className="text-link note" href={`${base}/${other.id}?${new URLSearchParams(period)}`} prefetch={false}>En commun<span className="visually-hidden"> avec {other.name}</span></Link>
+                <Link className="text-link note" href={`${base}/${other.id}?${new URLSearchParams(filters)}`} prefetch={false}>En commun<span className="visually-hidden"> avec {other.name}</span></Link>
               </li>
             ))}
           </ul>

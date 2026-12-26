@@ -234,6 +234,9 @@ test("les fiches reliées à une personne, puis ce qu'elle partage avec une autr
   const functions = page.getByRole("region", { name: "Mandat", exact: true });
   await expect(functions.getByRole("link", { name: /^Pièce : Assemblée nationale/ })).toHaveAttribute("href", /^\/preuves\//);
   await fitsTheScreen(page);
+  // Un type choisi reste choisi d'une page à l'autre.
+  await page.goto(`${page.url().split("?")[0]}?type=mandat&filtre=1`);
+  await expect(functions.getByRole("link", { name: "En commun avec Assemblée nationale" })).toHaveAttribute("href", /type=mandat/);
   await functions.getByRole("link", { name: "En commun avec Assemblée nationale" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Dominique Voynet et Assemblée nationale" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Liens directs" }).getByRole("link", { name: /^Pièce/ }).first()).toBeVisible();

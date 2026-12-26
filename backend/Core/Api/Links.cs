@@ -82,7 +82,7 @@ internal static class Links
         LinkShownBy? Of(Group group, Row row)
         {
             var episode = row.Episode is { } id ? episodes.GetValueOrDefault(id) : null;
-            Guid? proof = episode?.Proofs.FirstOrDefault()?.Id ?? (row.Counts is not null && wanted.Years is not null ? activities.TryGetValue(row.Id, out var activity) ? activity : null : row.Proof);
+            Guid? proof = episode?.Proofs.MaxBy(p => p.EditionOn)?.Id ?? (row.Counts is not null && wanted.Years is not null ? activities.TryGetValue(row.Id, out var activity) ? activity : null : row.Proof);
             // Une fonction est probable par la personne ou par l'organisme.
             return proof is { } known ? new(group.Kind, group.Total, group.First, group.Last, episode is { Level: "probable" } or { OrganizationReasons: not null } ? "probable" : row.Level ?? "établi", known) : null;
         }

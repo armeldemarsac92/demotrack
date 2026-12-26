@@ -153,6 +153,22 @@ public sealed class SharedActivitiesTests
     }
 
     [Fact]
+    public async Task ALinkShowsTheLatestProofWhateverItsSource()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        // L'ordre des sources, qui range les pièces d'une fiche, ne dit pas laquelle est la plus récente.
+        await fixture.DeliverAsync("a", new(2026, 11, 1), "1;Alix;Fictive;P1;Directrice;Service A;2020");
+        await fixture.DeliverAsync("b", new(2026, 12, 1), "1;Alix;Fictive;P1;Directrice;Service A;2020");
+        await fixture.BuildAsync();
+        await using var db = await fixture.Database.Source.OpenConnectionAsync();
+        var id = Assert.Single(await fixture.ReadAsync<Guid>("SELECT id FROM live.person"));
+        Assert.Equal(2, Assert.Single(await fixture.ReadAsync<int>("SELECT count(*)::int FROM live.episode_evidence GROUP BY episode_id")));
+
+        var link = Assert.Single(Assert.Single((await Links.ReadAsync(db, id, new(), 1, default))!.Groups).Items).Link;
+        Assert.Equal(["b"], await fixture.ReadAsync<string>($"SELECT source FROM core.claim WHERE id = '{link.Proof}'"));
+    }
+
+    [Fact]
     public async Task EveryLinkOfACardIsListedWithItsProofAndSoAreTheCardsTwoShare()
     {
         await using var fixture = await Fixture.CreateAsync();
