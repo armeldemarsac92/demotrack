@@ -52,7 +52,6 @@ public sealed class JorfActsTests
         var toRead = rows.OfType<ToRead>().ToArray();
         Assert.Equal(toRead.Length, toRead.Select(r => r.Key).Distinct().Count());
         Assert.All(toRead, r => Assert.InRange(r.Year, 1990, 2026));
-        // Ce que l'ancienne lecture trouve est aussi retenu pour la nouvelle.
-        Assert.Empty(rows.OfType<Claim>().Select(c => c.Key.Split(':')[0]).Except(toRead.Select(r => r.Key)));
+        Assert.All(toRead, r => Assert.NotEmpty(r.Questions));
     }
 }

@@ -81,6 +81,9 @@ internal sealed class Batches(NpgsqlDataSource database, IBatchProvider provider
             sent, sent + known.Values.Count(k => k.State == "envoyé"), refused, problems);
     }
 
+    // Relève les lots terminés, sans rien demander.
+    internal async Task CollectAsync(CancellationToken token) => await AskAsync([], token);
+
     // Les réponses « choix » d'une consigne, par empreinte du texte lu.
     internal static async Task<Dictionary<string, string?>> ChoicesAsync(NpgsqlConnection db, string version, CancellationToken token) =>
         (await db.QueryAsync<(string Sha, string? Choice)>(new CommandDefinition(
