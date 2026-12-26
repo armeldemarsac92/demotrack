@@ -21,14 +21,22 @@ public sealed class SectorsTests
     public void AServiceOfTheDirectoryIsPublicAndEstablished() =>
         Assert.True(Sectors.Read(Assert.Single(Build(Cited("Service exemple") with { Kind = "service", Identifiers = [new("dila", "a")] }))) is { Name: "public", Established: true, Proof: not null });
 
-    [Fact]
-    public void CandidatesOfOneSectorGiveItWithoutChoosing()
+    // Des entreprises s'appellent « Ministère » ou « Retraite » : leur secteur ne dit rien de l'organisme cité.
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData("inconnu", null, false)]
+    [InlineData("public", "public", false)]
+    [InlineData("privé", "privé", true)]
+    public void NamesakesOnlyConfirmWhatTheNameSays(string? answer, string? sector, bool proved)
     {
         var (first, second) = (Answer("111111118", "5710"), Answer("222222226", "5499"));
-        var read = Sectors.Read(Assert.Single(Build(Cited("Exemple"), first, second)))!;
-        Assert.Equal(("privé", false), (read.Name, read.Established));
-        Assert.Contains(read.Proof!.Value, new[] { first.Id, second.Id });
-        Assert.Null(Sectors.Read(Assert.Single(Build(Cited("Exemple"), Answer("111111118", "5710"), Answer("222222226", "9220")))));
+        var card = Assert.Single(Build(Cited("Exemple") with { Sendable = true }, first, second));
+        Assert.Null(Sectors.Read(card));
+        var read = Sectors.Read(card, new Dictionary<string, string?> { [Sectors.Ask(card)!.Sha256] = answer });
+        Assert.Equal((sector, proved), (read?.Name, read?.Proof is not null));
+        Assert.NotEqual(true, read?.Established);
+        if (proved)
+            Assert.Contains(read!.Proof!.Value, new[] { first.Id, second.Id });
     }
 
     // Un secteur déduit du nom n'a pas de pièce, et le dit.
