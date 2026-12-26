@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Dapper;
+using Demotrack.Core.Build;
 using Demotrack.Core.Llm;
 using Xunit;
 
@@ -64,6 +65,24 @@ public sealed partial class BatchesTests
         Assert.Equal(1, (await batches.AskAsync([Ask("c")], default)).Refused);
         fixture.Clock.Now = fixture.Clock.Now.AddDays(1);
         Assert.Equal(1, (await batches.AskAsync([Ask("c")], default)).Sent);
+    }
+
+    // Du nom cité au secteur : la question part, la réponse sert au calcul suivant.
+    [Fact]
+    public async Task AnAnswerGivesTheSectorInTheNextBuild()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.DeliverAsync("hatvp", new(2026, 12, 1), "1;Alix;Fictive;;Directrice;Exemple;2020-01-01");
+        var provider = new FakeProvider();
+        Assert.Equal(1, (await Sectors.AskAsync(fixture.Database.Source, provider, fixture.Clock, default)).Sent);
+        var input = provider.Lots.Values.Single().Values.Single().Input;
+        Assert.Equal("Exemple", input);
+        await fixture.BuildAsync();
+        Assert.Empty(await fixture.ReadAsync<string>("SELECT sector FROM live.org WHERE sector IS NOT NULL"));
+        provider.Answer(input, """{"choix":"associatif"}""");
+        await Sectors.AskAsync(fixture.Database.Source, provider, fixture.Clock, default);
+        await fixture.BuildAsync();
+        Assert.Equal(["associatif probable"], await fixture.ReadAsync<string>("SELECT sector || ' ' || sector_level FROM live.org"));
     }
 
     // Le contrat d'OpenAI, rejoué : envoi du fichier, création du lot, relève du résultat.

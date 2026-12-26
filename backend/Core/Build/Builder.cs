@@ -1,5 +1,6 @@
 using Dapper;
 using Demotrack.Core.Collect;
+using Demotrack.Core.Llm;
 using Demotrack.Core.Sources;
 using Npgsql;
 
@@ -154,9 +155,11 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
 
         Step("organismes");
         var organizations = Organizations.Build(inputs.Organizations, overrides);
+        var classified = await Batches.ChoicesAsync(db, Sectors.Version, token);
+        var sectors = organizations.Select(card => Sectors.Read(card, classified)).ToArray();
         var orgIds = await AddressAsync("org", [.. organizations.Select(card => card.Members.Select(m => m.Mention.Id).ToArray())]);
-        await WriteAsync("org", ["id", "name", "kind", "siren", "identified", "overridden"],
-            organizations.Select((card, i) => new object?[] { orgIds[i], card.Name, card.Kind, card.Siren, card.Identified, card.Members.Any(m => touched.Contains(m.Mention.Id)) }));
+        await WriteAsync("org", ["id", "name", "kind", "sector", "sector_level", "sector_reason", "sector_proof", "siren", "identified", "overridden"],
+            organizations.Select((card, i) => new object?[] { orgIds[i], card.Name, card.Kind, sectors[i]?.Name, sectors[i] is { } sector ? Level(sector.Established) : null, sectors[i]?.Reason, sectors[i]?.Proof, card.Siren, card.Identified, card.Members.Any(m => touched.Contains(m.Mention.Id)) }));
         await WriteAsync("org_member", ["mention_id", "source", "record_key", "org_id", "level", "reasons"],
             organizations.SelectMany((card, i) => card.Members.Select(m => new object?[] { m.Mention.Id, m.Mention.Source, m.Mention.Key, orgIds[i], Level(m.Established), m.Reasons }))
                 .Concat(OrganizationCard.Follow(organizations, inputs.NamelessOrganizations).Select(f => new object?[] { f.Mention.Id, f.Mention.Source, f.Mention.Key, orgIds[f.Card], Level(true), new[] { f.Reason } })));

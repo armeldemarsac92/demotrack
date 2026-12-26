@@ -65,7 +65,7 @@ test("ouvrir la pièce du numéro SIREN d'un organisme", async ({ page }) => {
   await search(page, "métropole du grand paris", /^Métropole du Grand Paris$/);
   await page.getByRole("link", { name: /Pièce : SIREN/ }).click();
   await expect(page).toHaveURL(/\/preuves\//);
-  await expect(page.getByText(/inscrit dans cette source/)).toBeVisible();
+  await expect(page.getByText(/figure dans cette source/)).toBeVisible();
   await expect(page.getByText(/^[0-9a-f]{64}$/).first()).toBeVisible();
   await fitsTheScreen(page);
 });
