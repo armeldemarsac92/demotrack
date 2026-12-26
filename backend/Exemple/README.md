@@ -15,12 +15,14 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Scrutins de l'Assemblée : cinq, dont celui du 3 juillet 2012, où Marie-Arlette Carlotti figure parmi les non-votants.
 - Réunions de l'Assemblée : cinq, dont trois de la commission des affaires sociales. Dominique Voynet est présente à l'une, absente à une autre, et la troisième n'a pas de liste.
 - Textes de loi : deux, dont la loi du 28 avril 2025 sur la sûreté dans les transports, présentée par Philippe Tabarot et rapportée par Nadine Bellurot.
+- Registre des déports : les deux décrets de Sébastien Lecornu, avec leur texte.
 - Amendements : trois, dont un du Gouvernement et un de Dominique Voynet, avec les textes qu'ils modifient.
 - Scrutins du Sénat : deux, dont un où le résultat et la liste des noms diffèrent d'une voix.
 - Conseillers régionaux : trois élus réels du Répertoire national, sans leur date de naissance, dont deux d'Île-de-France présents aussi dans la liste de la région.
 - Amendements du Sénat : quatre, dont un de Bruno Retailleau et un de Nadine Bellurot, sans leur texte.
 - Répertoire du lobbying : quatre déclarants, dont Engie, avec une fiche d'activité au plus et leurs dépenses déclarées, sans leurs coordonnées. Anthony Escurat y figure, et son passage dans un cabinet est au Journal officiel.
 - Marchés publics : six marchés réels, dont deux de la ville du Cannet présents dans deux éditions et deux obtenus par Engie.
+- Journal officiel : des nominations, et le décret du 10 octobre 2024 sur les attributions du ministre de l'intérieur.
 - Associations : neuf lignes du répertoire national, sans les adresses.
 - `records` : les dépôts de comptes d'Engie depuis 2024, tels que le BODACC les rend. Aucune annonce sur ses dirigeants.
 - Comptes des associations : trois dépôts réels.

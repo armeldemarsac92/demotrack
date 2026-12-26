@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { CareerStep, EpisodeRows, Overridden } from "@/components/episodes";
+import { Recusals } from "@/components/recusals";
 import { ReportError } from "@/components/report";
 import { readPerson, type PersonProps } from "@/lib/person";
 import { isActive, summarize } from "@/lib/core";
@@ -29,6 +30,7 @@ export default async function PersonPage(props: PersonProps) {
             <ol className="timeline">{career.map((episode) => <CareerStep episode={episode} key={episode.id} />)}</ol>
           </section>
         )}
+        {person.recusals.length > 0 && <Recusals recusals={person.recusals} />}
         {parliament.length > 0 && (
           <section className="profile-section" aria-labelledby="parlement">
             <h2 id="parlement">Au Parlement</h2>
