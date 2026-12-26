@@ -10,7 +10,7 @@ type Props = { searchParams: Promise<Record<string, string | string[] | undefine
 export const metadata = { title: "Passages entre public et privé", robots: { index: false } };
 
 const SIZE = 30;
-const ways = [["public-prive", "Du public au privé"], ["prive-public", "Du privé au public"], ["cabinet-lobbying", "Cabinet et lobbying"]] as const;
+const ways = [["public-prive", "Du public au privé"], ["prive-public", "Du privé au public"], ["cabinet-lobbying", "Cabinet ou Parlement, et lobbying"]] as const;
 const offices = [["gouvernement", "Gouvernement"], ["cabinet", "Cabinet"], ["mandat", "Mandat électif"], ["parlement", "Collaboration parlementaire"], ["administration", "Administration"]] as const;
 const levels = [["établi", "Établis"], ["probable", "Probables"]] as const;
 
@@ -37,7 +37,9 @@ export default async function PassagesPage({ searchParams }: Props) {
   const asked = await searchParams;
   const known = (key: string, options: readonly (readonly [string, string])[]) => options.find(([value]) => value === asked[key])?.[0] ?? "";
   const way = known("sens", ways) || "public-prive";
-  const filters = { ...readFilters(asked), sens: way, type: way === "cabinet-lobbying" ? "" : known("type", offices), niveau: known("niveau", levels) };
+  const lobbying = way === "cabinet-lobbying";
+  const types = lobbying ? offices.filter(([key]) => key === "cabinet" || key === "parlement") : offices;
+  const filters = { ...readFilters(asked), sens: way, type: known("type", types), niveau: known("niveau", levels) };
   const found = (await readCore<Passages>(`passages?${query({ ...filters, limite: SIZE })}`))!;
   const href = (change: Partial<typeof filters>) => `/passages?${query({ ...filters, ...change })}`;
 
@@ -45,7 +47,7 @@ export default async function PassagesPage({ searchParams }: Props) {
     <div className="frame standard-page">
       <header className="page-heading">
         <h1>Passages entre public et privé</h1>
-        <p>{way === "cabinet-lobbying" ? "Les personnes qui ont exercé dans un cabinet et comme représentant d’intérêts, d’après les pièces." : "Les personnes qui ont exercé dans un secteur puis dans l’autre, d’après les pièces."} Ce n’est pas une faute en soi : la loi l’encadre.</p>
+        <p>{lobbying ? "Les personnes qui ont exercé dans un cabinet ministériel ou auprès d’un député, et comme représentant d’intérêts, d’après les pièces." : "Les personnes qui ont exercé dans un secteur puis dans l’autre, d’après les pièces."} Ce n’est pas une faute en soi : la loi l’encadre.</p>
       </header>
       <nav className="tabs" aria-label="Sens du passage">
         {ways.map(([key, label]) => <Link aria-current={key === way ? "page" : undefined} href={href({ sens: key, type: "", page: 1 })} prefetch={false} key={key}>{label}</Link>)}
@@ -53,7 +55,7 @@ export default async function PassagesPage({ searchParams }: Props) {
       <form className="graph-filters list-filters" action="/passages" method="get" key={way}>
         <input type="hidden" name="sens" value={way} />
         <label className="list-query">Organisme ou fonction<input type="search" name="q" defaultValue={filters.q} maxLength={300} placeholder="santé, énergie, banque…" /></label>
-        {way !== "cabinet-lobbying" && <Choice name="type" label="Fonction publique" all="Toutes" options={offices} value={filters.type} />}
+        <Choice name="type" label="Fonction publique" all="Toutes" options={types} value={filters.type} />
         <Choice name="niveau" label="Certitude" all="Toutes" options={levels} value={filters.niveau} />
         <label>De<input name="de" type="number" min={1950} max={2100} placeholder="2019" defaultValue={filters.de} /></label>
         <label>À<input name="a" type="number" min={1950} max={2100} placeholder="2026" defaultValue={filters.a} /></label>
