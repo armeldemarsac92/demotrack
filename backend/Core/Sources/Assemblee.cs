@@ -10,6 +10,9 @@ internal sealed class Assemblee : Source
 {
     private const string Folder = "https://data.assemblee-nationale.fr/static/openData/repository/17/amo/";
 
+    // Le type d'un groupe politique, dans les attributs de l'organisme.
+    internal const string Group = "GP";
+
     internal override string Name => "assemblee";
     internal override string License => "Licence ouverte · Assemblée nationale";
     internal override int ReaderVersion => 5;

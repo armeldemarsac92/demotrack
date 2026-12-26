@@ -243,11 +243,30 @@ public sealed class ApiTests
         Assert.Empty(await CastAsync($"de={year + 30}"));
         Assert.Empty(await CastAsync("q=introuvable"));
 
+        // Le groupe est celui du jour du scrutin, et seulement si une date l'établit.
+        var day = DateOnly.Parse(ballot.GetProperty("date").GetProperty("on").GetString()!);
+        Assert.Null(await GroupAsync(null, null));
+        Assert.Null(await GroupAsync(day.AddDays(1), null));
+        Assert.Null(await GroupAsync(day.AddYears(-1), day.AddDays(-1)));
+        Assert.Null(await GroupAsync(day.AddYears(-1), null, "commission"));
+        Assert.NotNull(await GroupAsync(day.AddYears(-1), day));
+        Assert.NotNull(await GroupAsync(day, null));
+
         // Un votant sans nom ne fait pas vivre une fiche à lui seul.
         await Withdrawals.WithdrawAsync(site.Fixture.Database.Source, "essai", "1", "Demande reçue.", site.Fixture.Clock.Now, default);
         Assert.Empty(Voters((await site.GetAsync("scrutins/VTANR5L17V10349")).GetProperty("data")));
         Assert.Equal(["Jean Exemple"], await site.Fixture.ReadAsync<string>("SELECT name FROM live.person"));
 
+        async Task<string?> GroupAsync(DateOnly? start, DateOnly? end, string type = Assemblee.Group)
+        {
+            await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+                await db.ExecuteAsync($"UPDATE core.org_mention SET attributes = jsonb_build_object('type', '{type}'); UPDATE live.episode SET kind = 'fonction parlementaire', starts_on = {Sql(start)}, ends_on = {Sql(end)}");
+            var vote = (await site.GetAsync("scrutins/VTANR5L17V10349")).GetProperty("data").GetProperty("votes").EnumerateArray().Single(v => v.GetProperty("person").ValueKind == JsonValueKind.Object);
+            var cast = (await CastAsync("")).Single(v => v.GetProperty("key").GetString() == "VTANR5L17V10349");
+            Assert.Equal(vote.GetProperty("group").ToString(), cast.GetProperty("group").ToString());
+            return vote.GetProperty("group") is { ValueKind: JsonValueKind.Object } group ? group.GetProperty("name").GetString() : null;
+        }
+        static string Sql(DateOnly? on) => on is { } known ? $"'{known:yyyy-MM-dd}'" : "NULL";
         async Task<JsonElement[]> CastAsync(string query) => [.. (await site.GetAsync($"personnes/{person}/votes?{query}")).GetProperty("data").GetProperty("items").EnumerateArray()];
         static string[] Voters(JsonElement ballot) => [.. ballot.GetProperty("votes").EnumerateArray().Select(v => v.GetProperty("person")).Where(p => p.ValueKind == JsonValueKind.Object).Select(p => p.GetProperty("name").GetString()!)];
     }

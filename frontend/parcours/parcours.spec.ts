@@ -87,6 +87,7 @@ test("une ancienne adresse mène à une page qui existe", async ({ page }) => {
 test("Un scrutin montre qui a voté, et la fiche de chacun", async ({ page }) => {
   await page.goto("/scrutins/VTANR5L14V1");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Scrutin n° 1 du 3 juillet 2012");
+  await expect(page.getByText("Groupe ce jour-là : Socialiste, républicain et citoyen")).toHaveCount(1);
   const absent = page.getByRole("region", { name: "Non-votants (26)" });
   await expect(absent).toContainText("La source ne dit pas qu’elles étaient absentes");
   await absent.getByText("Voir les noms (26)").click();

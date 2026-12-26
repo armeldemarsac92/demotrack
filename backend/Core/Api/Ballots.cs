@@ -8,7 +8,8 @@ namespace Demotrack.Core.Api;
 // Published : le nombre annoncé par la source. Named : le nombre de votants qu'elle nomme.
 internal sealed record Tally(string Position, int? Published, int Named);
 // Person est vide quand aucune fiche ne porte l'identifiant du votant.
-internal sealed record VoteShown(string Official, Reference? Person, string Position, string? Note);
+// Group : le groupe politique de l'élu le jour du scrutin.
+internal sealed record VoteShown(string Official, Reference? Person, string Position, string? Note, Reference? Group);
 internal sealed record BallotShown(string Key, string Number, string Title, DateShown? Date, string? Outcome, string? Type, bool EveryVoteNamed, Tally[] Tallies, VoteShown[] Votes,
     string Source, string Url, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string File, string Sha256, BillListed? Bill);
 
@@ -21,6 +22,14 @@ internal static class Ballots
     // Seulement ce que le calcul en ligne connaissait.
     internal const string Published = "since_build <= (SELECT id FROM core.build WHERE state = 'publié') AND (until_build IS NULL OR until_build > (SELECT id FROM core.build WHERE state = 'publié'))";
 
+    // Le groupe d'une personne à une date, sous le nom « g ». Une appartenance sans date de début n'en dit rien. Le jour d'un changement, le nouveau groupe l'emporte.
+    internal static string GroupOn(string person, string day) => $"""
+        LEFT JOIN LATERAL (SELECT o.id, o.name FROM {Database.Live}.episode e JOIN {Database.Live}.org o ON o.id = e.org_id
+            WHERE e.person_id = {person} AND e.kind = 'fonction parlementaire' AND e.starts_on <= {day} AND (e.ends_on IS NULL OR e.ends_on >= {day})
+                AND EXISTS (SELECT FROM {Database.Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id WHERE k.org_id = o.id AND m.attributes->>'type' = '{Assemblee.Group}')
+            ORDER BY e.starts_on DESC, e.id LIMIT 1) g ON true
+        """;
+
     internal static async Task<BallotShown?> ReadAsync(NpgsqlConnection db, string key, CancellationToken token)
     {
         // Une correction du scrutin ou d'un vote ajoute une ligne : la plus récente l'emporte.
@@ -31,14 +40,15 @@ internal static class Ballots
             """, new { key }, cancellationToken: token)) is not { } ballot)
             return null;
         var details = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(ballot.Details)!;
-        var votes = (await db.QueryAsync<(string Official, Guid? Id, string? Name, string Value)>(new CommandDefinition($"""
-            SELECT official, id, name, value FROM (
+        var votes = (await db.QueryAsync<(string Official, Guid? Id, string? Name, string Value, Guid? GroupId, string? Group)>(new CommandDefinition($"""
+            SELECT official, v.id, v.name, value, g.id, g.name FROM (
                 SELECT DISTINCT ON (t.record_key) m.record_key AS official, p.id, p.name, p.family_name, p.given_names, t.value FROM core.participation t JOIN core.person_mention m ON m.id = t.person_id
                     LEFT JOIN {Database.Live}.person_member k ON k.mention_id = t.person_id LEFT JOIN {Database.Live}.person p ON p.id = k.person_id
                 WHERE t.activity_id = @Id AND t.role = '{ScrutinsAssemblee.Voter}' AND t.{Published} ORDER BY t.record_key, t.last_seen DESC, t.id) v
+                {GroupOn("v.id", "@StartsOn::date")}
             ORDER BY family_name, given_names, official
-            """, new { ballot.Id }, cancellationToken: token)))
-            .Select(v => (v, Parts: v.Value.Split(", ", 2))).Select(x => new VoteShown(x.v.Official, x.v.Id is { } id ? new(id, x.v.Name!) : null, x.Parts[0], x.Parts.ElementAtOrDefault(1))).ToArray();
+            """, new { ballot.Id, StartsOn = ballot.StartsOn?.ToString("yyyy-MM-dd") }, cancellationToken: token)))
+            .Select(v => (v, Parts: v.Value.Split(", ", 2))).Select(x => new VoteShown(x.v.Official, x.v.Id is { } id ? new(id, x.v.Name!) : null, x.Parts[0], x.Parts.ElementAtOrDefault(1), x.v.GroupId is { } group ? new(group, x.v.Group!) : null)).ToArray();
         return new(ballot.Key, details["numéro"], ballot.Title, ballot.StartsOn is { } on ? new(ballot.StartsRaw, on, ballot.StartsPrecision!) : null, ballot.Status, details.GetValueOrDefault("type"),
             details.GetValueOrDefault("publication") == ScrutinsAssemblee.EveryName,
             [.. ScrutinsAssemblee.Positions.Select(p => new Tally(p.Position, int.TryParse(details.GetValueOrDefault(p.Position), out var published) ? published : null, votes.Count(v => v.Position == p.Position)))],
