@@ -73,6 +73,7 @@ export default async function OrganizationPage(props: Props) {
             {organization.sirenProof && <>{" · "}<Proofs ids={[organization.sirenProof]} about={`SIREN ${siren}`} /></>}
           </p>
         )}
+        {organization.sector && <p>Secteur {organization.sector}, {organization.sectorLevel === "probable" && "probable : "}{organization.sectorReason}{organization.sectorProof && <>{" · "}<Proofs ids={[organization.sectorProof]} about={`secteur ${organization.sector}`} /></>}</p>}
         {association && (
           <p>
             Association n° {association.number}{association.created && `, créée le ${showDay(association.created)}`}{association.closed && `, dissoute le ${showDay(association.closed)}`}.
@@ -152,7 +153,8 @@ export default async function OrganizationPage(props: Props) {
               <details className="more"><summary>Fichiers lus</summary><FilesRead files={accounts.files} /></details>
             </section>
           )}
-          <p><Link className="text-link" href={`/chemin?de=${id}`} prefetch={false}>Trouver le chemin vers une autre fiche</Link></p>
+          <p><Link className="text-link" href={`/liens/${id}`} prefetch={false}>Voir les fiches reliées</Link></p>
+        <p><Link className="text-link" href={`/chemin?de=${id}`} prefetch={false}>Trouver le chemin vers une autre fiche</Link></p>
           <ReportError path={`/organisations/${id}`} />
         </div>
         {(parents.length + children.length + formerParents.length + formerChildren.length + formerNames.length + replaces.length + replacedBy.length > 0 || names.length > 0 || organization.sameLegalUnit.length > 0) && (

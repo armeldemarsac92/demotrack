@@ -20,6 +20,10 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
 
     public Lookup? Names { get; init; }
 
+    // Les employeurs déclarés et ceux dont le secteur est connu.
+    public long? Employers { get; init; }
+    public long? Classified { get; init; }
+
     // Les fonctions qu'une annonce légale confirme.
     public long? Confirmed { get; init; }
 
@@ -38,12 +42,14 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
                 ORDER BY source, external_id, published_on DESC NULLS LAST, checked_at DESC, id) latest
             GROUP BY source ORDER BY source
             """, cancellationToken: token))).ToDictionary(v => v.Source, v => v.Rows);
-        var (people, names, organizations, unidentified, episodes, links) = await db.QuerySingleAsync<(long, long, long, long, long, long)>(new CommandDefinition($"""
+        var (people, names, organizations, unidentified, episodes, links, employers, classified) = await db.QuerySingleAsync<(long, long, long, long, long, long, long, long)>(new CommandDefinition($"""
             SELECT (SELECT count(*) FROM {schema}.person),
                 (SELECT count(DISTINCT lower(public.unaccent(split_part(given_names, ' ', 1) || ' ' || family_name))) FROM {schema}.person),
-                (SELECT count(*) FROM {schema}.org), (SELECT count(*) FROM {schema}.org WHERE NOT identified), (SELECT count(*) FROM {schema}.episode), (SELECT count(*) FROM {schema}.edge)
+                (SELECT count(*) FROM {schema}.org), (SELECT count(*) FROM {schema}.org WHERE NOT identified), (SELECT count(*) FROM {schema}.episode), (SELECT count(*) FROM {schema}.edge),
+                count(DISTINCT o.id), count(DISTINCT o.id) FILTER (WHERE o.sector IS NOT NULL)
+                FROM {schema}.episode e JOIN {schema}.org o ON o.id = e.org_id WHERE e.kind IN ('activité professionnelle', 'conseil', 'direction')
             """, commandTimeout: 0, cancellationToken: token));
-        return new(volumes, people, organizations, episodes, names == 0 ? 0 : Math.Round((double)people / names, 3), precision) { Unidentified = unidentified, Links = links };
+        return new(volumes, people, organizations, episodes, names == 0 ? 0 : Math.Round((double)people / names, 3), precision) { Unidentified = unidentified, Links = links, Employers = employers, Classified = classified };
     }
 
     internal string[] Problems(Measures? previous)
@@ -67,6 +73,8 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
         if (Names is { } found && found.Linked + found.Ambiguous + found.Unknown is > 0 and var all)
             foreach (var (part, now, before) in new[] { ("rattachés", found.Linked, previous?.Names?.Linked), ("ambigus", found.Ambiguous, previous?.Names?.Ambiguous), ("introuvables", found.Unknown, previous?.Names?.Unknown) })
                 Line($"  noms {part} ({(double)now / all:P1})", now, before);
+        if (Employers is > 0 and var declared)
+            Line($"Secteur connu ({(double)(Classified ?? 0) / declared:P1})", Classified ?? 0, previous?.Classified);
         Line("Épisodes", Episodes, previous?.Episodes);
         Line("  confirmés au BODACC", Confirmed ?? 0, previous?.Confirmed);
         Line("Liens", Links ?? 0, previous?.Links);
