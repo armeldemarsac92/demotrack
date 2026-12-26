@@ -43,8 +43,11 @@ internal sealed record PersonShown(Guid Id, string Name, string GivenNames, stri
 internal sealed record RecusalShown(Guid Id, string Title, string Office, string Text, DateShown? Signed, DateShown? End, string? Ended, string Url, string? Missing);
 // Une administration placée sous l'autorité d'un ministre, et chaque décret qui le dit.
 internal sealed record Authority(Guid Id, string Name, Succession[] Acts);
+// Ce qu'un texte a changé à cet organisme : création, suppression, remplacement ou rattachement. Newer : cet organisme est le nouveau service, ou celui qui est rattaché.
+// Effective : On est la date d'effet écrite dans le texte. Sinon c'est celle de sa publication.
+internal sealed record MoveShown(string Kind, bool Newer, Reference? Other, DateOnly On, bool Effective, string Act, Guid Proof);
 internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? SectorLevel, string? SectorReason, Guid? SectorProof, string? Siren, string? SirenLevel, Guid? SirenProof, Reference[] SameLegalUnit, bool Identified, bool Overridden, string[] Names,
-    LinkShown[] Parents, LinkShown[] Children, FormerLink[] FormerParents, FormerLink[] FormerChildren, Registered? Association, FormerName[] FormerNames, Succession[] Replaces, Succession[] ReplacedBy, Authority[] Under, Authority[] Over, Presence? Listed, long Total, EpisodeShown[] Episodes);
+    LinkShown[] Parents, LinkShown[] Children, FormerLink[] FormerParents, FormerLink[] FormerChildren, Registered? Association, FormerName[] FormerNames, Succession[] Replaces, Succession[] ReplacedBy, Authority[] Under, Authority[] Over, MoveShown[] Moves, Presence? Listed, long Total, EpisodeShown[] Episodes);
 // File et Sha256 : le fichier lu, que le repère situe. Son empreinte prouve qu'il n'a pas changé.
 // Elle atteste une fonction, un lien entre deux organismes, un changement de nom ou l'inscription d'une association.
 internal sealed record EvidenceShown(ProofShown Proof, string File, string Sha256, EpisodeShown? Episode, StatementShown? Statement)
@@ -197,6 +200,11 @@ internal static class Reads
                 JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
             WHERE e.kind = '{JorfPowers.Kind}' AND @id IN (e.from_id, e.to_id) ORDER BY 4 DESC, o.name, o.id, e.claim_id
             """, new { id }, cancellationToken: token))).ToArray();
+        var moves = (await db.QueryAsync<(string Kind, bool Newer, Guid Other, string Name, DateOnly On, bool Effective, string Act, Guid Proof)>(new CommandDefinition($"""
+            SELECT e.kind, e.from_id = @id, o.id, o.name, e.starts_on, c.attributes->>'{JorfMoves.Written}' = 'oui', c.attributes->>'acte', e.claim_id FROM {Live}.edge e JOIN core.claim c ON c.id = e.claim_id
+                JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
+            WHERE e.kind = ANY (@kinds) AND (e.from_id = @id OR e.to_id = @id AND e.kind = '{JorfMoves.Replacement}') ORDER BY e.starts_on DESC, e.kind, o.name, e.claim_id
+            """, new { id, kinds = JorfMoves.Kinds }, cancellationToken: token))).ToArray();
         // Le répertoire des associations, quand un seul numéro est rattaché.
         var associations = (await db.QueryAsync<Registered>(new CommandDefinition($"{Registrations} WHERE k.org_id = @id AND m.source = 'associations' {LatestEdition} LIMIT 2",
             new { id }, cancellationToken: token))).ToArray();
@@ -217,7 +225,7 @@ internal static class Reads
             $"SELECT id, name FROM {Live}.org WHERE siren = @Siren AND id <> @id ORDER BY name, id LIMIT {PageSize}", new { org.Siren, id }, cancellationToken: token));
         return new(id, org.Name, org.Kind, org.Sector, org.SectorLevel, org.SectorReason, org.SectorProof, org.Siren, org.Siren is null ? null : org.Deduced ? "probable" : "établi", sirenProof, [.. same.Select(s => new Reference(s.Id, s.Name))], org.Identified, org.Overridden, (string[]?)org.Names ?? [],
             Links(true), Links(false),
-            Former(true), Former(false), association, [.. renamings], Successors(true), Successors(false), Powers(true), Powers(false), listed is ({ } from, { } to, var current, { } first, { } last) ? new(from, to, current, [.. new[] { first, last }.Distinct()]) : null, org.Total,
+            Former(true), Former(false), association, [.. renamings], Successors(true), Successors(false), Powers(true), Powers(false), [.. moves.Select(m => new MoveShown(m.Kind, m.Newer, m.Other == id ? null : new(m.Other, m.Name), m.On, m.Effective, m.Act, m.Proof))], listed is ({ } from, { } to, var current, { } first, { } last) ? new(from, to, current, [.. new[] { first, last }.Distinct()]) : null, org.Total,
             await EpisodesAsync(db, $"""
                 WHERE e.org_id = @id ORDER BY s.state NOT IN ('en cours', 'à venir'),
                     CASE WHEN s.state IN ('en cours', 'à venir') THEN count(*) OVER (PARTITION BY s.state IN ('en cours', 'à venir'), lower(e.title)) END,
@@ -240,7 +248,7 @@ internal static class Reads
             return new(row.Shown, row.File, row.Sha256, (await EpisodesAsync(db, "WHERE e.id = @episode", new { episode = row.EpisodeId }, token))[0], null);
         var link = await db.QueryFirstOrDefaultAsync<LinkRow>(new CommandDefinition($"""
             SELECT d.url AS file, d.sha256, e.source, c.attributes->>'page' AS page, d.license, d.published_on AS editionOn, (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn,
-                e.locator, e.excerpt, e.kind, e.from_id AS fromId, a.name AS "from", e.to_id AS toId, b.name AS "to", e.starts_on AS startsOn, e.ends_on AS endsOn, e.label, c.attributes->>'nom_suivant' AS next
+                e.locator, e.excerpt, e.kind, e.from_id AS fromId, a.name AS "from", e.to_id AS toId, b.name AS "to", CASE WHEN c.attributes->>'{JorfMoves.Written}' IS DISTINCT FROM 'non' THEN e.starts_on END AS startsOn, e.ends_on AS endsOn, e.label, c.attributes->>'nom_suivant' AS next
             FROM {Live}.edge e JOIN core.document d ON d.id = e.document_id JOIN {Live}.org a ON a.id = e.from_id JOIN {Live}.org b ON b.id = e.to_id
             LEFT JOIN core.claim c ON c.id = e.claim_id WHERE e.claim_id = @id ORDER BY e.id LIMIT 1
             """, new { id }, cancellationToken: token));

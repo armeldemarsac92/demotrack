@@ -19,7 +19,6 @@ internal static partial class JorfMoves
     internal static readonly string[] Kinds = [Creation, Closing, Replacement, Attachment];
     private const int MostLines = 60;
     private const int MostCharacters = 8_000;
-    private const int MostPassages = 2;
     private const RegexOptions Options = RegexOptions.CultureInvariant | RegexOptions.IgnoreCase;
 
     private const string Instructions = """
@@ -92,7 +91,7 @@ internal static partial class JorfMoves
             yield return new(line, kind, body, other, item.GetProperty("date").GetString() is { } date && JorfReading.Holds(JorfReading.Plain(whole), JorfReading.Plain(date)) ? date : null);
 
             string? Name(string field) => item.GetProperty(field).GetString() is { } raw && Article().Replace(raw.Trim(' ', ',', ';', '.', ':', '«', '»', '"'), "") is { Length: > 5 and < 250 } name
-                && JorfReading.Said(name, whole, MostPassages) ? char.ToUpperInvariant(name[0]) + name[1..] : null;
+                && JorfReading.Said(name, whole, 1) ? char.ToUpperInvariant(name[0]) + name[1..] : null;
         }
     }
 

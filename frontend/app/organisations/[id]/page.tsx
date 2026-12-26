@@ -8,7 +8,7 @@ import { FilesRead } from "@/components/files";
 import { ContractRows, ContractYears } from "@/components/contracts";
 import { Clients, LobbyMeans, LobbyRows, LobbyYears } from "@/components/lobbying";
 import { ReportError } from "@/components/report";
-import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Link as ProvenLink, type Contracts, type Lobbies, type Authority, type Organization, type Reference, type Succession, type Accounts } from "@/lib/core";
+import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Link as ProvenLink, type Move, type Contracts, type Lobbies, type Authority, type Organization, type Reference, type Succession, type Accounts } from "@/lib/core";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string | string[] }> };
 
@@ -63,9 +63,26 @@ function Authorities({ items }: { items: Authority[] }) {
   );
 }
 
+// « Créé », « Remplacé par la direction B » : ce qu’un texte a changé à ce service.
+const changes: Record<string, [string, string]> = { "création": ["Créé", ""], suppression: ["Supprimé", ""], remplacement: ["A remplacé", "Remplacé par"], "rattachement par texte": ["Rattaché à", ""] };
+
+function Moves({ items }: { items: Move[] }) {
+  return (
+    <ul className="hierarchy">
+      {items.map((move) => (
+        <li key={`${move.proof} ${move.newer}`}>
+          {changes[move.kind][move.newer ? 0 : 1]}{move.other && <> <Link className="text-link" href={`/organisations/${move.other.id}`} prefetch={false}>{move.other.name}</Link></>}
+          {move.effective ? ` le ${showDay(move.on)}` : `, par un texte publié le ${showDay(move.on)}`}
+          <p className="proof-links"><FileText size={15} aria-hidden="true" /><Link className="text-link" href={`/preuves/${move.proof}`} prefetch={false}>{move.act}</Link></p>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export default async function OrganizationPage(props: Props) {
   const { organization, page } = await read(props);
-  const { id, name, kind, siren, association, parents, children, formerParents, formerChildren, formerNames, replaces, replacedBy, under, over, listed, episodes, total } = organization;
+  const { id, name, kind, siren, association, parents, children, formerParents, formerChildren, formerNames, replaces, replacedBy, under, over, moves, listed, episodes, total } = organization;
   const [declared, served, awarded, won, accounts] = page === 1 ? await Promise.all([
     readCore<Lobbies>(`organismes/${id}/lobbying?limite=3`), readCore<Lobbies>(`organismes/${id}/lobbying?role=client&limite=3`),
     readCore<Contracts>(`organismes/${id}/marches?limite=3`), readCore<Contracts>(`organismes/${id}/marches?role=titulaire&limite=3`),
@@ -175,13 +192,14 @@ export default async function OrganizationPage(props: Props) {
         <p><Link className="text-link" href={`/chemin?de=${id}`} prefetch={false}>Trouver le chemin vers une autre fiche</Link></p>
           <ReportError path={`/organisations/${id}`} />
         </div>
-        {(parents.length + children.length + formerParents.length + formerChildren.length + formerNames.length + replaces.length + replacedBy.length + under.length + over.length > 0 || names.length > 0 || organization.sameLegalUnit.length > 0) && (
+        {(parents.length + children.length + formerParents.length + formerChildren.length + formerNames.length + replaces.length + replacedBy.length + under.length + over.length + moves.length > 0 || names.length > 0 || organization.sameLegalUnit.length > 0) && (
           <aside className="profile-sidebar" aria-label="Organisation">
             {formerNames.length > 0 && <><h2>Anciens noms</h2><ul className="hierarchy">{formerNames.map((former) => <li key={former.until}>{former.name}<p className="note">{former.from ? `Du ${showDay(former.from)} au ${showDay(former.until)}` : `Jusqu’au ${showDay(former.until)}`}</p><p className="proof-links"><FileText size={15} aria-hidden="true" /><Link className="text-link" href={`/preuves/${former.id}`} prefetch={false}>Pièce<span className="visually-hidden"> : {former.name}</span></Link></p></li>)}</ul><p className="note"><a className="text-link" href={`https://annuaire-entreprises.data.gouv.fr/entreprise/${siren}`} rel="noreferrer">Base SIRENE, Insee</a></p></>}
             {replacedBy.length > 0 && <><h2>Remplacée par</h2><Links items={replacedBy} /></>}
             {replaces.length > 0 && <><h2>Remplace</h2><Links items={replaces} /></>}
             {parents.length > 0 && <><h2>Rattaché à</h2><Links items={parents} /></>}
             {children.length > 0 && <><h2>Services rattachés ({children.length})</h2><Links items={children} /></>}
+            {moves.length > 0 && <><h2>Créations, fusions et rattachements</h2><Moves items={moves} /></>}
             {under.length > 0 && <><h2>Sous l’autorité de</h2><Authorities items={under} /></>}
             {over.length > 0 && <><h2>Administrations sous son autorité ({over.length})</h2><Authorities items={over} /></>}
             {formerParents.length > 0 && <><h2>Auparavant rattaché à</h2><Links items={formerParents} /></>}
