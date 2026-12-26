@@ -84,7 +84,9 @@ internal static class Edges
             foreach (var (f, from, to) in same.OrderByDescending(f => f.Fact.LastSeen).ThenBy(f => f.Fact.Id))
             {
                 // Un fait daté sans fin, comme une succession, ne vaut que pour son année.
-                var years = Years(f.StartsOn, f.EndsOn, f.FirstSeen, f.LastSeen, f.StartsOn is not null).Where(known.Add).ToArray();
+                // Un décret sans date d'effet vaut pour l'année où il paraît, pas pour celle de l'archive qui le contient.
+                var on = f.StartsOn ?? SourceDate.Parse(f.Attributes.GetValueOrDefault("publié_le"))?.Value;
+                var years = Years(on, f.EndsOn, f.FirstSeen, f.LastSeen, on is not null).Where(known.Add).ToArray();
                 if (first || years.Length > 0)
                     yield return new Edge(first ? Ids.From(["lien", f.Kind, from.ToString(), to.ToString(), .. f.Attributes.GetValueOrDefault("texte") is { } act ? new[] { act } : []]) : Ids.From("lien", f.Id.ToString(), from.ToString(), to.ToString()), f.Kind, false, from, false, to, null, f.StartsOn, f.EndsOn, null, f, years);
                 first = false;
