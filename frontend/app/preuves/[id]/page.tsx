@@ -8,7 +8,7 @@ import { capital, explain, isId, readCore, showDate, showDay, showPeriod, source
 export const metadata = { title: "Pièce", robots: { index: false } };
 
 // Du premier organisme vers le second.
-const verbs: Record<string, string> = { rattachement: "dépend de", classement: "est classé dans", "ministère": "dépend du", succession: "a remplacé" };
+const verbs: Record<string, string> = { rattachement: "dépend de", classement: "est classé dans", "ministère": "dépend du", succession: "a remplacé", "autorité": "est placé sous l’autorité de" };
 
 export default async function ProofPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;

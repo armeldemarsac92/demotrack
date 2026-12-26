@@ -22,6 +22,9 @@ internal sealed record Episode(Guid Id, Guid Person, Guid? Org, Guid? Other, str
 // Un fait rattaché à ses fiches. Acts : l'acte dont il vient, ou ceux qu'il cite.
 internal sealed record Placed(Fact Fact, Guid Person, bool Established, Guid? Org, string? OrgLabel, Guid? Other, IReadOnlyList<string> Acts, string? Ministry)
 {
+    // La pièce ne nomme pas l'organisme : il manque, ou il est déduit de la fonction.
+    internal bool Deduced { get; init; }
+    internal bool Unnamed => Org is null || Deduced;
     internal string Function { get; } = Candidate.Comparable(Fact.Title ?? Fact.Kind);
     internal When? Start => Fact.StartsOn is { } on ? new(Fact.StartsRaw, on, Fact.StartsPrecision!) : null;
     internal When? End => Fact.EndsOn is { } on ? new(Fact.EndsRaw, on, Fact.EndsPrecision!) : null;
@@ -54,7 +57,7 @@ internal static class Episodes
     {
         var episodes = new List<List<Placed>>();
         var older = new List<(Placed Old, Placed Current)>();
-        foreach (var group in facts.GroupBy(f => (f.Org, f.Function, f.Other)))
+        foreach (var group in facts.GroupBy(f => (f.Org, f.Function, f.Other, f.Deduced)))
         {
             // Un enregistrement corrigé par sa source : seule la dernière version donne ses dates.
             var versions = group.GroupBy(f => (f.Fact.Source, f.Fact.Key))
@@ -79,7 +82,7 @@ internal static class Episodes
 
     // Le seul épisode que ce fait ne contredit pas. Plusieurs possibles : aucun.
     private static List<Placed>? Matching(List<List<Placed>> episodes, Placed fact) =>
-        episodes.Where(e => e.All(f => !Contradicts(f, fact)) && (fact.Org is not null || e.Any(f => f.Start is not null && fact.Start is not null || SameAct(f, fact))))
+        episodes.Where(e => e.All(f => !Contradicts(f, fact)) && (!fact.Unnamed || e.Any(f => f.Start is not null && fact.Start is not null || SameAct(f, fact))))
             .Take(2).ToArray() is [var only] ? only : null;
 
     // Une fin de fonctions termine la dernière nomination qui la précède, si aucune fin n'est déjà attestée.
@@ -103,8 +106,8 @@ internal static class Episodes
     // et au moins la moitié des autres mots de son organisme. Chacun doit être le meilleur choix de l'autre.
     private static void JoinCitedActs(List<List<Placed>> episodes)
     {
-        var pairs = (from citing in episodes where citing[0].Org is not null && citing.Any(f => f.Acts.Count > 0)
-                     from act in episodes where act[0].Org is null && citing.Any(c => act.Any(a => SameAct(a, c))) && !citing.Any(c => act.Any(a => Contradicts(a, c)))
+        var pairs = (from citing in episodes where !citing[0].Unnamed && citing.Any(f => f.Acts.Count > 0)
+                     from act in episodes where act[0].Unnamed && citing.Any(c => act.Any(a => SameAct(a, c))) && !citing.Any(c => act.Any(a => Contradicts(a, c)))
                      let share = Share(citing[0], act[0]) where share >= 0.5 select (citing, act, share)).ToArray();
         foreach (var (citing, act, share) in pairs.Where(p => pairs.Count(o => (o.citing == p.citing || o.act == p.act) && o.share >= p.share) == 1))
             Join(episodes, citing, act);
@@ -112,17 +115,20 @@ internal static class Episodes
 
     // Une pièce qui ne nomme pas l'organisme à part (« ministre de l'intérieur ») dit la même fonction que celle qui a commencé
     // au même moment, si l'une et l'autre emploient les mêmes mots. Entre plusieurs candidates
-    // du même organisme, celle au début le plus précis. Entre plusieurs organismes, aucune.
+    // du même organisme, celle au début le plus précis, puis le plus proche. Entre plusieurs organismes, celui déduit de la fonction, sinon aucun.
+    // Un acte déjà réuni à une ligne d'annuaire sans date suit la même règle, dans son seul organisme.
     private static void JoinSameStart(List<List<Placed>> episodes)
     {
-        foreach (var bare in episodes.Where(e => e[0].Org is null).OrderBy(e => e.Min(f => f.Fact.Id)).ToArray())
+        foreach (var bare in episodes.Where(e => e[0].Unnamed || e.All(f => f.Start is null) && e.Any(f => f.Signed is not null && !f.EndsOffice)).OrderBy(e => e.Min(f => f.Fact.Id)).ToArray())
         {
-            var found = (from named in episodes where named[0].Org is not null && named.Any(n => bare.Any(b => StartTogether(n, b))) && !named.Any(n => bare.Any(b => Contradicts(n, b)))
-                         let share = named[0].Function == bare[0].Function ? 1 : Covered(bare[0], named[0]) < 2 / 3.0 ? 0 : Share(named[0], bare[0]) where share >= 0.5 select (named, share)).ToArray();
+            var found = (from named in episodes where named != bare && !named[0].Unnamed && (bare[0].Unnamed || named[0].Org == bare[0].Org) && named.Any(n => bare.Any(b => StartTogether(n, b))) && !named.Any(n => bare.Any(b => Contradicts(n, b)))
+                         let share = (named[0].Org == bare[0].Org ? 1 : 0) + (named[0].Function == bare[0].Function ? 1 : Covered(bare[0], named[0]) < 2 / 3.0 ? -1 : Share(named[0], bare[0])) where share >= 0.5 select (named, share)).ToArray();
             if (found.Where(f => f.share == found.Max(o => o.share)).GroupBy(f => f.named[0].Org).ToArray() is [var same])
-                Join(episodes, same.MinBy(f => (f.named.Min(n => n.Start?.Rank ?? 3), f.named.Min(n => n.Fact.Id))).named, bare);
+                Join(episodes, found.Where(f => f.named[0].Org == same.Key).MinBy(f => f.named.Where(n => n.Start is not null).Min(n => (n.Start!.Rank, Far(n.Start.On, bare), n.Fact.Id))).named, bare);
         }
     }
+
+    private static int Far(DateOnly start, List<Placed> bare) => bare.Min(b => Began(b) is { } began ? Math.Abs(began.On.DayNumber - start.DayNumber) : int.MaxValue);
 
     // Un acte de nomination est signé au plus un mois avant ou après la prise de fonctions.
     private static bool StartTogether(Placed named, Placed bare) => named.Start is { } start && !bare.EndsOffice
@@ -150,7 +156,7 @@ internal static class Episodes
 
     private static Episode Assemble(List<Placed> facts)
     {
-        var ordered = facts.OrderBy(f => f.Org is null).ThenBy(f => f.Start?.Rank ?? 3).ThenBy(f => f.Fact.Id).ToArray();
+        var ordered = facts.OrderBy(f => f.Org is null).ThenBy(f => f.Deduced).ThenBy(f => f.Start?.Rank ?? 3).ThenBy(f => f.Fact.Id).ToArray();
         var shown = ordered[0];
         return new(Ids.From("épisode", facts.Min(f => f.Fact.Id).ToString()), shown.Person, shown.Org, shown.Other, shown.Fact.Kind, shown.Fact.Title ?? shown.Fact.Kind,
             Best(f => f.Start), Best(f => f.End), facts.Min(f => f.FirstSeen), facts.Max(f => f.LastSeen), facts.Any(f => f.Established),
@@ -163,7 +169,7 @@ internal static class Episodes
     {
         yield return "personne";
         yield return "fonction";
-        if (fact.Org is not null)
+        if (!fact.Unnamed)
             yield return "organisme";
         if (fact.Fact.StartsOn is not null)
             yield return "début";

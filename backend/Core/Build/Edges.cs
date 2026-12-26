@@ -72,10 +72,10 @@ internal static class Edges
             .. held.Where(e => e.Other is { } other && other != e.Person).Select(e => Of(e, "travaille pour", true, e.Other!.Value)),
             // Un ancien nom relie une fiche à elle-même : il se publie, se prouve et se retire comme les autres liens.
             .. renamings.Select(r => new Edge(Ids.From("lien", r.Fact.Id.ToString(), r.Card.ToString()), r.Fact.Kind, false, r.Card, false, r.Card, r.Fact.Title, r.Fact.StartsOn, r.Fact.EndsOn, null, r.Fact, [])),
-            // Du service vers celui dont il dépend. Le même lien lu plusieurs fois garde, pour chaque année, sa pièce la plus récente.
+            // Du service vers celui dont il dépend. Le même lien lu plusieurs fois garde, pour chaque année, sa pièce la plus récente. Chaque décret d'attributions reste.
             .. facts.Where(f => f.PersonId is null && (f.Attributes.GetValueOrDefault("siret") is not { } seat || closed[seat].Any(on => Math.Abs(on!.Value.DayNumber - f.StartsOn?.DayNumber ?? int.MaxValue) <= 31))).Select(f => (Fact: f, From: Card(f.OrgId, f, "siren"), To: Card(f.OtherOrgId, f, "siren_remplacé")))
                 .Where(f => f is { From: not null, To: not null }).Select(f => (f.Fact, From: f.From!.Value, To: f.To!.Value))
-                .Where(f => f.From != f.To).GroupBy(f => (f.Fact.Kind, f.From, f.To)).SelectMany(Yearly)
+                .Where(f => f.From != f.To).GroupBy(f => (f.Fact.Kind, f.From, f.To, Act: f.Fact.Attributes.GetValueOrDefault("texte"))).SelectMany(Yearly)
         ];
 
         static IEnumerable<Edge> Yearly(IEnumerable<(Fact Fact, Guid From, Guid To)> same)
@@ -86,7 +86,7 @@ internal static class Edges
                 // Un fait daté sans fin, comme une succession, ne vaut que pour son année.
                 var years = Years(f.StartsOn, f.EndsOn, f.FirstSeen, f.LastSeen, f.StartsOn is not null).Where(known.Add).ToArray();
                 if (first || years.Length > 0)
-                    yield return new Edge(first ? Ids.From("lien", f.Kind, from.ToString(), to.ToString()) : Ids.From("lien", f.Id.ToString(), from.ToString(), to.ToString()), f.Kind, false, from, false, to, null, f.StartsOn, f.EndsOn, null, f, years);
+                    yield return new Edge(first ? Ids.From(["lien", f.Kind, from.ToString(), to.ToString(), .. f.Attributes.GetValueOrDefault("texte") is { } act ? new[] { act } : []]) : Ids.From("lien", f.Id.ToString(), from.ToString(), to.ToString()), f.Kind, false, from, false, to, null, f.StartsOn, f.EndsOn, null, f, years);
                 first = false;
             }
         }

@@ -36,7 +36,7 @@ const uses: Record<string, string> = {
   "parlement-europeen": "Les eurodéputés représentant la France, actuels et anciens, avec leurs mandats, leurs fonctions, leurs groupes et leurs commissions. L’appartenance à un parti national ou à un intergroupe n’est pas reprise.",
   "assemblee-questions": "Les questions des députés au Gouvernement depuis juin 2017, avec le ministre interrogé, le sujet et la date de la réponse. Leur texte se lit sur le site officiel.",
   "senat-questions": "Les questions des sénateurs au Gouvernement depuis 1978, avec le ministre interrogé, le sujet et la date de la réponse. Leur texte se lit sur le site officiel.",
-  jorf: "Les nominations publiées, avec leur date et le texte exact.",
+  jorf: "Les nominations publiées, avec leur date et le texte exact. Les décrets d’attributions, qui placent des administrations sous l’autorité d’un ministre.",
   rne: "Sert seulement à mesurer notre précision et à savoir quels noms sont courants. Aucune fiche n’en vient.",
 };
 
