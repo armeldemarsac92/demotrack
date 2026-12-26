@@ -334,7 +334,7 @@ public sealed class SharedActivitiesTests
     {
         await using var fixture = await Fixture.CreateAsync();
         await DeliverAsync(fixture, Concerts);
-        await fixture.ReadAsync<int>($"UPDATE core.activity SET status = '{Demotrack.Core.Sources.Deposit.Cancelled}' WHERE record_key = 'c2' RETURNING 1");
+        await fixture.ReadAsync<int>($"UPDATE core.activity SET status = '{Demotrack.Core.Reading.Activity.Cancelled}' WHERE record_key = 'c2' RETURNING 1");
         await fixture.BuildAsync();
         Assert.Equal(1, Assert.Single(await fixture.ReadAsync<int>("SELECT unnest(counts) FROM live.role_held WHERE role = 'salle'")));
     }
