@@ -426,6 +426,14 @@ public sealed class ApiTests
                 Assert.Equal(0, (await ListAsync($"passages?{other}")).GetProperty("total").GetInt64());
         }
 
+        // Une retraite, une période sans emploi ou une suppléance n'est pas une fonction exercée (#395).
+        foreach (var (kind, title) in new[] { ("activité professionnelle", "RETRAITE"), ("activité professionnelle", "Demandeuse d'emploi"), ("activité professionnelle", "Contrat de sécurisation professionnelle"), ("suppléance", "Consultante") })
+        {
+            await db.ExecuteAsync("UPDATE live.episode SET kind = @kind, title = @title WHERE title = 'Consultante'", new { kind, title });
+            Assert.Equal(0, (await ListAsync("passages")).GetProperty("total").GetInt64());
+            await db.ExecuteAsync("UPDATE live.episode SET kind = 'activité professionnelle', title = 'Consultante' WHERE title = @title", new { title });
+        }
+
         // Le répertoire ne date pas les personnes : l'ordre reste inconnu.
         await db.ExecuteAsync("UPDATE live.episode SET title = 'Directrice de cabinet' WHERE title = 'Directrice'; UPDATE live.episode SET kind = 'représentation d''intérêts', starts_on = NULL WHERE title = 'Consultante'");
         var both = Assert.Single((await ListAsync("passages?sens=cabinet-lobbying")).GetProperty("items").EnumerateArray());

@@ -13,6 +13,7 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Fusions et intercommunalités : trois exemples.
 - Historique SIRENE : douze organismes, dont Orange, Engie et le Crédit du Nord.
 - Scrutins de l'Assemblée : cinq, dont celui du 3 juillet 2012, où Marie-Arlette Carlotti figure parmi les non-votants.
+- Réunions de l'Assemblée : cinq, dont trois de la commission des affaires sociales. Dominique Voynet est présente à l'une, absente à une autre, et la troisième n'a pas de liste.
 - Textes de loi : deux, dont la loi du 28 avril 2025 sur la sûreté dans les transports, présentée par Philippe Tabarot et rapportée par Nadine Bellurot.
 - Amendements : trois, dont un du Gouvernement et un de Dominique Voynet, avec les textes qu'ils modifient.
 - Scrutins du Sénat : deux, dont un où le résultat et la liste des noms diffèrent d'une voix.

@@ -15,8 +15,11 @@ internal static class Passages
 {
     private const string ToPublic = "prive-public", Lobbying = "cabinet-lobbying";
 
+    private const string Idle = @"^\W*(en )?((pré-?)?retrait|pensions? (de retraite|civile)|(indemnités? )?ch[oô]mage|demandeu[rs]e?s?\M|(en )?recherche d.emploi|sans emploi|contrat de s[ée]curisation professionnel)";
+
     // Un mandat ou une collaboration parlementaire est public, quel que soit l'organisme rapproché. Une nomination par l'État l'est aussi quand l'organisme n'est pas lu.
     // Siéger au conseil d'un organisme, être membre d'un groupe ou détenir une part n'est pas un emploi.
+    // Un suppléant qui n'a pas siégé n'a pas exercé. Une retraite ou une période sans emploi, parfois déclarée comme une activité, n'en est pas une.
     // Until : la fin écrite, sinon la dernière pièce qui dit la fonction exercée. Held : jusqu'où la personne exerçait déjà dans le même secteur.
     private const string Steps = $$"""
         SELECT s.*, max(coalesce(ends_on, 'infinity')) OVER (PARTITION BY person_id, sector ORDER BY since, id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS held
@@ -26,7 +29,7 @@ internal static class Passages
                 CASE WHEN e.kind = 'fonction gouvernementale' THEN 'gouvernement' WHEN e.kind IN ('mandat', 'mandat électif') THEN 'mandat' WHEN e.kind = 'collaboration parlementaire' THEN 'parlement'
                     WHEN concat_ws(' ', e.title, o.name) ~* '\mcabinet\M' THEN 'cabinet' ELSE 'administration' END AS office
             FROM {{Database.Live}}.episode e LEFT JOIN {{Database.Live}}.org o ON o.id = e.org_id
-            WHERE e.kind NOT IN ('fonction parlementaire', 'participation financière', 'direction')) s
+            WHERE e.kind NOT IN ('fonction parlementaire', 'participation financière', 'direction', 'suppléance') AND coalesce(e.title, '') !~* '{{Idle}}') s
         """;
 
     // Toutes les pièces ne tiennent à cet organisme que par un rattachement probable.
