@@ -216,15 +216,18 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
 
         Step("recherche");
         // Une fiche se trouve par chacune de ses écritures, une personne aussi par ses fonctions.
-        var names = matching.Cards.SelectMany((card, i) => card.Select(m => mentions[m.Mention]).SelectMany(p => Texts("personne", personIds[i], 1f,
-                p.RawName, $"{p.GivenNames} {p.FamilyName}", p.UsageName is null ? null : $"{p.GivenNames} {p.UsageName}")))
-            .Concat(organizations.SelectMany((card, i) => card.Members.SelectMany(m => Texts("organisme", orgIds[i], 1f,
-                m.Mention.Label, m.Mention.Attributes.GetValueOrDefault("sigle"), m.Mention.Attributes.GetValueOrDefault("anciens_noms")))))
-            .Concat(renamings.SelectMany(past => Texts("organisme", past.Card, 0.9f, past.Fact.Title)));
-        var offices = episodes.SelectMany(e => Texts("personne", e.Person, 0.5f, e.Org is { } org ? $"{e.Title}, {shownOrgs[org]}" : e.Title));
+        // Fiche par fiche : garder toutes les écritures en mémoire demandait plusieurs gigaoctets.
+        var offices = episodes.ToLookup(e => e.Person);
+        var former = renamings.ToLookup(past => past.Card, past => past.Fact.Title);
+        var entries = matching.Cards.Select((card, i) => card.Select(m => mentions[m.Mention]).SelectMany(p => Texts("personne", personIds[i], 1f,
+                p.RawName, $"{p.GivenNames} {p.FamilyName}", p.UsageName is null ? null : $"{p.GivenNames} {p.UsageName}"))
+                .Concat(offices[personIds[i]].SelectMany(e => Texts("personne", e.Person, 0.5f, e.Org is { } org ? $"{e.Title}, {shownOrgs[org]}" : e.Title))))
+            .Concat(organizations.Select((card, i) => card.Members.SelectMany(m => Texts("organisme", orgIds[i], 1f,
+                m.Mention.Label, m.Mention.Attributes.GetValueOrDefault("sigle"), m.Mention.Attributes.GetValueOrDefault("anciens_noms")))
+                .Concat(former[orgIds[i]].SelectMany(title => Texts("organisme", orgIds[i], 0.9f, title)))));
         await WriteAsync("search_entry", ["kind", "entity_id", "text", "normalized", "weight"],
-            names.Concat(offices).Where(e => e.Normalized != "").GroupBy(e => (e.Kind, e.Id, e.Normalized))
-                .Select(g => g.OrderByDescending(e => e.Weight).ThenBy(e => e.Text, StringComparer.Ordinal).First())
+            entries.SelectMany(card => card.Where(e => e.Normalized != "").GroupBy(e => e.Normalized)
+                .Select(g => g.OrderByDescending(e => e.Weight).ThenBy(e => e.Text, StringComparer.Ordinal).First()))
                 .Select(e => new object?[] { e.Kind, e.Id, e.Text, e.Normalized, e.Weight }));
 
         await WriteAsync("person_redirect", ["old_id", "person_id"], redirects["person"].Select(r => new object?[] { r.Old, r.Card }));
