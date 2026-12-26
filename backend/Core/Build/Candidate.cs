@@ -18,6 +18,8 @@ internal sealed partial record Candidate(Guid Id)
     internal string? Ministry { get; init; }
     internal IReadOnlyList<string> Organizations { get; init; } = [];
     internal IReadOnlyList<string> Offices { get; init; } = [];
+    // Les mots de ses fonctions et de leurs organismes. Le plus rare que deux mentions partagent dit si elles parlent du même métier.
+    internal IReadOnlyList<string> Words { get; init; } = [];
     // La fonction occupée jusque-là, quand la mention la cite.
     internal string? PreviousOffice { get; init; }
     internal int? FirstYear { get; init; }
@@ -32,8 +34,11 @@ internal sealed partial record Candidate(Guid Id)
         // Un corps est ce qu'une source donne comme grade. Une qualité n'en est un que si elle est écrite pareil.
         var corps = inputs.People.Select(p => ReadCorps(p.Attributes.GetValueOrDefault("grade"))).OfType<string>().ToHashSet(StringComparer.Ordinal);
         var facts = inputs.Facts.Where(f => f.PersonId is not null).ToLookup(f => f.PersonId!.Value);
+        var known = new Dictionary<string, string>(StringComparer.Ordinal);
         return [.. inputs.People.Select(person =>
         {
+            var held = facts[person.Id].Where(f => f.OrgId is { } org && organizations.ContainsKey(org)).Select(f => organizations[f.OrgId!.Value]).Distinct().ToArray();
+            var offices = facts[person.Id].Select(f => f.Title).OfType<string>().Select(Office).Distinct().ToArray();
             var years = facts[person.Id].SelectMany(f => new[] { f.StartsOn?.Year, f.EndsOn?.Year, Year(f.Attributes, "signé_le") })
                 .Append(Year(person.Attributes, "déposée_le")).OfType<int>().ToArray();
             var quality = person.Attributes.GetValueOrDefault("qualité");
@@ -49,26 +54,38 @@ internal sealed partial record Candidate(Guid Id)
                     .OfType<string>().SelectMany(t => t.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Distinct()],
                 Corps = ReadCorps(person.Attributes.GetValueOrDefault("grade")) ?? (ReadCorps(quality) is { } read && corps.Contains(read) ? read : null),
                 Ministry = person.Attributes.GetValueOrDefault("ministère"),
-                Organizations = [.. facts[person.Id].Where(f => f.OrgId is not null).Select(f => organizations[f.OrgId!.Value]).Distinct()],
-                Offices = [.. facts[person.Id].Select(f => f.Title).OfType<string>().Select(Comparable).Distinct()],
-                PreviousOffice = previous is null ? null : Comparable(previous),
+                Organizations = held, Offices = offices,
+                Words = [.. offices.Concat(held.Select(Singular)).SelectMany(t => t.Split(' ')).Where(w => w.Length > 2 && !w.Any(char.IsDigit)).Distinct().Select(Share)],
+                PreviousOffice = previous is null ? null : Office(previous),
                 FirstYear = years.Length == 0 ? null : years.Min(), LastYear = years.Length == 0 ? null : years.Max()
             };
         })];
+
+        // Des millions de mentions répètent les mêmes mots : une seule copie de chacun.
+        string Share(string word)
+        {
+            if (!known.TryGetValue(word, out var copy))
+                known.Add(word, copy = word);
+            return copy;
+        }
     }
 
     private static int? Year(IReadOnlyDictionary<string, string> attributes, string name) => SourceDate.Parse(attributes.GetValueOrDefault(name))?.Value?.Year;
 
     // Deux écritures d'un même libellé : sans casse, accents, ponctuation, mots de liaison ni marque du féminin.
-    internal static string Comparable(string text) => string.Join(' ', Words(text));
+    internal static string Comparable(string text) => string.Join(' ', Split(text));
 
-    private static IEnumerable<string> Words(string text) => Names.Label(text).Split(' ').Where(w => w.Length > 0 && !Small.Contains(w)).Select(word =>
+    // Un arrêté qui nomme plusieurs personnes écrit la fonction au pluriel.
+    internal static string Office(string title) => Singular(Comparable(title));
+    private static string Singular(string text) => string.Join(' ', text.Split(' ').Select(w => w.Length > 3 && w[^1] == 's' ? w[..^1] : w));
+
+    private static IEnumerable<string> Split(string text) => Names.Label(text).Split(' ').Where(w => w.Length > 0 && !Small.Contains(w)).Select(word =>
         Feminine.FirstOrDefault(f => word.Length > f.Ending.Length + 1 && word.EndsWith(f.Ending, StringComparison.Ordinal)) is { Ending: { } ending, Neutral: var neutral }
             ? word[..^ending.Length] + neutral : word);
 
     // Le corps, sans la classe, le grade ni la position : ils changent au cours d'une carrière.
     private static string? ReadCorps(string? grade) => grade is null ? null
-        : string.Join(' ', Words(Position().Split(grade)[0]).Where(w => !Grades.Contains(w) && !w.Any(char.IsDigit))) is { Length: > 0 } corps ? corps : null;
+        : string.Join(' ', Split(Position().Split(grade)[0]).Where(w => !Grades.Contains(w) && !w.Any(char.IsDigit))) is { Length: > 0 } corps ? corps : null;
 
     private static readonly (string Ending, string Neutral)[] Feminine =
         [("trice", "teur"), ("euse", "eur"), ("eure", "eur"), ("ente", "ent"), ("ocate", "ocat"), ("ere", "er"), ("ale", "al"), ("effe", "ef"), ("ointe", "oint"), ("ante", "ant"), ("strate", "strat"), ("fete", "fet"), ("ee", "e")];

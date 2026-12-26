@@ -48,7 +48,7 @@ public sealed class EpisodesTests
     [Fact]
     public void TheMostPreciseDateIsKeptAndDatesThatDisagreeSeparate()
     {
-        var facts = new[] { At("Député", "2017", null), At("Députée", "2017-06-18", "2022-06"), At("Député", "2017-06", "2022-06-21"), At("Député", "2022-06-22", null) };
+        var facts = new[] { At("Député", "2017", null, declared: "2018-01-10"), At("Députée", "2017-06-18", "2022-06"), At("Député", "2017-06", "2022-06-21"), At("Député", "2022-06-22", null) };
         var episodes = Episodes.Build(facts).OrderBy(e => e.Start!.On).ToArray();
         Assert.Equal([("2017-06-18", "2022-06-21", 3), ("2022-06-22", null, 1)], episodes.Select(e => (e.Start!.Raw, e.End?.Raw, e.Proofs.Length)));
         // L'ordre reçu ne compte pas.
@@ -91,6 +91,18 @@ public sealed class EpisodesTests
         Assert.Equal(["ACTE1", "ACTE2", "ACTE3"], episodes.Select(e => e.Proofs[^1].Fact.Key));
         Assert.Equal([2, 2, 1], episodes.Select(e => e.Proofs.Length));
         Assert.Equal(episodes.Select(e => e.Id).Order(), Episodes.Build(facts.Reverse()).Select(e => e.Id));
+    }
+
+    // Une déclaration de 2024 donne une fin, un registre tenu à jour dit en 2026 que le mandat court encore. Une déclaration de 2025 sans fin ne dit rien.
+    [Theory]
+    [InlineData(null, null, 2)]
+    [InlineData("2025-01-10", null, 1)]
+    [InlineData(null, "2024-09-30", 1)]
+    public void AnUpToDateRegisterOutweighsADeclaredEnd(string? declared, string? ends, int expected)
+    {
+        var episodes = Episodes.Build([At("Député", "2024-07-16", ends, declared), At("Député", "2024-07", "2024-09", "2024-09-20")]);
+        Assert.Equal(expected, episodes.Length);
+        Assert.Equal(expected == 2, episodes.Any(e => e.End is null));
     }
 
     [Fact]
@@ -141,7 +153,8 @@ public sealed class EpisodesTests
         return placed with { Fact = placed.Fact with { Key = act } };
     }
 
-    private Placed At(string title, string? starts, string? ends) => Place(title, "Direction des archives", [], new Dictionary<string, string>(), starts, ends);
+    private Placed At(string title, string? starts, string? ends, string? declared = null) =>
+        Place(title, "Direction des archives", [], declared is null ? [] : new() { ["déclaré_le"] = declared }, starts, ends);
 
     private Placed Place(string title, string? org, string[] acts, Dictionary<string, string> attributes, string? starts = null, string? ends = null)
     {
