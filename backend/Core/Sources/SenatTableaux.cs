@@ -92,9 +92,11 @@ internal sealed class SenatTableaux : Source
                     {
                         Kind = "organe parlementaire", Identifiers = [new("senat:groupe", code)], Attributes = Attributes(("type", Assemblee.Group))
                     };
-                if (seen.Add($"{id}:{row("Id appartenance")}"))
+                // Une appartenance ancienne n'a parfois pas de date de début : les périodes « Membre », datées, la remplacent.
+                var dated = row("Date de début d'appartenance") is not null;
+                if (dated && seen.Add($"{id}:{row("Id appartenance")}"))
                     yield return Fact("memgrppol", "Id appartenance", "fonction parlementaire", group, "Membre", "Date de début d'appartenance", "Date de fin d'appartenance");
-                if (row("Nom court fonction") is { } title and not "Membre")
+                if (row("Nom court fonction") is { } title && (!dated || title != "Membre"))
                     yield return Fact("fonmemgrppol", "Id fonction occupée", "fonction parlementaire", group, title, "Date de début de la fonction", "Date de fin de la fonction");
             }
 

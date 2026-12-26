@@ -38,6 +38,8 @@ public sealed class SenatTableauxTests
         var groups = rows.OfType<Claim>().Where(c => c.Person!.RawName == "Bruno Retailleau").ToArray();
         Assert.Contains(groups, c => c.Title == "Membre" && c.Org!.Identifiers.Single() == new Identifier("senat:groupe", "UMP") && c.Starts?.Value is not null);
         Assert.Contains(groups, c => c.Title == "Président");
+        // Yvon Collin : une appartenance sans date de début, mais « Membre » depuis le 4 octobre 2011.
+        Assert.Equal([null, "2008-10-02", "2011-10-04"], rows.OfType<Claim>().Where(c => c.Person!.FamilyName == "Collin").Select(c => c.Starts?.Raw[..10]).Order());
         Assert.Equal(rows.OfType<Claim>().Count(), rows.OfType<Claim>().Select(c => c.Key).Distinct().Count());
         Assert.All(rows.OfType<OrgMention>(), o => Assert.Equal(Assemblee.Group, o.Attributes["type"]));
     }

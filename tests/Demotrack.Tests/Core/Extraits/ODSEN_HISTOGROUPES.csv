@@ -19,3 +19,6 @@ Matricule,Id appartenance,Id fonction occupée,Nom,Prénom,Code du groupe politiqu
 04033B,4157,4587,Retailleau,Bruno,UMP,Groupe Les Républicains,2026-10-05 00:00:00.0,,Membre,2026-10-05 00:00:00.0,
 20136B,3159,3574,Tabarot,Philippe,AUCUN,Sénateurs n'appartenant à aucun groupe,2020-10-01 00:00:00.0,2020-10-04 00:00:00.0,Membre,2020-10-01 00:00:00.0,2020-10-04 00:00:00.0
 20136B,3206,3621,Tabarot,Philippe,UMP,Groupe Les Républicains,2020-10-05 00:00:00.0,2025-01-23 00:00:00.0,Membre,2020-10-05 00:00:00.0,2025-01-23 00:00:00.0
+88008L,262,2348,Collin,Yvon,RDSE,Groupe du RDSE,,2020-09-30 00:00:00.0,Président,2008-10-02 00:00:00.0,2011-10-03 00:00:00.0
+88008L,262,2591,Collin,Yvon,RDSE,Groupe du RDSE,,2020-09-30 00:00:00.0,Membre,2011-10-04 00:00:00.0,2020-09-30 00:00:00.0
+88008L,262,262,Collin,Yvon,RDSE,Groupe du RDSE,,2020-09-30 00:00:00.0,Membre,,2008-10-01 00:00:00.0
