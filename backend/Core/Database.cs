@@ -71,6 +71,8 @@ internal static class Database
     {
         await using var writer = await connection.BeginBinaryImportAsync(
             $"COPY {table} ({string.Join(", ", columns)}) FROM STDIN (FORMAT binary)", token);
+        // Quand tout est envoyé, PostgreSQL finit ses contrôles et ses index : sur le Journal officiel entier, plus que les 30 secondes d'usage.
+        writer.Timeout = TimeSpan.Zero;
         foreach (var row in rows)
         {
             await writer.StartRowAsync(token);
