@@ -112,15 +112,44 @@ public sealed class SharedActivitiesTests
         Assert.Equal(("salle", "soliste", new DateOnly(2022, 6, 21)), (last.FromRoles[0], last.ToRoles[0], last.Date!.On));
         Assert.Equal(["Jean Exemple", "Salle A", "Un concert"], Names(await ReadAsync(await FindAsync("Jean Exemple"), rehearsal)));
         Assert.Equal(["Un concert", "Alix Fictive"], Names(await ReadAsync(rehearsal, await FindAsync("Alix Fictive"))));
+        // Son type décoché, l'activité choisie ne mène plus nulle part.
+        Assert.Empty(Names(await ReadAsync(rehearsal, await FindAsync("Alix Fictive"), new(Kinds: ["concert"]))));
 
         async Task<Guid> FindAsync(string name) => (await fixture.ReadAsync<Guid>($"SELECT id FROM live.person WHERE name = '{name}' UNION SELECT id FROM live.org WHERE name = '{name}'"))[0];
         async Task<PathShown> PathAsync(string from, string to) => await ReadAsync(await FindAsync(from), await FindAsync(to));
-        async Task<PathShown> ReadAsync(Guid from, Guid to)
+        async Task<PathShown> ReadAsync(Guid from, Guid to, Limits? limits = null)
         {
             await using var db = await fixture.Database.Source.OpenConnectionAsync();
-            return (await Paths.ReadAsync(db, from, to, default))!;
+            return (await Paths.ReadAsync(db, from, to, limits ?? new(), default))!;
         }
         static string[] Names(PathShown path) => path.Steps.Length == 0 ? [] : [path.From.Name, .. path.Steps.Select(s => s.To.Name)];
+    }
+
+    [Fact]
+    public async Task ALinkOutsideThePeriodOrWithoutADateNeverServes()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        // Alix et la salle : 2019, 2021 et une répétition sans date.
+        await DeliverAsync(fixture, Concerts + "\nr1;;cheffe;Alix Fictive\nr1;;salle;Salle A");
+        Assert.Equal(["concert 2 2019-2021", "répétition 1 -"], await LinksAsync(new()));
+        Assert.Equal(["concert 1 2019-2019"], await LinksAsync(new(From: 2018, To: 2020)));
+        Assert.Equal(["concert 1 2021-2021"], await LinksAsync(new(From: 2020)));
+        Assert.Empty(await LinksAsync(new(From: 2020, To: 2020)));
+        Assert.Empty(await LinksAsync(new(From: 2021, To: 2019)));
+        Assert.Equal(["répétition 1 -"], await LinksAsync(new(Kinds: ["répétition"])));
+        Assert.Empty(await LinksAsync(new(To: 2030, Kinds: ["répétition"])));
+        // Tout décocher ne rétablit pas les types habituels.
+        Assert.Empty(await LinksAsync(new(Kinds: [""])));
+
+        async Task<string[]> LinksAsync(Limits limits)
+        {
+            await using var db = await fixture.Database.Source.OpenConnectionAsync();
+            var ids = await fixture.ReadAsync<Guid>("SELECT id FROM live.person WHERE name = 'Alix Fictive' UNION ALL SELECT id FROM live.org");
+            var path = (await Paths.ReadAsync(db, ids[0], ids[1], limits, default))!;
+            Assert.Equal(["concert", "répétition"], path.Kinds.Select(k => k.Kind));
+            Assert.All(path.Steps.SelectMany(s => s.Shared), s => Assert.Equal(s.Total, s.Activities.Length));
+            return [.. path.Steps.SelectMany(s => s.Shared).Select(s => $"{s.Kind} {s.Total} {s.First}-{s.Last}")];
+        }
     }
 
     [Fact]
@@ -140,7 +169,7 @@ public sealed class SharedActivitiesTests
         await using var fixture = await Fixture.CreateAsync();
         await DeliverAsync(fixture, Concerts);
         await using (var db = await fixture.Database.Source.OpenConnectionAsync())
-            await db.ExecuteAsync("ALTER TABLE live.edge DROP COLUMN activity_id, DROP COLUMN recent, DROP COLUMN from_crowded, DROP COLUMN to_crowded, DROP COLUMN shared, DROP COLUMN from_roles, DROP COLUMN to_roles, DROP COLUMN level");
+            await db.ExecuteAsync("ALTER TABLE live.edge DROP COLUMN activity_id, DROP COLUMN years, DROP COLUMN counts, DROP COLUMN recent, DROP COLUMN from_crowded, DROP COLUMN to_crowded, DROP COLUMN shared, DROP COLUMN from_roles, DROP COLUMN to_roles, DROP COLUMN level");
         await Demotrack.Core.Database.PrepareAsync(fixture.Database.Source, default);
         await Withdrawals.WithdrawAsync(fixture.Database.Source, "musique", "c1", "Demande reçue.", fixture.Clock.Now, default);
         await fixture.BuildAsync();
@@ -153,10 +182,10 @@ public sealed class SharedActivitiesTests
         await using var fixture = await Fixture.CreateAsync();
         await DeliverAsync(fixture, Concerts);
         await using var db = await fixture.Database.Source.OpenConnectionAsync();
-        await db.ExecuteAsync("ALTER TABLE live.edge DROP COLUMN recent, DROP COLUMN from_crowded, DROP COLUMN to_crowded");
+        await db.ExecuteAsync("ALTER TABLE live.edge DROP COLUMN years, DROP COLUMN counts, DROP COLUMN recent, DROP COLUMN from_crowded, DROP COLUMN to_crowded");
         await Demotrack.Core.Database.PrepareAsync(fixture.Database.Source, default);
         var ids = await fixture.ReadAsync<Guid>("SELECT id FROM live.person WHERE name = 'Alix Fictive' UNION ALL SELECT id FROM live.org");
-        Assert.Single(Assert.Single(Assert.Single((await Paths.ReadAsync(db, ids[0], ids[1], default))!.Steps).Shared).Activities);
+        Assert.Single(Assert.Single(Assert.Single((await Paths.ReadAsync(db, ids[0], ids[1], new(), default))!.Steps).Shared).Activities);
     }
 
     [Fact]

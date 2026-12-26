@@ -190,9 +190,9 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
         var renamings = inputs.Facts.Where(f => f.Kind == SireneHistorique.Renaming).GroupBy(f => f.Attributes["siren"]).SelectMany(past => bySiren[past.Key]
             .Where(card => OrgNames.Shares(writings[card], past.SelectMany(f => new[] { f.Title!, f.Attributes[SireneHistorique.Next] }))).SelectMany(card => past.Select(f => (Fact: f, Card: card)))).ToArray();
         await WriteAsync("edge", ["id", "kind", "from_kind", "from_id", "to_kind", "to_id", "label", "starts_on", "ends_on", "last_seen", "episode_id",
-                "claim_id", "source", "record_key", "document_id", "locator", "excerpt"],
+                "claim_id", "source", "record_key", "document_id", "locator", "excerpt", "years"],
             Edges.Build(renamings, episodes, inputs.Facts.Where(f => (f.OrgId is not { } a || orgs.ContainsKey(a)) && (f.OtherOrgId is not { } b || orgs.ContainsKey(b))), id => orgs[id].Card, number => bySiren[number].Take(2).ToArray() is [var only] ? only : null).Select(e => new object?[] { e.Id, e.Kind, e.FromPerson ? "personne" : "organisme", e.From,
-                e.ToPerson ? "personne" : "organisme", e.To, e.Label, e.Start, e.End, e.Fact?.LastSeen, e.Episode, e.Fact?.Id, e.Fact?.Source, e.Fact?.Key, e.Fact?.Document, e.Fact?.Locator, e.Fact?.Excerpt }));
+                e.ToPerson ? "personne" : "organisme", e.To, e.Label, e.Start, e.End, e.Fact?.LastSeen, e.Episode, e.Fact?.Id, e.Fact?.Source, e.Fact?.Key, e.Fact?.Document, e.Fact?.Locator, e.Fact?.Excerpt, e.Years }));
 
         Step("activités partagées");
         // Sans statistiques sur les rattachements, PostgreSQL met des minutes au lieu de secondes.

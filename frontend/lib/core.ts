@@ -96,8 +96,10 @@ export type Path = {
   steps: {
     from: Node; to: Node; total: number; episodes: Episode[]; ties: { kind: string; upward: boolean; on: string | null; seenOn: string | null; proof: string }[];
     // Les activités partagées, par type. total : leur nombre. activities : les plus récentes. Les rôles sont vides du côté d'une activité.
-    shared: { kind: string; total: number; first: string | null; last: string | null; level: string; activities: { id: string; title: string; date: PartialDate | null; fromRoles: string[]; toRoles: string[] }[] }[];
+    shared: { kind: string; total: number; first: number | null; last: number | null; level: string; activities: { id: string; title: string; date: PartialDate | null; fromRoles: string[]; toRoles: string[] }[] }[];
   }[];
+  // Les types de lien présents dans les données. chosen : le chemin peut passer par eux.
+  kinds: { kind: string; chosen: boolean }[];
 };
 export type Found = {
   kind: "personne" | "organisme"; id: string; name: string; match: string;

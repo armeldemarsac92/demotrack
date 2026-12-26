@@ -10,12 +10,16 @@ internal sealed record NodeShown(string Kind, Guid Id, string Name);
 internal sealed record TieShown(string Kind, bool Upward, DateOnly? On, DateOnly? SeenOn, Guid Proof);
 // Une activité partagée, avec les rôles de chacun. Du côté d'une activité choisie comme départ ou arrivée, les rôles sont vides.
 internal sealed record TakenShown(Guid Id, string Title, DateShown? Date, string[] FromRoles, string[] ToRoles);
-// Les activités d'un même type que partagent deux fiches. Total : leur nombre. Activities : les plus récentes.
-internal sealed record SharedShown(string Kind, int Total, DateOnly? First, DateOnly? Last, string Level, TakenShown[] Activities);
+// Les activités d'un même type que partagent deux fiches. Total : leur nombre. First et Last : leurs années. Activities : les plus récentes.
+internal sealed record SharedShown(string Kind, int Total, int? First, int? Last, string Level, TakenShown[] Activities);
 // Total : les fonctions qui relient ces deux fiches. Episodes : les plus récentes.
 internal sealed record StepShown(NodeShown From, NodeShown To, int Total, EpisodeShown[] Episodes, TieShown[] Ties, SharedShown[] Shared);
+// Un type de lien présent dans les données. Chosen : le chemin peut passer par lui.
+internal sealed record KindShown(string Kind, bool Chosen);
 // Steps est vide quand aucun chemin n'est trouvé.
-internal sealed record PathShown(NodeShown From, NodeShown To, StepShown[] Steps);
+internal sealed record PathShown(NodeShown From, NodeShown To, StepShown[] Steps, KindShown[] Kinds);
+// Des années, bornes comprises, et des types de lien. Sans type, ceux qui servent d'ordinaire.
+internal sealed record Limits(int? From = null, int? To = null, string[]? Kinds = null);
 
 // Le plus court chemin entre deux fiches ou deux activités : un parcours en largeur depuis chacune, qui s'arrête à la première rencontre.
 internal static class Paths
@@ -23,10 +27,15 @@ internal static class Paths
     private const int Longest = 4;
     private const string Activity = "activité";
     private const int MostEpisodes = 3;
-    // Un homonyme n'est pas un lien. Un classement range des services dans une catégorie. Détenir des parts d'une même banque ne rapproche pas deux personnes.
-    private static readonly string General = $"kind NOT IN ('homonyme possible', 'classement', 'participation financière', '{SireneHistorique.Renaming}')";
+    private const int MostActivities = 3;
+    // Un homonyme et un ancien nom ne sont pas des liens.
+    private static readonly string Link = $"kind NOT IN ('homonyme possible', '{SireneHistorique.Renaming}')";
+    // Écartés tant qu'on ne les demande pas. Un classement range des services dans une catégorie. Détenir des parts d'une même banque ne rapproche pas deux personnes.
+    private static readonly string[] Loose = ["classement", "participation financière"];
+    private const string Chosen = "kind = ANY (@kinds) AND (@years::int[] IS NULL OR years && @years)";
 
-    private sealed record TieRow(string Kind, bool Upward, DateOnly? On, DateOnly? Until, DateOnly? SeenOn, Guid? Proof, Guid? Episode, Array? Recent, int? Shared, string? Level);
+    private sealed record Wanted(string[] Kinds, string[] Refused, int[]? Years);
+    private sealed record TieRow(string Kind, bool Upward, DateOnly? On, DateOnly? Until, DateOnly? SeenOn, Guid? Proof, Guid? Episode, Array? Recent, Array Years, Array? Counts, string? Level);
     private sealed record TakenRow(Guid Id, string Kind, string Title, string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision, Array FromRoles, Array ToRoles, bool Sure);
 
     private sealed class Side(Guid start, bool waiting)
@@ -47,11 +56,16 @@ internal static class Paths
         }
     }
 
-    internal static async Task<PathShown?> ReadAsync(NpgsqlConnection db, Guid askedFrom, Guid askedTo, CancellationToken token)
+    internal static async Task<PathShown?> ReadAsync(NpgsqlConnection db, Guid askedFrom, Guid askedTo, Limits limits, CancellationToken token)
     {
         if (await NodeAsync(db, askedFrom, token) is not { } from || await NodeAsync(db, askedTo, token) is not { } to)
             return null;
-        var nodes = from.Id == to.Id ? [] : await FindAsync(db, from, to, token);
+        var kinds = (await db.QueryAsync<string>(new CommandDefinition($"SELECT DISTINCT kind FROM {Database.Live}.edge WHERE {Link}", cancellationToken: token))).Order(StringComparer.Ordinal)
+            .Select(kind => new KindShown(kind, limits.Kinds is { Length: > 0 } asked ? asked.Contains(kind) : !Loose.Contains(kind))).ToArray();
+        // Un lien sans année certaine disparaît dès qu'une période est choisie.
+        var (first, last) = (Math.Clamp(limits.From ?? 1700, 1700, 2200), Math.Clamp(limits.To ?? 2200, 1700, 2200));
+        var wanted = new Wanted([.. kinds.Where(k => k.Chosen).Select(k => k.Kind)], [.. kinds.Where(k => !k.Chosen).Select(k => k.Kind)], limits is { From: null, To: null } ? null : [.. Enumerable.Range(first, Math.Max(0, last - first + 1))]);
+        var nodes = from.Id == to.Id ? [] : await FindAsync(db, from, to, wanted, token);
         var shown = (await db.QueryAsync<NodeShown>(new CommandDefinition($"""
             SELECT 'personne' AS kind, id, name FROM {Database.Live}.person WHERE id = ANY (@nodes) UNION ALL SELECT 'organisme', id, name FROM {Database.Live}.org WHERE id = ANY (@nodes)
             """, new { nodes }, cancellationToken: token))).Concat([from, to]).DistinctBy(n => n.Id).ToDictionary(n => n.Id);
@@ -59,20 +73,20 @@ internal static class Paths
         foreach (var (a, b) in nodes.Zip(nodes.Skip(1)))
         {
             var ties = (await db.QueryAsync<TieRow>(new CommandDefinition($"""
-                SELECT kind, from_id = @a AS upward, starts_on AS "on", ends_on AS until, last_seen AS seenOn, claim_id AS proof, episode_id AS episode, recent, shared, level FROM {Database.Live}.edge
-                WHERE (from_id = @a AND to_id = @b OR from_id = @b AND to_id = @a) AND {General} ORDER BY last_seen DESC NULLS LAST, kind, id
-                """, new { a, b }, cancellationToken: token))).ToArray();
+                SELECT kind, from_id = @a AS upward, starts_on AS "on", ends_on AS until, last_seen AS seenOn, claim_id AS proof, episode_id AS episode, recent, years, counts, level FROM {Database.Live}.edge
+                WHERE (from_id = @a AND to_id = @b OR from_id = @b AND to_id = @a) AND {Chosen} ORDER BY last_seen DESC NULLS LAST, kind, id
+                """, new { a, b, wanted.Kinds, wanted.Years }, cancellationToken: token))).ToArray();
             var episodes = ties.Select(t => t.Episode).OfType<Guid>().Distinct().ToArray();
             steps.Add(new(shown[a], shown[b], episodes.Length,
                 await Reads.EpisodesAsync(db, "WHERE e.id = ANY (@episodes) ORDER BY coalesce(e.starts_on, e.last_seen) DESC, e.title, e.id LIMIT @most", new { episodes, most = MostEpisodes }, token),
                 [.. ties.Where(t => t.Proof is not null).DistinctBy(t => (t.Kind, t.Upward)).Select(t => new TieShown(t.Kind, t.Upward, t.On, t.SeenOn, t.Proof!.Value))],
-                await SharedAsync(db, a, b, [.. ties.Where(t => t.Recent is not null)], token)));
+                await SharedAsync(db, a, b, [.. ties.Where(t => t.Recent is not null)], wanted, token)));
         }
-        return new(from, to, [.. steps]);
+        return new(from, to, [.. steps], kinds);
     }
 
     // Les activités que deux fiches partagent, ou la participation d'une fiche à l'activité choisie.
-    private static async Task<SharedShown[]> SharedAsync(NpgsqlConnection db, Guid a, Guid b, TieRow[] ties, CancellationToken token)
+    private static async Task<SharedShown[]> SharedAsync(NpgsqlConnection db, Guid a, Guid b, TieRow[] ties, Wanted wanted, CancellationToken token)
     {
         const string cards = $"(SELECT mention_id, person_id AS id, level FROM {Database.Live}.person_member WHERE person_id = ANY (@pair) UNION ALL SELECT mention_id, org_id, level FROM {Database.Live}.org_member WHERE org_id = ANY (@pair))";
         var taken = (await db.QueryAsync<TakenRow>(new CommandDefinition($"""
@@ -83,9 +97,17 @@ internal static class Paths
             GROUP BY a.id, a.kind, a.title, a.starts_raw, a.starts_on, a.starts_precision, a.record_key, p.title HAVING count(DISTINCT c.id) = 2 OR a.id = ANY (@pair)
             ORDER BY a.starts_on DESC NULLS LAST, a.record_key DESC, a.id
             """, new { a, b, pair = new[] { a, b }, ids = ties.SelectMany(t => (Guid[])t.Recent!).Append(a).Append(b).ToArray() }, cancellationToken: token))).ToArray();
-        return [.. taken.Where(t => t.Id == a || t.Id == b).Select(t => new SharedShown(t.Kind, 1, t.StartsOn, t.StartsOn, t.Sure ? "établi" : "probable", [Shown(t)])),
-            .. ties.Select(t => new SharedShown(t.Kind, t.Shared!.Value, t.On, t.Until, t.Level!, [.. taken.Where(x => ((Guid[])t.Recent!).Contains(x.Id)).Select(Shown)])).Where(t => t.Activities.Length > 0)];
+        return [.. taken.Where(t => t.Id == a || t.Id == b).Select(t => new SharedShown(t.Kind, 1, t.StartsOn?.Year, t.StartsOn?.Year, t.Sure ? "établi" : "probable", [Shown(t)])),
+            .. ties.Select(Within).Where(t => t.Activities.Length > 0)];
 
+        SharedShown Within(TieRow tie)
+        {
+            var years = ((int[])tie.Years).Zip((int[])tie.Counts!).Where(y => Fits(y.First)).ToArray();
+            var dated = years.Where(y => y.First > 0).Select(y => (int?)y.First).ToArray();
+            return new(tie.Kind, years.Sum(y => y.Second), dated.Min(), dated.Max(), tie.Level!,
+                [.. taken.Where(t => ((Guid[])tie.Recent!).Contains(t.Id) && Fits(t.StartsOn?.Year)).Take(MostActivities).Select(Shown)]);
+        }
+        bool Fits(int? year) => wanted.Years is null || year is { } known && wanted.Years.Contains(known);
         static TakenShown Shown(TakenRow t) => new(t.Id, t.Title, t.StartsOn is { } on ? new(t.StartsRaw, on, t.StartsPrecision!) : null, (string[])t.FromRoles, (string[])t.ToRoles);
     }
 
@@ -98,7 +120,7 @@ internal static class Paths
     }
 
     // Les fiches du chemin, du départ à l'arrivée. Entre deux chemins de même longueur, celui qui passe par la fiche la moins reliée : le lien est plus précis.
-    private static async Task<Guid[]> FindAsync(NpgsqlConnection db, NodeShown from, NodeShown to, CancellationToken token)
+    private static async Task<Guid[]> FindAsync(NpgsqlConnection db, NodeShown from, NodeShown to, Wanted wanted, CancellationToken token)
     {
         Guid[] ends = [from.Id, to.Id];
         Side left = new(from.Id, from.Kind == Activity), right = new(to.Id, to.Kind == Activity);
@@ -107,7 +129,7 @@ internal static class Paths
             var side = left.Waiting ? left : right.Waiting ? right : left.Frontier.Length <= right.Frontier.Length ? left : right;
             var other = side == left ? right : left;
             side.Waiting = false;
-            var near = await NeighboursAsync(db, side.Frontier, ends, token);
+            var near = await NeighboursAsync(db, side.Frontier, ends, wanted, token);
             var reached = new List<Guid>();
             foreach (var node in side.Frontier.OrderBy(n => near[n].Count()).ThenBy(n => n))
                 foreach (var next in near[node])
@@ -117,7 +139,7 @@ internal static class Paths
             var met = reached.Where(other.Parents.ContainsKey).ToArray();
             if (met.Length == 0)
                 continue;
-            var around = await NeighboursAsync(db, met, ends, token);
+            var around = await NeighboursAsync(db, met, ends, wanted, token);
             var middle = met.OrderBy(n => around[n].Count()).ThenBy(n => n).First();
             return [.. left.Back(middle).Reverse(), .. right.Back(middle).Skip(1)];
         }
@@ -125,12 +147,12 @@ internal static class Paths
     }
 
     // Un lien ne sert que si aucune des deux fiches n'en a trop de ce type. Le départ et l'arrivée font exception.
-    private static async Task<ILookup<Guid, Guid>> NeighboursAsync(NpgsqlConnection db, Guid[] nodes, Guid[] ends, CancellationToken token) =>
+    private static async Task<ILookup<Guid, Guid>> NeighboursAsync(NpgsqlConnection db, Guid[] nodes, Guid[] ends, Wanted wanted, CancellationToken token) =>
         (await db.QueryAsync<(Guid Near, Guid Far)>(new CommandDefinition($"""
-            WITH open AS (SELECT from_id, to_id FROM {Database.Live}.edge WHERE (from_id = ANY (@nodes) OR to_id = ANY (@nodes)) AND {General} AND (NOT from_crowded OR from_id = ANY (@ends)) AND (NOT to_crowded OR to_id = ANY (@ends))),
-                taking AS (SELECT activity_id, person_id, org_id FROM core.participation WHERE activity_id = ANY (@chosen) AND {Ballots.Published})
+            WITH open AS (SELECT from_id, to_id FROM {Database.Live}.edge WHERE (from_id = ANY (@nodes) OR to_id = ANY (@nodes)) AND {Chosen} AND (NOT from_crowded OR from_id = ANY (@ends)) AND (NOT to_crowded OR to_id = ANY (@ends))),
+                taking AS (SELECT activity_id, person_id, org_id FROM core.participation WHERE activity_id IN (SELECT id FROM core.activity WHERE id = ANY (@chosen) AND kind <> ALL (@refused) AND (@years::int[] IS NULL OR extract(year FROM starts_on)::int = ANY (@years))) AND {Ballots.Published})
             SELECT from_id, to_id FROM open WHERE from_id = ANY (@nodes) UNION SELECT to_id, from_id FROM open WHERE to_id = ANY (@nodes)
             UNION SELECT t.activity_id, m.person_id FROM taking t JOIN {Database.Live}.person_member m ON m.mention_id = t.person_id
             UNION SELECT t.activity_id, m.org_id FROM taking t JOIN {Database.Live}.org_member m ON m.mention_id = t.org_id
-            """, new { nodes, ends, chosen = nodes.Intersect(ends).ToArray() }, cancellationToken: token))).ToLookup(n => n.Near, n => n.Far);
+            """, new { nodes, ends, chosen = nodes.Intersect(ends).ToArray(), wanted.Kinds, wanted.Refused, wanted.Years }, cancellationToken: token))).ToLookup(n => n.Near, n => n.Far);
 }
