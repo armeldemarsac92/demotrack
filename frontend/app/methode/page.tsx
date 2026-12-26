@@ -23,10 +23,11 @@ const uses: Record<string, string> = {
   bodacc: "Les dirigeants publiés par les entreprises, pour confirmer une fonction déclarée.",
   hatvp: "Les mandats, activités et employeurs que les responsables publics déclarent.",
   "assemblee-scrutins": "Les scrutins publics depuis juillet 2012, avec la position de chaque député nommé. Jusqu’en 2016, une partie des scrutins ne nomme que les députés en désaccord avec leur groupe.",
-  "assemblee-dossiers": "Les textes de loi depuis juin 2017, de leur dépôt à leur promulgation, dans les deux chambres, avec leurs rapporteurs. Les réunions et les séances ne sont pas reprises.",
+  "assemblee-dossiers": "Les textes de loi depuis juin 2017, de leur dépôt à leur promulgation, dans les deux chambres, avec leurs rapporteurs. Les réunions et les séances ne sont pas reprises. Le fichier lu est celui de l’Assemblée : environ 85 textes déposés au Sénat depuis 2017 n’y figurent pas.",
   "assemblee-amendements": "Les amendements de la législature en cours, avec leur auteur, leurs cosignataires et le texte visé. Ceux du Gouvernement ne sont attribués à personne.",
   assemblee: "Les députés, leurs mandats, leurs commissions et leurs collaborateurs. Les ministres et leurs périodes. La liste des députés est incomplète avant le 20 juin 2007.",
   senat: "Les sénateurs, leurs mandats, avec la personne remplacée le cas échéant, et leurs commissions.",
+  "senat-tableaux": "Les mêmes sénateurs, mandats et commissions, dans un autre fichier du Sénat. Il sert quand le premier est vide, et ne nomme pas les commissions mixtes paritaires.",
   "conseillers-regionaux": "Les conseillers régionaux en exercice, leur mandat et leurs fonctions exécutives.",
   lobbying: "Les actions que les représentants d’intérêts déclarent, avec leurs clients, et les personnes qui en sont chargées. Le répertoire ne donne que des catégories de responsables visés : il ne nomme aucune personne rencontrée.",
   marches: "Les marchés publics, avec leur acheteur, leurs titulaires, leur montant et leurs modifications, tels que publiés. Les fichiers récents ne donnent que le numéro SIRET : un numéro faux n’est rattaché à aucun organisme.",
@@ -93,6 +94,7 @@ export default async function MethodPage() {
               <div><dt>Établi</dt><dd>Un identifiant officiel, ou des indices qui laissent moins d’une chance sur cent de se tromper. Rien n’est signalé sur la fiche.</dd></div>
               <div><dt>Probable</dt><dd>Entre neuf chances sur dix et quatre-vingt-dix-neuf sur cent d’avoir raison. L’étape porte la marque « Probable » et dit pourquoi.</dd></div>
               <div><dt>Homonyme possible</dt><dd>En dessous, les fiches restent séparées. Chacune renvoie à l’autre.</dd></div>
+              <div><dt>Le secteur d’un organisme</dt><dd>Il suit la forme juridique inscrite au répertoire SIRENE. Une entreprise publique constituée en société est donc classée dans le privé. Sans forme connue, un modèle de langage le déduit du nom, et le secteur est « probable ».</dd></div>
             </dl>
           </section>
           <section id="precision">

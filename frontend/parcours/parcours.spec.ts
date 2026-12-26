@@ -65,7 +65,7 @@ test("ouvrir la pièce du numéro SIREN d'un organisme", async ({ page }) => {
   await search(page, "métropole du grand paris", /^Métropole du Grand Paris$/);
   await page.getByRole("link", { name: /Pièce : SIREN/ }).click();
   await expect(page).toHaveURL(/\/preuves\//);
-  await expect(page.getByText(/inscrit dans cette source/)).toBeVisible();
+  await expect(page.getByText(/figure dans cette source/)).toBeVisible();
   await expect(page.getByText(/^[0-9a-f]{64}$/).first()).toBeVisible();
   await fitsTheScreen(page);
 });
@@ -110,6 +110,10 @@ test("une loi se suit de son dépôt à sa promulgation, avec ceux qui l'ont por
   await expect(page.getByText("Présenté par")).toContainText("Philippe Tabarot");
   await path.getByRole("link", { name: "Nadine Bellurot" }).first().click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Nadine Bellurot");
+  await page.goBack();
+  await page.getByRole("main").getByRole("link", { name: /^Pièce : 1ère lecture · Sénat, / }).first().click();
+  await expect(page.locator("blockquote")).toBeVisible();
+  await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
   expect((await page.goto("/textes/inconnu"))?.status()).toBe(404);
 });
 
@@ -186,11 +190,14 @@ test("voir le lobbying déclaré par un organisme et celui mené pour lui", asyn
   await expect(section.getByText("Aucune personne n’est nommée dans le répertoire.").first()).toBeHidden();
   await section.getByText("Détail").first().click();
   await expect(section.getByText("Aucune personne n’est nommée dans le répertoire.").first()).toBeVisible();
-  await expect(section.getByRole("table", { name: "Par année de fin d’exercice" }).first()).toBeVisible();
+  await expect(section.getByRole("table", { name: "Par année de début d’exercice" }).first()).toBeVisible();
   await section.getByRole("link", { name: "Voir toutes les actions menées pour cet organisme" }).click();
   await expect(page.getByRole("link", { name: "Menées pour cet organisme (1)" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("link", { name: "FRANCE GAZ", exact: true })).toBeVisible();
   await fitsTheScreen(page);
+  await page.getByRole("main").getByRole("link", { name: /^Pièce : / }).first().click();
+  await expect(page.locator("blockquote")).toBeVisible();
+  await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
 });
 
 test("les clients d’un lobbyiste mènent à leur fiche", async ({ page }) => {
@@ -232,6 +239,9 @@ test("un dépôt de comptes confirme le nom d’un organisme à une date", async
   const section = page.getByRole("region", { name: "Comptes déposés" });
   await expect(section.getByText("FONDATION D'ENTREPRISE TOTAL").first()).toBeVisible();
   await expect(section.getByRole("link", { name: /exercice clos le 31 décembre 2011/ })).toHaveAttribute("href", "https://www.journal-officiel.gouv.fr/pages/associations-detail-annonce/?q.id=id:542051180_31122011");
+  await page.getByRole("main").getByRole("link", { name: /^Pièce : comptes clos le / }).first().click();
+  await expect(page.locator("blockquote")).toBeVisible();
+  await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
 });
 
 test("les fiches reliées à une personne, puis ce qu'elle partage avec une autre", async ({ page }) => {
@@ -249,6 +259,19 @@ test("les fiches reliées à une personne, puis ce qu'elle partage avec une autr
   await expect(page.getByRole("region", { name: "Liens directs" }).getByRole("link", { name: /^Pièce/ }).first()).toBeVisible();
   await expect(page.getByRole("heading", { name: /^Fiches reliées aux deux/ })).toBeVisible();
   await fitsTheScreen(page);
+});
+
+test("les personnes qui cumulent deux rôles, avec la pièce de chacun", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Navigation principale" }).getByRole("link", { name: "Croisements" }).click();
+  await page.getByLabel("Premier rôle").selectOption("Votant (scrutin)");
+  await page.getByLabel("Second rôle").selectOption("Mandat");
+  await page.getByRole("button", { name: "Croiser" }).click();
+  const results = page.getByRole("region", { name: "Résultats" });
+  await expect(results.getByRole("link", { name: /^Pièce : .*Votant \(scrutin\)/ }).first()).toHaveAttribute("href", /^\/preuves\//);
+  await fitsTheScreen(page);
+  await results.getByRole("link", { name: /^Pièce : .*Mandat/ }).first().click();
+  await expect(page.getByRole("heading", { level: 2, name: "Ce qu’elle atteste" })).toBeVisible();
 });
 
 test("partir d'une activité pour rejoindre une personne", async ({ page }) => {
@@ -273,16 +296,17 @@ test("trouver le chemin entre deux personnes, chaque étape avec sa période et 
   await page.getByRole("region", { name: "Résultats" }).getByRole("link", { name: /Dominique Voynet/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "De Gérard Larcher à Dominique Voynet" })).toBeVisible();
   const steps = page.locator("ol.path > li");
-  await expect(steps).toHaveCount(3);
+  await expect(steps).toHaveCount(4);
   for (const step of await steps.all()) await expect(step.getByRole("link", { name: /^Pièce/ }).first()).toHaveAttribute("href", /^\/preuves\//);
   await fitsTheScreen(page);
-  // Sans les activités partagées, le chemin est plus long. Avant leurs fonctions, il n'y en a pas.
+  // Un type décoché le reste. Avant leurs fonctions, il n'y a pas de chemin.
   await page.getByText("Types de lien").first().click();
-  await page.getByRole("checkbox", { name: "Scrutin", exact: true }).uncheck();
+  await page.getByRole("checkbox", { name: "Action de lobbying", exact: true }).uncheck();
   await expect(page.getByRole("checkbox", { name: "Participation financière" })).not.toBeChecked();
   await page.getByRole("button", { name: "Filtrer" }).click();
   await expect(steps).toHaveCount(4);
   await page.getByText("Types de lien").first().click();
+  await expect(page.getByRole("checkbox", { name: "Action de lobbying", exact: true })).not.toBeChecked();
   for (const box of await page.getByRole("checkbox", { checked: true }).all().then((all) => all.reverse())) await box.uncheck();
   await page.getByRole("button", { name: "Filtrer" }).click();
   await expect(page.getByText(/^Aucun chemin en quatre liens au plus/)).toBeVisible();

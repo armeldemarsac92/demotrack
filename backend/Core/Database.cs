@@ -38,15 +38,24 @@ internal static class Database
         if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
             "SELECT to_regnamespace(@Live) IS NOT NULL", new { Live }, transaction, cancellationToken: token)))
             await CreateRebuiltAsync(connection, transaction, Live, token);
-        // Un chemin et un retrait lisent ces colonnes avant le prochain calcul, dans la version en ligne comme dans la précédente.
+        // Un chemin et un retrait lisent ces colonnes et cette table avant le prochain calcul, dans la version en ligne comme dans la précédente.
         foreach (var schema in await connection.QueryAsync<string>(new CommandDefinition("""
             SELECT n.nspname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 'edge' AND n.nspname IN ('live', 'previous')
-                AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = c.oid AND attname = 'years')
+                AND to_regclass(n.nspname || '.role_held') IS NULL
             """, transaction: transaction, cancellationToken: token)))
             await connection.ExecuteAsync(new CommandDefinition(
-                $"ALTER TABLE {schema}.edge ADD COLUMN IF NOT EXISTS activity_id uuid, ADD COLUMN IF NOT EXISTS recent uuid[], ADD COLUMN IF NOT EXISTS shared integer, ADD COLUMN IF NOT EXISTS from_roles text[], ADD COLUMN IF NOT EXISTS to_roles text[], ADD COLUMN IF NOT EXISTS level text, ADD COLUMN IF NOT EXISTS from_crowded boolean NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS to_crowded boolean NOT NULL DEFAULT false, ADD COLUMN counts integer[], ADD COLUMN years integer[] NOT NULL DEFAULT '{{}}'; UPDATE {schema}.edge SET recent = coalesce(recent, ARRAY[activity_id]), counts = ARRAY[shared], years = ARRAY[0] WHERE activity_id IS NOT NULL; {Edges.Crowds(schema)}; DROP TABLE crowd", transaction: transaction, cancellationToken: token));
+                $"ALTER TABLE {schema}.edge ADD COLUMN IF NOT EXISTS activity_id uuid, ADD COLUMN IF NOT EXISTS recent uuid[], ADD COLUMN IF NOT EXISTS shared integer, ADD COLUMN IF NOT EXISTS from_roles text[], ADD COLUMN IF NOT EXISTS to_roles text[], ADD COLUMN IF NOT EXISTS level text, ADD COLUMN IF NOT EXISTS from_crowded boolean NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS to_crowded boolean NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS counts integer[], ADD COLUMN IF NOT EXISTS years integer[] NOT NULL DEFAULT '{{}}'; UPDATE {schema}.edge SET recent = coalesce(recent, ARRAY[activity_id]), counts = ARRAY[shared], years = ARRAY[0] WHERE activity_id IS NOT NULL AND counts IS NULL; ALTER TABLE {schema}.episode ADD COLUMN IF NOT EXISTS years integer[] NOT NULL DEFAULT '{{}}'; SET LOCAL search_path TO {schema}; {RolesTable} SET LOCAL search_path TO DEFAULT; {Edges.Crowds(schema)}; DROP TABLE crowd", transaction: transaction, cancellationToken: token));
+        // Une fiche se lit et une pièce se retire avant le prochain calcul : le secteur d'une ancienne version attend, sans niveau ni pièce.
+        foreach (var schema in await connection.QueryAsync<string>(new CommandDefinition("""
+            SELECT n.nspname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 'org' AND n.nspname IN ('live', 'previous')
+                AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = c.oid AND attname = 'sector_proof')
+            """, transaction: transaction, cancellationToken: token)))
+            await connection.ExecuteAsync(new CommandDefinition($"ALTER TABLE {schema}.org ADD sector_level text, ADD sector_reason text, ADD sector_proof uuid; UPDATE {schema}.org SET sector = NULL",
+                transaction: transaction, cancellationToken: token));
         await transaction.CommitAsync(token);
     }
+
+    private static string RolesTable => Parts[1][Parts[1].IndexOf("CREATE TABLE role_held", StringComparison.Ordinal)..Parts[1].IndexOf("CREATE TABLE search_entry", StringComparison.Ordinal)];
 
     internal static Task CreateRebuiltAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema,
         CancellationToken token)

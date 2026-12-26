@@ -38,7 +38,7 @@ internal sealed record MatchShown(string Source, string Name, string Level, stri
 internal sealed record HomonymShown(Guid Id, string Name, EpisodeShown? Latest);
 internal sealed record PersonShown(Guid Id, string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden,
     MatchShown[] Matches, HomonymShown[] Homonyms, bool Votes, bool Amendments, bool Questions, EpisodeShown[] Episodes);
-internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? Siren, string? SirenLevel, Guid? SirenProof, Reference[] SameLegalUnit, bool Identified, bool Overridden, string[] Names,
+internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? SectorLevel, string? SectorReason, Guid? SectorProof, string? Siren, string? SirenLevel, Guid? SirenProof, Reference[] SameLegalUnit, bool Identified, bool Overridden, string[] Names,
     LinkShown[] Parents, LinkShown[] Children, FormerLink[] FormerParents, FormerLink[] FormerChildren, Registered? Association, FormerName[] FormerNames, Succession[] Replaces, Succession[] ReplacedBy, Presence? Listed, long Total, EpisodeShown[] Episodes);
 // File et Sha256 : le fichier lu, que le repère situe. Son empreinte prouve qu'il n'a pas changé.
 // Elle atteste une fonction, un lien entre deux organismes, un changement de nom ou l'inscription d'une association.
@@ -52,7 +52,7 @@ internal sealed record EvidenceShown(ProofShown Proof, string File, string Sha25
 // Une activité, telle que sa ligne la montre.
 internal sealed record ActivityShown(string Kind, string Title, DateShown? Date);
 // Un organisme inscrit dans un référentiel. First : la première édition lue où cette inscription figure, si ce n'est pas la pièce elle-même.
-internal sealed record ListingShown(Reference Organization, string Label, string? Siren, DateOnly From, DateOnly To, EditionShown? First);
+internal sealed record ListingShown(Reference Organization, string Label, string? Siren, DateOnly From, DateOnly To, EditionShown? First, bool Namesake);
 internal sealed record EditionShown(DateOnly On, string File, string Sha256);
 internal sealed record RegistrationShown(Reference Organization, Registered Association);
 internal sealed record RenamingShown(string Name, string Next, DateOnly Until);
@@ -110,10 +110,10 @@ internal static class Reads
         string Kind, Guid FromId, string From, Guid ToId, string To, DateOnly? StartsOn, DateOnly? EndsOn, string? Label, string? Next);
     private sealed record ActivityRow(string File, string Sha256, string Source, string? Page, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string Excerpt, string Kind, string Title,
         string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision);
-    private sealed record ListingRow(string File, string Sha256, string Source, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string Excerpt, string Level, Guid OrgId, string Org,
+    private sealed record ListingRow(string File, string Sha256, string Source, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string Excerpt, string Level, bool Namesake, Guid OrgId, string Org,
         string Label, string? Siren, DateOnly From, DateOnly To, string? FirstFile, string? FirstSha256);
     private sealed record PersonRow(string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden);
-    private sealed record OrgRow(string Name, string? Kind, string? Sector, string? Siren, bool Identified, bool Overridden, bool Deduced, long Total, Array? Names);
+    private sealed record OrgRow(string Name, string? Kind, string? Sector, string? SectorLevel, string? SectorReason, Guid? SectorProof, string? Siren, bool Identified, bool Overridden, bool Deduced, long Total, Array? Names);
 
     // La fiche actuelle, même quand l'adresse demandée est une ancienne.
     internal static Task<Guid?> CurrentAsync(NpgsqlConnection db, string kind, Guid id, CancellationToken token) => db.ExecuteScalarAsync<Guid?>(new CommandDefinition($"""
@@ -158,22 +158,24 @@ internal static class Reads
         if (await CurrentAsync(db, "org", asked, token) is not { } id)
             return null;
         var org = await db.QuerySingleAsync<OrgRow>(new CommandDefinition($"""
-            SELECT name, kind, sector, siren, identified, overridden,
+            SELECT name, kind, sector, sector_level AS SectorLevel, sector_reason AS SectorReason, sector_proof AS SectorProof, siren, identified, overridden,
                 NOT EXISTS (SELECT FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id
                     WHERE k.org_id = @id AND m.label <> '' AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "siren" || @.authority == "insee:COMM")') AND NOT m.attributes ? '{Organizations.Asked}') AS deduced, (SELECT count(*) FROM {Live}.episode WHERE org_id = @id) AS total,
                 (SELECT array_agg(DISTINCT m.label) FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id WHERE k.org_id = @id AND m.label <> '') AS names
             FROM {Live}.org WHERE id = @id
             """, new { id }, cancellationToken: token));
+        // Un lien lu dans plusieurs pièces en a une par période : la fiche montre la dernière.
+        static string Last(string edge) => $"NOT EXISTS (SELECT FROM {Live}.edge n WHERE n.from_id = {edge}.from_id AND n.to_id = {edge}.to_id AND n.kind = {edge}.kind AND (n.last_seen, n.claim_id) > ({edge}.last_seen, {edge}.claim_id))";
         // Le ministère des anciennes éditions ne sert que si aucun rattachement plus fin n'est connu.
         var links = (await db.QueryAsync<(bool Parent, Guid Id, string Name, DateOnly SeenOn, bool Current, Guid Proof)>(new CommandDefinition($"""
             SELECT e.from_id = @id, o.id, o.name, e.last_seen, e.last_seen >= {Recent}, e.claim_id FROM {Live}.edge e JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
             WHERE (e.kind IN ('rattachement', 'classement') OR e.kind = 'ministère' AND NOT EXISTS (SELECT FROM {Live}.edge d WHERE d.from_id = e.from_id AND d.kind IN ('rattachement', 'classement')))
-                AND (e.from_id = @id OR e.to_id = @id)
+                AND (e.from_id = @id OR e.to_id = @id) AND {Last("e")}
             -- Un programme budgétaire ou une catégorie n'est pas une tutelle : le ministère qui les porte l'est.
             UNION SELECT true, o.id, o.name, least(e.last_seen, f.last_seen), least(e.last_seen, f.last_seen) >= {Recent}, proof FROM {Live}.edge e
                 JOIN {Live}.org p ON p.id = e.to_id AND p.kind IN ('{Operateurs.Kind}', '{Operateurs.Category.Replace("'", "''")}') JOIN {Live}.edge f ON f.from_id = p.id AND f.kind = 'rattachement' JOIN {Live}.org o ON o.id = f.to_id
                 CROSS JOIN LATERAL unnest(ARRAY[e.claim_id, f.claim_id]) proof
-            WHERE e.from_id = @id AND e.kind = 'rattachement' ORDER BY 3, 2
+            WHERE e.from_id = @id AND e.kind = 'rattachement' AND {Last("e")} AND {Last("f")} ORDER BY 3, 2
             """, new { id }, cancellationToken: token))).ToArray();
         var successions = (await db.QueryAsync<(bool Newer, Guid Id, string Name, DateOnly On, Guid Proof)>(new CommandDefinition($"""
             SELECT e.from_id = @id, o.id, o.name, e.starts_on, e.claim_id FROM {Live}.edge e JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
@@ -197,7 +199,7 @@ internal static class Reads
             """, new { id, org.Siren }, cancellationToken: token));
         var same = org.Siren is null ? [] : await db.QueryAsync<(Guid Id, string Name)>(new CommandDefinition(
             $"SELECT id, name FROM {Live}.org WHERE siren = @Siren AND id <> @id ORDER BY name, id LIMIT {PageSize}", new { org.Siren, id }, cancellationToken: token));
-        return new(id, org.Name, org.Kind, org.Sector, org.Siren, org.Siren is null ? null : org.Deduced ? "probable" : "établi", sirenProof, [.. same.Select(s => new Reference(s.Id, s.Name))], org.Identified, org.Overridden, (string[]?)org.Names ?? [],
+        return new(id, org.Name, org.Kind, org.Sector, org.SectorLevel, org.SectorReason, org.SectorProof, org.Siren, org.Siren is null ? null : org.Deduced ? "probable" : "établi", sirenProof, [.. same.Select(s => new Reference(s.Id, s.Name))], org.Identified, org.Overridden, (string[]?)org.Names ?? [],
             Links(true), Links(false),
             Former(true), Former(false), association, [.. renamings], Successors(true), Successors(false), listed is ({ } from, { } to, var current, { } first, { } last) ? new(from, to, current, [.. new[] { first, last }.Distinct()]) : null, org.Total,
             await EpisodesAsync(db, $"""
@@ -252,15 +254,17 @@ internal static class Reads
     private static async Task<EvidenceShown?> ListingAsync(NpgsqlConnection db, Guid id, CancellationToken token)
     {
         var row = await db.QueryFirstOrDefaultAsync<ListingRow>(new CommandDefinition($"""
-            SELECT d.url AS file, d.sha256, m.source, d.license, d.published_on AS editionOn, (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn, m.locator, m.excerpt, k.level, o.id AS orgId, o.name AS org,
+            SELECT d.url AS file, d.sha256, m.source, d.license, d.published_on AS editionOn, (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn, m.locator, m.excerpt, k.level, k.namesake, o.id AS orgId, o.name AS org,
                 m.label, jsonb_path_query_first(m.identifiers, '$[*] ? (@.authority == "siren").value') #>> ARRAY[]::text[] AS siren, m.first_seen AS "from", m.last_seen AS "to", f.url AS firstFile, f.sha256 AS firstSha256
-            FROM {Live}.org_member k JOIN {Live}.org o ON o.id = k.org_id JOIN core.org_mention m ON m.id = k.mention_id JOIN core.document d ON d.id = m.document_id
+            FROM (SELECT mention_id, org_id, level, false AS namesake FROM {Live}.org_member WHERE mention_id = @id
+                UNION ALL SELECT sector_proof, id, 'probable', true FROM {Live}.org WHERE sector_proof = @id ORDER BY namesake, org_id LIMIT 1) k
+            JOIN {Live}.org o ON o.id = k.org_id JOIN core.org_mention m ON m.id = k.mention_id JOIN core.document d ON d.id = m.document_id
             LEFT JOIN LATERAL (SELECT url, sha256 FROM core.document WHERE source = m.source AND published_on = m.first_seen AND id <> d.id ORDER BY fetched_at DESC, id LIMIT 1) f ON m.first_seen < m.last_seen
-            WHERE m.id = @id AND m.label <> '' AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "siren" || @.authority == "dila")')
+            WHERE m.id = @id AND m.label <> '' AND m.identifiers <> '[]'
             """, new { id }, cancellationToken: token));
         return row is null ? null : new(new(id, row.Source, row.File, false, row.License, row.EditionOn, row.CheckedOn, row.Locator, row.Excerpt, ["inscription"], row.Level), row.File, row.Sha256, null, null)
         {
-            Listing = new(new(row.OrgId, row.Org), row.Label, row.Siren, row.From, row.To, row.FirstFile is null ? null : new(row.From, row.FirstFile, row.FirstSha256!))
+            Listing = new(new(row.OrgId, row.Org), row.Label, row.Siren, row.From, row.To, row.FirstFile is null ? null : new(row.From, row.FirstFile, row.FirstSha256!), row.Namesake)
         };
     }
 

@@ -21,6 +21,7 @@ export default async function BillsPage({ searchParams }: { searchParams: Promis
         <div className="overline"><ScrollText size={18} aria-hidden="true" /> Parlement</div>
         <h1>Textes de loi</h1>
         <p>Les projets et propositions de loi examinés depuis juin 2017, à l’Assemblée nationale et au Sénat. Les dernières lois promulguées viennent d’abord.</p>
+        <p className="note">Le fichier lu est celui de l’Assemblée : environ 85 textes déposés au Sénat depuis 2017 n’y figurent pas.</p>
       </header>
       <ListFilters action="/textes" label="Sujet ou numéro de loi" {...filters} />
       <p className="note" role="status">{bills.total.toLocaleString("fr-FR")} texte{bills.total > 1 && "s"}</p>

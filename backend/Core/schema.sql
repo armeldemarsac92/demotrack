@@ -227,6 +227,9 @@ CREATE TABLE org (
     name       text NOT NULL,
     kind       text,
     sector     text,
+    sector_level text CHECK (sector_level IN ('établi', 'probable')),
+    sector_reason text,
+    sector_proof uuid,                          -- la mention qui l'atteste ; vide : déduit du nom
     siren      text,
     overridden boolean NOT NULL DEFAULT false,  -- une décision manuelle s'applique
     identified boolean NOT NULL                 -- faux : simple libellé, sans référentiel
@@ -262,8 +265,10 @@ CREATE TABLE episode (
     ends_precision   text,
     first_seen       date NOT NULL,              -- première et dernière date où une pièce dit la fonction exercée
     last_seen        date NOT NULL,
-    level            text NOT NULL CHECK (level IN ('établi', 'probable'))
+    level            text NOT NULL CHECK (level IN ('établi', 'probable')),
+    years            integer[] NOT NULL DEFAULT '{}' -- les années où la fonction est certaine
 );
+CREATE INDEX ON episode (kind);
 CREATE INDEX ON episode (person_id);
 CREATE INDEX ON episode (org_id);
 
@@ -320,6 +325,19 @@ CREATE TABLE edge (
 );
 CREATE INDEX ON edge (from_id);
 CREATE INDEX ON edge (to_id);
+
+-- Ce qu'une fiche a fait, résumé par type d'activité et par rôle. Les fonctions se lisent dans episode.
+CREATE TABLE role_held (
+    card_kind text NOT NULL CHECK (card_kind IN ('personne', 'organisme')),
+    card_id   uuid NOT NULL,
+    kind      text NOT NULL,
+    role      text NOT NULL,
+    years     integer[] NOT NULL,               -- 0 : des activités sans date
+    counts    integer[] NOT NULL,               -- combien d'activités, dans l'ordre de years
+    proofs    uuid[] NOT NULL,                  -- la dernière activité de chaque année
+    level     text NOT NULL CHECK (level IN ('établi', 'probable')),
+    PRIMARY KEY (kind, role, card_id)
+);
 
 CREATE TABLE search_entry (
     kind       text NOT NULL CHECK (kind IN ('personne', 'organisme')),
