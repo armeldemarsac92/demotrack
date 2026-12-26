@@ -283,7 +283,7 @@ CREATE TABLE episode_evidence (
 );
 CREATE INDEX ON episode_evidence (claim_id);
 
--- Un lien entre deux fiches. Il repose sur un épisode et ses preuves, sur un fait entre organismes ou, pour un homonyme, sur un score.
+-- Un lien entre deux fiches. Il repose sur un épisode et ses preuves, sur un fait entre organismes, sur une activité partagée ou, pour un homonyme, sur un score.
 CREATE TABLE edge (
     id          uuid PRIMARY KEY,
     kind        text NOT NULL,
@@ -304,7 +304,13 @@ CREATE TABLE edge (
     excerpt     text,
     score       double precision,
     reasons     text[] NOT NULL DEFAULT '{}',
-    CHECK (num_nonnulls(episode_id, claim_id, score) = 1),
+    activity_id uuid,                           -- la plus récente des activités partagées. Les dates vont de la première à la dernière.
+    shared      integer,                        -- combien d'activités de ce type
+    from_roles  text[],
+    to_roles    text[],
+    level       text CHECK (level IN ('établi', 'probable')),
+    CHECK (num_nonnulls(episode_id, claim_id, activity_id, score) = 1),
+    CHECK (activity_id IS NULL OR num_nonnulls(shared, from_roles, to_roles, level, source, record_key) = 6),
     CHECK (claim_id IS NULL OR num_nonnulls(source, record_key, document_id, locator, excerpt) = 5)
 );
 CREATE INDEX ON edge (from_id);

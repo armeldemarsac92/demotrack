@@ -7,6 +7,32 @@ internal sealed record Edge(Guid Id, string Kind, bool FromPerson, Guid From, bo
 
 internal static class Edges
 {
+    // Une activité qui réunit plus de fiches ne rapproche personne : un scrutin, une proposition signée par tout un groupe.
+    private const int MostSharing = 20;
+
+    // Relie deux fiches qui ont pris part à une même activité : un lien par paire et par type, quelle que soit la source.
+    // retired : les versions remplacées, à ne pas compter deux fois. Un lien est établi si une activité au moins l'est des deux côtés. Elle lui sert alors de pièce.
+    internal static string Shared(string schema, string retired) => $"""
+        SET LOCAL work_mem = '128MB';
+        CREATE TEMP TABLE taking ON COMMIT DROP AS SELECT * FROM (
+            SELECT activity_id, kind, id, bool_or(level = 'établi') AS sure, array_agg(DISTINCT role) AS roles, count(*) OVER (PARTITION BY activity_id) AS cards FROM (
+                SELECT t.activity_id, 'personne' AS kind, m.person_id AS id, m.level, t.role FROM core.participation t JOIN {schema}.person_member m ON m.mention_id = t.person_id WHERE t.until_build IS NULL
+                UNION ALL SELECT t.activity_id, 'organisme', m.org_id, m.level, t.role FROM core.participation t JOIN {schema}.org_member m ON m.mention_id = t.org_id WHERE t.until_build IS NULL) c
+            WHERE activity_id NOT IN (SELECT id FROM {retired}) GROUP BY activity_id, kind, id) v
+            WHERE cards BETWEEN 2 AND {MostSharing};
+        ANALYZE taking;
+        CREATE TEMP TABLE pair ON COMMIT DROP AS SELECT a.activity_id, a.kind AS from_kind, a.id AS from_id, b.kind AS to_kind, b.id AS to_id, a.sure AND b.sure AS sure, a.roles AS from_roles, b.roles AS to_roles
+            FROM taking a JOIN taking b ON b.activity_id = a.activity_id AND a.id < b.id;
+        ANALYZE pair;
+        INSERT INTO {schema}.edge (id, kind, from_kind, from_id, to_kind, to_id, starts_on, ends_on, last_seen, activity_id, shared, from_roles, to_roles, level, source, record_key)
+        SELECT md5(concat_ws('|', g.kind, g.from_id, g.to_id))::uuid, g.kind, g.from_kind, g.from_id, g.to_kind, g.to_id, g.first, g.last, a.last_seen, a.id, g.shared,
+            ARRAY(SELECT DISTINCT unnest(string_to_array(g.from_roles, '|')) ORDER BY 1), ARRAY(SELECT DISTINCT unnest(string_to_array(g.to_roles, '|')) ORDER BY 1), CASE WHEN g.sure THEN 'établi' ELSE 'probable' END, a.source, a.record_key
+        FROM (SELECT a.kind, p.from_kind, p.from_id, p.to_kind, p.to_id, min(a.starts_on) AS first, max(a.starts_on) AS last, count(*) AS shared, bool_or(p.sure) AS sure,
+                string_agg(DISTINCT array_to_string(p.from_roles, '|'), '|') AS from_roles, string_agg(DISTINCT array_to_string(p.to_roles, '|'), '|') AS to_roles,
+                (array_agg(a.id ORDER BY p.sure DESC, a.starts_on DESC NULLS LAST, a.record_key DESC, a.id))[1] AS latest
+            FROM pair p JOIN core.activity a ON a.id = p.activity_id GROUP BY a.kind, p.from_kind, p.from_id, p.to_kind, p.to_id) g JOIN core.activity a ON a.id = g.latest;
+        """;
+
     // org : la fiche de chaque mention d'organisme. siren : la fiche de ce numéro, si une seule le porte.
     internal static Edge[] Build(IEnumerable<(Fact Fact, Guid Card)> renamings, IEnumerable<Episode> episodes, IEnumerable<Fact> facts, Func<Guid, Guid> org, Func<string, Guid?> siren)
     {

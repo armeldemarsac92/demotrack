@@ -23,8 +23,14 @@ internal static class Withdrawals
             INSERT INTO core.withdrawal (source, record_key, reason, withdrawn_at) VALUES (@source, @key, @reason, @now)
             ON CONFLICT (source, record_key) DO NOTHING
             """, new { source, key, reason, now }, transaction, cancellationToken: token));
+        // Un lien compte toutes les activités partagées : sans celle-ci, il est à recalculer.
+        var links = await db.ExecuteAsync(new CommandDefinition($"""
+            DELETE FROM {Database.Live}.edge e USING (SELECT DISTINCT a.kind, coalesce(p.person_id, o.org_id) AS card FROM core.participation t JOIN core.activity a ON a.id = t.activity_id
+                LEFT JOIN {Database.Live}.person_member p ON p.mention_id = t.person_id LEFT JOIN {Database.Live}.org_member o ON o.mention_id = t.org_id WHERE {Withdrawn}) g
+            WHERE e.activity_id IS NOT NULL AND e.kind = g.kind AND g.card IN (e.from_id, e.to_id)
+            """, transaction: transaction, commandTimeout: 0, cancellationToken: token));
         await PurgeReadAsync(db, transaction, "core", token);
-        var removed = await PurgeBuiltAsync(db, transaction, Database.Live, token);
+        var removed = links + await PurgeBuiltAsync(db, transaction, Database.Live, token);
         await transaction.CommitAsync(token);
         return removed;
     }
@@ -64,8 +70,10 @@ internal static class Withdrawals
                 UNION SELECT from_id FROM {schema}.edge t WHERE kind = 'changement de nom' AND {Withdrawn};
             """);
         var removed = await ExecuteAsync($"""
-            DELETE FROM {schema}.edge t WHERE {Withdrawn};
-            -- Un renvoi entre homonymes repose sur toutes les mentions des deux fiches : le prochain calcul le rétablit s'il tient encore.
+            -- Une activité partagée s'efface aussi avec la participation de l'un des deux : sa clé commence par celle de l'activité.
+            DELETE FROM {schema}.edge t WHERE {Withdrawn} OR activity_id IS NOT NULL AND EXISTS (SELECT FROM core.withdrawal w WHERE w.source = t.source AND starts_with(w.record_key, t.record_key || ':'));
+            DELETE FROM {schema}.edge e USING {schema}.org_member t WHERE t.org_id IN (e.from_id, e.to_id) AND e.activity_id IS NOT NULL AND {Withdrawn};
+            -- Un renvoi entre homonymes, ou une activité partagée, repose sur toutes les mentions des deux fiches : le prochain calcul le rétablit s'il tient encore.
             DELETE FROM {schema}.edge e USING {schema}.person_member t WHERE t.person_id IN (e.from_id, e.to_id)
                 AND e.episode_id IS NULL AND e.claim_id IS NULL AND {Withdrawn};
             DELETE FROM {schema}.episode_evidence t WHERE {Withdrawn};

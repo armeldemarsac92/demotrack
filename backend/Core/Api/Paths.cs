@@ -21,7 +21,7 @@ internal static class Paths
     private const int MostNeighbours = 200;
     private const int MostEpisodes = 3;
     // Un homonyme n'est pas un lien. Un classement range des services dans une catégorie. Détenir des parts d'une même banque ne rapproche pas deux personnes.
-    private static readonly string General = $"kind NOT IN ('homonyme possible', 'classement', 'participation financière', '{SireneHistorique.Renaming}')";
+    private static readonly string General = $"kind NOT IN ('homonyme possible', 'classement', 'participation financière', '{SireneHistorique.Renaming}') AND activity_id IS NULL";
 
     private sealed class Side(Guid start)
     {

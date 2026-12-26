@@ -15,7 +15,7 @@ Parcours à servir, par priorité :
 5. Voir les intérêts déclarés, les votes, les amendements, les questions et la présence d'un élu.
 6. Voir les marchés et les activités de lobbying d'un organisme.
 7. Voir les employeurs communs à plusieurs personnes.
-8. Trouver le chemin entre deux fiches.
+8. Trouver le chemin entre deux fiches, et ce qu'elles ont en commun, à travers toutes les données lues.
 9. Voir qui a rencontré ou entendu qui, et sur quel sujet.
 
 Un travail qui ne fait progresser aucun de ces parcours ne se fait pas.
@@ -66,7 +66,7 @@ Un programme .NET, PostgreSQL, un site Next.js. Tout est recalculé chaque nuit,
 - Un verrou consultatif PostgreSQL interdit deux calculs simultanés.
 - Une source en échec garde ses données de la veille et n'arrête pas les autres.
 - Quand un lecteur change, augmenter sa version : ses lignes sont effacées et ses fichiers conservés sont relus.
-- Recherche : PostgreSQL. Chemin entre deux fiches : parcours en largeur sur `edge`, quatre niveaux au plus.
+- Recherche : PostgreSQL. Chemin entre deux fiches : parcours en largeur sur `edge`, quatre niveaux au plus. `edge` relie aussi deux fiches qui partagent une activité. Une source nouvelle est parcourue sans changer le moteur.
 - Le nouveau cœur vit dans `backend/Core`. Il ne référence ni `backend/Canonical` ni `backend/Graph` : ce qui est réutilisé y est copié.
 
 ### Tables

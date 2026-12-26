@@ -37,6 +37,13 @@ internal static class Database
         if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
             "SELECT to_regnamespace(@Live) IS NOT NULL", new { Live }, transaction, cancellationToken: token)))
             await CreateRebuiltAsync(connection, transaction, Live, token);
+        // Un chemin et un retrait lisent ces colonnes avant le prochain calcul, dans la version en ligne comme dans la précédente.
+        foreach (var schema in await connection.QueryAsync<string>(new CommandDefinition("""
+            SELECT n.nspname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 'edge' AND n.nspname IN ('live', 'previous')
+                AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = c.oid AND attname = 'activity_id')
+            """, transaction: transaction, cancellationToken: token)))
+            await connection.ExecuteAsync(new CommandDefinition(
+                $"ALTER TABLE {schema}.edge ADD COLUMN activity_id uuid, ADD COLUMN shared integer, ADD COLUMN from_roles text[], ADD COLUMN to_roles text[], ADD COLUMN level text", transaction: transaction, cancellationToken: token));
         await transaction.CommitAsync(token);
     }
 

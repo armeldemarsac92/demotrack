@@ -1,0 +1,132 @@
+using Dapper;
+using Demotrack.Core.Build;
+using Demotrack.Core.Collect;
+using Demotrack.Core.Reading;
+using Xunit;
+
+namespace Demotrack.Tests.Core;
+
+public sealed class SharedActivitiesTests
+{
+    private const string Concerts = "c1;2019-06-21;chanteuse;Alix Fictive\nc1;2019-06-21;salle;Salle A\nc2;2021-06-21;cheffe;Alix Fictive\nc2;2021-06-21;salle;Salle A\nc2;2021-06-21;public;Jean Exemple";
+    private const string Read = """
+        SELECT concat_ws(' | ', e.kind, coalesce(p.name, o.name), array_to_string(CASE WHEN p.id = e.from_id OR o.id = e.from_id THEN from_roles ELSE to_roles END, '+'), shared, extract(year FROM starts_on), extract(year FROM ends_on), e.record_key, e.level)
+        FROM live.edge e LEFT JOIN live.person p ON p.id IN (from_id, to_id) AND p.name = 'Alix Fictive' LEFT JOIN live.org o ON p.id IS NULL AND o.id IN (from_id, to_id) WHERE activity_id IS NOT NULL ORDER BY 1
+        """;
+
+    // Un type d'activité que le calcul n'a jamais vu.
+    private sealed class Music(string url, DateOnly on) : Source
+    {
+        internal override string Name => "musique";
+        internal override string License => "Licence ouverte 2.0";
+        internal override int ReaderVersion => 1;
+        internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) => Task.FromResult<IReadOnlyList<RemoteFile>>([new("musique", url, on)]);
+
+        internal override IEnumerable<Row> Read(Stream content, Edition edition)
+        {
+            foreach (var concert in new StreamReader(content).ReadToEnd().Split('\n').Select(l => l.Split(';')).GroupBy(l => (Key: l[0], On: l[1])))
+            {
+                var activity = new Activity(concert.Key.Key, concert.Key.Key, "Un concert", "concert", "Un concert") { Starts = SourceDate.Parse(concert.Key.On), Details = Attributes(("affiche", string.Join(',', concert.Select(l => l[3])))) };
+                yield return activity;
+                foreach (var part in concert)
+                {
+                    var (role, name) = (part[2], part[3]);
+                    PersonMention? person = role == "salle" ? null : new(name, name, name, name, name.Split(' ')[0], name.Split(' ')[^1]) { Identifiers = [new("musique", name)] };
+                    OrgMention? hall = role == "salle" ? new(name, name, name, name) { Identifiers = [new("dila", name)] } : null;
+                    yield return person is null ? hall! : person;
+                    yield return new Participation($"{concert.Key.Key}:{name}", name, role, activity, role) { Person = person, Org = hall };
+                }
+            }
+        }
+    }
+
+    private static async Task DeliverAsync(Fixture fixture, string content, int day = 1)
+    {
+        var source = new Music($"https://exemple.test/musique/{day}", new(2026, 12, day));
+        fixture.Web.Pages[$"https://exemple.test/musique/{day}"] = content;
+        Assert.Null(Assert.Single(await fixture.FetchAsync(true, source)).Error);
+        Assert.Null(Assert.Single(await fixture.ReadAsync(source)).Error);
+        await fixture.BuildAsync();
+    }
+
+    [Fact]
+    public async Task AnActivityOfAnUnknownKindLinksThoseWhoTookPart()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await DeliverAsync(fixture, Concerts);
+        string[] expected = ["concert | Alix Fictive | cheffe | 1 | 2021 | 2021 | c2 | établi", "concert | Alix Fictive | chanteuse+cheffe | 2 | 2019 | 2021 | c2 | établi", "concert | Salle A | salle | 1 | 2021 | 2021 | c2 | établi"];
+        Assert.Equal(expected.Order(StringComparer.Ordinal), (await fixture.ReadAsync<string>(Read)).Order(StringComparer.Ordinal));
+        var first = await fixture.DumpAsync("live");
+        await fixture.BuildAsync();
+        Assert.Equal(first, await fixture.DumpAsync("live"));
+
+        // Une édition corrigée : l'ancienne version de l'activité ne compte plus.
+        await DeliverAsync(fixture, Concerts.Replace("c2;2021-06-21;public;Jean Exemple", "c3;2022-06-21;public;Jean Exemple", StringComparison.Ordinal), 8);
+        Assert.Equal(["concert | Alix Fictive | chanteuse+cheffe | 2 | 2019 | 2021 | c2 | établi"], await fixture.ReadAsync<string>(Read));
+    }
+
+    [Theory]
+    [InlineData(20, 190)]
+    [InlineData(21, 0)]
+    public async Task ACrowdBringsNobodyTogether(int people, int links)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await DeliverAsync(fixture, string.Join('\n', Enumerable.Range(0, people).Select(i => $"c1;2021-06-21;public;Fictif Nom{(char)('a' + i)}")));
+        Assert.Equal([links], await fixture.ReadAsync<int>("SELECT count(*)::int FROM live.edge WHERE activity_id IS NOT NULL"));
+    }
+
+    [Fact]
+    public async Task AWithdrawnActivityTakesItsLinkAwayUntilTheNextBuild()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await DeliverAsync(fixture, Concerts);
+        await Withdrawals.WithdrawAsync(fixture.Database.Source, "musique", "c2", "Demande reçue.", fixture.Clock.Now, default);
+        Assert.Empty(await fixture.ReadAsync<string>(Read));
+        // Le concert de 2019 les relie toujours.
+        await fixture.BuildAsync();
+        Assert.Equal(["concert | Alix Fictive | chanteuse | 1 | 2019 | 2019 | c1 | établi"], await fixture.ReadAsync<string>(Read));
+        await Withdrawals.WithdrawAsync(fixture.Database.Source, "musique", "c1:Salle A", "Demande reçue.", fixture.Clock.Now, default);
+        Assert.Empty(await fixture.ReadAsync<string>(Read));
+        await fixture.BuildAsync();
+        Assert.Empty(await fixture.ReadAsync<string>(Read));
+    }
+
+    [Fact]
+    public async Task AnOlderActivityWithdrawnIsNoLongerCounted()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await DeliverAsync(fixture, Concerts);
+        await Withdrawals.WithdrawAsync(fixture.Database.Source, "musique", "c1", "Demande reçue.", fixture.Clock.Now, default);
+        Assert.DoesNotContain(await fixture.ReadAsync<string>(Read), link => link.Contains("2019") || link.Contains("chanteuse"));
+        await fixture.BuildAsync();
+        Assert.Contains("concert | Alix Fictive | cheffe | 1 | 2021 | 2021 | c2 | établi", await fixture.ReadAsync<string>(Read));
+    }
+
+    [Fact]
+    public async Task ABaseFromAnOlderVersionStillAcceptsAWithdrawal()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await DeliverAsync(fixture, Concerts);
+        await using (var db = await fixture.Database.Source.OpenConnectionAsync())
+            await db.ExecuteAsync("ALTER TABLE live.edge DROP COLUMN activity_id, DROP COLUMN shared, DROP COLUMN from_roles, DROP COLUMN to_roles, DROP COLUMN level");
+        await Demotrack.Core.Database.PrepareAsync(fixture.Database.Source, default);
+        await Withdrawals.WithdrawAsync(fixture.Database.Source, "musique", "c1", "Demande reçue.", fixture.Clock.Now, default);
+        await fixture.BuildAsync();
+        Assert.Equal(3, (await fixture.ReadAsync<string>(Read)).Length);
+    }
+
+    [Fact]
+    public async Task ALinkIsOnlyAsSureAsBothCards()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await DeliverAsync(fixture, Concerts);
+        await using (var db = await fixture.Database.Source.OpenConnectionAsync())
+        await using (var transaction = await db.BeginTransactionAsync())
+        {
+            await db.ExecuteAsync($"DELETE FROM live.edge; UPDATE live.org_member SET level = 'probable'; CREATE TEMP TABLE none (id uuid); {Edges.Shared("live", "none")}", transaction: transaction);
+            await transaction.CommitAsync();
+        }
+        Assert.Equal(["probable"], await fixture.ReadAsync<string>("SELECT DISTINCT level FROM live.edge WHERE 'organisme' IN (from_kind, to_kind)"));
+        Assert.Equal(["établi"], await fixture.ReadAsync<string>("SELECT level FROM live.edge WHERE from_kind = to_kind"));
+    }
+}
