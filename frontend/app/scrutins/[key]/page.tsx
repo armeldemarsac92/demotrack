@@ -21,6 +21,7 @@ export async function generateMetadata(props: Props) {
 
 export default async function BallotPage(props: Props) {
   const ballot = await read(props);
+  const cast = (position: string) => ballot.votes.filter((vote) => vote.position === position);
   const gaps = ballot.tallies.filter((tally) => tally.published !== null && tally.published !== tally.named);
 
   return (
@@ -33,6 +34,7 @@ export default async function BallotPage(props: Props) {
         {ballot.outcome && <p><strong>{capital(ballot.outcome)}</strong></p>}
       </header>
       {!ballot.everyVoteNamed && <p className="explain">Pour ce scrutin, la source ne nomme que les députés en désaccord avec leur groupe. Les autres votes n’apparaissent pas ici.</p>}
+      {ballot.onlyFrench && <p className="explain">Tous les eurodéputés sont comptés. Seuls les élus de France sont nommés ici.</p>}
       {gaps.length > 0 && (
         <div className="explain">
           <p>Le résultat publié et les votes nominatifs ne donnent pas le même compte. Nous montrons les deux.</p>
@@ -40,14 +42,14 @@ export default async function BallotPage(props: Props) {
         </div>
       )}
       <div className="person-sections">
-        {ballot.tallies.filter((tally) => tally.named > 0 || tally.published).map((tally) => (
+        {ballot.tallies.filter((tally) => tally.named > 0 || tally.published || cast(tally.position).length > 0).map((tally) => (
           <section className="profile-section" aria-labelledby={tally.position} key={tally.position}>
             <h2 id={tally.position}>{labels[tally.position]} ({tally.published ?? tally.named})</h2>
             {tally.position === "non-votant" && <p>Ces personnes n’ont pas pris part au vote. La source ne dit pas qu’elles étaient absentes.</p>}
             <details className="more">
-              <summary>Voir les noms ({tally.named})</summary>
+              <summary>Voir les noms ({cast(tally.position).length})</summary>
               <ul className="hierarchy">
-                {ballot.votes.filter((vote) => vote.position === tally.position).map((vote) => (
+                {cast(tally.position).map((vote) => (
                   <li key={vote.official}>
                     {vote.person ? <Link className="text-link" href={`/personnes/${vote.person.id}`} prefetch={false}>{vote.person.name}</Link> : <>Votant n° {vote.official}, sans fiche</>}
                     {vote.group && <p className="note">Ce jour-là : <Link className="text-link" href={`/organisations/${vote.group.id}`} prefetch={false}>{vote.group.name}</Link> <Link className="text-link" href={`/preuves/${vote.group.proof}`} prefetch={false}>Pièce<span className="visually-hidden"> : {vote.group.name}</span></Link></p>}
