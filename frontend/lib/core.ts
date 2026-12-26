@@ -17,6 +17,8 @@ export type Episode = {
   start: PartialDate | null; end: PartialDate | null; state: "en cours" | "terminée" | "à venir" | "fin inconnue";
   firstSeen: string; seenOn: string; level: Level; proofs: Proof[]; organizationReasons: string[] | null;
 };
+// Un sujet dont un ministre s'est écarté par décret. ended : le décret qui y a mis fin. missing : pourquoi l'article officiel manque.
+export type Recusal = { id: string; title: string; office: string; text: string; signed: PartialDate | null; end: PartialDate | null; ended: string | null; url: string; missing: string | null };
 export type Passage = { before: Episode; after: Episode; months: number | null; level: Level; doubts: string[] };
 export type Passages = { total: number; established: number; probable: number; items: Passage[] };
 // present, excused, absent : d'après les listes publiées. held : réunions tenues par les mêmes organes, listed : celles dont la liste est publiée.
@@ -29,11 +31,15 @@ export type Person = {
   matches: { source: string; name: string; level: Level; reasons: string[] }[];
   homonyms: { id: string; name: string; latest: Episode | null }[];
   votes: boolean; amendments: boolean; questions: boolean; presences: boolean; colleagues: boolean;
+  recusals: Recusal[];
   episodes: Episode[];
 };
+// Une administration sous l'autorité d'un ministre, avec chaque décret d'attributions. name : le titre du décret.
+export type Authority = { id: string; name: string; acts: Succession[] };
 export type Organization = {
   id: string; name: string; kind: string | null; sector: string | null; sectorLevel: Level | null; sectorReason: string | null; sectorProof: string | null; siren: string | null; sirenLevel: Level | null; sirenProof: string | null; sameLegalUnit: Reference[]; identified: boolean; overridden: boolean; names: string[];
   parents: Link[]; children: Link[]; formerParents: FormerLink[]; formerChildren: FormerLink[]; association: { id: string; number: string; created: string | null; closed: string | null } | null; formerNames: { id: string; name: string; from: string | null; until: string }[]; replaces: Succession[]; replacedBy: Succession[];
+  under: Authority[]; over: Authority[];
   listed: { from: string; to: string; current: boolean; proofs: string[] } | null; total: number; episodes: Episode[];
 };
 export type Evidence = {
@@ -165,6 +171,7 @@ export const sourceNames: Record<string, string> = {
   "conseillers-regionaux": "Conseillers régionaux (Répertoire national des élus et région Île-de-France)",
   lobbying: "Répertoire du lobbying (HATVP)",
   "senat-amendements": "Amendements du Sénat",
+  deports: "Registre des déports",
   "assemblee-reunions": "Réunions de l’Assemblée",
   "assemblee-questions": "Questions des députés",
   "senat-questions": "Questions des sénateurs",

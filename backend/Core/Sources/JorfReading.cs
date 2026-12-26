@@ -87,7 +87,9 @@ internal static partial class JorfReading
             var line = item.GetProperty("ligne").GetInt32() - 1;
             if (line < 0 || line >= lines.Count)
                 continue;
-            // Le nom se trouve sur la ligne citée, pas ailleurs dans l'article.
+            // Le nom se trouve sur la ligne citée. Quand elle n'est que l'intertitre, une seule autre ligne doit porter ce nom et ces prénoms.
+            if (!Names(line) && Enumerable.Range(0, lines.Count).Where(Names).Take(2).ToArray() is [var only])
+                line = only;
             var here = Plain(lines[line]);
             var organization = Said("organisme", 1);
             var deduced = organization is null ? Value("organisme_deduit") : null;
@@ -96,6 +98,7 @@ internal static partial class JorfReading
             yield return new(line, item.GetProperty("mesure").GetString() == "fin", Civility(), Text("prenoms", here), Text("nom", here), Said("qualite", 1),
                 Said("fonction", MostPassages), organization ?? deduced, deduced is not null, Text("lieu", whole), Text("date", whole), Said("fonction_precedente", 1));
 
+            bool Names(int at) => Value("nom") is { } name && Plain(lines[at]) is var text && Holds(text, Plain(name)) && (Value("prenoms") is not { } given || Holds(text, Plain(given)));
             // « MM. » donne « M. » pour chacun.
             string? Civility() => Value("civilite") is { } value && whole.Contains(Plain(value), StringComparison.Ordinal) ? item.GetProperty("civilite").GetString()!.Trim(' ', ',', ';') : null;
             string? Value(string name) => item.GetProperty(name).GetString()?.Trim(' ', ',', ';', '.') is { Length: > 0 } value ? value : null;

@@ -365,6 +365,29 @@ test("voir les collègues possibles d’une personne, avec leur période et leur
   await expect(page).toHaveURL(/\/preuves\//);
 });
 
+test("voir les administrations placées sous l’autorité d’un ministre, avec le décret", async ({ page }) => {
+  await search(page, "retailleau", /Bruno Retailleau/i);
+  await page.getByRole("link", { name: /^Ministère de l.Intérieur$/i }).first().click();
+  await expect(page.getByRole("heading", { name: /Administrations sous son autorité/ })).toBeVisible();
+  await page.getByRole("link", { name: "Direction des Français à l'étranger et de l'administration consulaire", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Sous l’autorité de" })).toBeVisible();
+  await page.getByRole("link", { name: /^Décret publié le 11 octobre 2024/ }).click();
+  await expect(page.getByText("est placé sous l’autorité de")).toBeVisible();
+  await expect(page.getByRole("link", { name: /officiel/ }).first()).toHaveAttribute("href", /JORFARTI000050330230/);
+  await fitsTheScreen(page);
+});
+
+test("voir les sujets dont un ministre est écarté, jusqu'au décret", async ({ page }) => {
+  await search(page, "lecornu", /S[eé]bastien Lecornu/i);
+  const recusals = page.getByRole("region", { name: "Sujets confiés à un autre ministre" });
+  await expect(recusals.getByRole("listitem")).toHaveCount(2);
+  const latest = recusals.getByRole("listitem").first();
+  await expect(latest.getByText("Décret signé le 31 octobre 2025. Aucune abrogation connue.")).toBeVisible();
+  await fitsTheScreen(page);
+  await latest.getByRole("link", { name: /^Pièce/ }).click();
+  await expect(page.getByText("parquet national financier").first()).toBeVisible();
+});
+
 test("lister les personnes passées par un cabinet et par le lobbying, avec leurs pièces", async ({ page }) => {
   await page.goto("/passages");
   await expect(page.getByRole("heading", { level: 1, name: "Passages entre public et privé" })).toBeVisible();
