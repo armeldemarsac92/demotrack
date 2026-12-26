@@ -44,7 +44,7 @@ export type Evidence = {
 };
 // Un scrutin. published : le compte annoncé. named : le nombre de votants nommés.
 export type Ballot = {
-  key: string; number: string; title: string; date: PartialDate | null; outcome: string | null; type: string | null; everyVoteNamed: boolean;
+  key: string; number: string; title: string; date: PartialDate | null; outcome: string | null; type: string | null; everyVoteNamed: boolean; onlyFrench: boolean;
   tallies: { position: string; published: number | null; named: number }[];
   // group : le groupe politique le jour du scrutin.
   votes: { official: string; person: Reference | null; position: string; note: string | null; group: (Reference & { proof: string }) | null }[];
@@ -146,6 +146,8 @@ export const sourceNames: Record<string, string> = {
   operateurs: "Opérateurs de l’État (Direction du budget)",
   bodacc: "Annonces commerciales (BODACC)",
   "parlement-europeen": "Parlement européen (portail de données)",
+  "parlement-europeen-textes": "Textes du Parlement européen",
+  "parlement-europeen-votes": "Votes et séances du Parlement européen",
   dila: "Annuaire de l’administration",
   hatvp: "Déclaration à la HATVP",
   assemblee: "Assemblée nationale",

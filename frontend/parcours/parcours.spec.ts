@@ -366,3 +366,14 @@ test("voir à quelles réunions une députée est présente, sans confondre avec
   await page.getByRole("listitem").filter({ hasText: "Absent" }).getByRole("link", { name: /^Pièce/ }).click();
   await expect(page.getByText("Dominique Voynet : absent.")).toBeVisible();
 });
+
+test("voir comment une eurodéputée a voté, et le compte de tous les votants", async ({ page }) => {
+  await search(page, "loiseau", /Nathalie Loiseau/i);
+  await page.getByRole("link", { name: "Votes" }).click();
+  await page.getByRole("link", { name: /viande bovine de haute qualité.*procédure d'approbation/ }).click();
+  await expect(page.getByText("Tous les eurodéputés sont comptés. Seuls les élus de France sont nommés ici.")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "Pour (457)" })).toBeVisible();
+  await page.getByText("Voir les noms (1)").click();
+  await expect(page.getByRole("link", { name: /Nathalie LOISEAU/i })).toBeVisible();
+  await fitsTheScreen(page);
+});

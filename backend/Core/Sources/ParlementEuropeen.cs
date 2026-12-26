@@ -11,6 +11,7 @@ internal sealed class ParlementEuropeen : Source
     private const string Api = "https://data.europarl.europa.eu/api/v2/";
     private const string Format = "?format=application%2Fld%2Bjson";
     private const string Bodies = "organes";
+    internal const string Group = "EU_POLITICAL_GROUP";
     // La fiche d'un élu dit « INTERGROUPS », la liste des organes « WORKING_GROUP ».
     private static readonly string[] Unofficial = ["NATIONAL_POLITICAL_GROUP", "INTERGROUPS", "WORKING_GROUP"];
 
