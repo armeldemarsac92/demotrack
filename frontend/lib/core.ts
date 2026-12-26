@@ -17,11 +17,14 @@ export type Episode = {
   start: PartialDate | null; end: PartialDate | null; state: "en cours" | "terminée" | "à venir" | "fin inconnue";
   firstSeen: string; seenOn: string; level: Level; proofs: Proof[]; organizationReasons: string[] | null;
 };
+// Un sujet dont un ministre s'est écarté par décret. ended : le décret qui y a mis fin. missing : pourquoi l'article officiel manque.
+export type Recusal = { id: string; title: string; office: string; text: string; signed: PartialDate | null; end: PartialDate | null; ended: string | null; url: string; missing: string | null };
 export type Person = {
   id: string; name: string; givenNames: string; familyName: string; usageName: string | null; level: Level; overridden: boolean;
   matches: { source: string; name: string; level: Level; reasons: string[] }[];
   homonyms: { id: string; name: string; latest: Episode | null }[];
   votes: boolean; amendments: boolean; questions: boolean;
+  recusals: Recusal[];
   episodes: Episode[];
 };
 // Une administration sous l'autorité d'un ministre, avec chaque décret d'attributions. name : le titre du décret.
@@ -159,6 +162,7 @@ export const sourceNames: Record<string, string> = {
   "conseillers-regionaux": "Conseillers régionaux (Répertoire national des élus et région Île-de-France)",
   lobbying: "Répertoire du lobbying (HATVP)",
   "senat-amendements": "Amendements du Sénat",
+  deports: "Registre des déports",
   "assemblee-questions": "Questions des députés",
   "senat-questions": "Questions des sénateurs",
   jorf: "Journal officiel",
