@@ -106,6 +106,7 @@ export function EpisodeRows({ episodes, people = false, note }: { episodes: Epis
           {people && <><Link className="text-link" href={`/personnes/${episode.person.id}`} prefetch={false}>{episode.person.name}</Link>, </>}
           <strong>{capital(episode.title)}</strong>
           {!people && episode.organization && <>, <Link className="text-link" href={`/organisations/${episode.organization.id}`} prefetch={false}>{episode.organization.name}</Link></>}
+          {episode.employer && <>, auprès de <Link className="text-link" href={`/personnes/${episode.employer.id}`} prefetch={false}>{episode.employer.name}</Link></>}
           <p className="note">{showPeriod(episode)}</p>
           {note && <p>{note(episode)}</p>}
           <OrganizationDoubt episode={episode} />

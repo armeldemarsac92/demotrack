@@ -10,7 +10,7 @@ internal sealed record PassageFilter(string? Way, string? Office, string? Level,
 internal sealed record PassageShown(EpisodeShown Before, EpisodeShown After, int? Months, string Level, string[] Doubts);
 internal sealed record PassagesShown(long Total, long Established, long Probable, PassageShown[] Items);
 
-// Les personnes passées du public au privé ou du privé au public, et celles qui ont exercé dans un cabinet et comme représentant d'intérêts.
+// Les personnes passées du public au privé ou du privé au public, et celles qui ont exercé dans un cabinet ou auprès d'un parlementaire, et comme représentant d'intérêts.
 internal static class Passages
 {
     private const string ToPublic = "prive-public", Lobbying = "cabinet-lobbying";
@@ -21,11 +21,11 @@ internal static class Passages
     // Siéger au conseil d'un organisme, être membre d'un groupe ou détenir une part n'est pas un emploi.
     // Seules comptent les personnes qui ont une fonction privée ou de représentant d'intérêts : les autres, presque toutes, n'ont pas pu passer d'un secteur à l'autre.
     // Un suppléant qui n'a pas siégé n'a pas exercé. Une retraite ou une période sans emploi, parfois déclarée comme une activité, n'en est pas une.
-    // Until : la fin écrite, sinon la dernière pièce qui dit la fonction exercée. Held : jusqu'où la personne exerçait déjà dans le même secteur. Public_until, private_until : jusqu'où elle a exercé dans chacun, parmi les fonctions commencées avant.
+    // Over : quand la fonction est sûrement finie, selon la précision de la date. Until : la fin écrite, sinon la dernière pièce qui dit la fonction exercée. Held : jusqu'où la personne exerçait déjà dans le même secteur. Public_until, private_until : jusqu'où elle a exercé dans chacun, parmi les fonctions commencées avant.
     private const string Steps = $$"""
         SELECT s.*, max(coalesce(ends_on, 'infinity')) OVER (PARTITION BY person_id, sector ORDER BY since, id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS held,
             max(until) FILTER (WHERE sector = 'public') OVER earlier AS public_until, max(until) FILTER (WHERE sector = 'privé') OVER earlier AS private_until
-        FROM (SELECT e.id, e.person_id, e.starts_on, e.ends_on, coalesce(e.starts_on, e.first_seen) AS since, coalesce(e.ends_on, e.last_seen) AS until, e.kind = 'représentation d''intérêts' AS lobbyist,
+        FROM (SELECT e.id, e.person_id, e.org_id, e.starts_on, e.ends_on, e.ends_on + CASE e.ends_precision WHEN 'year' THEN interval '1 year' WHEN 'month' THEN interval '1 month' ELSE interval '0' END AS over, coalesce(e.starts_on, e.first_seen) AS since, coalesce(e.ends_on, e.last_seen) AS until, e.kind = 'représentation d''intérêts' AS lobbyist,
                 concat_ws(' ', e.title, o.name) AS text, e.level = 'probable' AS person_doubted, o.sector_level IS NOT DISTINCT FROM 'probable' AS sector_doubted,
                 CASE WHEN e.kind IN ('fonction gouvernementale', 'mandat', 'mandat électif', 'collaboration parlementaire') THEN 'public' WHEN e.kind = 'fonction' THEN coalesce(o.sector, 'public') ELSE o.sector END AS sector,
                 CASE WHEN e.kind = 'fonction gouvernementale' THEN 'gouvernement' WHEN e.kind IN ('mandat', 'mandat électif') THEN 'mandat' WHEN e.kind = 'collaboration parlementaire' THEN 'parlement'
@@ -36,22 +36,22 @@ internal static class Passages
         WINDOW earlier AS (PARTITION BY person_id ORDER BY since RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE GROUP)
         """;
 
-    // Toutes les pièces ne tiennent à cet organisme que par un rattachement probable.
+    // Aucune pièce ne donne cet organisme avec certitude.
     private static string Unsure(string step) => $"""
-        NOT EXISTS (SELECT FROM {Database.Live}.episode_evidence v JOIN core.claim c ON c.id = v.claim_id LEFT JOIN {Database.Live}.org_member n ON n.mention_id = c.org_id
-            WHERE v.episode_id = {step}.id AND n.level IS DISTINCT FROM 'probable')
+        {step}.org_id IS NOT NULL AND NOT EXISTS (SELECT FROM {Database.Live}.episode_evidence v JOIN core.claim c ON c.id = v.claim_id JOIN {Database.Live}.org_member n ON n.mention_id = c.org_id
+            WHERE v.episode_id = {step}.id AND n.level = 'établi')
         """;
 
     // Ce qui empêche de dire le passage établi. Vide : rien.
     private static string Doubts(string overlap) => $"""
-        concat_ws('|', CASE WHEN {overlap} THEN 'fin non écrite' END, CASE WHEN a.person_doubted OR b.person_doubted THEN 'personne' END,
+        concat_ws('|', {overlap}, CASE WHEN a.person_doubted OR b.person_doubted THEN 'personne' END,
             CASE WHEN a.sector_doubted OR b.sector_doubted THEN 'secteur' END, CASE WHEN {Unsure("a")} OR {Unsure("b")} THEN 'organisme' END)
         """;
 
     // Le premier exercice dans le nouveau secteur, et la dernière fonction quittée avant. Rien si la personne y exerçait déjà, si elle exerçait encore dans l'ancien, ou si les dates ne donnent pas l'ordre.
-    // Quand la fin de la première n'est pas écrite, les deux ont pu se chevaucher : le passage n'est que probable.
+    // Quand la fin de la première n'est pas écrite, ou que sa précision ne la place pas avant l'autre, les deux ont pu se chevaucher : le passage n'est que probable.
     private static readonly string Following = $"""
-        SELECT DISTINCT ON (b.id) a.id AS before, b.id AS after, b.since, a.text || ' ' || b.text AS text, {Doubts("a.ends_on IS NULL")} AS doubts,
+        SELECT DISTINCT ON (b.id) a.id AS before, b.id AS after, b.since, a.text || ' ' || b.text AS text, {Doubts("CASE WHEN a.ends_on IS NULL THEN 'fin non écrite' WHEN a.over > b.since THEN 'même période' END")} AS doubts,
             (extract(year FROM age(b.since, a.until)) * 12 + extract(month FROM age(b.since, a.until)))::int AS months
         FROM steps b JOIN steps a ON a.person_id = b.person_id AND a.since < b.since AND a.until <= b.since
         WHERE a.sector = @left AND b.sector = @right AND b.starts_on IS NOT NULL AND (b.held IS NULL OR b.held <= a.since)
@@ -62,8 +62,9 @@ internal static class Passages
 
     // Le répertoire des représentants d'intérêts ne date pas les personnes et garde les anciennes : rien ne dit laquelle des deux fonctions vient d'abord.
     private static readonly string Both = $"""
-        SELECT DISTINCT ON (b.id) a.id AS before, b.id AS after, a.since, a.text || ' ' || b.text AS text, {Doubts("false")} AS doubts, NULL::int AS months
-        FROM steps b JOIN steps a ON a.person_id = b.person_id AND b.lobbyist AND a.office = 'cabinet' AND a.sector = 'public' AND NOT a.lobbyist
+        SELECT DISTINCT ON (b.id) a.id AS before, b.id AS after, a.since, a.text || ' ' || b.text AS text, {Doubts("NULL")} AS doubts, NULL::int AS months
+        FROM steps b JOIN steps a ON a.person_id = b.person_id AND b.lobbyist AND a.office IN ('cabinet', 'parlement') AND a.sector = 'public' AND NOT a.lobbyist
+        WHERE @office::text IS NULL OR a.office = @office
         ORDER BY b.id, a.since DESC, a.id
         """;
 

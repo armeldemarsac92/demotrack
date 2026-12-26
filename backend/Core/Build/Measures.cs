@@ -11,6 +11,7 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
     double CardsPerName, Precision? Matching)
 {
     public Golden? Manual { get; init; }
+    public Attachments? Attached { get; init; }
 
     public Appointments? Appointments { get; init; }
 
@@ -83,6 +84,9 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
         text.AppendLine($"{"Fiches par nom distinct",-28}{CardsPerName,12:0.00}   avant : {previous?.CardsPerName.ToString("0.00") ?? "—"}");
         text.AppendLine($"{"Précision",-28}{Matching?.Value.ToString("P2") ?? "non mesurée",12}   avant : {previous?.Matching?.Value.ToString("P2") ?? "—"}");
         text.AppendLine($"{"Rappel",-28}{Matching?.Recall.ToString("P1") ?? "non mesuré",12}   avant : {previous?.Matching?.Recall.ToString("P1") ?? "—"}");
+        if (Attached is { } attached)
+            text.AppendLine($"{"Rattachements justes",-28}{attached.Share?.ToString("P1") ?? "—",12}   {attached.Answered} réponses sur {attached.Cases}, dont {attached.Unsure} sans avis"
+                + (attached.Share < Attachments.Threshold ? $". SOUS LE SEUIL DE {Attachments.Threshold:P0} : ne rien publier de nouveau sur les employeurs" : ""));
         if (Manual is { } manual)
             text.AppendLine($"{"Précision manuelle",-28}{manual.Precision?.ToString("P1") ?? "—",12}   {manual.Answered} réponses sur {manual.Pairs}, dont {manual.Unsure} sans avis");
         if (Appointments is { } acts)
