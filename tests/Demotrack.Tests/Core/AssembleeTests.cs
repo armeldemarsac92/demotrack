@@ -14,6 +14,21 @@ public sealed class AssembleeTests
     public void TheChamberCarriesItsDirectoryNumber() =>
         Assert.Equal([Dila.Assembly], Rows.OfType<Claim>().First(c => c.Kind == "mandat" && c.Org!.Key == "assemblee-nationale").Org!.Identifiers);
 
+    // « Les Républicains » est aussi un parti : sans le mot « Groupe », les fonctions dans le parti menaient à la fiche du groupe (#659).
+    [Theory]
+    [InlineData("Les Républicains", "Groupe Les Républicains")]
+    [InlineData("Groupe Union Centriste", "Groupe Union Centriste")]
+    [InlineData("Non inscrit", "Non inscrit")]
+    [InlineData("Députés n'appartenant à aucun groupe", "Députés n'appartenant à aucun groupe")]
+    public void AParliamentaryGroupSaysItIsOne(string label, string name) => Assert.Equal(name, Assemblee.GroupName(label));
+
+    [Fact]
+    public void OnlyAGroupIsRenamed()
+    {
+        Assert.Equal(("Les Républicains", "Groupe Les Républicains"), (Assemblee.Body("a", Assemblee.Group, "Les Républicains", "1").Excerpt, Assemblee.Body("a", Assemblee.Group, "Les Républicains", "1").Label));
+        Assert.Equal("Commission des finances", Assemblee.Body("a", "COMPER", "Commission des finances", "1").Label);
+    }
+
     [Fact]
     public void ADeputyHasDatedMandatesAndNamedStaff()
     {

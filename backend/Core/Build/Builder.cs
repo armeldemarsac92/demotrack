@@ -25,6 +25,7 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
 
     // Les paires tranchées à la main, quand le fichier est là.
     internal string? Pairs { get; init; }
+    internal string? Checked { get; init; }
 
     // Les nominations relevées à la main, quand le fichier est là.
     internal string? Expected { get; init; }
@@ -50,6 +51,7 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
                 Names = lookup,
                 Confirmed = confirmed,
                 Manual = Pairs is null ? null : await Golden.TakeAsync(db, Next, Pairs, token),
+                Attached = Checked is null ? null : await Attachments.TakeAsync(db, Next, Checked, token),
                 Appointments = Expected is null ? null : await Appointments.TakeAsync(db, Expected, token)
             };
             await db.ExecuteAsync(new CommandDefinition("UPDATE core.build SET measures = @measures::jsonb WHERE id = @id",
