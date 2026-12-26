@@ -389,6 +389,83 @@ public sealed class ApiTests
             (y.GetProperty("year").ValueKind == JsonValueKind.Null ? (int?)null : y.GetProperty("year").GetInt32(), y.GetProperty("count").GetInt32(), y.GetProperty("median").GetDecimal()))];
     }
 
+    [Theory]
+    // La fonction publique, l'emploi privé, puis ce que la liste en dit : le délai et le niveau.
+    [InlineData("2015-01-01", "2020-01-01", "2020-07-01", 6, "établi")]
+    // Sans fin écrite, les deux ont pu se chevaucher.
+    [InlineData("2015-01-01", null, "2020-07-01", 66, "probable")]
+    // Un cumul, puis un ordre inverse.
+    [InlineData("2015-01-01", "2021-01-01", "2020-07-01", null, null)]
+    [InlineData("2022-01-01", "2023-01-01", "2020-07-01", null, null)]
+    // L'emploi privé n'est pas daté.
+    [InlineData("2015-01-01", "2020-01-01", null, null, null)]
+    public async Task APassageNeedsDatesThatGiveTheOrder(string start, string? end, string? hired, int? months, string? level)
+    {
+        await using var site = await Site.OpenAsync("1;Alix;Fictive;P1;Directrice;Service A;2020\n2;Alix;Fictive;P1;Consultante;Société B;2020");
+        await using var db = await site.Fixture.Database.Source.OpenConnectionAsync();
+        await db.ExecuteAsync("""
+            UPDATE live.org SET sector = CASE name WHEN 'Service A' THEN 'public' ELSE 'privé' END, sector_level = 'établi';
+            UPDATE live.org_member SET level = 'établi';
+            UPDATE live.episode SET kind = 'activité professionnelle', level = 'établi', starts_on = @start::date, ends_on = @end::date, first_seen = @start::date, last_seen = @start::date WHERE title = 'Directrice';
+            UPDATE live.episode SET kind = 'activité professionnelle', level = 'établi', starts_on = @hired::date, ends_on = NULL, first_seen = '2024-01-01', last_seen = '2024-01-01' WHERE title = 'Consultante';
+            """, new { start, end, hired });
+
+        var found = await ListAsync("passages");
+        Assert.Equal(level is null ? 0 : 1, found.GetProperty("total").GetInt64());
+        Assert.Equal(0, (await ListAsync("passages?sens=cabinet-lobbying")).GetProperty("total").GetInt64());
+        if (level is not null)
+        {
+            var passage = Assert.Single(found.GetProperty("items").EnumerateArray());
+            Assert.Equal((months, level), (passage.GetProperty("months").GetInt32(), passage.GetProperty("level").GetString()));
+            Assert.Equal(level == "établi" ? [] : ["fin non écrite"], Doubts(passage));
+            Assert.Equal(("Directrice", "Consultante"), (passage.GetProperty("before").GetProperty("title").GetString(), passage.GetProperty("after").GetProperty("title").GetString()));
+            Assert.All(new[] { "before", "after" }, side => Assert.NotEmpty(passage.GetProperty(side).GetProperty("proofs").EnumerateArray()));
+            Assert.Equal(0, (await ListAsync($"passages?niveau={(level == "établi" ? "probable" : "établi")}")).GetProperty("total").GetInt64());
+            Assert.Equal(1, (await ListAsync("passages?q=societe&type=administration&de=2020&a=2020")).GetProperty("total").GetInt64());
+            foreach (var other in new[] { "sens=prive-public", "q=ailleurs", "type=mandat", "de=2021" })
+                Assert.Equal(0, (await ListAsync($"passages?{other}")).GetProperty("total").GetInt64());
+        }
+
+        // Une retraite, une période sans emploi ou une suppléance n'est pas une fonction exercée (#395).
+        foreach (var (kind, title) in new[] { ("activité professionnelle", "RETRAITE"), ("activité professionnelle", "Demandeuse d'emploi"), ("activité professionnelle", "Contrat de sécurisation professionnelle"), ("suppléance", "Consultante") })
+        {
+            await db.ExecuteAsync("UPDATE live.episode SET kind = @kind, title = @title WHERE title = 'Consultante'", new { kind, title });
+            Assert.Equal(0, (await ListAsync("passages")).GetProperty("total").GetInt64());
+            await db.ExecuteAsync("UPDATE live.episode SET kind = 'activité professionnelle', title = 'Consultante' WHERE title = @title", new { title });
+        }
+
+        // Le répertoire ne date pas les personnes : l'ordre reste inconnu.
+        await db.ExecuteAsync("UPDATE live.episode SET title = 'Directrice de cabinet' WHERE title = 'Directrice'; UPDATE live.episode SET kind = 'représentation d''intérêts', starts_on = NULL WHERE title = 'Consultante'");
+        var both = Assert.Single((await ListAsync("passages?sens=cabinet-lobbying")).GetProperty("items").EnumerateArray());
+        Assert.Equal(JsonValueKind.Null, both.GetProperty("months").ValueKind);
+        Assert.Equal(0, (await ListAsync("passages")).GetProperty("total").GetInt64());
+
+        // Chaque doute est dit.
+        await db.ExecuteAsync("UPDATE live.org_member SET level = 'probable'; UPDATE live.org SET sector_level = 'probable'; UPDATE live.episode SET level = 'probable'");
+        both = Assert.Single((await ListAsync("passages?sens=cabinet-lobbying")).GetProperty("items").EnumerateArray());
+        Assert.Equal(["personne", "secteur", "organisme"], Doubts(both));
+
+        static string[] Doubts(JsonElement passage) => [.. passage.GetProperty("doubts").EnumerateArray().Select(d => d.GetString()!)];
+        async Task<JsonElement> ListAsync(string path) => (await site.GetAsync(path)).GetProperty("data");
+    }
+
+    // Une sénatrice réélue, puis avocate : un mandat est fini, le suivant court encore. C'est un cumul (#395).
+    [Fact]
+    public async Task ARenewedMandateIsNoPassage()
+    {
+        await using var site = await Site.OpenAsync("1;Alix;Fictive;P1;Sénatrice;Service A;2020\n2;Alix;Fictive;P1;Présidente;Service A;2020\n3;Alix;Fictive;P1;Avocate;Société B;2020");
+        await using var db = await site.Fixture.Database.Source.OpenConnectionAsync();
+        await db.ExecuteAsync("""
+            UPDATE live.org SET sector = CASE name WHEN 'Service A' THEN 'public' ELSE 'privé' END, sector_level = 'établi';
+            UPDATE live.episode SET kind = 'mandat', starts_on = '2007-02-26', ends_on = '2011-09-30', first_seen = '2007-02-26', last_seen = '2011-09-30' WHERE title = 'Sénatrice';
+            UPDATE live.episode SET kind = 'mandat', starts_on = '2011-10-01', ends_on = '2017-10-01', first_seen = '2011-10-01', last_seen = '2017-10-01' WHERE title = 'Présidente';
+            UPDATE live.episode SET kind = 'activité professionnelle', starts_on = '2017-03-01', ends_on = NULL, first_seen = '2017-03-01', last_seen = '2017-03-01' WHERE title = 'Avocate';
+            """);
+        Assert.Equal(0, (await site.GetAsync("passages")).GetProperty("data").GetProperty("total").GetInt64());
+        await db.ExecuteAsync("UPDATE live.episode SET ends_on = '2016-10-01', last_seen = '2016-10-01' WHERE title = 'Présidente'");
+        Assert.Equal(1, (await site.GetAsync("passages")).GetProperty("data").GetProperty("total").GetInt64());
+    }
+
     // Le vrai lecteur, sur un fichier d'essai.
     [Fact]
     public async Task ADepositLeavesTheCardWhenItsCancellationArrivesLater()

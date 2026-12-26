@@ -292,6 +292,35 @@
     }
    ],
    "clients": []
+  },
+  {
+   "typeIdentifiantNational": "SIREN",
+   "denomination": "ONET SA",
+   "identifiantNational": "489504332",
+   "dirigeants": [
+    {
+     "civilite": "MME",
+     "nom": "DE LOMBARES",
+     "prenom": "Emilie",
+     "fonction": "Présidente du Directoire"
+    }
+   ],
+   "collaborateurs": [
+    {
+     "civilite": "M",
+     "nom": "ESCURAT",
+     "prenom": "Anthony",
+     "fonction": "Chargé de mission à la présidence"
+    },
+    {
+     "civilite": "MME",
+     "nom": "BALNAT",
+     "prenom": "Christine",
+     "fonction": "Directrice juridique et affaires sociales"
+    }
+   ],
+   "exercices": [],
+   "clients": []
   }
  ]
 }

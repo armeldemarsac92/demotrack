@@ -19,6 +19,8 @@ internal static class Server
             clock, configuration.GetValue("Demotrack:Night", new TimeOnly(3, 0)), services.GetRequiredService<ILogger<Night>>()) { Pairs = Golden.Read(configuration), Expected = Appointments.Read(configuration), Llm = OpenAi.Create(Fetcher.Client(configuration), configuration) });
         var app = builder.Build();
         app.MapGet("/api/etat", (CancellationToken token) => StateAsync(database, token));
+        app.MapGet("/api/passages", (string? sens, string? type, string? niveau, string? q, int? de, int? a, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
+            (db, token) => Passages.ReadAsync(db, new(sens, type is { Length: > 0 } ? type : null, niveau, Sought(q, de, a)), Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
         app.MapGet("/api/chemin", (Guid de, Guid a, int? depuis, int? jusqua, string[]? type, HttpContext http) => AnswerAsync(database, http,
             (db, token) => Paths.ReadAsync(db, de, a, new(depuis, jusqua, type), token)));
         app.MapGet("/api/liens/{id:guid}", (Guid id, int? depuis, int? jusqua, string[]? type, int? page, HttpContext http) => AnswerAsync(database, http,

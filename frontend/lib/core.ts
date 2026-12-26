@@ -17,6 +17,8 @@ export type Episode = {
   start: PartialDate | null; end: PartialDate | null; state: "en cours" | "terminée" | "à venir" | "fin inconnue";
   firstSeen: string; seenOn: string; level: Level; proofs: Proof[]; organizationReasons: string[] | null;
 };
+export type Passage = { before: Episode; after: Episode; months: number | null; level: Level; doubts: string[] };
+export type Passages = { total: number; established: number; probable: number; items: Passage[] };
 // present, excused, absent : d'après les listes publiées. held : réunions tenues par les mêmes organes, listed : celles dont la liste est publiée.
 export type Presences = {
   name: string; total: number; present: number; excused: number; absent: number; held: number; listed: number;
