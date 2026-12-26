@@ -21,10 +21,10 @@ internal sealed partial class Jorf : Source
 
     internal override string Name => "jorf";
     internal override string License => "Licence ouverte 2.0 · Journal officiel, Légifrance / DILA";
-    internal override int ReaderVersion => 6;
+    internal override int ReaderVersion => 7;
     internal override bool Sendable => true;
     internal override bool Asks => true;
-    internal override string? Keeping => $"SELECT ((details->>'correction')::jsonb || jsonb_build_object('Document', document_id))::text FROM core.activity WHERE source = 'jorf' AND kind = '{JorfCorrection.Kind}'";
+    internal override string? Keeping => $"SELECT ((details->>'correction')::jsonb || jsonb_build_object('Document', document_id))::text FROM core.activity WHERE source = 'jorf' AND kind = '{JorfCorrection.Kind}' UNION ALL {JorfCited.Asking}";
 
     // Le stock le plus récent, puis chaque édition publiée depuis.
     internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
@@ -41,7 +41,9 @@ internal sealed partial class Jorf : Source
 
     internal override IEnumerable<Row> Read(Stream content, Edition edition)
     {
-        var corrections = JorfRows.Load(edition.Kept);
+        // Les rectificatifs connus sont du JSON, les textes cités par d'autres sources ne le sont pas.
+        var corrections = JorfRows.Load(edition.Kept.Where(k => k[0] == '{'));
+        var cited = JorfCited.Load(edition.Kept.Where(k => k[0] != '{'));
         using var tar = new TarReader(new GZipStream(content, CompressionMode.Decompress));
         while (tar.GetNextEntry() is { } entry)
         {
@@ -54,12 +56,12 @@ internal sealed partial class Jorf : Source
             if (text.IndexOf("nature=\"ARRETE\""u8) < 0 && text.IndexOf("nature=\"DECRET\""u8) < 0 && text.IndexOf("nature=\"DECISION\""u8) < 0)
                 continue;
             bytes.Position = 0;
-            foreach (var row in ReadArticle(XElement.Load(bytes), corrections))
+            foreach (var row in ReadArticle(XElement.Load(bytes), corrections, cited))
                 yield return row;
         }
     }
 
-    private static IEnumerable<Row> ReadArticle(XElement element, ILookup<(string, string?), JorfCorrection> corrections)
+    private static IEnumerable<Row> ReadArticle(XElement element, ILookup<(string, string?), JorfCorrection> corrections, ILookup<string, Cited> cited)
     {
         var id = element.Element("META")?.Element("META_COMMUN")?.Element("ID")?.Value;
         var act = element.Element("CONTEXTE")?.Element("TEXTE");
@@ -71,10 +73,14 @@ internal sealed partial class Jorf : Source
         foreach (var row in JorfPowers.Read(new(id, textId, title, null, null, published, lines)))
             yield return row;
         if (!JorfActs.NamesSomeone(act.Attribute("nature")?.Value, title, lines))
+        {
+            foreach (var row in JorfCited.Read(new(id, textId, title, Nor(), Known(act.Attribute("date_signature")?.Value), published, lines), lines, cited[textId]))
+                yield return row;
             yield break;
+        }
 
         (title, var kept) = JorfReading.WithoutBirth(title, lines, int.Parse(published[..4], CultureInfo.InvariantCulture));
-        var article = new JorfArticle(id, textId, title, act.Attribute("nor")?.Value.Trim() is { Length: 12 } code ? code : null, Known(act.Attribute("date_signature")?.Value), published, [.. kept]);
+        var article = new JorfArticle(id, textId, title, Nor(), Known(act.Attribute("date_signature")?.Value), published, [.. kept]);
         if (JorfRows.ReadCorrection(article) is { } correction)
         {
             yield return JorfRows.Write(correction, article);
@@ -89,6 +95,8 @@ internal sealed partial class Jorf : Source
             Rows = answers => JorfRows.Write(article, answers.SelectMany(answer => JorfReading.Check(title, corrected, article.Year, answer)), applied),
             Meanwhile = [.. Recognized(article, act.Attribute("nature")!.Value)]
         };
+
+        string? Nor() => act.Attribute("nor")?.Value.Trim() is { Length: 12 } code ? code : null;
     }
 
     // En attendant la réponse du LLM : ce que savent lire des motifs écrits à la main.
