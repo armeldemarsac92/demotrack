@@ -19,17 +19,21 @@ internal static class Passages
 
     // Un mandat ou une collaboration parlementaire est public, quel que soit l'organisme rapproché. Une nomination par l'État l'est aussi quand l'organisme n'est pas lu.
     // Siéger au conseil d'un organisme, être membre d'un groupe ou détenir une part n'est pas un emploi.
+    // Seules comptent les personnes qui ont une fonction privée ou de représentant d'intérêts : les autres, presque toutes, n'ont pas pu passer d'un secteur à l'autre.
     // Un suppléant qui n'a pas siégé n'a pas exercé. Une retraite ou une période sans emploi, parfois déclarée comme une activité, n'en est pas une.
-    // Until : la fin écrite, sinon la dernière pièce qui dit la fonction exercée. Held : jusqu'où la personne exerçait déjà dans le même secteur.
+    // Until : la fin écrite, sinon la dernière pièce qui dit la fonction exercée. Held : jusqu'où la personne exerçait déjà dans le même secteur. Public_until, private_until : jusqu'où elle a exercé dans chacun, parmi les fonctions commencées avant.
     private const string Steps = $$"""
-        SELECT s.*, max(coalesce(ends_on, 'infinity')) OVER (PARTITION BY person_id, sector ORDER BY since, id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS held
+        SELECT s.*, max(coalesce(ends_on, 'infinity')) OVER (PARTITION BY person_id, sector ORDER BY since, id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS held,
+            max(until) FILTER (WHERE sector = 'public') OVER earlier AS public_until, max(until) FILTER (WHERE sector = 'privé') OVER earlier AS private_until
         FROM (SELECT e.id, e.person_id, e.starts_on, e.ends_on, coalesce(e.starts_on, e.first_seen) AS since, coalesce(e.ends_on, e.last_seen) AS until, e.kind = 'représentation d''intérêts' AS lobbyist,
                 concat_ws(' ', e.title, o.name) AS text, e.level = 'probable' AS person_doubted, o.sector_level IS NOT DISTINCT FROM 'probable' AS sector_doubted,
                 CASE WHEN e.kind IN ('fonction gouvernementale', 'mandat', 'mandat électif', 'collaboration parlementaire') THEN 'public' WHEN e.kind = 'fonction' THEN coalesce(o.sector, 'public') ELSE o.sector END AS sector,
                 CASE WHEN e.kind = 'fonction gouvernementale' THEN 'gouvernement' WHEN e.kind IN ('mandat', 'mandat électif') THEN 'mandat' WHEN e.kind = 'collaboration parlementaire' THEN 'parlement'
                     WHEN concat_ws(' ', e.title, o.name) ~* '\mcabinet\M' THEN 'cabinet' ELSE 'administration' END AS office
             FROM {{Database.Live}}.episode e LEFT JOIN {{Database.Live}}.org o ON o.id = e.org_id
-            WHERE e.kind NOT IN ('fonction parlementaire', 'participation financière', 'direction', 'suppléance') AND coalesce(e.title, '') !~* '{{Idle}}') s
+            WHERE e.kind NOT IN ('fonction parlementaire', 'participation financière', 'direction', 'suppléance') AND (e.kind = 'fonction' OR e.title !~* '{{Idle}}')
+                AND e.person_id IN (SELECT x.person_id FROM {{Database.Live}}.episode x LEFT JOIN {{Database.Live}}.org y ON y.id = x.org_id WHERE y.sector = 'privé' OR x.kind = 'représentation d''intérêts')) s
+        WINDOW earlier AS (PARTITION BY person_id ORDER BY since RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE GROUP)
         """;
 
     // Toutes les pièces ne tiennent à cet organisme que par un rattachement probable.
@@ -51,7 +55,7 @@ internal static class Passages
             (extract(year FROM age(b.since, a.until)) * 12 + extract(month FROM age(b.since, a.until)))::int AS months
         FROM steps b JOIN steps a ON a.person_id = b.person_id AND a.since < b.since AND a.until <= b.since
         WHERE a.sector = @left AND b.sector = @right AND b.starts_on IS NOT NULL AND (b.held IS NULL OR b.held <= a.since)
-            AND NOT EXISTS (SELECT FROM steps c WHERE c.person_id = b.person_id AND c.sector = @left AND c.since < b.since AND c.until > b.since)
+            AND CASE WHEN @left = 'public' THEN b.public_until ELSE b.private_until END <= b.since
             AND (@office::text IS NULL OR CASE WHEN @left = 'public' THEN a.office ELSE b.office END = @office)
         ORDER BY b.id, a.until DESC, a.id
         """;
