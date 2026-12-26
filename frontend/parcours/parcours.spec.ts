@@ -366,6 +366,17 @@ test("voir les administrations placées sous l’autorité d’un ministre, avec
   await fitsTheScreen(page);
 });
 
+test("voir les sujets dont un ministre est écarté, jusqu'au décret", async ({ page }) => {
+  await search(page, "lecornu", /S[eé]bastien Lecornu/i);
+  const recusals = page.getByRole("region", { name: "Sujets confiés à un autre ministre" });
+  await expect(recusals.getByRole("listitem")).toHaveCount(2);
+  const latest = recusals.getByRole("listitem").first();
+  await expect(latest.getByText("Décret signé le 31 octobre 2025. Aucune abrogation connue.")).toBeVisible();
+  await fitsTheScreen(page);
+  await latest.getByRole("link", { name: /^Pièce/ }).click();
+  await expect(page.getByText("parquet national financier").first()).toBeVisible();
+});
+
 test("lister les personnes passées par un cabinet et par le lobbying, avec leurs pièces", async ({ page }) => {
   await page.goto("/passages");
   await expect(page.getByRole("heading", { level: 1, name: "Passages entre public et privé" })).toBeVisible();

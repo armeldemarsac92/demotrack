@@ -80,7 +80,7 @@ internal static partial class JorfRows
     }
 
     // Une seule date d'effet, lisible. « Jusqu'au » dit une fin prévue, pas un début.
-    private static SourceDate? Day(string? raw) => raw is not null && !raw.Contains("jusqu", StringComparison.OrdinalIgnoreCase) && Days().Matches(raw) is [var only]
+    internal static SourceDate? Day(string? raw) => raw is not null && !raw.Contains("jusqu", StringComparison.OrdinalIgnoreCase) && Days().Matches(raw) is [var only]
         && DateOnly.TryParseExact(only.Value.Replace("1er ", "1 ", StringComparison.Ordinal), "d MMMM yyyy", CultureInfo.GetCultureInfo("fr-FR"), DateTimeStyles.None, out var day)
             ? new(only.Value, day, "day") : null;
 
