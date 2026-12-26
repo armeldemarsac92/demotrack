@@ -25,8 +25,8 @@ internal static class Matcher
         candidates = [.. candidates.OrderBy(c => c.Id)];
         var groups = new Groups(candidates, overrides);
         var names = candidates.Where(c => c.Name is not null).Select(c => (c.Name!.First, c.Name.Families[0].Key)).Distinct().Count();
-        var offices = candidates.SelectMany(c => c.Offices).GroupBy(o => o).ToDictionary(g => g.Key, g => (double)g.Count() / candidates.Count);
-        var score = new Score(frequency, names, weights, offices);
+        var words = candidates.SelectMany(c => c.Words).CountBy(w => w).ToDictionary(w => w.Key, w => (double)w.Value / candidates.Count);
+        var score = new Score(frequency, names, weights, words);
         var certain = candidates.Select((_, i) => groups.Members(i)).ToArray();
 
         var homonyms = new List<Homonym>();
