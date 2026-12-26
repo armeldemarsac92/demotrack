@@ -5,16 +5,16 @@ using Demotrack.Core.Reading;
 namespace Demotrack.Core.Sources;
 
 // Les eurodéputés élus en France, actuels et anciens : mandats, fonctions au Parlement, groupes, commissions et délégations.
-// Les coordonnées, le lieu de naissance et l'appartenance à un parti national ne sont pas lus.
+// Les coordonnées, le lieu de naissance, l'appartenance à un parti national ou à un intergroupe, qui n'est pas un organe du Parlement, ne sont pas lus.
 internal sealed class ParlementEuropeen : Source
 {
     private const string Api = "https://data.europarl.europa.eu/api/v2/";
     private const string Format = "?format=application%2Fld%2Bjson";
     private const string Bodies = "organes";
-    private const string Party = "NATIONAL_POLITICAL_GROUP";
+    private static readonly string[] Unofficial = ["NATIONAL_POLITICAL_GROUP", "INTERGROUPS"];
 
     // Les réunions communes à plusieurs commissions et les parlements nationaux ne sont pas des organes où siège un eurodéputé.
-    private static readonly string[] Skipped = [Party, "COMMITTEE_PARLIAMENTARY_JOINT", "NATIONAL_CHAMBER"];
+    private static readonly string[] Skipped = [.. Unofficial, "COMMITTEE_PARLIAMENTARY_JOINT", "NATIONAL_CHAMBER"];
 
     // Une adresse demande plusieurs numéros : le Parlement limite le nombre de requêtes, pas leur taille.
     private const int PeopleAtOnce = 50, BodiesAtOnce = 100;
@@ -101,9 +101,9 @@ internal sealed class ParlementEuropeen : Source
                 if (sort == "EU_INSTITUTION" && role == "MEMBER")
                     continue;
                 var mandate = role == "MEMBER_PARLIAMENT";
-                if (sort == Party || number is null || !mandate && !Roles.ContainsKey(role ?? ""))
+                if (Unofficial.Contains(sort) || number is null || !mandate && !Roles.ContainsKey(role ?? ""))
                 {
-                    yield return new Rejection(at, at, sort == Party ? "appartenance à un parti national, non lue" : number is null ? "appartenance sans organe" : "fonction sans intitulé");
+                    yield return new Rejection(at, at, Unofficial.Contains(sort) ? "parti national ou intergroupe, non lu" : number is null ? "appartenance sans organe" : "fonction sans intitulé");
                     continue;
                 }
                 var organization = mandate || sort == "EU_INSTITUTION" ? parliament : bodies.GetValueOrDefault(number);
