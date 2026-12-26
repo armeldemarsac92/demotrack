@@ -76,8 +76,8 @@ public sealed class JorfReadingTests
             ("nom", "Fictif"), ("fonction", title))).Title);
 
     [Fact]
-    public void ANameFromAnotherLineIsErased() =>
-        Assert.False(Assert.Single(Check(["Est nommé préfet :", "M. Alix Fictif."], ("nom", "Fictif"), ("fonction", "préfet"))).Complete);
+    public void ANameAbsentFromTheArticleIsErased() =>
+        Assert.False(Assert.Single(Check(["Est nommé préfet :", "M. Alix Fictif."], ("nom", "Exemple"), ("fonction", "préfet"))).Complete);
 
     // Un nom coupé n'est pas celui que donne le texte.
     [Theory]
@@ -91,6 +91,13 @@ public sealed class JorfReadingTests
         Assert.Equal(whole, (measure.Family, measure.Given, measure.Date) == (family, given, date));
         Assert.Equal("M.", measure.Civility);
     }
+
+    // Décret du 21 juin 2017 : la réponse citait la ligne « Est nommé secrétaire d'Etat […] : », le nom est à la suivante.
+    [Theory]
+    [InlineData("M. Bo Exemple.", "Fictif")]
+    [InlineData("M. Alix Fictif, conseiller.", null)] // Deux lignes portent ce nom : rien ne dit laquelle.
+    public void AnAnswerThatCitesTheHeadingStillFindsTheOnlyLineWithTheName(string next, string? family) =>
+        Assert.Equal(family, Assert.Single(Check(["Est nommé préfet :", "M. Alix Fictif, préfet du Lot.", next], ("nom", "Fictif"), ("prenoms", "Alix"), ("fonction", "préfet"))).Family);
 
     private static JorfMeasure[] Check(string[] lines, params (string Name, string Value)[] values)
     {
