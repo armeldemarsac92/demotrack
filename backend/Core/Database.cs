@@ -44,7 +44,7 @@ internal static class Database
                 AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = c.oid AND attname = 'to_crowded')
             """, transaction: transaction, cancellationToken: token)))
             await connection.ExecuteAsync(new CommandDefinition(
-                $"ALTER TABLE {schema}.edge ADD COLUMN IF NOT EXISTS activity_id uuid, ADD COLUMN IF NOT EXISTS recent uuid[], ADD COLUMN IF NOT EXISTS shared integer, ADD COLUMN IF NOT EXISTS from_roles text[], ADD COLUMN IF NOT EXISTS to_roles text[], ADD COLUMN IF NOT EXISTS level text, ADD COLUMN from_crowded boolean NOT NULL DEFAULT false, ADD COLUMN to_crowded boolean NOT NULL DEFAULT false; {Edges.Crowds(schema)}; DROP TABLE crowd", transaction: transaction, cancellationToken: token));
+                $"ALTER TABLE {schema}.edge ADD COLUMN IF NOT EXISTS activity_id uuid, ADD COLUMN IF NOT EXISTS recent uuid[], ADD COLUMN IF NOT EXISTS shared integer, ADD COLUMN IF NOT EXISTS from_roles text[], ADD COLUMN IF NOT EXISTS to_roles text[], ADD COLUMN IF NOT EXISTS level text, ADD COLUMN from_crowded boolean NOT NULL DEFAULT false, ADD COLUMN to_crowded boolean NOT NULL DEFAULT false; UPDATE {schema}.edge SET recent = ARRAY[activity_id] WHERE activity_id IS NOT NULL AND recent IS NULL; {Edges.Crowds(schema)}; DROP TABLE crowd", transaction: transaction, cancellationToken: token));
         await transaction.CommitAsync(token);
     }
 

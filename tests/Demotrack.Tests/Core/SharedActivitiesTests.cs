@@ -148,6 +148,18 @@ public sealed class SharedActivitiesTests
     }
 
     [Fact]
+    public async Task ALinkFromAnOlderVersionStillShowsItsActivity()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await DeliverAsync(fixture, Concerts);
+        await using var db = await fixture.Database.Source.OpenConnectionAsync();
+        await db.ExecuteAsync("ALTER TABLE live.edge DROP COLUMN recent, DROP COLUMN from_crowded, DROP COLUMN to_crowded");
+        await Demotrack.Core.Database.PrepareAsync(fixture.Database.Source, default);
+        var ids = await fixture.ReadAsync<Guid>("SELECT id FROM live.person WHERE name = 'Alix Fictive' UNION ALL SELECT id FROM live.org");
+        Assert.Single(Assert.Single(Assert.Single((await Paths.ReadAsync(db, ids[0], ids[1], default))!.Steps).Shared).Activities);
+    }
+
+    [Fact]
     public async Task ALinkIsOnlyAsSureAsBothCards()
     {
         await using var fixture = await Fixture.CreateAsync();
