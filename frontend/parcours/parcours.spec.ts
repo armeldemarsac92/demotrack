@@ -354,6 +354,17 @@ test("trouver le chemin entre deux personnes, chaque étape avec sa période et 
   await expect(page.getByRole("link", { name: /officiel/ }).first()).toBeVisible();
 });
 
+test("voir les collègues possibles d’une personne, avec leur période et leur pièce", async ({ page }) => {
+  await search(page, "riallot", /Annie RIALLOT/i);
+  await page.getByRole("link", { name: "Collègues possibles" }).click();
+  const place = page.getByRole("region", { name: "Cour de justice de la République" });
+  await expect(place.getByRole("link", { name: /Rémy HEITZ/i })).toBeVisible();
+  await expect(place.getByText(/^En même temps, au moins (de|en) /).first()).toBeVisible();
+  await fitsTheScreen(page);
+  await place.getByRole("link", { name: /^Pièce/ }).first().click();
+  await expect(page).toHaveURL(/\/preuves\//);
+});
+
 test("voir les administrations placées sous l’autorité d’un ministre, avec le décret", async ({ page }) => {
   await search(page, "retailleau", /Bruno Retailleau/i);
   await page.getByRole("link", { name: /^Ministère de l.Intérieur$/i }).first().click();
@@ -399,4 +410,18 @@ test("voir à quelles réunions une députée est présente, sans confondre avec
   await fitsTheScreen(page);
   await page.getByRole("listitem").filter({ hasText: "Absent" }).getByRole("link", { name: /^Pièce/ }).click();
   await expect(page.getByText("Dominique Voynet : absent.")).toBeVisible();
+});
+
+test("voir comment une eurodéputée a voté, le compte de tous les votants, et sa présence", async ({ page }) => {
+  await search(page, "loiseau", /Nathalie Loiseau/i);
+  await page.getByRole("link", { name: "Votes" }).click();
+  await page.getByRole("link", { name: /viande bovine de haute qualité.*procédure d'approbation/ }).click();
+  await expect(page.getByText("Tous les eurodéputés sont comptés. Seuls les élus de France sont nommés ici.")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "Pour (457)" })).toBeVisible();
+  await page.getByText("Voir les noms (1)").click();
+  await expect(page.getByRole("link", { name: /Nathalie LOISEAU/i })).toBeVisible();
+  await fitsTheScreen(page);
+  await page.goBack();
+  await page.getByRole("link", { name: "Présences" }).click();
+  await expect(page.getByText("1 présent, 0 excusé, 0 absent")).toBeVisible();
 });
