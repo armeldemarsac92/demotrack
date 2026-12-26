@@ -46,6 +46,21 @@ public sealed class MeasuresTests
         Assert.Equal(1, Assert.Single(await fixture.ReadAsync<long>("SELECT (measures->>'employers')::bigint FROM core.build")));
     }
 
+    // Seul l'annuaire compte, texte par texte. Un acte sur une autre fiche n'est pas relié.
+    [Fact]
+    public async Task ATextCitedByTheDirectoryIsJoinedWhenItsActIsOnTheSameCard()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.DeliverAsync("dila", new(2026, 12, 1), "1;Alix;Fictive;P1;Directrice;Service A;2020\n2;Jean;Exemple;P2;Chef;Service A;2020");
+        await fixture.DeliverAsync("jorf", new(2026, 12, 1), "3;Alix;Fictive;P1;Directrice;Service A;2020\n4;Paul;Test;P3;Chef;Service A;2020");
+        await fixture.ReadAsync<int>("""
+            UPDATE core.person_mention SET attributes = CASE WHEN source = 'jorf' THEN jsonb_build_object('texte', CASE given_names WHEN 'Alix' THEN 'T1' ELSE 'T2' END, 'textes_cités', 'T9')
+                ELSE jsonb_build_object('textes_cités', CASE given_names WHEN 'Alix' THEN 'T1 T3' ELSE 'T2' END) END RETURNING 1
+            """);
+        await fixture.BuildAsync();
+        Assert.Equal((3, 1), Assert.Single(await fixture.ReadAsync<(long, long)>("SELECT (measures->>'cited')::bigint, (measures->>'joined')::bigint FROM core.build")));
+    }
+
     [Fact]
     public void APrecisionUnderTheThresholdBlocks()
     {
