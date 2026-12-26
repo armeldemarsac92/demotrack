@@ -241,6 +241,43 @@ public sealed class SharedActivitiesTests
         }
     }
 
+    // Un organisme connu par son seul nom : chaque page le dit, avec la raison.
+    [Fact]
+    public async Task AProbableOrganizationIsShownWithItsReasonEverywhere()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await DeliverAsync(fixture, Concerts);
+        await fixture.ReadAsync<int>("UPDATE core.activity SET kind = 'action de lobbying' RETURNING 1");
+        await fixture.ReadAsync<int>("UPDATE core.participation SET role = 'client' WHERE role = 'salle' RETURNING 1");
+        await fixture.ReadAsync<int>("""
+            INSERT INTO core.org_mention (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, label, identifiers, attributes)
+            SELECT gen_random_uuid(), 'annuaire', 'officiel', 'officiel', document_id, 'l', 'e', first_seen, last_seen, label, identifiers, attributes FROM core.org_mention RETURNING 1
+            """);
+        await fixture.ReadAsync<int>("UPDATE core.org_mention SET identifiers = '[]' WHERE source = 'musique' RETURNING 1");
+        await fixture.BuildAsync();
+        await using var db = await fixture.Database.Source.OpenConnectionAsync();
+        var hall = Assert.Single(await fixture.ReadAsync<Guid>("SELECT id FROM live.org"));
+        var singer = Assert.Single(await fixture.ReadAsync<Guid>("SELECT id FROM live.person WHERE name = 'Alix Fictive'"));
+
+        var action = (await Lobby.ReadAsync(db, hall, true, 1, 10, default))!.Items[0];
+        Says(action.Doubts);
+        var link = Assert.Single(Assert.Single((await Links.ReadAsync(db, singer, new(null, null, null), 1, default))!.Groups).Items, i => i.Card.Id == hall).Link;
+        Assert.Equal("probable", link.Level);
+        Says(link.Doubts);
+        var shared = Assert.Single((await Links.CommonAsync(db, singer, hall, new(null, null, null), 1, default))!.Direct.Shared);
+        Assert.Equal("probable", shared.Level);
+        Says(shared.Doubts);
+        // Une personne reconnue par son identifiant ne fait douter de rien.
+        Assert.Empty((await Doubts.ReadAsync(db, [link.Proof], [singer], default))[link.Proof]);
+
+        void Says(Doubt[] doubts)
+        {
+            var doubt = Assert.Single(doubts);
+            Assert.Equal((hall, "Salle A"), (doubt.Id, doubt.Name));
+            Assert.Equal(["même libellé"], doubt.Reasons);
+        }
+    }
+
     // La clé d'une participation ne contient pas toujours celle de l'organisme cité : un marché et son titulaire, par exemple.
     [Fact]
     public async Task AWithdrawnMentionTakesItsLinksAndRolesAway()

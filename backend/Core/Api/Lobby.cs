@@ -5,9 +5,9 @@ using Npgsql;
 namespace Demotrack.Core.Api;
 
 // Targets : des catégories de responsables, jamais des personnes. Own : l'action est menée pour le déclarant lui-même.
-internal sealed record LobbyShown(string Key, string Subject, DateShown? From, DateShown? To, Reference[] Declarants, Reference[] Clients, bool Own, string[] Targets, string[] Decisions, string[] Actions, string Url);
-internal sealed record ClientShown(Guid Id, string Name, long Actions);
-// Years : les actions de la liste demandée, par année de fin d'exercice. Clients : pour qui l'organisme a déclaré agir. Declared et Served : les actions déclarées par l'organisme, et celles menées pour lui par un autre. Items : une page de la liste demandée.
+internal sealed record LobbyShown(string Key, string Subject, DateShown? From, DateShown? To, Reference[] Declarants, Reference[] Clients, bool Own, string[] Targets, string[] Decisions, string[] Actions, string Url, Doubt[] Doubts);
+internal sealed record ClientShown(Guid Id, string Name, long Actions, string Level);
+// Years : les actions de la liste demandée, par année de début d'exercice. Clients : pour qui l'organisme a déclaré agir. Declared et Served : les actions déclarées par l'organisme, et celles menées pour lui par un autre. Items : une page de la liste demandée.
 internal sealed record LobbiesShown(string Name, long Declared, long Served, YearShown[] Years, ClientShown[] Clients, LobbyShown[] Items, FileRead[] Files);
 
 // Les actions de lobbying où un organisme est déclarant ou client.
@@ -34,6 +34,7 @@ internal static class Lobby
             SELECT DISTINCT t.activity_id, t.role, o.id, o.name FROM core.participation t JOIN {Database.Live}.org_member k ON k.mention_id = t.org_id JOIN {Database.Live}.org o ON o.id = k.org_id
             WHERE t.activity_id = ANY (@activities) AND t.{Ballots.Published} ORDER BY o.name, o.id
             """, new { activities = shown.Select(r => r.Id!.Value).ToArray() }, cancellationToken: token))).ToLookup(p => (p.Activity, p.Role), p => new Reference(p.Id, p.Name));
+        var doubts = await Doubts.ReadAsync(db, shown.Select(r => r.Id!.Value), parties.SelectMany(p => p).Select(p => p.Id), token);
         var taken = $"""
             SELECT t.activity_id FROM core.participation t WHERE t.org_id = ANY (ARRAY(SELECT mention_id FROM {Database.Live}.org_member WHERE org_id = @id)) AND t.role = @role AND t.{Ballots.Published}
             """;
@@ -41,13 +42,13 @@ internal static class Lobby
             SELECT extract(year FROM a.starts_on)::int AS year, count(*) AS count, NULL::numeric AS median FROM core.activity a WHERE a.kind = '{Lobbying.Kind}' AND a.id IN ({taken}) GROUP BY 1 ORDER BY 1 DESC NULLS LAST
             """, new { id, role = served ? Lobbying.Client : Lobbying.Declarant }, cancellationToken: token));
         var clients = await db.QueryAsync<ClientShown>(new CommandDefinition($"""
-            SELECT o.id, o.name, count(DISTINCT t.activity_id) AS actions FROM core.participation t JOIN {Database.Live}.org_member k ON k.mention_id = t.org_id JOIN {Database.Live}.org o ON o.id = k.org_id
+            SELECT o.id, o.name, count(DISTINCT t.activity_id) AS actions, CASE WHEN bool_or(k.level = 'établi') THEN 'établi' ELSE 'probable' END AS level FROM core.participation t JOIN {Database.Live}.org_member k ON k.mention_id = t.org_id JOIN {Database.Live}.org o ON o.id = k.org_id
             WHERE t.role = '{Lobbying.Client}' AND t.{Ballots.Published} AND t.activity_id IN ({taken}) GROUP BY o.id, o.name ORDER BY 3 DESC, 2, 1
             """, new { id, role = Lobbying.Declarant }, cancellationToken: token));
         var name = await db.QuerySingleAsync<string>(new CommandDefinition($"SELECT name FROM {Database.Live}.org WHERE id = @id", new { id }, cancellationToken: token));
         return new(name, rows[0].Declared, rows[0].Served, [.. years], [.. clients],
             [.. shown.Select(r => new LobbyShown(r.Key!, r.Title, Date(r.StartsRaw, r.StartsOn, r.StartsPrecision), Date(r.EndsRaw, r.EndsOn, r.EndsPrecision),
-                [.. parties[(r.Id!.Value, Lobbying.Declarant)]], [.. parties[(r.Id!.Value, Lobbying.Client)]], r.Own, List(r.Targets), List(r.Decisions), List(r.Actions), r.Url))],
+                [.. parties[(r.Id!.Value, Lobbying.Declarant)]], [.. parties[(r.Id!.Value, Lobbying.Client)]], r.Own, List(r.Targets), List(r.Decisions), List(r.Actions), r.Url, [.. doubts[r.Id!.Value]]))],
             await Amendments.FilesAsync(db, rows[0].Documents, token));
 
         static string[] List(string? values) => values?.Split(Lobbying.Separator) ?? [];

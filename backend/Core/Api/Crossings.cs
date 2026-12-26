@@ -6,7 +6,7 @@ namespace Demotrack.Core.Api;
 // Un rôle présent dans les données : « marché:titulaire », ou une fonction, « mandat ». Cards : combien de fiches l'ont.
 internal sealed record RoleShown(string Key, string Kind, string? Role, long Cards);
 // Total : le nombre d'activités ou de fonctions. Proof : la pièce la plus récente de la période.
-internal sealed record HeldShown(int Total, int? First, int? Last, string Level, Guid Proof);
+internal sealed record HeldShown(int Total, int? First, int? Last, string Level, Guid Proof, Doubt[] Doubts);
 internal sealed record CrossingShown(NodeShown Card, HeldShown First, HeldShown Second);
 internal sealed record CrossingsShown(RoleShown[] Roles, int Total, CrossingShown[] Items);
 
@@ -39,8 +39,12 @@ internal static class Crossings
                 CROSS JOIN LATERAL (SELECT coalesce((c.attributes->>'déclaré_le')::date, d.published_on) AS day) said
             WHERE v.episode_id = ANY (@ids) ORDER BY v.episode_id, coalesce(@years::int[] IS NULL OR extract(year FROM said.day)::int = ANY (@years), false) DESC, said.day DESC NULLS LAST, v.claim_id
             """, new { ids = rows.SelectMany(r => new[] { r.FirstProof, r.SecondProof }).ToArray(), years = Paths.Years(from, to) }, cancellationToken: token))).ToDictionary(e => e.Episode, e => e.Claim);
+        var doubts = await Doubts.ReadAsync(db, rows.SelectMany(r => new[] { Of(r.FirstProof), Of(r.SecondProof) }), rows.Select(r => r.Id), token);
         return new(roles, rows.FirstOrDefault()?.Total ?? 0, [.. rows.Select(r => new CrossingShown(new(r.Kind, r.Id, r.Name),
-            new((int)r.FirstTotal, r.FirstFrom, r.FirstTo, r.FirstLevel, episodes.GetValueOrDefault(r.FirstProof, r.FirstProof)), new((int)r.SecondTotal, r.SecondFrom, r.SecondTo, r.SecondLevel, episodes.GetValueOrDefault(r.SecondProof, r.SecondProof))))]);
+            Held(r.Id, r.FirstTotal, r.FirstFrom, r.FirstTo, r.FirstLevel, Of(r.FirstProof)), Held(r.Id, r.SecondTotal, r.SecondFrom, r.SecondTo, r.SecondLevel, Of(r.SecondProof))))]);
+
+        Guid Of(Guid proof) => episodes.GetValueOrDefault(proof, proof);
+        HeldShown Held(Guid card, long total, int? since, int? until, string level, Guid proof) => new((int)total, since, until, level, proof, level == "probable" ? [.. doubts[proof].Where(d => d.Id == card)] : []);
     }
 
     private static string Holders(RoleShown role, string side) => role.Role is null ? $"""
