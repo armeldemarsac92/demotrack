@@ -17,7 +17,8 @@ async function read({ searchParams }: Props) {
   // Sans arrivée, la page connaît déjà le départ et demande l'autre fiche.
   const year = (key: string) => (/^\d{4}$/.test(text(key)) ? text(key) : "");
   const [since, until] = [year("depuis"), year("jusqua")];
-  const kinds = [query.type ?? []].flat();
+  // Tout décocher n'envoie aucun type : le repère du formulaire le distingue d'une page sans filtre.
+  const kinds = [query.type ?? (query.filtre ? "" : [])].flat();
   // Les filtres suivent le visiteur quand il change de fiche.
   const filters = [...(since ? [["depuis", since]] : []), ...(until ? [["jusqua", until]] : []), ...kinds.map((kind) => ["type", kind])];
   const path = await readCore<Path>(`chemin?${new URLSearchParams([["de", from], ["a", to || from], ...filters])}`);
@@ -97,6 +98,7 @@ export default async function PathPage(props: Props) {
         <form className="graph-filters list-filters" action="/chemin" method="get" aria-label="Filtrer le chemin">
           <input type="hidden" name="de" value={from.id} />
           <input type="hidden" name="a" value={to.id} />
+          <input type="hidden" name="filtre" value="1" />
           <label>De<input name="depuis" type="number" min={1950} max={2100} placeholder="2019" defaultValue={since} /></label>
           <label>À<input name="jusqua" type="number" min={1950} max={2100} placeholder="2026" defaultValue={until} /></label>
           <button className="button button-primary" type="submit">Filtrer</button>

@@ -258,6 +258,12 @@ test("trouver le chemin entre deux personnes, chaque étape avec sa période et 
   await expect(page.getByRole("checkbox", { name: "Participation financière" })).not.toBeChecked();
   await page.getByRole("button", { name: "Filtrer" }).click();
   await expect(steps).toHaveCount(4);
+  await page.getByText("Types de lien").first().click();
+  for (const box of await page.getByRole("checkbox", { checked: true }).all().then((all) => all.reverse())) await box.uncheck();
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await expect(page.getByText(/^Aucun chemin en quatre liens au plus/)).toBeVisible();
+  await page.goBack();
+  await expect(steps).toHaveCount(4);
   await page.getByRole("spinbutton", { name: "À" }).fill("1960");
   await page.getByRole("button", { name: "Filtrer" }).click();
   await expect(page.getByText(/^Aucun chemin en quatre liens au plus/)).toBeVisible();
