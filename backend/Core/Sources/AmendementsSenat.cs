@@ -13,7 +13,7 @@ internal sealed class AmendementsSenat : Source
     internal override string Name => "senat-amendements";
     internal override string License => "Licence ouverte du Sénat (data.senat.fr/licence) · Sénat";
     internal override TimeSpan Every => TimeSpan.FromDays(7);
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 2;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) =>
         Task.FromResult<IReadOnlyList<RemoteFile>>([new("ameli", "https://data.senat.fr/data/ameli/ameli.zip")]);
@@ -24,12 +24,14 @@ internal sealed class AmendementsSenat : Source
         return DateOnly.FromDateTime(zip.Entries.Max(e => e.LastWriteTime).DateTime);
     }
 
-    private sealed record Filed(string Id, string Text, string Number, int Revision, string? On, string Depositor, string? Outcome, string? Place, bool Refused, string Locator);
+    private sealed record Filed(string Id, string Text, string Number, int Revision, string? On, string Depositor, string? Outcome, string? Place, bool Refused, string? Parent, string Locator);
     private readonly record struct Signature(string Senator, int Rank, string Locator);
 
     internal override IEnumerable<Row> Read(Stream content, Edition edition)
     {
         var filed = new Dictionary<(string Text, string Number), Filed>();
+        // Le numéro d'un amendement, à partir de l'identifiant de chacune de ses versions.
+        var keys = new Dictionary<string, string>(StringComparer.Ordinal);
         var signatures = new Dictionary<string, List<Signature>>(StringComparer.Ordinal);
         var senators = new Dictionary<string, (string Matricule, string Locator)>(StringComparer.Ordinal);
         var (years, outcomes, places) = (new Dictionary<string, int>(), new Dictionary<string, string?>(), new Dictionary<string, string?>());
@@ -47,7 +49,8 @@ internal sealed class AmendementsSenat : Source
                 case "amd":
                     var (key, revision) = ((row["txtid"]!, row["num"]!), int.Parse(row["rev"]!));
                     if (!filed.TryGetValue(key, out var known) || known.Revision < revision)
-                        filed[key] = new(row["id"]!, key.Item1, key.Item2, revision, row["datdep"]?.Split(' ')[0], row["nomentid"] ?? Nobody, row["sorid"], row["subid"], row["irrid"] is not null, row.Locator);
+                        filed[key] = new(row["id"]!, key.Item1, key.Item2, revision, row["datdep"]?.Split(' ')[0], row["nomentid"] ?? Nobody, row["sorid"], row["subid"], row["irrid"] is not null, row["amdperid"], row.Locator);
+                    keys.Add(row["id"]!, $"senat-{key.Item1}-{key.Item2}");
                     break;
                 case "amdsen":
                     if (!signatures.TryGetValue(row["amdid"]!, out var signed))
@@ -96,7 +99,7 @@ internal sealed class AmendementsSenat : Source
             {
                 Starts = SourceDate.Parse(amendment.On),
                 Status = amendment.Depositor == Nobody ? "Retiré avant la séance" : outcomes.GetValueOrDefault(amendment.Outcome ?? "") ?? (amendment.Refused ? "Irrecevable" : null),
-                Details = Attributes((AmendementsAssemblee.BillKey, text.Bill.Key), ("article", place), (AmendementsAssemblee.Signed, AmendementsAssemblee.Digest(signed.Select(s => (s.Senator.Matricule, s.Role)))),
+                Details = Attributes((AmendementsAssemblee.BillKey, text.Bill.Key), (AmendementsAssemblee.ParentKey, keys.GetValueOrDefault(amendment.Parent ?? "")), ("article", place), (AmendementsAssemblee.Signed, AmendementsAssemblee.Digest(signed.Select(s => (s.Senator.Matricule, s.Role)))),
                     ("page", $"https://www.senat.fr/amendements/{text.Folder}/Amdt_{amendment.Number}.html"))
             };
             yield return activity;

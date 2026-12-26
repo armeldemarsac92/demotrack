@@ -1,0 +1,26 @@
+% Requête :select senmat as "Matricule", quacod as "Qualité", sennomuse as "Nom usuel", senprenomuse as "Prénom usuel", etasencod as "État", 
+% 	sendatnai as "Date naissance", sendatdec as "Date de décès", sengrppolliccou as "Groupe politique", tap.TYPAPPPOLLIB as "Type d'app au grp politique",
+% 	com.COMLIBAMELI as "Commission permanente", sencircou as "Circonscription", senburliccou as "Fonction au Bureau du Sénat",
+% 	case when senautema='OUI' then senema
+% 	else 'Non public'
+% 	end as "Courrier électronique",
+%   pcs.PCSLIL as "PCS INSEE",
+%   cp.CATPROLIB as "Catégorie professionnelle",
+%   s.SENDESPRO as "Description de la profession"
+% from senateurs.sen s
+% left outer join senateurs.typapppol tap ON s.sentypappcou =  tap.TYPAPPPOLLIC
+% left outer join senateurs.com com on s.SENCOMCODCOU = com.ORGCOD
+% left outer join senateurs.pcs pcs on s.PCSCOD = pcs.PCSCOD
+% left outer join senateurs.catpro cp on s.CATPROCOD = cp.CATPROCOD
+% where s.etasencod in ('ACTIF', 'ANCIEN')
+% order by s.sennomuse, s.senprenomuse, s.senmat
+% Aucun paramètre
+% 2012 ligne(s) de résultat
+Matricule,Qualité,Nom usuel,Prénom usuel,État,Date naissance,Date de décès,Groupe politique,Type d'app au grp politique,Commission permanente,Circonscription,Fonction au Bureau du Sénat,Courrier électronique,PCS INSEE,Catégorie professionnelle,Description de la profession
+20022R,Mme,Bellurot,Nadine,ACTIF,,,Les Républicains,Apparenté,commission des lois,Indre,,,Cadres de la fonction publique,Fonctionnaires (Hauts Fonctionnaires),Inspectrice Générale de l'Administration du Développement Durable (IGADD)
+12028B,Mme,Carlotti,Marie-Arlette,ACTIF,,,SER,,commission des affaires étrangères,Bouches-du-Rhône,Questeure du Sénat,,Cadres administratifs et commerciaux d'entreprise,Salariés (Cadres divers),Retraitée
+21090J,Mme,Carrère-Gée,Marie-Claire,ACTIF,,,Les Républicains,,commission des finances,Paris,,,Magistrats,Professions judiciaires (Magistrats),"Haut fonctionnaire, conseillère maitre à la Cour des comptes"
+14231L,Mme,Gatel,Françoise,ANCIEN,,,UCI,,commission des lois,Ille-et-Vilaine,,,Anciens cadres,Salariés (Retraités),
+86034E,M.,Larcher,Gérard,ACTIF,,,Les Républicains,,Aucune,Yvelines,Président du Sénat,,Vétérinaires (libéraux ou salariés),Professions médicales (Vétérinaires),Docteur vétérinaire
+04033B,M.,Retailleau,Bruno,ACTIF,,,Les Républicains,,commission des affaires étrangères,Vendée,,,Anciens cadres,Salariés (Retraités),Sans profession déclarée
+20136B,M.,Tabarot,Philippe,ANCIEN,,,Les Républicains,,commission de l'aménagement du territoire et du développement durable,Alpes-Maritimes,Secrétaire du Sénat,,"Professions de l'information, des arts et des spectacles",Autres professions,Chargé de mission

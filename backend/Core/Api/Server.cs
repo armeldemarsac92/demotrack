@@ -2,6 +2,7 @@ using Dapper;
 using Demotrack.Core.Sources;
 using Demotrack.Core.Build;
 using Demotrack.Core.Collect;
+using Demotrack.Core.Llm;
 using Npgsql;
 
 namespace Demotrack.Core.Api;
@@ -15,7 +16,7 @@ internal static class Server
         Telemetry.Configure(builder, "demotrack");
         var configuration = builder.Configuration;
         builder.Services.AddSingleton<IHostedService>(services => new Night(database, FileStore.Open(configuration), Fetcher.Client(configuration), sources,
-            clock, configuration.GetValue("Demotrack:Night", new TimeOnly(3, 0)), services.GetRequiredService<ILogger<Night>>()) { Pairs = Golden.Read(configuration), Expected = Appointments.Read(configuration) });
+            clock, configuration.GetValue("Demotrack:Night", new TimeOnly(3, 0)), services.GetRequiredService<ILogger<Night>>()) { Pairs = Golden.Read(configuration), Expected = Appointments.Read(configuration), Llm = OpenAi.Create(Fetcher.Client(configuration), configuration) });
         var app = builder.Build();
         app.MapGet("/api/etat", (CancellationToken token) => StateAsync(database, token));
         app.MapGet("/api/chemin", (Guid de, Guid a, int? depuis, int? jusqua, string[]? type, HttpContext http) => AnswerAsync(database, http,
@@ -24,11 +25,13 @@ internal static class Server
             (db, token) => Links.ReadAsync(db, id, new(depuis, jusqua, type), Math.Clamp(page ?? 1, 1, 10_000), token)));
         app.MapGet("/api/liens/{id:guid}/communs/{other:guid}", (Guid id, Guid other, int? depuis, int? jusqua, string[]? type, int? page, HttpContext http) => AnswerAsync(database, http,
             (db, token) => Links.CommonAsync(db, id, other, new(depuis, jusqua, type), Math.Clamp(page ?? 1, 1, 10_000), token)));
+        app.MapGet("/api/croisements", (string? premier, string? second, int? depuis, int? jusqua, int? page, HttpContext http) => AnswerAsync(database, http,
+            (db, token) => Crossings.ReadAsync(db, premier, second, depuis, jusqua, Math.Clamp(page ?? 1, 1, 10_000), token)));
         app.MapGet("/api/recherche", (string? q, string? type, int? de, int? a, int? limite, HttpContext http) => AnswerAsync(database, http,
             async (db, token) => await Search.RunAsync(db, q is { Length: > LongestSearch } ? q[..LongestSearch] : q ?? "", new(type, de, a), Math.Clamp(limite ?? 20, 1, 50), token)));
         app.MapGet("/api/personnes/{id:guid}", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => Reads.PersonAsync(db, id, token)));
-        app.MapGet("/api/personnes/{id:guid}/amendements", (Guid id, string? role, string? q, int? de, int? a, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
-            (db, token) => Amendments.ReadAsync(db, id, role == AmendementsAssemblee.Cosigner, Sought(q, de, a), Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
+        app.MapGet("/api/personnes/{id:guid}/amendements", (Guid id, string? role, string? sort, string? q, int? de, int? a, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
+            (db, token) => Amendments.ReadAsync(db, id, role == AmendementsAssemblee.Cosigner, sort, Sought(q, de, a), Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
         app.MapGet("/api/personnes/{id:guid}/votes", (Guid id, string? q, int? de, int? a, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
             (db, token) => Votes.ReadAsync(db, id, Sought(q, de, a), Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
         app.MapGet("/api/organismes/{id:guid}/comptes", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => Accounts.ReadAsync(db, id, token)));

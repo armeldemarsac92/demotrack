@@ -23,6 +23,9 @@ internal abstract class Source
     internal abstract string License { get; }
     internal virtual TimeSpan Every => TimeSpan.FromDays(1);
 
+    // L'accord d'Armel pour envoyer cette source au LLM, daté dans docs/catalogue-des-sources.md.
+    internal virtual bool Sendable => false;
+
     // Le temps laissé au producteur avant chaque requête.
     internal virtual TimeSpan Pause => TimeSpan.Zero;
 
@@ -93,5 +96,5 @@ internal abstract class LookupSource : Source
 
 internal static class Registry
 {
-    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp(), new Assemblee(), new ScrutinsAssemblee(), new DossiersLegislatifs(), new AmendementsAssemblee(), new AmendementsSenat(), new Lobbying(), new Marches(), new Senat(), new ConseillersRegionaux(), new ScrutinsSenat(), new Jorf(), new Rne(), new Communes(), new Operateurs(), new Entreprises(), new Bodacc(), new Associations(), new ComptesAssociations(), new ComptesSocietes(), new SireneHistorique()];
+    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp(), new Assemblee(), new ScrutinsAssemblee(), new DossiersLegislatifs(), new AmendementsAssemblee(), new AmendementsSenat(), new Lobbying(), new Marches(), new Senat(), new SenatTableaux(), new ConseillersRegionaux(), new ScrutinsSenat(), new Jorf(), new Rne(), new Communes(), new Operateurs(), new Entreprises(), new Bodacc(), new Associations(), new ComptesAssociations(), new ComptesSocietes(), new SireneHistorique()];
 }

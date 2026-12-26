@@ -1,5 +1,6 @@
 using Dapper;
 using Demotrack.Core.Collect;
+using Demotrack.Core.Llm;
 using Demotrack.Core.Sources;
 using Npgsql;
 
@@ -154,9 +155,11 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
 
         Step("organismes");
         var organizations = Organizations.Build(inputs.Organizations, overrides);
+        var classified = await Batches.ChoicesAsync(db, Sectors.Version, token);
+        var sectors = organizations.Select(card => Sectors.Read(card, classified)).ToArray();
         var orgIds = await AddressAsync("org", [.. organizations.Select(card => card.Members.Select(m => m.Mention.Id).ToArray())]);
-        await WriteAsync("org", ["id", "name", "kind", "siren", "identified", "overridden"],
-            organizations.Select((card, i) => new object?[] { orgIds[i], card.Name, card.Kind, card.Siren, card.Identified, card.Members.Any(m => touched.Contains(m.Mention.Id)) }));
+        await WriteAsync("org", ["id", "name", "kind", "sector", "sector_level", "sector_reason", "sector_proof", "siren", "identified", "overridden"],
+            organizations.Select((card, i) => new object?[] { orgIds[i], card.Name, card.Kind, sectors[i]?.Name, sectors[i] is { } sector ? Level(sector.Established) : null, sectors[i]?.Reason, sectors[i]?.Proof, card.Siren, card.Identified, card.Members.Any(m => touched.Contains(m.Mention.Id)) }));
         await WriteAsync("org_member", ["mention_id", "source", "record_key", "org_id", "level", "reasons"],
             organizations.SelectMany((card, i) => card.Members.Select(m => new object?[] { m.Mention.Id, m.Mention.Source, m.Mention.Key, orgIds[i], Level(m.Established), m.Reasons }))
                 .Concat(OrganizationCard.Follow(organizations, inputs.NamelessOrganizations).Select(f => new object?[] { f.Mention.Id, f.Mention.Source, f.Mention.Key, orgIds[f.Card], Level(true), new[] { f.Reason } })));
@@ -175,9 +178,9 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
         var written = matching.Cards.SelectMany((card, i) => card.SelectMany(m => Notices.Names(mentions[m.Mention])).Select(name => (Card: personIds[i], name))).Distinct().ToLookup(x => x.Card, x => x.name);
         episodes = Notices.Confirm(episodes, inputs.Facts, id => sirens[id], id => written[id]);
         await WriteAsync("episode", ["id", "person_id", "org_id", "kind", "title", "starts_raw", "starts_on", "starts_precision", "ends_raw", "ends_on", "ends_precision",
-                "first_seen", "last_seen", "level"],
+                "first_seen", "last_seen", "level", "years"],
             episodes.Select(e => new object?[] { e.Id, e.Person, e.Org, e.Kind, e.Title, e.Start?.Raw, e.Start?.On, e.Start?.Precision, e.End?.Raw, e.End?.On, e.End?.Precision,
-                e.FirstSeen, e.LastSeen, Level(e.Established) }));
+                e.FirstSeen, e.LastSeen, Level(e.Established), Edges.Years(e) }));
         // La page exacte : celle du fait, sinon celle de la personne chez ce producteur, s'il n'en a qu'une.
         var pages = matching.Cards.SelectMany((card, i) => card.Select(m => mentions[m.Mention]).Select(p => (Card: personIds[i], p.Source, Page: p.Attributes.GetValueOrDefault("page"))))
             .Where(p => p.Page is not null).Distinct().GroupBy(p => (p.Card, p.Source)).Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single().Page);
@@ -208,6 +211,7 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
                 ANALYZE replaced;
                 {Edges.Shared(Next, "replaced")}
                 {Edges.Crowds(Next)}
+                {Edges.Roles(Next)}
             """, new { id }, transaction, commandTimeout: 0, cancellationToken: token));
 
         Step("recherche");

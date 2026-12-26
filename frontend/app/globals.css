@@ -394,6 +394,8 @@ h3, h4 { line-height: 1.28; }
 .linked { margin-top: 34px; }
 .linked .count { color: var(--muted); font-size: .95rem; font-weight: 400; }
 .link-line { margin-block: 3px; }
+.graph-filters .role-choice { flex: 1 1 260px; }
+.graph-filters .role-choice select { width: 100%; }
 .kinds { flex-basis: 100%; }
 .kinds summary { width: fit-content; padding-block: 8px; font-weight: 650; cursor: pointer; }
 .graph-filters .kinds fieldset { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0 18px; }

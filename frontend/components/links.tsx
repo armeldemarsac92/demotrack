@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { FileText } from "lucide-react";
+import { Doubts } from "@/components/doubts";
 import { EpisodeRows } from "@/components/episodes";
 import { capital, pathOf, showDate, showDay, type LinkBy, type Node, type Path } from "@/lib/core";
 
@@ -28,13 +29,16 @@ export function LinkFilters({ action, label, hidden = {}, since, until, kinds }:
 export const PeriodNote = ({ since, until }: { since: string; until: string }) => (since || until) && <p className="note">Seuls comptent les liens dont une date ou une pièce atteste qu’ils existaient pendant ces années. Un lien sans date est écarté.</p>;
 
 // Le nombre, les années et la pièce d'un lien.
-export function LinkLine({ link, names, kind = false }: { link: LinkBy; names: string; kind?: boolean }) {
+export function LinkLine({ link, names, kind = false, unit = "lien" }: { link: LinkBy; names: string; kind?: boolean; unit?: string }) {
   const years = link.first ? (link.first === link.last ? `${link.first}` : `${link.first} à ${link.last}`) : "sans date";
   return (
-    <p className="link-line">
-      {kind && `${capital(link.kind)} : `}{link.total.toLocaleString("fr-FR")} lien{link.total > 1 && "s"}, {years}{link.level === "probable" && <>, <strong>probable</strong></>}
-      {" "}<Link className="text-link" href={`/preuves/${link.proof}`} prefetch={false}>Pièce<span className="visually-hidden"> : {names}, {link.kind}</span></Link>
-    </p>
+    <>
+      <p className="link-line">
+        {kind && `${capital(link.kind)} : `}{link.total.toLocaleString("fr-FR")} {unit}{link.total > 1 && "s"}, {years}{link.level === "probable" && <>, <strong>probable</strong></>}
+        {" "}<Link className="text-link" href={`/preuves/${link.proof}`} prefetch={false}>Pièce<span className="visually-hidden"> : {names}, {link.kind}</span></Link>
+      </p>
+      <Doubts doubts={link.doubts} />
+    </>
   );
 }
 
@@ -57,7 +61,7 @@ function Shared({ step, shared }: { step: Path["steps"][number]; shared: Path["s
   return (
     <section>
       <h3>{capital(shared.kind)}{shared.total > 1 && ` : ${shared.total.toLocaleString("fr-FR")} en commun`}{years && shared.total > 1 && `, ${years}`}</h3>
-      {shared.level === "probable" && <p className="doubt"><strong>Lien probable.</strong> Le rattachement d’une des deux fiches n’est pas certain.</p>}
+      {shared.level === "probable" && <><p className="doubt"><strong>Lien probable.</strong></p><Doubts doubts={shared.doubts} /></>}
       <ul className="hierarchy">
         {shared.activities.map((activity) => (
           <li key={activity.id}>

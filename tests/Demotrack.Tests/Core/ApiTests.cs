@@ -167,14 +167,15 @@ public sealed class ApiTests
             await db.ExecuteAsync("""
                 INSERT INTO core.org_mention (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, label)
                     SELECT '00000000-0000-0000-0000-0000000000c1', source, 'citation', content_hash, document_id, 'ligne 9', excerpt, first_seen, last_seen, label FROM core.org_mention WHERE label = 'Service A' LIMIT 1;
-                UPDATE core.org_mention SET identifiers = '[{"authority": "siren", "value": "123456789"}, {"authority": "dila", "value": "d1"}]', first_seen = '2020-01-01', last_seen = '2021-01-01' WHERE label = 'Service A' AND record_key <> 'citation';
+                UPDATE core.org_mention SET identifiers = '[{"authority": "siren", "value": "123456789"}, {"authority": "dila", "value": "d1"}]', attributes = '{"nature_juridique": "7344"}', first_seen = '2020-01-01', last_seen = '2021-01-01' WHERE label = 'Service A' AND record_key <> 'citation';
                 """);
         await site.Fixture.BuildAsync();
         var id = (await site.GetAsync($"recherche?type=organisme&q={Uri.EscapeDataString("Service A")}")).GetProperty("data")[0].GetProperty("id").GetString();
         var organization = (await site.GetAsync($"organismes/{id}")).GetProperty("data");
+        Assert.Equal(("public", "d’après sa forme juridique"), (organization.GetProperty("sector").GetString(), organization.GetProperty("sectorReason").GetString()));
         var listed = organization.GetProperty("listed");
         Assert.Equal(("2020-01-01", "2021-01-01"), (listed.GetProperty("from").GetString(), listed.GetProperty("to").GetString()));
-        foreach (var proof in listed.GetProperty("proofs").EnumerateArray().Append(organization.GetProperty("sirenProof")))
+        foreach (var proof in listed.GetProperty("proofs").EnumerateArray().Append(organization.GetProperty("sirenProof")).Append(organization.GetProperty("sectorProof")))
         {
             var evidence = (await site.GetAsync($"preuves/{proof.GetString()}")).GetProperty("data");
             Assert.Equal(("123456789", id), (evidence.GetProperty("listing").GetProperty("siren").GetString(), evidence.GetProperty("listing").GetProperty("organization").GetProperty("id").GetString()));
@@ -283,6 +284,9 @@ public sealed class ApiTests
         await site.Fixture.BuildAsync();
         var id = (await site.GetAsync("recherche?type=personne&q=fictive")).GetProperty("data")[0].GetProperty("id").GetString();
         Assert.Equal(("Amendement n° CE198", "Adopté", 1, 0), await ShowAsync());
+
+        foreach (var (outcome, count) in new[] { ("Adopté", 1), ("Rejeté", 0) })
+            Assert.Equal(count, (await site.GetAsync($"personnes/{id}/amendements?sort={Uri.EscapeDataString(outcome)}")).GetProperty("data").GetProperty("authored").GetInt32());
 
         // L'article visé se cherche aussi : « APRÈS ART. 22 ».
         foreach (var (words, count) in new[] { ("art 22", 1), ("article 7", 0) })
