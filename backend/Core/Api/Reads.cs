@@ -258,7 +258,7 @@ internal static class Reads
                 UNION ALL SELECT sector_proof, id, 'probable', true FROM {Live}.org WHERE sector_proof = @id ORDER BY namesake, org_id LIMIT 1) k
             JOIN {Live}.org o ON o.id = k.org_id JOIN core.org_mention m ON m.id = k.mention_id JOIN core.document d ON d.id = m.document_id
             LEFT JOIN LATERAL (SELECT url, sha256 FROM core.document WHERE source = m.source AND published_on = m.first_seen AND id <> d.id ORDER BY fetched_at DESC, id LIMIT 1) f ON m.first_seen < m.last_seen
-            WHERE m.id = @id AND m.label <> '' AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "siren" || @.authority == "dila" || @.authority starts with "insee:")')
+            WHERE m.id = @id AND m.label <> '' AND m.identifiers <> '[]'
             """, new { id }, cancellationToken: token));
         return row is null ? null : new(new(id, row.Source, row.File, false, row.License, row.EditionOn, row.CheckedOn, row.Locator, row.Excerpt, ["inscription"], row.Level), row.File, row.Sha256, null, null)
         {
