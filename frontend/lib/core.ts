@@ -79,7 +79,9 @@ export type Questions = {
 export type Year = { year: number | null; count: number; median: number | null };
 // declared et served : les totaux. targets : des catégories de responsables, jamais des personnes.
 export type Lobbies = {
-  name: string; declared: number; served: number; years: Year[]; clients: { id: string; name: string; actions: number; doubt: string[] | null }[];
+  name: string; declared: number; served: number; years: Year[];
+  means: { id: string; from: PartialDate; to: PartialDate; spending: string; staff: string | null; url: string; subjects: { name: string; actions: number }[] }[];
+  clients: { id: string; name: string; actions: number; doubt: string[] | null }[];
   items: { id: string; key: string; subject: string; from: PartialDate | null; to: PartialDate | null; declarants: Reference[]; clients: Reference[]; own: boolean; targets: string[]; decisions: string[]; actions: string[]; url: string; doubts: Doubt[] }[];
   files: FileRead[];
 };

@@ -6,7 +6,7 @@ import { EpisodeRows, Overridden } from "@/components/episodes";
 import { AccountRows } from "@/components/accounts";
 import { FilesRead } from "@/components/files";
 import { ContractRows, ContractYears } from "@/components/contracts";
-import { Clients, LobbyRows, LobbyYears } from "@/components/lobbying";
+import { Clients, LobbyMeans, LobbyRows, LobbyYears } from "@/components/lobbying";
 import { ReportError } from "@/components/report";
 import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Link as ProvenLink, type Contracts, type Lobbies, type Organization, type Reference, type Succession, type Accounts } from "@/lib/core";
 
@@ -108,10 +108,12 @@ export default async function OrganizationPage(props: Props) {
               {page < pages ? <Link className="button button-outline" href={`/organisations/${id}?page=${page + 1}`}>Suivante <ArrowRight size={17} aria-hidden="true" /></Link> : <span />}
             </nav>
           )}
-          {declared && served && declared.declared + served.served > 0 && (
+          {declared && served && declared.declared + declared.means.length + served.served > 0 && (
             <section className="profile-section" aria-labelledby="lobbying">
               <h2 id="lobbying">Lobbying</h2>
               <p>Déclaré au répertoire de la HATVP, pour l’année en cours et les cinq précédentes.</p>
+              <LobbyMeans means={declared.means.slice(0, 2)} />
+              {declared.means.length > 2 && <p><Link className="text-link" href={`/organisations/${id}/lobbying`} prefetch={false}>Voir les {declared.means.length} exercices</Link></p>}
               {declared.items.length > 0 && <>
                 <h3>Actions déclarées : {declared.declared.toLocaleString("fr-FR")}</h3>
                 <LobbyYears years={declared.years} />

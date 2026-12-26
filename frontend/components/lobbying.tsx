@@ -40,6 +40,42 @@ export function LobbyYears({ years }: { years: Lobbies["years"] }) {
   );
 }
 
+// « > = 10 000 euros et < 25 000 euros » : la HATVP publie une tranche, jamais un montant.
+const spending = (range: string) => {
+  const [low, high] = [/> ?= ?([\d ]+) euros/, /< ?([\d ]+) euros/].map((bound) => range.match(bound)?.[1].trim());
+  if (low && high) return `de ${low} à ${high} €`;
+  if (low) return `${low} € ou plus`;
+  return high ? `moins de ${high} €` : range;
+};
+
+export function LobbyMeans({ means }: { means: Lobbies["means"] }) {
+  if (means.length === 0) return null;
+  return (
+    <>
+      <h3>Dépenses et sujets par exercice</h3>
+      <p className="note">La HATVP publie une tranche de dépenses, pas un montant.</p>
+      <ul className="hierarchy">
+        {means.map((year) => {
+          const period = `exercice du ${showDate(year.from)} au ${showDate(year.to)}`;
+          return (
+            <li key={year.id}>
+              <strong>{spending(year.spending)}</strong>{year.staff && `, ${Number(year.staff).toLocaleString("fr-FR")} personne${Number(year.staff) >= 2 ? "s" : ""} employée${Number(year.staff) >= 2 ? "s" : ""}`}
+              <p className="note">{period[0].toUpperCase() + period.slice(1)}</p>
+              {year.subjects.length > 0 && (
+                <details className="more">
+                  <summary>Sujets déclarés ({year.subjects.length.toLocaleString("fr-FR")})<span className="visually-hidden">, {period}</span></summary>
+                  <ul>{year.subjects.map((subject) => <li key={subject.name}>{subject.name}, {subject.actions.toLocaleString("fr-FR")} action{subject.actions > 1 && "s"}</li>)}</ul>
+                </details>
+              )}
+              <p><a className="text-link" href={year.url} rel="noreferrer">Page officielle du déclarant<span className="visually-hidden">, {period}</span><ArrowUpRight size={15} aria-hidden="true" /></a> <Link className="text-link" href={`/preuves/${year.id}`} prefetch={false}>Pièce<span className="visually-hidden"> : {period}</span></Link></p>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
 export function Clients({ clients }: { clients: Lobbies["clients"] }) {
   if (clients.length === 0) return null;
   return (
