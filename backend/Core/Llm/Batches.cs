@@ -9,6 +9,8 @@ namespace Demotrack.Core.Llm;
 // Une question : la consigne et sa version, le texte à lire, la forme JSON attendue et la longueur maximale de la réponse.
 internal sealed record Question(string PromptVersion, string Instructions, string Input, string Schema, int MaxOutputTokens)
 {
+    // L'effort de raisonnement, payé comme du texte écrit. Vide : celui du modèle.
+    internal string? Effort { get; init; }
     internal string Sha256 { get; } = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Input)));
 }
 
@@ -70,6 +72,12 @@ internal sealed class Batches(NpgsqlDataSource database, IBatchProvider provider
                 .ToDictionary(q => q, q => JsonElement.Parse(known[Key(q)].Answer!)),
             sent, sent + known.Values.Count(k => k.State == "envoyé"), refused, problems);
     }
+
+    // Les réponses « choix » d'une consigne, par empreinte du texte lu.
+    internal static async Task<Dictionary<string, string?>> ChoicesAsync(NpgsqlConnection db, string version, CancellationToken token) =>
+        (await db.QueryAsync<(string Sha, string? Choice)>(new CommandDefinition(
+            "SELECT DISTINCT ON (input_sha256) input_sha256, answer->>'choix' FROM core.llm_answer WHERE prompt_version = @version AND state = 'répondu' ORDER BY input_sha256, answered_at DESC, model",
+            new { version }, cancellationToken: token))).ToDictionary(r => r.Sha, r => r.Choice);
 
     // Relève les lots terminés. Une question restée sans réponse n'a pas été payée : elle pourra être reposée.
     private async Task<List<string>> CollectAsync(NpgsqlConnection db, CancellationToken token)

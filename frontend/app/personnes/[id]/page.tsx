@@ -57,6 +57,8 @@ export default async function PersonPage(props: PersonProps) {
           </section>
         )}
         {person.episodes.length === 0 && <p className="empty">Aucune fonction documentée pour cette personne.</p>}
+        <p><Link className="text-link" href={`/liens/${person.id}`} prefetch={false}>Voir les fiches reliées</Link></p>
+        <p><Link className="text-link" href={`/chemin?de=${person.id}`} prefetch={false}>Trouver le chemin vers une autre fiche</Link></p>
         <ReportError path={`/personnes/${person.id}`} />
     </div>
   );

@@ -21,11 +21,11 @@ export type Person = {
   id: string; name: string; givenNames: string; familyName: string; usageName: string | null; level: Level; overridden: boolean;
   matches: { source: string; name: string; level: Level; reasons: string[] }[];
   homonyms: { id: string; name: string; latest: Episode | null }[];
-  votes: boolean; amendments: boolean;
+  votes: boolean; amendments: boolean; questions: boolean;
   episodes: Episode[];
 };
 export type Organization = {
-  id: string; name: string; kind: string | null; sector: string | null; siren: string | null; sirenLevel: Level | null; chosen: boolean; sirenProof: string | null; sameLegalUnit: Reference[]; identified: boolean; overridden: boolean; names: string[];
+  id: string; name: string; kind: string | null; sector: string | null; sectorLevel: Level | null; sectorReason: string | null; sectorProof: string | null; siren: string | null; sirenLevel: Level | null; sirenProof: string | null; sameLegalUnit: Reference[]; identified: boolean; overridden: boolean; names: string[];
   parents: Link[]; children: Link[]; formerParents: FormerLink[]; formerChildren: FormerLink[]; association: { id: string; number: string; created: string | null; closed: string | null } | null; formerNames: { id: string; name: string; from: string | null; until: string }[]; replaces: Succession[]; replacedBy: Succession[];
   listed: { from: string; to: string; current: boolean; proofs: string[] } | null; total: number; episodes: Episode[];
 };
@@ -34,16 +34,28 @@ export type Evidence = {
   statement: { kind: string; from: Reference; to: Reference; start: string | null } | null;
   renaming: { name: string; next: string; until: string } | null;
   registration: { organization: { id: string; name: string }; association: { number: string; created: string | null; closed: string | null } } | null;
-  listing: { organization: Reference; label: string; siren: string | null; from: string; to: string; first: { on: string; file: string; sha256: string } | null } | null;
+  listing: { organization: Reference; label: string; siren: string | null; from: string; to: string; first: { on: string; file: string; sha256: string } | null; namesake: boolean } | null;
+  activity: { kind: string; title: string; date: PartialDate | null } | null;
 };
 // Un scrutin. published : le compte annoncé. named : le nombre de votants nommés.
 export type Ballot = {
   key: string; number: string; title: string; date: PartialDate | null; outcome: string | null; type: string | null; everyVoteNamed: boolean;
   tallies: { position: string; published: number | null; named: number }[];
   votes: { official: string; person: Reference | null; position: string; note: string | null }[];
-  source: string; url: string; license: string; editionOn: string | null; checkedOn: string; locator: string; file: string; sha256: string;
+  source: string; url: string; license: string; editionOn: string | null; checkedOn: string; locator: string; file: string; sha256: string; bill: BillListed | null;
 };
 export type FileRead = { source: string; license: string; editionOn: string | null; checkedOn: string; file: string; sha256: string };
+// law : le numéro de la loi promulguée.
+export type BillListed = { key: string; title: string; procedure: string | null; filed: PartialDate | null; enacted: PartialDate | null; law: string | null; lawTitle: string | null };
+export type Bills = { total: number; items: BillListed[]; files: FileRead[] };
+export type Carrier = { official: string; person: Reference | null; role: string };
+// amendments : le nombre d'amendements par sort publié.
+export type Bill = {
+  bill: BillListed; url: string; lawUrl: string | null; sponsors: Carrier[]; locator: string; files: FileRead[];
+  steps: { id: string; key: string; stage: string; chamber: string | null; title: string; date: PartialDate | null; outcome: string | null; body: string | null; url: string | null; carriers: Carrier[] }[];
+  ballots: { key: string; number: string; title: string; date: PartialDate | null; outcome: string | null; source: string }[];
+  amendments: { source: string; status: string | null; count: number }[];
+};
 // total : les votes retenus par la recherche. items : une page de la liste.
 export type Votes = {
   name: string; total: number;
@@ -53,15 +65,21 @@ export type Votes = {
 // authored et cosigned : les totaux. items : une page de la liste demandée.
 export type Amendments = {
   name: string; authored: number; cosigned: number;
-  items: { key: string; title: string; place: string | null; date: PartialDate | null; status: string | null; url: string; bill: string | null; billUrl: string | null }[];
+  items: { id: string; key: string; title: string; place: string | null; date: PartialDate | null; status: string | null; url: string; bill: string | null; billUrl: string | null; decided: string | null; under: boolean; parent: string | null; parentUrl: string | null }[];
+  files: FileRead[];
+};
+// days : le délai de la réponse, ou le temps écoulé sans réponse.
+export type Questions = {
+  name: string; total: number; unanswered: number;
+  items: { id: string; key: string; number: string; title: string; type: string | null; theme: string | null; minister: string | null; asked: PartialDate | null; closed: PartialDate | null; status: string | null; waiting: boolean; days: number | null; source: string; url: string }[];
   files: FileRead[];
 };
 // year : null quand la date publiée est impossible. median : le montant du milieu, pour les marchés.
 export type Year = { year: number | null; count: number; median: number | null };
 // declared et served : les totaux. targets : des catégories de responsables, jamais des personnes.
 export type Lobbies = {
-  name: string; declared: number; served: number; years: Year[]; clients: { id: string; name: string; actions: number }[];
-  items: { key: string; subject: string; from: PartialDate | null; to: PartialDate | null; declarants: Reference[]; clients: Reference[]; own: boolean; targets: string[]; decisions: string[]; actions: string[]; url: string }[];
+  name: string; declared: number; served: number; years: Year[]; clients: { id: string; name: string; actions: number; doubt: string[] | null }[];
+  items: { id: string; key: string; subject: string; from: PartialDate | null; to: PartialDate | null; declarants: Reference[]; clients: Reference[]; own: boolean; targets: string[]; decisions: string[]; actions: string[]; url: string; doubts: Doubt[] }[];
   files: FileRead[];
 };
 // awarded et won : les totaux. id : null quand aucune fiche ne porte ce numéro.
@@ -69,11 +87,37 @@ export type Party = { id: string | null; name: string | null; number: string };
 export type Contracts = {
   name: string; awarded: number; won: number; years: Year[];
   items: {
-    key: string; number: string; subject: string; date: PartialDate | null; amount: number | null; months: string | null; nature: string | null; procedure: string | null;
-    buyers: Party[]; holders: Party[]; changes: { date: PartialDate | null; subject: string | null; amount: string | null; months: string | null; holders: string | null }[]; locator: string; file: string;
+    id: string; key: string; number: string; subject: string; date: PartialDate | null; amount: number | null; months: string | null; nature: string | null; procedure: string | null;
+    buyers: Party[]; holders: Party[]; changes: { date: PartialDate | null; subject: string | null; amount: string | null; months: string | null; holders: string | null }[];
   }[];
   files: FileRead[];
 };
+// name : le nom écrit dans le dépôt. closed : la clôture de l'exercice.
+export type Account = { id: string; name: string; closed: PartialDate; source: string; url: string; locator: string };
+export type Accounts = { items: Account[]; files: FileRead[] };
+// steps : vide quand aucun chemin n'est trouvé. total : les fonctions qui relient les deux fiches, episodes : les plus récentes.
+export type Node = { kind: "personne" | "organisme" | "activité"; id: string; name: string };
+export type Path = {
+  from: Node; to: Node;
+  steps: {
+    from: Node; to: Node; total: number; episodes: Episode[]; ties: { kind: string; upward: boolean; on: string | null; seenOn: string | null; proof: string }[];
+    // Les activités partagées, par type. total : leur nombre. activities : les plus récentes. Les rôles sont vides du côté d'une activité.
+    shared: { kind: string; total: number; first: number | null; last: number | null; level: string; activities: { id: string; title: string; date: PartialDate | null; fromRoles: string[]; toRoles: string[] }[]; doubts: Doubt[] }[];
+  }[];
+  // Les types de lien présents dans les données. chosen : le chemin peut passer par eux.
+  kinds: { kind: string; chosen: boolean }[];
+};
+// Les liens d'un même type entre deux fiches. first et last : leurs années. proof : la pièce la plus récente.
+// Une fiche dont le rattachement à une pièce n'est que probable, et pourquoi.
+export type Doubt = { id: string; name: string; reasons: string[] };
+export type LinkBy = { kind: string; total: number; first: number | null; last: number | null; level: string; proof: string; doubts: Doubt[] };
+// total : les fiches reliées par ce type. items : les plus reliées, ou une page quand un seul type est demandé.
+export type Links = { card: Node; groups: { kind: string; total: number; items: { card: Node; link: LinkBy }[] }[]; kinds: Path["kinds"] };
+export type Common = { from: Node; to: Node; direct: Path["steps"][number]; total: number; items: { card: Node; from: LinkBy[]; to: LinkBy[] }[]; kinds: Path["kinds"] };
+// key : « marché:titulaire », ou une fonction, « mandat ». cards : les fiches qui ont ce rôle.
+export type Role = { key: string; kind: string; role: string | null; cards: number };
+export type Held = Omit<LinkBy, "kind">;
+export type Crossings = { roles: Role[]; total: number; items: { card: Node; first: Held; second: Held }[] };
 export type Found = {
   kind: "personne" | "organisme"; id: string; name: string; match: string;
   type: string | null; parent: string | null; people: number | null; latest: Episode | null;
@@ -97,13 +141,19 @@ export const sourceNames: Record<string, string> = {
   hatvp: "Déclaration à la HATVP",
   assemblee: "Assemblée nationale",
   "assemblee-scrutins": "Scrutins de l’Assemblée nationale",
+  "assemblee-dossiers": "Dossiers législatifs (Assemblée nationale)",
   "assemblee-amendements": "Amendements de l’Assemblée nationale",
   senat: "Sénat",
+  "senat-tableaux": "Sénat (tableaux des sénateurs)",
   "senat-scrutins": "Scrutins du Sénat",
   marches: "Marchés publics (données essentielles)",
+  "comptes-associations": "Comptes déposés (Journal officiel des associations)",
+  "comptes-societes": "Comptes déposés (BODACC)",
   "conseillers-regionaux": "Conseillers régionaux (Répertoire national des élus et région Île-de-France)",
   lobbying: "Répertoire du lobbying (HATVP)",
   "senat-amendements": "Amendements du Sénat",
+  "assemblee-questions": "Questions des députés",
+  "senat-questions": "Questions des sénateurs",
   jorf: "Journal officiel",
   rne: "Répertoire national des élus",
 };
@@ -124,6 +174,8 @@ export const readCore = cache(async <T>(path: string): Promise<T | null> => {
   if (!response.ok) throw new Error(`Réponse API ${response.status}`);
   return (await response.json()).data;
 });
+
+export const pathOf = (node: Pick<Node, "kind" | "id">) => `/${{ personne: "personnes", organisme: "organisations", "activité": "preuves" }[node.kind]}/${node.id}`;
 
 export const isId = (id: string) => /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id);
 

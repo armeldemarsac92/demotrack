@@ -1,0 +1,164 @@
+% Requête :select s.senmat as "Matricule", s.quacod as "Qualité", s.sennomuse as "Nom usuel", s.senprenomuse as "Prénom usuel", s.etasencod as "État Sénateur",
+% c.COMLIBAMELI as "Nom commission", typ.TYPORGLIB as "Type commission", mc.MEMCOMID as "Id d'appartenance",  mc.MEMCOMDATDEB as "Début d'appartenance", mc.memcomdatfin as "Fin d'appartenance",
+% fmc.FONMEMCOMID as "Id de fonction",
+% fmc.FONMEMCOMDATDEB as "Début de fonction", fmc.FONMEMCOMDATFIN as "Fin de fonction",
+% fc.FONCOMLIB as "Fonction"
+% from senateurs.sen s
+% inner join senateurs.memcom mc ON s.senmat = mc.senmat
+% inner join senateurs.com c on mc.ORGCOD = c.ORGCOD
+% inner join senateurs.fonmemcom fmc on mc.MEMCOMID = fmc.memcomid
+% inner join senateurs.foncom fc on fmc.FONCOMCOD = fc.FONCOMCOD
+% inner join senateurs.typorg typ on c.TYPORGCOD = typ.TYPORGCOD
+% where s.etasencod in ('ACTIF', 'ANCIEN') 
+% order by s.sennomuse, s.senprenomuse, s.senmat, mc.MEMCOMDATDEB, fmc.fonmemcomdatdeb
+% Aucun paramètre
+% 21492 ligne(s) de résultat
+Matricule,Qualité,Nom usuel,Prénom usuel,État Sénateur,Nom commission,Type commission,Id d'appartenance,Début d'appartenance,Fin d'appartenance,Id de fonction,Début de fonction,Fin de fonction,Fonction
+20022R,Mme,Bellurot,Nadine,ACTIF,Aucune,Commission permanente,15881,2020-10-01 00:00:00.0,2020-10-05 00:00:00.0,18856,2020-10-01 00:00:00.0,2020-10-05 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,commission de l'aménagement du territoire et du développement durable,Commission permanente,16055,2020-10-06 00:00:00.0,2020-11-30 00:00:00.0,19118,2020-10-06 00:00:00.0,2020-11-30 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,commission des finances,Commission permanente,16216,2020-12-01 00:00:00.0,2021-10-12 00:00:00.0,19553,2020-12-01 00:00:00.0,2021-10-12 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,FR21,Commission mixte paritaire,18915,2021-07-05 00:00:00.0,2021-07-05 00:00:00.0,22759,2021-07-05 00:00:00.0,2021-07-05 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,commission des lois,Commission permanente,16991,2021-10-13 00:00:00.0,2023-10-01 00:00:00.0,20441,2021-10-13 00:00:00.0,2023-10-01 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,OPMI,Commission mixte paritaire,17905,2022-12-01 00:00:00.0,2022-12-02 00:00:00.0,21583,2022-12-01 00:00:00.0,2022-12-02 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,CS numérique,Commission spéciale,17543,2023-06-01 00:00:00.0,2023-10-01 00:00:00.0,21204,2023-06-01 00:00:00.0,2023-06-05 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,CS numérique,Commission spéciale,17543,2023-06-01 00:00:00.0,2023-10-01 00:00:00.0,21245,2023-06-06 00:00:00.0,2023-10-01 00:00:00.0,Secrétaire
+20022R,Mme,Bellurot,Nadine,ACTIF,Aucune,Commission permanente,18315,2023-10-02 00:00:00.0,2023-10-03 00:00:00.0,21995,2023-10-02 00:00:00.0,2023-10-03 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,commission des lois,Commission permanente,18506,2023-10-04 00:00:00.0,2026-09-30 00:00:00.0,22186,2023-10-04 00:00:00.0,2026-09-30 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,CS numérique,Commission spéciale,18691,2023-10-05 00:00:00.0,2024-05-21 00:00:00.0,22455,2023-10-05 00:00:00.0,2024-05-21 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,CS DDADUE,Commission spéciale,19024,2023-11-09 00:00:00.0,2024-04-22 00:00:00.0,22986,2023-11-09 00:00:00.0,2024-04-22 00:00:00.0,Secrétaire
+20022R,Mme,Bellurot,Nadine,ACTIF,CS DDADUE,Commission spéciale,19024,2023-11-09 00:00:00.0,2024-04-22 00:00:00.0,22917,2023-11-14 00:00:00.0,2023-11-14 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,SECR,Commission mixte paritaire,19177,2023-12-13 00:00:00.0,2023-12-13 00:00:00.0,23065,2023-12-13 00:00:00.0,2023-12-13 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,IMMI,Commission mixte paritaire,19129,2023-12-18 00:00:00.0,2023-12-19 00:00:00.0,23017,2023-12-18 00:00:00.0,2023-12-19 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,SECT,Commission mixte paritaire,19415,2024-02-27 00:00:00.0,2024-02-28 00:00:00.0,23351,2024-02-27 00:00:00.0,2024-02-28 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,MI Architectes Bâtiments de France,Mission commune d'information ,19457,2024-02-28 00:00:00.0,2024-09-25 00:00:00.0,23393,2024-02-28 00:00:00.0,2024-09-25 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,DERI,Commission mixte paritaire,19483,2024-03-07 00:00:00.0,2024-03-08 00:00:00.0,23443,2024-03-07 00:00:00.0,2024-03-08 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,NUME,Commission mixte paritaire,19564,2024-03-20 00:00:00.0,2024-03-27 00:00:00.0,23530,2024-03-20 00:00:00.0,2024-03-27 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,CIVI,Commission mixte paritaire,19594,2024-03-22 00:00:00.0,2024-03-27 00:00:00.0,23562,2024-03-22 00:00:00.0,2024-03-27 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,DDAD,Commission mixte paritaire,19630,2024-04-04 00:00:00.0,2024-04-05 00:00:00.0,23603,2024-04-04 00:00:00.0,2024-04-05 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,CS Simplification,Commission spéciale,19715,2024-04-30 00:00:00.0,,23704,2024-04-30 00:00:00.0,, 
+20022R,Mme,Bellurot,Nadine,ACTIF,CE Délinquance financière,Commission d'enquête,20034,2025-01-15 00:00:00.0,2025-06-18 00:00:00.0,24095,2025-01-15 00:00:00.0,2025-01-28 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,CE Délinquance financière,Commission d'enquête,20034,2025-01-15 00:00:00.0,2025-06-18 00:00:00.0,24184,2025-01-29 00:00:00.0,2025-06-18 00:00:00.0,Vice-Président
+20022R,Mme,Bellurot,Nadine,ACTIF,TRAN,Commission mixte paritaire,20279,2025-02-19 00:00:00.0,2025-03-07 00:00:00.0,24382,2025-02-19 00:00:00.0,2025-03-05 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,TRAN,Commission mixte paritaire,20279,2025-02-19 00:00:00.0,2025-03-07 00:00:00.0,24409,2025-03-06 00:00:00.0,2025-03-07 00:00:00.0,Rapporteur
+20022R,Mme,Bellurot,Nadine,ACTIF,DSOL,Commission mixte paritaire,20371,2025-03-27 00:00:00.0,2025-04-02 00:00:00.0,24501,2025-03-27 00:00:00.0,2025-04-02 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,CS Agencification,Commission spéciale,21703,2026-05-06 00:00:00.0,2026-09-30 00:00:00.0,26027,2026-05-06 00:00:00.0,2026-09-30 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,PREV,Commission mixte paritaire,21782,2026-06-02 00:00:00.0,2026-06-05 00:00:00.0,26109,2026-06-02 00:00:00.0,2026-06-05 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,Aucune,Commission permanente,21969,2026-10-01 00:00:00.0,2026-10-05 00:00:00.0,26339,2026-10-01 00:00:00.0,2026-10-05 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,commission des lois,Commission permanente,22693,2026-10-06 00:00:00.0,,27063,2026-10-06 00:00:00.0,, 
+20022R,Mme,Bellurot,Nadine,ACTIF,CS Agencification,Commission spéciale,22922,2026-10-13 00:00:00.0,,27417,2026-10-13 00:00:00.0,, 
+20022R,Mme,Bellurot,Nadine,ACTIF,AGRA,Commission mixte paritaire,22985,2026-11-13 00:00:00.0,2026-11-18 00:00:00.0,27515,2026-11-13 00:00:00.0,2026-11-16 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,AGRA,Commission mixte paritaire,22985,2026-11-13 00:00:00.0,2026-11-18 00:00:00.0,27528,2026-11-17 00:00:00.0,2026-11-18 00:00:00.0,Rapporteur
+20022R,Mme,Bellurot,Nadine,ACTIF,PREN,Commission mixte paritaire,23026,2026-11-25 00:00:00.0,2026-12-04 00:00:00.0,27560,2026-11-25 00:00:00.0,2026-12-04 00:00:00.0, 
+20022R,Mme,Bellurot,Nadine,ACTIF,RURA,Commission d'enquête,23166,2026-12-16 00:00:00.0,,27724,2026-12-16 00:00:00.0,, 
+12028B,Mme,Carlotti,Marie-Arlette,ACTIF,Aucune,Commission permanente,15933,2020-10-01 00:00:00.0,2020-10-05 00:00:00.0,18908,2020-10-01 00:00:00.0,2020-10-05 00:00:00.0, 
+12028B,Mme,Carlotti,Marie-Arlette,ACTIF,commission des affaires étrangères,Commission permanente,15991,2020-10-06 00:00:00.0,2023-10-01 00:00:00.0,19049,2020-10-06 00:00:00.0,2022-10-10 00:00:00.0, 
+12028B,Mme,Carlotti,Marie-Arlette,ACTIF,commission des affaires étrangères,Commission permanente,15991,2020-10-06 00:00:00.0,2023-10-01 00:00:00.0,20707,2022-10-11 00:00:00.0,2023-10-01 00:00:00.0,Vice-Président
+12028B,Mme,Carlotti,Marie-Arlette,ACTIF,INEG,Commission mixte paritaire,18967,2021-06-24 00:00:00.0,2021-06-25 00:00:00.0,22811,2021-06-24 00:00:00.0,2021-06-25 00:00:00.0, 
+12028B,Mme,Carlotti,Marie-Arlette,ACTIF,MI Bâti scolaire,Mission commune d'information ,17301,2023-02-01 00:00:00.0,2023-06-28 00:00:00.0,20851,2023-02-01 00:00:00.0,2023-06-28 00:00:00.0, 
+12028B,Mme,Carlotti,Marie-Arlette,ACTIF,Aucune,Commission permanente,18230,2023-10-02 00:00:00.0,2023-10-03 00:00:00.0,21910,2023-10-02 00:00:00.0,2023-10-03 00:00:00.0, 
+12028B,Mme,Carlotti,Marie-Arlette,ACTIF,commission des affaires étrangères,Commission permanente,18382,2023-10-04 00:00:00.0,2026-09-30 00:00:00.0,22062,2023-10-04 00:00:00.0,2026-09-30 00:00:00.0, 
+12028B,Mme,Carlotti,Marie-Arlette,ACTIF,CE Narcotrafic,Commission d'enquête,19004,2023-11-08 00:00:00.0,2024-05-07 00:00:00.0,22850,2023-11-08 00:00:00.0,2023-11-20 00:00:00.0, 
+12028B,Mme,Carlotti,Marie-Arlette,ACTIF,CE Narcotrafic,Commission d'enquête,19004,2023-11-08 00:00:00.0,2024-05-07 00:00:00.0,22964,2023-11-21 00:00:00.0,2024-05-07 00:00:00.0,Vice-Président
+12028B,Mme,Carlotti,Marie-Arlette,ACTIF,CE Délinquance financière,Commission d'enquête,20041,2025-01-15 00:00:00.0,2025-06-18 00:00:00.0,24102,2025-01-15 00:00:00.0,2025-06-18 00:00:00.0, 
+12028B,Mme,Carlotti,Marie-Arlette,ACTIF,Aucune,Commission permanente,22027,2026-10-01 00:00:00.0,2026-10-05 00:00:00.0,26397,2026-10-01 00:00:00.0,2026-10-05 00:00:00.0, 
+12028B,Mme,Carlotti,Marie-Arlette,ACTIF,commission des affaires étrangères,Commission permanente,22656,2026-10-06 00:00:00.0,,27026,2026-10-06 00:00:00.0,, 
+21090J,Mme,Carrère-Gée,Marie-Claire,ACTIF,Aucune,Commission permanente,18139,2023-10-02 00:00:00.0,2023-10-03 00:00:00.0,21817,2023-10-02 00:00:00.0,2023-10-03 00:00:00.0, 
+21090J,Mme,Carrère-Gée,Marie-Claire,ACTIF,commission des finances,Commission permanente,18623,2023-10-04 00:00:00.0,2024-10-21 00:00:00.0,22351,2023-10-04 00:00:00.0,2023-10-04 00:00:00.0, 
+21090J,Mme,Carrère-Gée,Marie-Claire,ACTIF,commission des finances,Commission permanente,18623,2023-10-04 00:00:00.0,2024-10-21 00:00:00.0,22503,2023-10-05 00:00:00.0,2024-10-21 00:00:00.0,Secrétaire
+21090J,Mme,Carrère-Gée,Marie-Claire,ACTIF,PLFFG23,Commission mixte paritaire,19163,2023-11-21 00:00:00.0,2023-11-22 00:00:00.0,23051,2023-11-21 00:00:00.0,2023-11-22 00:00:00.0, 
+21090J,Mme,Carrère-Gée,Marie-Claire,ACTIF,PLF2024,Commission mixte paritaire,19135,2023-12-12 00:00:00.0,2023-12-12 00:00:00.0,23023,2023-12-12 00:00:00.0,2023-12-12 00:00:00.0, 
+21090J,Mme,Carrère-Gée,Marie-Claire,ACTIF,CE Obligations de TotalEnergies,Commission d'enquête,19103,2023-12-14 00:00:00.0,2024-06-14 00:00:00.0,22991,2023-12-14 00:00:00.0,2024-01-16 00:00:00.0, 
+21090J,Mme,Carrère-Gée,Marie-Claire,ACTIF,CE Obligations de TotalEnergies,Commission d'enquête,19103,2023-12-14 00:00:00.0,2024-06-14 00:00:00.0,23134,2024-01-17 00:00:00.0,2024-06-14 00:00:00.0,Vice-Président
+21090J,Mme,Carrère-Gée,Marie-Claire,ACTIF,MI Complémentaires santé,Mission commune d'information ,19382,2024-02-15 00:00:00.0,2024-09-24 00:00:00.0,23318,2024-02-15 00:00:00.0,2024-03-05 00:00:00.0, 
+21090J,Mme,Carrère-Gée,Marie-Claire,ACTIF,MI Complémentaires santé,Mission commune d'information ,19382,2024-02-15 00:00:00.0,2024-09-24 00:00:00.0,23427,2024-03-06 00:00:00.0,2024-09-24 00:00:00.0,Président
+21090J,Mme,Carrère-Gée,Marie-Claire,ACTIF,Aucune,Commission permanente,20013,2025-01-14 00:00:00.0,2025-01-14 00:00:00.0,24074,2025-01-14 00:00:00.0,2025-01-14 00:00:00.0, 
+21090J,Mme,Carrère-Gée,Marie-Claire,ACTIF,commission des finances,Commission permanente,20014,2025-01-15 00:00:00.0,2026-09-30 00:00:00.0,24075,2025-01-15 00:00:00.0,2026-09-30 00:00:00.0, 
+21090J,Mme,Carrère-Gée,Marie-Claire,ACTIF,CE Universités,Commission d'enquête,21597,2026-03-25 00:00:00.0,2026-09-07 00:00:00.0,25899,2026-03-25 00:00:00.0,2026-09-07 00:00:00.0, 
+21090J,Mme,Carrère-Gée,Marie-Claire,ACTIF,Aucune,Commission permanente,22429,2026-10-01 00:00:00.0,2026-10-05 00:00:00.0,26799,2026-10-01 00:00:00.0,2026-10-05 00:00:00.0, 
+21090J,Mme,Carrère-Gée,Marie-Claire,ACTIF,commission des finances,Commission permanente,22813,2026-10-06 00:00:00.0,,27183,2026-10-06 00:00:00.0,, 
+21090J,Mme,Carrère-Gée,Marie-Claire,ACTIF,commission des affaires européennes,Commission européenne,22887,2026-10-07 00:00:00.0,,27257,2026-10-07 00:00:00.0,, 
+21090J,Mme,Carrère-Gée,Marie-Claire,ACTIF,CS Cybersécurité,Commission spéciale,22945,2026-10-21 00:00:00.0,,27456,2026-10-21 00:00:00.0,, 
+21090J,Mme,Carrère-Gée,Marie-Claire,ACTIF,CYBER,Commission mixte paritaire,23080,2026-12-01 00:00:00.0,2026-12-11 00:00:00.0,27618,2026-12-01 00:00:00.0,2026-12-11 00:00:00.0, 
+14231L,Mme,Gatel,Françoise,ANCIEN,Aucune,Commission permanente,10037,2014-10-01 00:00:00.0,2014-10-07 00:00:00.0,11869,2014-10-01 00:00:00.0,2014-10-07 00:00:00.0, 
+14231L,Mme,Gatel,Françoise,ANCIEN,commission des affaires sociales,Commission permanente,10087,2014-10-08 00:00:00.0,2017-10-03 00:00:00.0,11919,2014-10-08 00:00:00.0,2017-10-03 00:00:00.0, 
+14231L,Mme,Gatel,Françoise,ANCIEN,FINDEVIE,Commission mixte paritaire,11969,2016-01-19 00:00:00.0,,14116,2016-01-19 00:00:00.0,, 
+14231L,Mme,Gatel,Françoise,ANCIEN,Groupe de travail préfigurant commission spéciale Egalité et citoyenneté,Commission spéciale,12385,2016-06-22 00:00:00.0,2016-07-07 00:00:00.0,14557,2016-06-22 00:00:00.0,2016-06-27 00:00:00.0, 
+14231L,Mme,Gatel,Françoise,ANCIEN,Groupe de travail préfigurant commission spéciale Egalité et citoyenneté,Commission spéciale,12385,2016-06-22 00:00:00.0,2016-07-07 00:00:00.0,14621,2016-06-28 00:00:00.0,2016-07-07 00:00:00.0,Rapporteur
+14231L,Mme,Gatel,Françoise,ANCIEN,Commission spéciale chargée d'examiner le projet de loi « Egalité et citoyenneté »,Commission spéciale,12464,2016-07-07 00:00:00.0,2017-06-12 00:00:00.0,14660,2016-07-07 00:00:00.0,2017-06-12 00:00:00.0, 
+14231L,Mme,Gatel,Françoise,ANCIEN,PLEC,Commission mixte paritaire,12575,2016-10-18 00:00:00.0,2016-10-25 00:00:00.0,14776,2016-10-18 00:00:00.0,2016-10-25 00:00:00.0,Rapporteur
+14231L,Mme,Gatel,Françoise,ANCIEN,"MI Démocratie représentative, participative, paritaire",Mission commune d'information ,12721,2016-11-22 00:00:00.0,2017-06-12 00:00:00.0,14925,2016-11-22 00:00:00.0,2017-06-12 00:00:00.0, 
+14231L,Mme,Gatel,Françoise,ANCIEN,IVG,Commission mixte paritaire,12919,2017-01-18 00:00:00.0,2017-01-25 00:00:00.0,15148,2017-01-18 00:00:00.0,2017-01-25 00:00:00.0, 
+14231L,Mme,Gatel,Françoise,ANCIEN,commission des lois,Commission permanente,13421,2017-10-04 00:00:00.0,2023-10-01 00:00:00.0,15827,2017-10-04 00:00:00.0,2023-10-01 00:00:00.0, 
+14231L,Mme,Gatel,Françoise,ANCIEN,GEMAPI,Commission mixte paritaire,13757,2017-12-19 00:00:00.0,2017-12-20 00:00:00.0,16445,2017-12-19 00:00:00.0,2017-12-20 00:00:00.0, 
+14231L,Mme,Gatel,Françoise,ANCIEN,MI sur la réinsertion des mineurs enfermés,Mission commune d'information ,14028,2018-03-14 00:00:00.0,2018-09-30 00:00:00.0,16741,2018-03-14 00:00:00.0,2018-03-20 00:00:00.0, 
+14231L,Mme,Gatel,Françoise,ANCIEN,MI sur la réinsertion des mineurs enfermés,Mission commune d'information ,14028,2018-03-14 00:00:00.0,2018-09-30 00:00:00.0,16774,2018-03-21 00:00:00.0,2018-09-30 00:00:00.0,Vice-Président
+14231L,Mme,Gatel,Françoise,ANCIEN,MCI répression infractions sexuelles sur mineurs,Mission commune d'information ,14550,2018-10-31 00:00:00.0,2019-05-31 00:00:00.0,17340,2018-10-31 00:00:00.0,2019-05-31 00:00:00.0, 
+14231L,Mme,Gatel,Françoise,ANCIEN,FONCTION,Commission mixte paritaire,15042,2019-06-20 00:00:00.0,2019-07-04 00:00:00.0,17889,2019-06-20 00:00:00.0,2019-07-04 00:00:00.0, 
+14231L,Mme,Gatel,Françoise,ANCIEN,ALSACE,Commission mixte paritaire,15114,2019-07-02 00:00:00.0,2019-07-12 00:00:00.0,17988,2019-07-02 00:00:00.0,2019-07-12 00:00:00.0, 
+14231L,Mme,Gatel,Françoise,ANCIEN,PROXIMITE,Commission mixte paritaire,15330,2019-11-28 00:00:00.0,2019-12-12 00:00:00.0,18250,2019-11-28 00:00:00.0,2019-12-12 00:00:00.0, 
+14231L,Mme,Gatel,Françoise,ANCIEN,SEGL,Commission mixte paritaire,16924,2021-03-29 00:00:00.0,2021-04-02 00:00:00.0,20360,2021-03-29 00:00:00.0,2021-04-02 00:00:00.0, 
+14231L,Mme,Gatel,Françoise,ANCIEN,CS Zéro artificialisation nette,Commission spéciale,17368,2023-02-01 00:00:00.0,2023-07-20 00:00:00.0,20918,2023-02-01 00:00:00.0,2023-07-20 00:00:00.0, 
+14231L,Mme,Gatel,Françoise,ANCIEN,Aucune,Commission permanente,18326,2023-10-02 00:00:00.0,2023-10-03 00:00:00.0,22006,2023-10-02 00:00:00.0,2023-10-03 00:00:00.0, 
+14231L,Mme,Gatel,Françoise,ANCIEN,commission des lois,Commission permanente,18422,2023-10-04 00:00:00.0,2024-10-21 00:00:00.0,22102,2023-10-04 00:00:00.0,2024-10-21 00:00:00.0, 
+14231L,Mme,Gatel,Françoise,ANCIEN,SECR,Commission mixte paritaire,19187,2023-12-13 00:00:00.0,2023-12-13 00:00:00.0,23075,2023-12-13 00:00:00.0,2023-12-13 00:00:00.0, 
+14231L,Mme,Gatel,Françoise,ANCIEN,SECT,Commission mixte paritaire,19425,2024-02-27 00:00:00.0,2024-02-28 00:00:00.0,23361,2024-02-27 00:00:00.0,2024-02-28 00:00:00.0, 
+14231L,Mme,Gatel,Françoise,ANCIEN,CIVI,Commission mixte paritaire,19593,2024-03-22 00:00:00.0,2024-03-27 00:00:00.0,23561,2024-03-22 00:00:00.0,2024-03-25 00:00:00.0, 
+14231L,Mme,Gatel,Françoise,ANCIEN,CIVI,Commission mixte paritaire,19593,2024-03-22 00:00:00.0,2024-03-27 00:00:00.0,23568,2024-03-26 00:00:00.0,2024-03-27 00:00:00.0,Rapporteur
+14231L,Mme,Gatel,Françoise,ANCIEN,Aucune,Commission permanente,22066,2026-10-01 00:00:00.0,2026-10-05 00:00:00.0,26436,2026-10-01 00:00:00.0,2026-10-05 00:00:00.0, 
+14231L,Mme,Gatel,Françoise,ANCIEN,commission des lois,Commission permanente,22522,2026-10-06 00:00:00.0,2026-11-01 00:00:00.0,26892,2026-10-06 00:00:00.0,2026-11-01 00:00:00.0, 
+86034E,M.,Larcher,Gérard,ACTIF,commission de l'économie,Commission permanente,289,1986-10-02 00:00:00.0,2008-10-01 00:00:00.0,3977,1986-10-02 00:00:00.0,1995-10-04 00:00:00.0, 
+86034E,M.,Larcher,Gérard,ACTIF,commission de l'économie,Commission permanente,289,1986-10-02 00:00:00.0,2008-10-01 00:00:00.0,3036,1995-10-05 00:00:00.0,1997-01-29 00:00:00.0,Vice-Président
+86034E,M.,Larcher,Gérard,ACTIF,commission de l'économie,Commission permanente,289,1986-10-02 00:00:00.0,2008-10-01 00:00:00.0,289,1997-01-30 00:00:00.0,2001-10-03 00:00:00.0, 
+86034E,M.,Larcher,Gérard,ACTIF,commission de l'économie,Commission permanente,289,1986-10-02 00:00:00.0,2008-10-01 00:00:00.0,1183,2001-10-04 00:00:00.0,2004-04-30 00:00:00.0,Président
+86034E,M.,Larcher,Gérard,ACTIF,commission de l'économie,Commission permanente,289,1986-10-02 00:00:00.0,2008-10-01 00:00:00.0,5037,2007-10-02 00:00:00.0,2008-10-01 00:00:00.0, 
+86034E,M.,Larcher,Gérard,ACTIF,Commission spéciale,Commission spéciale,977,2003-02-12 00:00:00.0,2003-07-21 00:00:00.0,1391,2003-02-12 00:00:00.0,2003-07-21 00:00:00.0, 
+86034E,M.,Larcher,Gérard,ACTIF,,Commission mixte paritaire,1805,2003-05-15 00:00:00.0,2004-04-30 00:00:00.0,2365,2003-05-15 00:00:00.0,2004-04-30 00:00:00.0,Président
+86034E,M.,Larcher,Gérard,ACTIF,,Commission mixte paritaire,1916,2003-07-15 00:00:00.0,2004-04-30 00:00:00.0,2525,2003-07-15 00:00:00.0,2004-04-30 00:00:00.0,Vice-Président
+86034E,M.,Larcher,Gérard,ACTIF,Commission spéciale modernisation de l'économie,Commission spéciale,4009,2008-06-18 00:00:00.0,2008-07-23 00:00:00.0,4921,2008-06-18 00:00:00.0,2008-07-23 00:00:00.0, 
+86034E,M.,Larcher,Gérard,ACTIF,,Commission mixte paritaire,4052,2008-07-10 00:00:00.0,2008-07-17 00:00:00.0,4967,2008-07-10 00:00:00.0,2008-07-17 00:00:00.0,Vice-Président
+86034E,M.,Larcher,Gérard,ACTIF,commission des affaires étrangères,Commission permanente,4344,2011-10-01 00:00:00.0,2014-09-30 00:00:00.0,5320,2011-10-01 00:00:00.0,2014-09-30 00:00:00.0, 
+86034E,M.,Larcher,Gérard,ACTIF,Mission commune d'information sur l'avenir de l'organisation décentralisée de la République,Mission commune d'information ,9311,2013-04-23 00:00:00.0,2013-10-09 00:00:00.0,11024,2013-04-23 00:00:00.0,2013-10-09 00:00:00.0, 
+86034E,M.,Larcher,Gérard,ACTIF,"Commission spéciale Délimitation des régions, élections régionales et départementales et calendrier électoral",Commission spéciale,9948,2014-06-18 00:00:00.0,2014-10-08 00:00:00.0,11765,2014-06-18 00:00:00.0,2014-10-08 00:00:00.0, 
+86034E,M.,Larcher,Gérard,ACTIF,Aucune,Commission permanente,10079,2014-10-03 00:00:00.0,2023-10-01 00:00:00.0,11911,2014-10-03 00:00:00.0,2023-10-01 00:00:00.0, 
+86034E,M.,Larcher,Gérard,ACTIF,Aucune,Commission permanente,20676,2023-10-02 00:00:00.0,,24859,2023-10-02 00:00:00.0,, 
+04033B,M.,Retailleau,Bruno,ACTIF,Aucune,Commission permanente,2429,2004-10-01 00:00:00.0,2004-10-06 00:00:00.0,3281,2004-10-01 00:00:00.0,2004-10-06 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,commission de l'économie,Commission permanente,2532,2004-10-06 00:00:00.0,2012-02-20 00:00:00.0,3383,2004-10-06 00:00:00.0,2008-10-07 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,commission de l'économie,Commission permanente,2532,2004-10-06 00:00:00.0,2012-02-20 00:00:00.0,5356,2008-10-08 00:00:00.0,2011-09-30 00:00:00.0,Secrétaire
+04033B,M.,Retailleau,Bruno,ACTIF,commission de l'économie,Commission permanente,2532,2004-10-06 00:00:00.0,2012-02-20 00:00:00.0,9717,2011-10-01 00:00:00.0,2012-02-20 00:00:00.0,Secrétaire
+04033B,M.,Retailleau,Bruno,ACTIF,,Commission mixte paritaire,3542,2007-02-01 00:00:00.0,2007-02-13 00:00:00.0,4460,2007-02-01 00:00:00.0,2007-02-13 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,Commission spéciale,Commission spéciale,3668,2007-07-05 00:00:00.0,2007-08-02 00:00:00.0,4586,2007-07-05 00:00:00.0,2007-08-02 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,,Commission mixte paritaire,3846,2007-12-14 00:00:00.0,2007-12-18 00:00:00.0,4761,2007-12-14 00:00:00.0,2007-12-18 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,Commission spéciale modernisation de l'économie,Commission spéciale,4013,2008-06-18 00:00:00.0,2008-07-23 00:00:00.0,4925,2008-06-18 00:00:00.0,2008-07-23 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,,Commission mixte paritaire,4064,2008-07-10 00:00:00.0,2008-07-17 00:00:00.0,4979,2008-07-10 00:00:00.0,2008-07-17 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,Mission temporaire collectivités territoriales,Mission commune,6455,2008-10-15 00:00:00.0,2009-06-30 00:00:00.0,7884,2008-10-15 00:00:00.0,2009-06-30 00:00:00.0,Secrétaire
+04033B,M.,Retailleau,Bruno,ACTIF,,Commission mixte paritaire,6550,2009-01-21 00:00:00.0,2009-01-28 00:00:00.0,7982,2009-01-21 00:00:00.0,2009-01-28 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,,Commission mixte paritaire,6712,2009-04-02 00:00:00.0,2009-04-07 00:00:00.0,8138,2009-04-02 00:00:00.0,2009-04-07 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,,Commission mixte paritaire,7127,2009-12-22 00:00:00.0,,8575,2009-12-22 00:00:00.0,, 
+04033B,M.,Retailleau,Bruno,ACTIF,Mission commune d'information sur les conséquences de la tempête Xynthia,Mission commune d'information ,7234,2010-03-30 00:00:00.0,2010-07-09 00:00:00.0,8706,2010-03-30 00:00:00.0,2010-03-30 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,Mission commune d'information sur les conséquences de la tempête Xynthia,Mission commune d'information ,7234,2010-03-30 00:00:00.0,2010-07-09 00:00:00.0,8724,2010-03-31 00:00:00.0,2010-07-09 00:00:00.0,Président
+04033B,M.,Retailleau,Bruno,ACTIF,,Commission mixte paritaire,7708,2011-02-10 00:00:00.0,,9210,2011-02-10 00:00:00.0,, 
+04033B,M.,Retailleau,Bruno,ACTIF,commission des affaires économiques,Commission permanente,8742,2012-02-21 00:00:00.0,2014-10-07 00:00:00.0,10390,2012-02-21 00:00:00.0,2014-10-07 00:00:00.0,Secrétaire
+04033B,M.,Retailleau,Bruno,ACTIF,Mission commune d'information sur le nouveau rôle et la nouvelle stratégie pour l'UE dans la gouvernance de l'internet,Mission commune d'information ,9716,2013-11-19 00:00:00.0,2014-09-30 00:00:00.0,11490,2013-11-19 00:00:00.0,2014-09-30 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,"Commission spéciale Délimitation des régions, élections régionales et départementales et calendrier électoral",Commission spéciale,9953,2014-06-18 00:00:00.0,2015-01-17 00:00:00.0,11770,2014-06-18 00:00:00.0,2015-01-17 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,commission de la culture,Commission permanente,10193,2014-10-08 00:00:00.0,2023-10-01 00:00:00.0,12025,2014-10-08 00:00:00.0,2017-10-03 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,commission de la culture,Commission permanente,10193,2014-10-08 00:00:00.0,2023-10-01 00:00:00.0,15835,2017-10-04 00:00:00.0,2023-10-01 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,,Commission mixte paritaire,11630,2015-09-08 00:00:00.0,,13774,2015-09-08 00:00:00.0,, 
+04033B,M.,Retailleau,Bruno,ACTIF,Aucune,Commission permanente,18281,2023-10-02 00:00:00.0,2023-10-03 00:00:00.0,21961,2023-10-02 00:00:00.0,2023-10-03 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,commission de la culture,Commission permanente,18565,2023-10-04 00:00:00.0,2024-10-21 00:00:00.0,22245,2023-10-04 00:00:00.0,2024-10-21 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,IMMI,Commission mixte paritaire,19124,2023-12-18 00:00:00.0,2023-12-19 00:00:00.0,23012,2023-12-18 00:00:00.0,2023-12-19 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,Aucune,Commission permanente,21375,2025-11-13 00:00:00.0,2025-11-13 00:00:00.0,25588,2025-11-13 00:00:00.0,2025-11-13 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,commission de la culture,Commission permanente,21379,2025-11-14 00:00:00.0,2026-09-30 00:00:00.0,25594,2025-11-14 00:00:00.0,2026-09-30 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,Aucune,Commission permanente,22050,2026-10-01 00:00:00.0,2026-10-05 00:00:00.0,26420,2026-10-01 00:00:00.0,2026-10-05 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,commission des affaires étrangères,Commission permanente,22630,2026-10-06 00:00:00.0,,27000,2026-10-06 00:00:00.0,, 
+20136B,M.,Tabarot,Philippe,ANCIEN,Aucune,Commission permanente,15947,2020-10-01 00:00:00.0,2020-10-05 00:00:00.0,18922,2020-10-01 00:00:00.0,2020-10-05 00:00:00.0, 
+20136B,M.,Tabarot,Philippe,ANCIEN,commission de l'aménagement du territoire et du développement durable,Commission permanente,16064,2020-10-06 00:00:00.0,2023-10-01 00:00:00.0,19127,2020-10-06 00:00:00.0,2023-10-01 00:00:00.0, 
+20136B,M.,Tabarot,Philippe,ANCIEN,CLIM,Commission mixte paritaire,18908,2021-07-12 00:00:00.0,2021-07-13 00:00:00.0,22752,2021-07-12 00:00:00.0,2021-07-13 00:00:00.0,Rapporteur
+20136B,M.,Tabarot,Philippe,ANCIEN,PENR,Commission mixte paritaire,17863,2023-01-24 00:00:00.0,2023-01-25 00:00:00.0,21541,2023-01-24 00:00:00.0,2023-01-25 00:00:00.0, 
+20136B,M.,Tabarot,Philippe,ANCIEN,Aucune,Commission permanente,18166,2023-10-02 00:00:00.0,2023-10-03 00:00:00.0,21846,2023-10-02 00:00:00.0,2023-10-03 00:00:00.0, 
+20136B,M.,Tabarot,Philippe,ANCIEN,commission de l'aménagement du territoire et du développement durable,Commission permanente,18484,2023-10-04 00:00:00.0,2025-01-23 00:00:00.0,22164,2023-10-04 00:00:00.0,2024-11-12 00:00:00.0, 
+20136B,M.,Tabarot,Philippe,ANCIEN,commission de l'aménagement du territoire et du développement durable,Commission permanente,18484,2023-10-04 00:00:00.0,2025-01-23 00:00:00.0,23953,2024-11-13 00:00:00.0,2025-01-23 00:00:00.0,Premier Vice-Président
+20136B,M.,Tabarot,Philippe,ANCIEN,SER,Commission mixte paritaire,18984,2023-11-07 00:00:00.0,2023-11-09 00:00:00.0,22830,2023-11-07 00:00:00.0,2023-11-08 00:00:00.0, 
+20136B,M.,Tabarot,Philippe,ANCIEN,SER,Commission mixte paritaire,18984,2023-11-07 00:00:00.0,2023-11-09 00:00:00.0,22868,2023-11-09 00:00:00.0,2023-11-09 00:00:00.0,Rapporteur
+20136B,M.,Tabarot,Philippe,ANCIEN,RATP,Commission mixte paritaire,19158,2023-12-06 00:00:00.0,2023-12-07 00:00:00.0,23046,2023-12-06 00:00:00.0,2023-12-07 00:00:00.0, 
+20136B,M.,Tabarot,Philippe,ANCIEN,ARTI,Commission mixte paritaire,19685,2024-03-07 00:00:00.0,2024-04-04 00:00:00.0,23668,2024-03-07 00:00:00.0,2024-04-04 00:00:00.0, 
+20136B,M.,Tabarot,Philippe,ANCIEN,NUCL,Commission mixte paritaire,19671,2024-03-07 00:00:00.0,2024-04-04 00:00:00.0,23651,2024-03-07 00:00:00.0,2024-04-04 00:00:00.0, 

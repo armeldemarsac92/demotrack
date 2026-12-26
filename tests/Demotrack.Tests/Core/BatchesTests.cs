@@ -67,32 +67,22 @@ public sealed partial class BatchesTests
         Assert.Equal(1, (await batches.AskAsync([Ask("c")], default)).Sent);
     }
 
-    // Du nom cité à la fiche : la question part, la réponse sert au calcul suivant.
+    // Du nom cité au secteur : la question part, la réponse sert au calcul suivant.
     [Fact]
-    public async Task AnAnsweredDilemmaIdentifiesTheOrganizationInTheNextBuild()
+    public async Task AnAnswerGivesTheSectorInTheNextBuild()
     {
         await using var fixture = await Fixture.CreateAsync();
         await fixture.DeliverAsync("hatvp", new(2026, 12, 1), "1;Alix;Fictive;;Directrice;Exemple;2020-01-01");
-        await fixture.DeliverAsync("entreprises", new(2026, 12, 1), "2;Bo;Fictif;;Gérant;Autre;2020-01-01");
-        await using var db = await fixture.Database.Source.OpenConnectionAsync();
-        await db.ExecuteAsync("""
-            INSERT INTO core.org_mention (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, label, identifiers, attributes)
-            SELECT gen_random_uuid(), source, 'exemple:' || s, s, document_id, 'l', 'e', first_seen, last_seen, 'EXEMPLE', jsonb_build_array(jsonb_build_object('authority', 'siren', 'value', s)), '{"nom_demande":"exemple"}'
-            FROM core.org_mention, unnest(ARRAY['111111118', '222222226']) s WHERE source = 'entreprises'
-            """);
         var provider = new FakeProvider();
-        Assert.Equal(1, (await Dilemma.AskAsync(fixture.Database.Source, provider, fixture.Clock, default)).Sent);
+        Assert.Equal(1, (await Sectors.AskAsync(fixture.Database.Source, provider, fixture.Clock, default)).Sent);
         var input = provider.Lots.Values.Single().Values.Single().Input;
-        Assert.DoesNotContain("Fictive", input);
+        Assert.Equal("Exemple", input);
         await fixture.BuildAsync();
-        Assert.Empty(await fixture.ReadAsync<string>("SELECT siren FROM live.org WHERE siren IS NOT NULL"));
-        provider.Answer(input, """{"choix":"222222226"}""");
-        await Dilemma.AskAsync(fixture.Database.Source, provider, fixture.Clock, default);
+        Assert.Empty(await fixture.ReadAsync<string>("SELECT sector FROM live.org WHERE sector IS NOT NULL"));
+        provider.Answer(input, """{"choix":"associatif"}""");
+        await Sectors.AskAsync(fixture.Database.Source, provider, fixture.Clock, default);
         await fixture.BuildAsync();
-        Assert.Equal(["222222226"], await fixture.ReadAsync<string>("SELECT siren FROM live.org WHERE siren IS NOT NULL"));
-        var first = await fixture.DumpAsync("live");
-        await fixture.BuildAsync();
-        Assert.Equal(first, await fixture.DumpAsync("live"));
+        Assert.Equal(["associatif probable"], await fixture.ReadAsync<string>("SELECT sector || ' ' || sector_level FROM live.org"));
     }
 
     // Le contrat d'OpenAI, rejoué : envoi du fichier, création du lot, relève du résultat.

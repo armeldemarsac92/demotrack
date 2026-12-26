@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Dapper;
 using Demotrack.Core.Api;
 using Demotrack.Core.Build;
@@ -56,6 +57,37 @@ public sealed class ApiTests
             Assert.Equal(("ligne 9", "Service A", "Service B"), (proof.GetProperty("proof").GetProperty("locator").GetString(),
                 proof.GetProperty("statement").GetProperty("from").GetProperty("name").GetString(), proof.GetProperty("statement").GetProperty("to").GetProperty("name").GetString()));
             Assert.Matches("^[0-9a-f]{64}$", proof.GetProperty("sha256").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task APathTakesTheFewestLinksAndNeverACardLinkedToEverybody()
+    {
+        // Alix et Paul n'ont en commun que Jean. Le Grand service relie aussi Alix à Zoé, mais il relie tout le monde.
+        var crowd = string.Join('\n', Enumerable.Range(0, 200).Select(i => $"{100 + i};{Letters(i)};Foule{Letters(i)};F{i};Agent;Grand service;2020"));
+        await using var site = await Site.OpenAsync($"""
+            1;Alix;Fictive;P1;Directrice;Service A;2020
+            2;Jean;Exemple;P2;Chef;Service A;2019
+            3;Jean;Exemple;P2;Conseiller;Bureau B;2021
+            4;Paul;Témoin;P3;Membre;Bureau B;2022
+            5;Alix;Fictive;P1;Agent;Grand service;2020
+            6;Zoé;Ailleurs;P4;Agent;Grand service;2020
+            {crowd}
+            """);
+        Assert.Equal(["Alix Fictive", "Service A", "Jean Exemple", "Bureau B", "Paul Témoin"], await PathAsync("Fictive", "Témoin"));
+        Assert.Equal(["Paul Témoin", "Bureau B", "Jean Exemple", "Service A", "Alix Fictive"], await PathAsync("Témoin", "Fictive"));
+        Assert.Equal(["Alix Fictive", "Grand service"], await PathAsync("Fictive", "Grand service"));
+        Assert.Empty(await PathAsync("Fictive", "Ailleurs"));
+        Assert.Empty(await PathAsync("Fictive", "Fictive"));
+        Assert.Equal(HttpStatusCode.NotFound, await site.StatusAsync($"chemin?de={Guid.NewGuid()}&a={Guid.NewGuid()}", "\"\""));
+
+        static string Letters(int i) => $"{(char)('a' + i / 26)}{(char)('a' + i % 26)}";
+        async Task<string?> FindAsync(string name) => (await site.GetAsync($"recherche?q={Uri.EscapeDataString(name)}")).GetProperty("data").EnumerateArray().First(f => f.GetProperty("name").GetString()!.EndsWith(name)).GetProperty("id").GetString();
+        async Task<string[]> PathAsync(string from, string to)
+        {
+            var steps = (await site.GetAsync($"chemin?de={await FindAsync(from)}&a={await FindAsync(to)}")).GetProperty("data").GetProperty("steps").EnumerateArray().ToArray();
+            Assert.All(steps, step => Assert.NotEmpty(step.GetProperty("episodes")[0].GetProperty("proofs").EnumerateArray()));
+            return steps.Length == 0 ? [] : [steps[0].GetProperty("from").GetProperty("name").GetString()!, .. steps.Select(step => step.GetProperty("to").GetProperty("name").GetString()!)];
         }
     }
 
@@ -135,14 +167,15 @@ public sealed class ApiTests
             await db.ExecuteAsync("""
                 INSERT INTO core.org_mention (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, label)
                     SELECT '00000000-0000-0000-0000-0000000000c1', source, 'citation', content_hash, document_id, 'ligne 9', excerpt, first_seen, last_seen, label FROM core.org_mention WHERE label = 'Service A' LIMIT 1;
-                UPDATE core.org_mention SET identifiers = '[{"authority": "siren", "value": "123456789"}, {"authority": "dila", "value": "d1"}]', first_seen = '2020-01-01', last_seen = '2021-01-01' WHERE label = 'Service A' AND record_key <> 'citation';
+                UPDATE core.org_mention SET identifiers = '[{"authority": "siren", "value": "123456789"}, {"authority": "dila", "value": "d1"}]', attributes = '{"nature_juridique": "7344"}', first_seen = '2020-01-01', last_seen = '2021-01-01' WHERE label = 'Service A' AND record_key <> 'citation';
                 """);
         await site.Fixture.BuildAsync();
         var id = (await site.GetAsync($"recherche?type=organisme&q={Uri.EscapeDataString("Service A")}")).GetProperty("data")[0].GetProperty("id").GetString();
         var organization = (await site.GetAsync($"organismes/{id}")).GetProperty("data");
+        Assert.Equal(("public", "d’après sa forme juridique"), (organization.GetProperty("sector").GetString(), organization.GetProperty("sectorReason").GetString()));
         var listed = organization.GetProperty("listed");
         Assert.Equal(("2020-01-01", "2021-01-01"), (listed.GetProperty("from").GetString(), listed.GetProperty("to").GetString()));
-        foreach (var proof in listed.GetProperty("proofs").EnumerateArray().Append(organization.GetProperty("sirenProof")))
+        foreach (var proof in listed.GetProperty("proofs").EnumerateArray().Append(organization.GetProperty("sirenProof")).Append(organization.GetProperty("sectorProof")))
         {
             var evidence = (await site.GetAsync($"preuves/{proof.GetString()}")).GetProperty("data");
             Assert.Equal(("123456789", id), (evidence.GetProperty("listing").GetProperty("siren").GetString(), evidence.GetProperty("listing").GetProperty("organization").GetProperty("id").GetString()));
@@ -233,6 +266,13 @@ public sealed class ApiTests
         var id = (await site.GetAsync("recherche?type=personne&q=fictive")).GetProperty("data")[0].GetProperty("id").GetString();
         Assert.Equal(("Amendement n° CE198", "Adopté", 1, 0), await ShowAsync());
 
+        foreach (var (outcome, count) in new[] { ("Adopté", 1), ("Rejeté", 0) })
+            Assert.Equal(count, (await site.GetAsync($"personnes/{id}/amendements?sort={Uri.EscapeDataString(outcome)}")).GetProperty("data").GetProperty("authored").GetInt32());
+
+        // L'article visé se cherche aussi : « APRÈS ART. 22 ».
+        foreach (var (words, count) in new[] { ("art 22", 1), ("article 7", 0) })
+            Assert.Equal(count, (await site.GetAsync($"personnes/{id}/amendements?q={Uri.EscapeDataString(words)}")).GetProperty("data").GetProperty("authored").GetInt32());
+
         await DeliverAsync(new(2026, 12, 8), "Rejeté");
         Assert.Equal("Adopté", (await ShowAsync()).Status);
         await site.Fixture.BuildAsync();
@@ -267,6 +307,9 @@ public sealed class ApiTests
             var shown = (await site.GetAsync($"personnes/{id}/amendements")).GetProperty("data");
             var item = Assert.Single(shown.GetProperty("items").EnumerateArray());
             Assert.NotEqual("", item.GetProperty("bill").GetString());
+            var piece = (await site.GetAsync($"preuves/{item.GetProperty("id").GetString()}")).GetProperty("data");
+            Assert.Equal((url, 64, "Amendement n° CE198"), (piece.GetProperty("file").GetString(), piece.GetProperty("sha256").GetString()!.Length, piece.GetProperty("activity").GetProperty("title").GetString()));
+            Assert.NotEqual("", piece.GetProperty("proof").GetProperty("locator").GetString());
             return (item.GetProperty("title").GetString()!, item.GetProperty("status").GetString()!, shown.GetProperty("authored").GetInt32(), shown.GetProperty("cosigned").GetInt32());
         }
         async Task DeliverAsync(DateOnly date, string status, string author = "PA2940")
@@ -299,6 +342,15 @@ public sealed class ApiTests
         Assert.Equal((2, 0), (shown.GetProperty("awarded").GetInt32(), shown.GetProperty("won").GetInt32()));
         Assert.Equal([2, 2], shown.GetProperty("items").EnumerateArray().Select(c => c.GetProperty("changes").GetArrayLength()));
         Assert.Equal("SIRET 32851809700030", shown.GetProperty("items")[0].GetProperty("holders")[0].GetProperty("number").GetString());
+        // Chaque marché ouvre son propre fichier, et non le dernier de la source.
+        foreach (var item in shown.GetProperty("items").EnumerateArray())
+        {
+            var piece = (await site.GetAsync($"preuves/{item.GetProperty("id").GetString()}")).GetProperty("data");
+            var expected = Assert.Single(await site.Fixture.ReadAsync<string>($"SELECT d.url || ' ' || d.sha256 || ' ' || a.locator || ' ' || a.excerpt FROM core.activity a JOIN core.document d ON d.id = a.document_id WHERE a.id = '{item.GetProperty("id").GetString()}'"));
+            Assert.Equal(expected, $"{piece.GetProperty("file").GetString()} {piece.GetProperty("sha256").GetString()} {piece.GetProperty("proof").GetProperty("locator").GetString()} {piece.GetProperty("proof").GetProperty("excerpt").GetString()}");
+            Assert.Equal(item.GetProperty("subject").GetString(), piece.GetProperty("activity").GetProperty("title").GetString());
+        }
+        Assert.Equal(2, (await site.Fixture.ReadAsync<int>("SELECT count(DISTINCT document_id)::int FROM core.activity WHERE source = 'marches'"))[0]);
         // Chaque marché compte dans une année. Une date impossible, comme l'an 204, a sa propre ligne, en dernier.
         var amounts = shown.GetProperty("items").EnumerateArray().Select(c => c.GetProperty("amount").GetDecimal()).Order().ToArray();
         Assert.Equal(2, shown.GetProperty("years").EnumerateArray().Sum(y => y.GetProperty("count").GetInt32()));
@@ -317,13 +369,37 @@ public sealed class ApiTests
     }
 
     // Le vrai lecteur, sur un fichier d'essai.
-    private sealed class Copy(Source reader, RemoteFile file) : Source
+    [Fact]
+    public async Task ADepositLeavesTheCardWhenItsCancellationArrivesLater()
     {
-        internal override string Name => reader.Name;
-        internal override string License => reader.License;
-        internal override int ReaderVersion => reader.ReaderVersion;
-        internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) => Task.FromResult<IReadOnlyList<RemoteFile>>([file]);
-        internal override IEnumerable<Row> Read(Stream content, Edition edition) => reader.Read(content, edition);
+        await using var site = await Site.OpenAsync("1;Alix;Fictive;P1;Directrice;Service A;2020");
+        await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+            await db.ExecuteAsync("""UPDATE core.org_mention SET identifiers = '[{"authority": "siren", "value": "410770457"}]'""");
+        // Les avis réels, d'abord sans celui de 2025 qui annule le dépôt de l'exercice 2022.
+        var complete = JsonNode.Parse(Extrait.Bytes("comptes-societes.json"))!;
+        var before = complete.DeepClone();
+        var notices = before["results"]!.AsArray();
+        notices.Remove(notices.Single(n => n!["typeavis"]!.GetValue<string>() == "annulation"));
+
+        Assert.Contains("2022-12-31", await ClosedAsync(before, new(2024, 9, 1)));
+        var closed = await ClosedAsync(complete, new(2025, 5, 1));
+        Assert.DoesNotContain("2022-12-31", closed);
+        Assert.Equal(17, closed.Length);
+
+        async Task<string?[]> ClosedAsync(JsonNode answer, DateOnly date)
+        {
+            var url = $"https://exemple.test/comptes/{date:yyyy-MM-dd}";
+            site.Fixture.Web.Pages[url] = answer.ToJsonString();
+            var source = new Copy(new ComptesSocietes(), new("410770457", url, date));
+            Assert.Null(Assert.Single(await site.Fixture.FetchAsync(true, source)).Error);
+            Assert.Null(Assert.Single(await site.Fixture.ReadAsync(source)).Error);
+            await site.Fixture.BuildAsync();
+            var id = (await site.GetAsync("recherche?type=organisme&q=service")).GetProperty("data")[0].GetProperty("id").GetString();
+            var accounts = (await site.GetAsync($"organismes/{id}/comptes")).GetProperty("data");
+            // Le fichier lu et son empreinte accompagnent la liste.
+            Assert.Equal((url, 64), (Assert.Single(accounts.GetProperty("files").EnumerateArray()).GetProperty("file").GetString(), accounts.GetProperty("files")[0].GetProperty("sha256").GetString()!.Length));
+            return [.. accounts.GetProperty("items").EnumerateArray().Select(a => a.GetProperty("closed").GetProperty("on").GetString())];
+        }
     }
 
     [Fact]
