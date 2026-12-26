@@ -265,6 +265,9 @@ public sealed class ApiTests
         var id = (await site.GetAsync("recherche?type=personne&q=fictive")).GetProperty("data")[0].GetProperty("id").GetString();
         Assert.Equal(("Amendement n° CE198", "Adopté", 1, 0), await ShowAsync());
 
+        foreach (var (outcome, count) in new[] { ("Adopté", 1), ("Rejeté", 0) })
+            Assert.Equal(count, (await site.GetAsync($"personnes/{id}/amendements?sort={Uri.EscapeDataString(outcome)}")).GetProperty("data").GetProperty("authored").GetInt32());
+
         // L'article visé se cherche aussi : « APRÈS ART. 22 ».
         foreach (var (words, count) in new[] { ("art 22", 1), ("article 7", 0) })
             Assert.Equal(count, (await site.GetAsync($"personnes/{id}/amendements?q={Uri.EscapeDataString(words)}")).GetProperty("data").GetProperty("authored").GetInt32());
