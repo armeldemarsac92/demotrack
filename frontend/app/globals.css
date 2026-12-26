@@ -391,6 +391,8 @@ h3, h4 { line-height: 1.28; }
 .graph-filters .list-query { flex: 1 1 230px; }
 .graph-filters .list-query input { width: 100%; }
 .list-filters { margin-top: 18px; }
+.passage { margin-block: 34px; }
+.passage h2 { font-size: 1.5rem; }
 .linked { margin-top: 34px; }
 .linked .count { color: var(--muted); font-size: .95rem; font-weight: 400; }
 .link-line { margin-block: 3px; }

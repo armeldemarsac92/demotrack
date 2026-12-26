@@ -7,10 +7,12 @@ import { declared, readPerson, type PersonProps } from "@/lib/person";
 export default async function PersonLayout(props: PersonProps & { children: ReactNode }) {
   const person = await readPerson(props);
   const tabs: [string, string][] = [["", "Carrière"]];
+  if (person.colleagues) tabs.push(["collegues", "Collègues possibles"]);
   if (declared(person).length > 0) tabs.push(["interets", "Intérêts déclarés"]);
   if (person.votes) tabs.push(["votes", "Votes"]);
   if (person.amendments) tabs.push(["amendements", "Amendements"]);
   if (person.questions) tabs.push(["questions", "Questions"]);
+  if (person.presences) tabs.push(["presences", "Présences"]);
   return (
     <div className="frame standard-page">
       <header className="page-heading">

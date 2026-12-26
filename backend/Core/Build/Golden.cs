@@ -51,5 +51,5 @@ internal sealed partial record Golden(int Pairs, int Answered, int Unsure, int M
     private static partial Regex Keys();
 
     [GeneratedRegex(@"^- \[[xX]\] (.+?)\s*$", RegexOptions.Multiline)]
-    private static partial Regex Ticked();
+    internal static partial Regex Ticked();
 }

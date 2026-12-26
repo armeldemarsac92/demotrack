@@ -35,6 +35,9 @@ const uses: Record<string, string> = {
   "senat-scrutins": "Les scrutins publics depuis octobre 2006, avec la position de chaque sénateur. Le Sénat ne dit pas sur quel texte porte un scrutin : nous le rattachons quand son intitulé cite le titre d’un seul texte.",
   deports: "Les décrets qui écartent un ministre d’un sujet pour prévenir un conflit d’intérêts, d’après le registre du Premier ministre, depuis juin 2017.",
   "parlement-europeen": "Les eurodéputés représentant la France, actuels et anciens, avec leurs mandats, leurs fonctions, leurs groupes et leurs commissions. L’appartenance à un parti national ou à un intergroupe n’est pas reprise.",
+  "parlement-europeen-textes": "Les rapports et les propositions de résolution du Parlement européen depuis 2019. Leur titre dit sur quoi porte un vote.",
+  "parlement-europeen-votes": "Les séances plénières et les votes par appel nominal depuis juillet 2019. Tous les votants sont comptés, seuls les élus de France sont nommés. Une correction déclarée après le vote est écrite à côté du vote, sans le remplacer.",
+  "assemblee-reunions": "Les réunions de commission et les séances de l’Assemblée depuis 2012. Les présents, excusés et absents ne sont montrés que si l’Assemblée publie la liste. Un vote manqué n’est jamais compté comme une absence.",
   "assemblee-questions": "Les questions des députés au Gouvernement depuis juin 2017, avec le ministre interrogé, le sujet et la date de la réponse. Leur texte se lit sur le site officiel.",
   "senat-questions": "Les questions des sénateurs au Gouvernement depuis 1978, avec le ministre interrogé, le sujet et la date de la réponse. Leur texte se lit sur le site officiel.",
   jorf: "Les nominations publiées, avec leur date et le texte exact. Les décrets d’attributions, qui placent des administrations sous l’autorité d’un ministre. Les textes qui créent, suppriment, remplacent ou rattachent un service.",
@@ -116,6 +119,7 @@ export default async function MethodPage() {
             <dl className="definitions">
               <div><dt>Une fiche n’est jamais complète</dt><dd>Elle montre ce que disent les documents lus. Une fonction absente n’est pas une fonction cachée.</dd></div>
               <div><dt>Une date manquante reste manquante</dt><dd>Une personne qui disparaît d’un annuaire n’a pas forcément quitté son poste. Sans document qui atteste la fin, nous écrivons « fin inconnue ».</dd></div>
+              <div><dt>Un passage entre public et privé se lit dans les dates</dt><dd>Il n’est cité que si les dates donnent l’ordre des deux fonctions. Il reste « probable » quand la fin de la première n’est pas écrite, ou quand un organisme n’est relié que par son nom. Le répertoire des représentants d’intérêts ne date pas les personnes : l’ordre reste alors inconnu.</dd></div>
               <div><dt>Les déclarations engagent leur auteur</dt><dd>Les activités déclarées à la HATVP sont reprises telles quelles, fautes de frappe comprises.</dd></div>
               {figures && <div><dt>Certains organismes ne sont qu’un nom</dt><dd>{number.format(figures.unidentified)} organismes cités dans une déclaration ou un acte ne sont pas encore reliés à un référentiel officiel. Un même organisme peut donc avoir plusieurs fiches.</dd></div>}
             </dl>

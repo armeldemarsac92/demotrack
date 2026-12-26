@@ -19,11 +19,18 @@ export type Episode = {
 };
 // Un sujet dont un ministre s'est écarté par décret. ended : le décret qui y a mis fin. missing : pourquoi l'article officiel manque.
 export type Recusal = { id: string; title: string; office: string; text: string; signed: PartialDate | null; end: PartialDate | null; ended: string | null; url: string; missing: string | null };
+export type Passage = { before: Episode; after: Episode; months: number | null; level: Level; doubts: string[] };
+export type Passages = { total: number; established: number; probable: number; items: Passage[] };
+// present, excused, absent : d'après les listes publiées. held : réunions tenues par les mêmes organes, listed : celles dont la liste est publiée.
+export type Presences = {
+  name: string; total: number; present: number; excused: number; absent: number; held: number; listed: number;
+  items: { id: string; title: string; date: PartialDate | null; presence: string; body: Reference | null; source: string }[]; files: FileRead[];
+};
 export type Person = {
   id: string; name: string; givenNames: string; familyName: string; usageName: string | null; level: Level; overridden: boolean;
   matches: { source: string; name: string; level: Level; reasons: string[] }[];
   homonyms: { id: string; name: string; latest: Episode | null }[];
-  votes: boolean; amendments: boolean; questions: boolean;
+  votes: boolean; amendments: boolean; questions: boolean; presences: boolean; colleagues: boolean;
   recusals: Recusal[];
   episodes: Episode[];
 };
@@ -43,11 +50,11 @@ export type Evidence = {
   renaming: { name: string; next: string; until: string } | null;
   registration: { organization: { id: string; name: string }; association: { number: string; created: string | null; closed: string | null } } | null;
   listing: { organization: Reference; label: string; siren: string | null; from: string; to: string; first: { on: string; file: string; sha256: string } | null; namesake: boolean } | null;
-  activity: { kind: string; title: string; date: PartialDate | null } | null;
+  activity: { id: string; kind: string; title: string; date: PartialDate | null; person: Reference | null; role: string | null } | null;
 };
 // Un scrutin. published : le compte annoncé. named : le nombre de votants nommés.
 export type Ballot = {
-  key: string; number: string; title: string; date: PartialDate | null; outcome: string | null; type: string | null; everyVoteNamed: boolean;
+  key: string; number: string; title: string; date: PartialDate | null; outcome: string | null; type: string | null; everyVoteNamed: boolean; onlyFrench: boolean;
   tallies: { position: string; published: number | null; named: number }[];
   // group : le groupe politique le jour du scrutin.
   votes: { official: string; person: Reference | null; position: string; note: string | null; group: (Reference & { proof: string }) | null }[];
@@ -83,6 +90,8 @@ export type Questions = {
   items: { id: string; key: string; number: string; title: string; type: string | null; theme: string | null; minister: string | null; asked: PartialDate | null; closed: PartialDate | null; status: string | null; waiting: boolean; days: number | null; source: string; url: string }[];
   files: FileRead[];
 };
+// from et to : la période où les deux fonctions sont sûrement exercées ensemble. total : les collègues possibles, dont les premiers seulement sont donnés.
+export type Colleagues = { workplaces: { organization: Reference; mine: Episode[]; total: number; colleagues: { theirs: Episode; from: string; to: string }[] }[] };
 // year : null quand la date publiée est impossible. median : le montant du milieu, pour les marchés.
 export type Year = { year: number | null; count: number; median: number | null };
 // declared et served : les totaux. targets : des catégories de responsables, jamais des personnes.
@@ -149,6 +158,8 @@ export const sourceNames: Record<string, string> = {
   operateurs: "Opérateurs de l’État (Direction du budget)",
   bodacc: "Annonces commerciales (BODACC)",
   "parlement-europeen": "Parlement européen (portail de données)",
+  "parlement-europeen-textes": "Textes du Parlement européen",
+  "parlement-europeen-votes": "Votes et séances du Parlement européen",
   dila: "Annuaire de l’administration",
   hatvp: "Déclaration à la HATVP",
   assemblee: "Assemblée nationale",
@@ -165,6 +176,7 @@ export const sourceNames: Record<string, string> = {
   lobbying: "Répertoire du lobbying (HATVP)",
   "senat-amendements": "Amendements du Sénat",
   deports: "Registre des déports",
+  "assemblee-reunions": "Réunions de l’Assemblée",
   "assemblee-questions": "Questions des députés",
   "senat-questions": "Questions des sénateurs",
   jorf: "Journal officiel",

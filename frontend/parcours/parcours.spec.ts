@@ -88,9 +88,9 @@ test("Un scrutin montre qui a voté, et la fiche de chacun", async ({ page }) =>
   await page.goto("/scrutins/VTANR5L14V1");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Scrutin n° 1 du 3 juillet 2012");
   // Le groupe du jour ouvre sa fiche et sa pièce.
-  const group = page.locator("li").filter({ hasText: "Groupe ce jour-là : Socialiste, républicain et citoyen" });
+  const group = page.locator("li").filter({ hasText: "Ce jour-là : Groupe Socialiste, républicain et citoyen" });
   await expect(group).toHaveCount(1);
-  for (const [link, path] of [["Socialiste, républicain et citoyen", "/organisations/"], ["Pièce : groupe Socialiste, républicain et citoyen", "/preuves/"]]) {
+  for (const [link, path] of [["Groupe Socialiste, républicain et citoyen", "/organisations/"], ["Pièce : Groupe Socialiste, républicain et citoyen", "/preuves/"]]) {
     const href = await group.getByRole("link", { name: link, exact: true, includeHidden: true }).getAttribute("href");
     expect(href).toContain(path);
     expect((await page.request.get(href!)).status()).toBe(200);
@@ -354,6 +354,17 @@ test("trouver le chemin entre deux personnes, chaque étape avec sa période et 
   await expect(page.getByRole("link", { name: /officiel/ }).first()).toBeVisible();
 });
 
+test("voir les collègues possibles d’une personne, avec leur période et leur pièce", async ({ page }) => {
+  await search(page, "riallot", /Annie RIALLOT/i);
+  await page.getByRole("link", { name: "Collègues possibles" }).click();
+  const place = page.getByRole("region", { name: "Cour de justice de la République" });
+  await expect(place.getByRole("link", { name: /Rémy HEITZ/i })).toBeVisible();
+  await expect(place.getByText(/^En même temps, au moins (de|en) /).first()).toBeVisible();
+  await fitsTheScreen(page);
+  await place.getByRole("link", { name: /^Pièce/ }).first().click();
+  await expect(page).toHaveURL(/\/preuves\//);
+});
+
 test("voir les administrations placées sous l’autorité d’un ministre, avec le décret", async ({ page }) => {
   await search(page, "retailleau", /Bruno Retailleau/i);
   await page.getByRole("link", { name: /^Ministère de l.Intérieur$/i }).first().click();
@@ -375,4 +386,42 @@ test("voir les sujets dont un ministre est écarté, jusqu'au décret", async ({
   await fitsTheScreen(page);
   await latest.getByRole("link", { name: /^Pièce/ }).click();
   await expect(page.getByText("parquet national financier").first()).toBeVisible();
+});
+
+test("lister les personnes passées par un cabinet et par le lobbying, avec leurs pièces", async ({ page }) => {
+  await page.goto("/passages");
+  await expect(page.getByRole("heading", { level: 1, name: "Passages entre public et privé" })).toBeVisible();
+  await page.getByRole("link", { name: "Cabinet ou Parlement, et lobbying" }).click();
+  const passage = page.getByRole("article").first();
+  await expect(passage.getByText("Ordre inconnu")).toBeVisible();
+  await expect(passage.locator("li")).toHaveCount(2);
+  for (const episode of await passage.locator("li").all()) await expect(episode.getByRole("link", { name: /^Pièce/ }).first()).toHaveAttribute("href", /^\/preuves\//);
+  await fitsTheScreen(page);
+});
+
+test("voir à quelles réunions une députée est présente, sans confondre avec ses votes", async ({ page }) => {
+  await search(page, "voynet", /Dominique Voynet/i);
+  await page.getByRole("link", { name: "Présences" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "Présences aux réunions" })).toBeVisible();
+  await expect(page.getByText("1 présent, 0 excusé, 1 absent")).toBeVisible();
+  // La troisième réunion a eu lieu sans liste publiée : elle compte, mais ne dit rien de la députée.
+  await expect(page.getByRole("link", { name: "Commission des affaires sociales" }).first()).toBeVisible();
+  await expect(page.getByText("ont tenu 3 réunions. La liste est publiée pour 2, soit 67 %.")).toBeVisible();
+  await fitsTheScreen(page);
+  await page.getByRole("listitem").filter({ hasText: "Absent" }).getByRole("link", { name: /^Pièce/ }).click();
+  await expect(page.getByText("Dominique Voynet : absent.")).toBeVisible();
+});
+
+test("voir comment une eurodéputée a voté, le compte de tous les votants, et sa présence", async ({ page }) => {
+  await search(page, "loiseau", /Nathalie Loiseau/i);
+  await page.getByRole("link", { name: "Votes" }).click();
+  await page.getByRole("link", { name: /viande bovine de haute qualité.*procédure d'approbation/ }).click();
+  await expect(page.getByText("Tous les eurodéputés sont comptés. Seuls les élus de France sont nommés ici.")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "Pour (457)" })).toBeVisible();
+  await page.getByText("Voir les noms (1)").click();
+  await expect(page.getByRole("link", { name: /Nathalie LOISEAU/i })).toBeVisible();
+  await fitsTheScreen(page);
+  await page.goBack();
+  await page.getByRole("link", { name: "Présences" }).click();
+  await expect(page.getByText("1 présent, 0 excusé, 0 absent")).toBeVisible();
 });
