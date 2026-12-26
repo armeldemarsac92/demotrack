@@ -43,6 +43,13 @@ public sealed class VotesEuropeensTests
             rows.OfType<Participation>().Select(p => $"{p.Person!.Key} {p.Value}"));
     }
 
+    // L'intitulé de 558 votes réels n'existe pas en français.
+    [Fact]
+    public void AVoteWithoutAFrenchLabelKeepsTheEnglishOne() =>
+        Assert.Equal("Amendment 1", Assert.Single(Read("MTG-PL-2021-12-15", """
+            {"data":[{"activity_id":"MTG-PL-2021-12-15-DEC-1","activity_date":"2021-12-15","activity_label":{"bg":"x","en":"Amendment 1"},"decision_method":"def/ep-decision-methods/VOTE_ELECTRONIC_ROLLCALL","number_of_votes_favor":1,"had_voter_favor":["person/1"]}]}
+            """, "1").OfType<Activity>()).Title);
+
     // Début 2019, la liste publiée est « person/ ». Un amendement devenu caduc n'a ni nombre ni votant.
     [Fact]
     public void AnEmptyListNamesNobodyAndAnUnvotedTextIsNotABallot()

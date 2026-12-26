@@ -110,7 +110,7 @@ internal sealed partial class VotesEuropeens : Source
             var place = $"$.data[{i}]";
             if (!sittings && Last(Text(item, "decision_method")) != "VOTE_ELECTRONIC_ROLLCALL")
                 continue;
-            if (Text(item, "activity_id") is not { } id || Text(item, "activity_date") is not { } day || !item.TryGetProperty("activity_label", out var labels) || (Text(labels, "fr") ?? Text(labels, "mul")) is not { } label)
+            if (Text(item, "activity_id") is not { } id || Text(item, "activity_date") is not { } day || !item.TryGetProperty("activity_label", out var labels) || (Text(labels, "fr") ?? Text(labels, "mul") ?? Text(labels, "en")) is not { } label)
             {
                 yield return new Rejection(place, place, sittings ? "séance sans date" : "vote sans date ou sans intitulé");
                 continue;
