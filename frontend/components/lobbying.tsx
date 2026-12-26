@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { Doubts } from "@/components/doubts";
 import { Years } from "@/components/years";
-import { showDate, type Doubt, type Lobbies, type Reference } from "@/lib/core";
+import { explain, showDate, type Doubt, type Lobbies, type Reference } from "@/lib/core";
 
 const names = (list: Reference[], doubts: Doubt[]) => list.map((org, i) => (
   <span key={org.id}>{i > 0 && ", "}<Link className="text-link" href={`/organisations/${org.id}`} prefetch={false}>{org.name}</Link>{doubts.some((doubt) => doubt.id === org.id) && " (probable)"}</span>
@@ -45,7 +45,7 @@ export function Clients({ clients }: { clients: Lobbies["clients"] }) {
   return (
     <details className="more">
       <summary>Clients déclarés ({clients.length.toLocaleString("fr-FR")})</summary>
-      <ul>{clients.map((client) => <li key={client.id}><Link className="text-link" href={`/organisations/${client.id}`} prefetch={false}>{client.name}</Link>, {client.actions.toLocaleString("fr-FR")} action{client.actions > 1 && "s"}{client.level === "probable" && ", rattachement probable"}</li>)}</ul>
+      <ul>{clients.map((client) => <li key={client.id}><Link className="text-link" href={`/organisations/${client.id}`} prefetch={false}>{client.name}</Link>, {client.actions.toLocaleString("fr-FR")} action{client.actions > 1 && "s"}{client.doubt && `, rattachement probable : ${explain(client.doubt)}`}</li>)}</ul>
     </details>
   );
 }

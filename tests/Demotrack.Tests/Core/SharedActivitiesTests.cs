@@ -261,6 +261,13 @@ public sealed class SharedActivitiesTests
 
         var action = (await Lobby.ReadAsync(db, hall, true, 1, 10, default))!.Items[0];
         Says(action.Doubts);
+        // La même action, vue du déclarant : la liste de ses clients donne aussi la raison.
+        await fixture.ReadAsync<int>("UPDATE core.participation SET role = 'déclarant' WHERE role = 'client' AND activity_id = (SELECT id FROM core.activity WHERE record_key = 'c1') RETURNING 1");
+        await fixture.ReadAsync<int>("""
+            INSERT INTO core.participation (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, activity_id, org_id, role)
+            SELECT gen_random_uuid(), source, record_key || ':client', content_hash, document_id, locator, excerpt, first_seen, last_seen, activity_id, org_id, 'client' FROM core.participation WHERE role = 'déclarant' RETURNING 1
+            """);
+        Assert.Equal(["même libellé"], Assert.Single((await Lobby.ReadAsync(db, hall, false, 1, 10, default))!.Clients).Doubt!);
         var link = Assert.Single(Assert.Single((await Links.ReadAsync(db, singer, new(null, null, null), 1, default))!.Groups).Items, i => i.Card.Id == hall).Link;
         Assert.Equal("probable", link.Level);
         Says(link.Doubts);
