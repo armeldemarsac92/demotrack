@@ -146,10 +146,10 @@ test("les amendements d'une députée, filtrés, avec leur page officielle", asy
   await expect(page.getByText(/^Amendement n° CE198 \(/)).toBeVisible();
   await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
   await page.goBack();
-  await page.getByLabel("Sort", { exact: true }).selectOption("Rejeté");
+  await page.getByRole("combobox", { name: "Sort" }).selectOption("Rejeté");
   await page.getByRole("button", { name: "Filtrer" }).click();
   await expect(page.getByRole("link", { name: "Déposés (0)" })).toBeVisible();
-  await page.getByLabel("Sort", { exact: true }).selectOption("Adopté");
+  await page.getByRole("combobox", { name: "Sort" }).selectOption("Adopté");
   await page.getByRole("button", { name: "Filtrer" }).click();
   await expect(page.getByRole("link", { name: "Déposés (1)" })).toBeVisible();
   await expect(page.getByText(/Adopté le \d/)).toBeVisible();
