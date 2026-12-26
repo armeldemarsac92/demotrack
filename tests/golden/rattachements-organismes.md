@@ -7,1001 +7,99 @@ Pour chaque nom lu dans une déclaration ou un registre, dire si la fiche offici
 - En cas de doute, « impossible à dire ». Ces cas ne comptent ni pour ni contre le programme.
 - Ne pas modifier les lignes « Repères » : elles relient la réponse aux données.
 
-Tirage du 26 décembre 2026, par empreinte, sans filtre, parmi les 14 572 mentions sans identifiant que le programme rattache à une fiche identifiée. Base de 24 sources. Un organisme très cité, comme le Sénat, a donc plus de chances de sortir.
+Troisième tirage du 26 décembre 2026, par empreinte, sans filtre, parmi les 19 440 mentions sans identifiant que le programme rattache à une fiche identifiée. Base de 25 sources, SIRENE interrogée pour tous les noms, après la correction de #659. Un organisme très cité, comme le Sénat, a donc plus de chances de sortir.
 
 ## Rattachement 1
 
-**Nom lu.** Sénat
+**Nom lu.** SPL Réunion des Musées Régionaux
 
-> Val-d'Oise(95)
+**Contexte.** hatvp. activité professionnelle · Agent Technique Polyvalent · depuis 04/2025 · déclaré le 2026-08-24
 
-**Contexte.** hatvp. mandat · Sénateur · depuis 24/09/2023 · déclaré le 2023-11-02
-
-**Fiche retenue.** [Sénat](https://lannuaire.service-public.fr/170197), dila 170197. Raison : même libellé.
+**Fiche retenue.** [REUNION DES MUSEES REGIONAUX](https://annuaire-entreprises.data.gouv.fr/entreprise/788979409), siren 788979409, SAINT-LEU. Raison : même nom, écrit autrement.
 
 - [ ] juste
 - [ ] faux
 - [ ] impossible à dire
 
-Repères : `hatvp` `83e5e9a2-b0cb-467c-801a-b271c9356fc6:organe` `dila` `170197`
+Repères : `hatvp` `aa1cf192-ea80-4f0d-bb2c-0308ea80125f:activProfCinqDerniereDto:1` `siren` `788979409`
 
 ## Rattachement 2
 
-**Nom lu.** Commune DE SAINT BRIEUC
+**Nom lu.** Centre hospitalier de Bazas
 
-> CONSEILLER MUNICIPAL VILLE DE SAINT BRIEUC
+**Contexte.** hatvp. direction · Membre du Conseil de surveillance · depuis 07/2021 · déclaré le 2021-12-28
 
-**Contexte.** hatvp, déclarant : departement 22. mandat électif · CONSEILLER MUNICIPAL VILLE DE SAINT BRIEUC · depuis 07/2020 · déclaré le 2021-08-20
-
-**Fiche retenue.** [Saint-Brieuc](https://annuaire-entreprises.data.gouv.fr/entreprise/212202782), siren 212202782. Raison : même libellé.
+**Fiche retenue.** [CENTRE HOSPITALIER DE BAZAS](https://annuaire-entreprises.data.gouv.fr/entreprise/263305609), siren 263305609, BAZAS. Raison : seul organisme de ce nom dans le répertoire.
 
 - [ ] juste
 - [ ] faux
 - [ ] impossible à dire
 
-Repères : `hatvp` `33a4894a-7dc0-47b1-a56c-c2b66e88114b:mandatElectifDto:1` `siren` `212202782`
+Repères : `hatvp` `0067f38c-d05b-4649-ae0a-62484ed1a376:participationDirigeantDto:7` `siren` `263305609`
 
 ## Rattachement 3
 
-**Nom lu.** L'Oreal
+**Nom lu.** Ecole nationale supérieure des beaux-arts (ENSBA)
 
-**Contexte.** hatvp. participation financière · déclaré le 2022-10-03
+> ENSBA - Ecole nationale supérieure des beaux-arts, EPA, Culture · 361 – Transmission des savoirs et démocratisation de la culture
 
-**Fiche retenue.** [L'OREAL](https://annuaire-entreprises.data.gouv.fr/entreprise/632012100), siren 632012100. Raison : même nom, écrit autrement.
+**Contexte.** operateurs. rattachement
+
+**Fiche retenue.** [ECOLE NATIONALE SUPERIEURE DES BEAUX-ARTS (ENSBA)](https://annuaire-entreprises.data.gouv.fr/entreprise/197536675), siren 197536675, PARIS. Raison : même nom, écrit autrement.
 
 - [ ] juste
 - [ ] faux
 - [ ] impossible à dire
 
-Repères : `hatvp` `11aa6ed8-1ca9-4851-9596-bf08ce4987ab:participationFinanciereDto:17` `siren` `632012100`
+Repères : `operateurs` `ENSBA - Ecole nationale supérieure des beaux-arts` `siren` `197536675`
 
 ## Rattachement 4
 
-**Nom lu.** Partage et Ambition
+**Nom lu.** SYNDICAT MIXTE POUR LE SCHEMA DE COHERENCE TERRITORIALE DU PAYS DE LORIENT
 
-**Contexte.** hatvp. direction · Vice Président · depuis 01/2019 jusqu'à 07/2024 · déclaré le 2024-12-11
+**Contexte.** hatvp. direction · MEMBRE · depuis 01/2015 · déclaré le 2021-07-26
 
-**Fiche retenue.** [PARTAGE ET AMBITION](https://www.data-asso.fr/association/W741003950), rna W741003950, Évires. Raison : même libellé.
+**Fiche retenue.** [SYNDICAT MIXTE POUR LE SCHEMA DE COHERENCE TERRITORIALE DU PAYS DE LORIENT](https://annuaire-entreprises.data.gouv.fr/entreprise/255602195), siren 255602195, LORIENT. Raison : seul organisme de ce nom dans le répertoire.
 
 - [ ] juste
 - [ ] faux
 - [ ] impossible à dire
 
-Repères : `hatvp` `42e8b523-0dc7-4118-96c9-4aa49664be44:participationDirigeantDto:1` `rna` `W741003950`
+Repères : `hatvp` `8750281b-f078-4c1f-bf49-95776fd26a9f:participationDirigeantDto:10` `siren` `255602195`
 
 ## Rattachement 5
 
-**Nom lu.** Assemblée nationale
+**Nom lu.** Mission locale de Lyon
 
-> Haute-Savoie(74)
+**Contexte.** hatvp. activité professionnelle · Conseiller emploi formation · depuis 01/2019 jusqu'à 08/2022 · déclaré le 2025-06-22
 
-**Contexte.** hatvp. mandat · Député · depuis 07/07/2024 · déclaré le 2024-08-04
-
-**Fiche retenue.** [ASSEMBLEE NATIONALE](https://annuaire-entreprises.data.gouv.fr/entreprise/110000015), siren 110000015, PARIS. Raison : même libellé.
+**Fiche retenue.** [MISSION LOCALE DE LYON](https://annuaire-entreprises.data.gouv.fr/entreprise/378469878), siren 378469878, LYON. Raison : même libellé.
 
 - [ ] juste
 - [ ] faux
 - [ ] impossible à dire
 
-Repères : `hatvp` `4d25e836-e8e6-48c7-a025-b7cd4af091e1:organe` `siren` `110000015`
+Repères : `hatvp` `d932b652-ddf2-4383-9036-95883112d3ff:activProfCinqDerniereDto:1` `siren` `378469878`
 
 ## Rattachement 6
 
-**Nom lu.** CREDIT MUTUEL
+**Nom lu.** GIP Roissy Meaux Aéropôle
 
-**Contexte.** hatvp. direction · vice-présidente · depuis 10/2017 · déclaré le 2021-08-24
+**Contexte.** hatvp. direction · membre · depuis 07/2021 · déclaré le 2026-04-21
 
-**Fiche retenue.** [CREDIT MUTUEL ASSOCIATION](https://www.data-asso.fr/association/751P00067567), rna 751P00067567, PARIS. Raison : même libellé.
+**Fiche retenue.** [GIP ROISSY MEAUX AEROPOLE (GIP)](https://annuaire-entreprises.data.gouv.fr/entreprise/130024631), siren 130024631, MEAUX. Raison : même nom, écrit autrement.
 
 - [ ] juste
 - [ ] faux
 - [ ] impossible à dire
 
-Repères : `hatvp` `4d28e75e-7c0d-4a07-9cc3-67a0b794fc47:participationDirigeantDto:1` `rna` `751P00067567`
+Repères : `hatvp` `70bf2822-a6b8-4f8b-b048-403852f3e2c0:participationDirigeantDto:11` `siren` `130024631`
 
 ## Rattachement 7
 
-**Nom lu.** Association Roi de l'Oiseau
-
-**Contexte.** hatvp. direction · Membre titulaire du conseil d'administration représentant la Communauté d'agglomération du Puy-en-Velay au conseil d'administration · depuis 07/2020 · déclaré le 2024-07-25
-
-**Fiche retenue.** [ROI DE L'OISEAU](https://annuaire-entreprises.data.gouv.fr/entreprise/343606463), siren 343606463, Le Puy-en-Velay. Raison : seul organisme de ce nom dans le répertoire.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `da17a4a6-91af-417f-b888-b73b0749ff84:participationDirigeantDto:8` `siren` `343606463`
-
-## Rattachement 8
-
-**Nom lu.** Aéroport Marseille Provence
-
-**Contexte.** hatvp. direction · membre commission consultative environnement · depuis 03/2020 · déclaré le 2022-11-21
-
-**Fiche retenue.** [AEROPORT MARSEILLE PROVENCE](https://annuaire-entreprises.data.gouv.fr/entreprise/790043954), siren 790043954, MARIGNANE. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `374da2ae-4112-48a8-a2f9-b6852e23c5b3:participationDirigeantDto:1` `siren` `790043954`
-
-## Rattachement 9
-
-**Nom lu.** COOPERATIVE U ENSEIGNE
-
-**Contexte.** lobbying. cité dans 18 action(s) de lobbying
-
-**Fiche retenue.** [COOPERATIVE U](https://annuaire-entreprises.data.gouv.fr/entreprise/304602956), siren 304602956. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `lobbying` `SIREN:487640005:8b4442540d4e58a5e78c7374fc7aacc8` `siren` `304602956`
-
-## Rattachement 10
-
-**Nom lu.** AAESEMO
-
-**Contexte.** hatvp. direction · Président · depuis 01/2015 · déclaré le 2023-09-02
-
-**Fiche retenue.** [ASS MOSEL ACTION EDUCT SOCIAL MILIEU OUV (AAESEMO)](https://annuaire-entreprises.data.gouv.fr/entreprise/775618853), siren 775618853, WOIPPY. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `f103e7fc-e6ed-492e-8ead-0136fdfaea72:participationDirigeantDto:1` `siren` `775618853`
-
-## Rattachement 11
-
-**Nom lu.** Seine maritime attractivité
-
-**Contexte.** hatvp. direction · présidente · depuis 09/2021 · déclaré le 2023-05-13
-
-**Fiche retenue.** [SEINE-MARITIME ATTRACTIVITÉ](https://www.data-asso.fr/association/W763013384), rna W763013384, Mont-Saint-Aignan. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `b0e42bff-538d-47bb-bd6a-ef9053b8292c:participationDirigeantDto:4` `rna` `W763013384`
-
-## Rattachement 12
-
-**Nom lu.** Association des Maires de France (AMF)
-
-**Contexte.** hatvp. direction · Président · depuis 11/2021 jusqu'à 12/2023 · déclaré le 2024-06-13
-
-**Fiche retenue.** [ASS DES MAIRES DE FRANCE](https://annuaire-entreprises.data.gouv.fr/entreprise/784718454), siren 784718454. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `35486ff4-b326-4c45-8fc2-507862ea4cdb:participationDirigeantDto:11` `siren` `784718454`
-
-## Rattachement 13
-
-**Nom lu.** Agence Française de Développement (AFD)
-
-**Contexte.** hatvp. direction · Membre Conseil d'Administration · depuis 09/2022 jusqu'à 06/2024 · déclaré le 2025-12-10
-
-**Fiche retenue.** [AGENCE FRANCAISE DE DEVELOPPEMENT (AFD)](https://annuaire-entreprises.data.gouv.fr/entreprise/775665599), siren 775665599, PARIS. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `04bcc81f-dbee-482f-819a-028a02884f0c:participationDirigeantDto:2` `siren` `775665599`
-
-## Rattachement 14
-
-**Nom lu.** Assemblée nationale
-
-> Haut-Rhin(68)
-
-**Contexte.** hatvp. mandat · Député · depuis 07/07/1924 · déclaré le 2026-01-15
-
-**Fiche retenue.** [ASSEMBLEE NATIONALE](https://annuaire-entreprises.data.gouv.fr/entreprise/110000015), siren 110000015, PARIS. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `9a977ff6-7d1e-45ff-adc4-1b8150a9be10:organe` `siren` `110000015`
-
-## Rattachement 15
-
-**Nom lu.** Communauté d'Agglomération du Grand Narbonne
-
-**Contexte.** hatvp. direction · Vice-Président · depuis 01/2016 jusqu'à 07/2020 · déclaré le 2021-12-03
-
-**Fiche retenue.** [Communauté d'agglomération Le Grand Narbonne](https://annuaire-entreprises.data.gouv.fr/entreprise/241100593), siren 241100593. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `d520186c-f9ca-4d37-91bb-9683f0a88544:participationDirigeantDto:7` `siren` `241100593`
-
-## Rattachement 16
-
-**Nom lu.** bnp paribas
-
-**Contexte.** hatvp. participation financière · déclaré le 2024-09-06
-
-**Fiche retenue.** [BNP PARIBAS (HELLO BANK!)](https://annuaire-entreprises.data.gouv.fr/entreprise/662042449), siren 662042449, PARIS. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `5071cb16-a265-457f-84b8-a905ffcd118f:participationFinanciereDto:7` `siren` `662042449`
-
-## Rattachement 17
-
-**Nom lu.** Assemblée nationale
-
-> Hérault(34)
-
-**Contexte.** hatvp. mandat · Député · depuis 07/07/2024 · déclaré le 2024-09-03
-
-**Fiche retenue.** [ASSEMBLEE NATIONALE](https://annuaire-entreprises.data.gouv.fr/entreprise/110000015), siren 110000015, PARIS. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `c7cae8e5-75e1-4522-9aa1-7e14d49e0021:organe` `siren` `110000015`
-
-## Rattachement 18
-
-**Nom lu.** ENGIE
-
-**Contexte.** hatvp. participation financière · déclaré le 2024-04-16
-
-**Fiche retenue.** [ENGIE](https://annuaire-entreprises.data.gouv.fr/entreprise/542107651), siren 542107651. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `8c5a4499-2260-4af5-b41d-8c048962e57c:participationFinanciereDto:3` `siren` `542107651`
-
-## Rattachement 19
-
-**Nom lu.** Conseil régional Ile de France
-
-**Contexte.** hatvp. conseil · membre de la commission d'éthique régionale · depuis 06/2022 · déclaré le 2022-07-29
-
-**Fiche retenue.** [Conseil régional Île-de-France](https://www.insee.fr/fr/metadonnees/geographie/region/11), insee:REG 11. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `f255bc33-e1f9-4728-9553-17edf9ef2e04:activConsultantDto:3` `insee:REG` `11`
-
-## Rattachement 20
-
-**Nom lu.** Collectivité Territoriale de la Guyane
-
-**Contexte.** hatvp. activité professionnelle · Elu délégué à la Fiscalité et à la Performance Budgétaire · depuis 07/2021 jusqu'à 12/2022 · déclaré le 2023-06-30
-
-**Fiche retenue.** [COLLECTIVITE TERRITORIALE DE GUYANE](https://annuaire-entreprises.data.gouv.fr/entreprise/200052678), siren 200052678, CAYENNE. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `dcdc86b8-8a1d-4fd9-828a-d81007bd44d8:activProfCinqDerniereDto:2` `siren` `200052678`
-
-## Rattachement 21
-
-**Nom lu.** Inria
-
-**Contexte.** hatvp. activité professionnelle · Assistante de services · depuis 01/2018 jusqu'à 07/2018 · déclaré le 2022-03-03
-
-**Fiche retenue.** [INSTITUT NATIONAL DE RECHERCHE EN INFORMATIQUE ET EN AUTOMATIQUE](https://annuaire-entreprises.data.gouv.fr/entreprise/180089047), siren 180089047. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `5d3affc2-1b4b-4819-9eb6-3bfabbe8cd2f:activProfCinqDerniereDto:2` `siren` `180089047`
-
-## Rattachement 22
-
-**Nom lu.** Communauté de communes Causses et Vallée de la Dordogne
-
-**Contexte.** hatvp. activité professionnelle · Assistante RH · depuis 01/2019 jusqu'à 12/2019 · déclaré le 2022-09-09
-
-**Fiche retenue.** [Communauté de communes Causses et Vallée de la Dordogne](https://annuaire-entreprises.data.gouv.fr/entreprise/200066371), siren 200066371. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `73ebd7e5-263f-4cb9-960f-aaa48263ef4f:activProfCinqDerniereDto:9` `siren` `200066371`
-
-## Rattachement 23
-
-**Nom lu.** J'aime Gisors
-
-**Contexte.** hatvp. direction · Président · depuis 03/2019 · déclaré le 2023-02-14
-
-**Fiche retenue.** [J'AIME GISORS](https://www.data-asso.fr/association/W271005768), rna W271005768, Gisors. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `95bb0f1c-aaff-45cc-96cd-3c0cf9526e34:participationDirigeantDto:7` `rna` `W271005768`
-
-## Rattachement 24
-
-**Nom lu.** Sénat
-
-> Morbihan(56)
-
-**Contexte.** hatvp. mandat · Sénateur · depuis 01/10/2023 · déclaré le 2024-06-13
-
-**Fiche retenue.** [Sénat](https://lannuaire.service-public.fr/170197), dila 170197. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `05efb008-257f-4288-b5e7-d9797c6f2005:organe` `dila` `170197`
-
-## Rattachement 25
-
-**Nom lu.** L'OREAL
-
-**Contexte.** hatvp. participation financière · déclaré le 2023-11-27
-
-**Fiche retenue.** [L'OREAL](https://annuaire-entreprises.data.gouv.fr/entreprise/632012100), siren 632012100. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `1a9c2ae5-a44d-425b-bc05-e631bcb118a1:participationFinanciereDto:12` `siren` `632012100`
-
-## Rattachement 26
-
-**Nom lu.** Communauté d agglomération d Epinal
-
-**Contexte.** hatvp. direction · Conseiller communautaire · depuis 06/2017 jusqu'à 03/2020 · déclaré le 2024-09-03
-
-**Fiche retenue.** [Communauté d'agglomération d'Epinal](https://annuaire-entreprises.data.gouv.fr/entreprise/200068757), siren 200068757. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `35f6868e-1d0c-48a6-842d-44f36c982616:participationDirigeantDto:3` `siren` `200068757`
-
-## Rattachement 27
-
-**Nom lu.** ministère de la culture
-
-**Contexte.** hatvp. activité professionnelle · Inspectrice générale des affaires culturelles · depuis 07/2019 jusqu'à 04/2021 · déclaré le 2025-07-06
-
-**Fiche retenue.** [Ministère de la Culture](https://lannuaire.service-public.fr/172218), dila 172218. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `e9cfe03d-2934-4684-b3a7-b8342e68f935:activProfCinqDerniereDto:3` `dila` `172218`
-
-## Rattachement 28
-
-**Nom lu.** AGEPLA
-
-**Contexte.** hatvp. activité professionnelle · Assistante administrative au sein de l'ADAES · depuis 05/2023 jusqu'à 07/2023 · déclaré le 2026-04-13
-
-**Fiche retenue.** [ASS GESTION EMPLOIS PART LOIRE ATLANTIQUE (AGEPLA)](https://annuaire-entreprises.data.gouv.fr/entreprise/489728337), siren 489728337, BASSE-GOULAINE. Raison : seul organisme de ce nom dans le répertoire.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `154fe973-742b-40eb-b2f0-cc623f193248:activProfCinqDerniereDto:2` `siren` `489728337`
-
-## Rattachement 29
-
-**Nom lu.** THALES
-
-**Contexte.** hatvp. activité professionnelle · Technicien · depuis 01/2025 jusqu'à 12/2025 · déclaré le 2026-04-23
-
-**Fiche retenue.** [THALES](https://annuaire-entreprises.data.gouv.fr/entreprise/552059024), siren 552059024. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `40266fa5-d584-4207-8047-927329d4a673:activProfCinqDerniereDto:2` `siren` `552059024`
-
-## Rattachement 30
-
-**Nom lu.** 3 Vals Aménagement
-
-**Contexte.** hatvp. direction · Société d'économie mixte · depuis 03/2015 jusqu'à 10/2023 · déclaré le 2024-01-29
-
-**Fiche retenue.** [3 VALS AMENAGEMENT (3VA)](https://annuaire-entreprises.data.gouv.fr/entreprise/381878248), siren 381878248, BLOIS. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `30ccc5e7-2bdc-4ee9-9f8d-016041ecc1c4:participationDirigeantDto:1` `siren` `381878248`
-
-## Rattachement 31
-
-**Nom lu.** MAIRIE DE FUVEAU
-
-**Contexte.** hatvp, déclarant : departement 13. activité professionnelle · ADJOINTE EN CHARGE DE LA JEUNESSE ET DU SPORT · depuis 01/2015 jusqu'à 06/2020 · déclaré le 2021-08-17
-
-**Fiche retenue.** [Fuveau](https://annuaire-entreprises.data.gouv.fr/entreprise/211300405), siren 211300405. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `d1fba6df-e7ce-4a58-8f18-583edf457107:activProfCinqDerniereDto:2` `siren` `211300405`
-
-## Rattachement 32
-
-**Nom lu.** Propuls
-
-**Contexte.** hatvp. direction · membre · depuis 07/2021 · déclaré le 2022-09-21
-
-**Fiche retenue.** [PROPULS'](https://www.data-asso.fr/association/691P0691028888), rna 691P0691028888, LYON. Raison : seul organisme de ce nom dans le répertoire.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `8f98104f-8766-41ac-b981-eae4dc4ebc96:participationDirigeantDto:8` `rna` `691P0691028888`
-
-## Rattachement 33
-
-**Nom lu.** Commune de Voiron
-
-> Maire de Voiron
-
-**Contexte.** hatvp, déclarant : departement 38. mandat électif · Maire de Voiron · depuis 03/2021 · déclaré le 2026-06-24
-
-**Fiche retenue.** [Voiron](https://annuaire-entreprises.data.gouv.fr/entreprise/213805633), siren 213805633. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `cb87a64a-6fa6-4200-ad7b-b6f304c7ff50:mandatElectifDto:3` `siren` `213805633`
-
-## Rattachement 34
-
-**Nom lu.** Mouvement Européen France
-
-**Contexte.** hatvp. direction · Membre du Conseil d'Administration · depuis 09/2019 · déclaré le 2025-03-22
-
-**Fiche retenue.** [MOUVEMENT EUROPEEN FRANCE (ME-F)](https://annuaire-entreprises.data.gouv.fr/entreprise/784205841), siren 784205841. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `1c7725fa-d5a1-4628-918e-3dbc993f8f7a:participationDirigeantDto:9` `siren` `784205841`
-
-## Rattachement 35
-
-**Nom lu.** École nationale supérieure d’art et de design de nancy
-
-**Contexte.** hatvp. direction · Membre du conseil · depuis 09/2021 jusqu'à 03/2023 · déclaré le 2023-03-16
-
-**Fiche retenue.** [École nationale supérieure d'art et de design (ENSAD) - Nancy](https://annuaire-entreprises.data.gouv.fr/entreprise/180092371), siren 180092371. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `1217b4c1-1e3c-4d53-a3e0-9704ecddcc3e:participationDirigeantDto:22` `siren` `180092371`
-
-## Rattachement 36
-
-**Nom lu.** CONSEIL D'ADMINISTRATION DE L'UNIVERSITE DE POLYNESIE FRANCAISE
-
-**Contexte.** hatvp. direction · Membre · depuis 09/2014 jusqu'à 07/2017 · déclaré le 2023-07-20
-
-**Fiche retenue.** [Université de la Polynésie Française (UPF)](https://lannuaire.service-public.fr/1209854), dila 1209854. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `9ab4dc9f-35b0-4cfd-8483-216def85b2a4:participationDirigeantDto:9` `dila` `1209854`
-
-## Rattachement 37
-
-**Nom lu.** Bouygues
-
-**Contexte.** hatvp. participation financière · déclaré le 2024-08-01
-
-**Fiche retenue.** [BOUYGUES](https://annuaire-entreprises.data.gouv.fr/entreprise/572015246), siren 572015246, PARIS. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `9da28fdd-b0c9-493a-bd16-5c7d6c8be702:participationFinanciereDto:2` `siren` `572015246`
-
-## Rattachement 38
-
-**Nom lu.** Collège Fernand Lechanteur
-
-**Contexte.** hatvp. direction · titulaire · depuis 07/2020 jusqu'à 03/2026 · déclaré le 2026-06-29
-
-**Fiche retenue.** [COLLEGE FERNAND LECHANTEUR](https://annuaire-entreprises.data.gouv.fr/entreprise/191415975), siren 191415975, CAEN. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `cea53cce-0a41-4dc4-8011-100db0c675da:participationDirigeantDto:22` `siren` `191415975`
-
-## Rattachement 39
-
-**Nom lu.** AVIAL
-
-**Contexte.** hatvp. direction · Président · depuis 09/2021 · déclaré le 2022-10-30
-
-**Fiche retenue.** [ASS VOSGIENNE INFORMATION AIDE LOGEMENT (AVIAL)](https://annuaire-entreprises.data.gouv.fr/entreprise/783437148), siren 783437148, EPINAL. Raison : seul organisme de ce nom dans le répertoire.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `f077b58e-837f-4c73-bbbd-d20d877e32ac:participationDirigeantDto:5` `siren` `783437148`
-
-## Rattachement 40
-
-**Nom lu.** SEML ESTER
-
-**Contexte.** hatvp. direction · MEMBRE CA · depuis 11/2021 · déclaré le 2023-08-06
-
-**Fiche retenue.** [ESTER](https://annuaire-entreprises.data.gouv.fr/entreprise/512378407), siren 512378407. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `f217feb6-3b24-4b5f-bfbd-0fa288ad8d79:participationDirigeantDto:13` `siren` `512378407`
-
-## Rattachement 41
-
-**Nom lu.** Agence bretonne de la biodiversité
-
-**Contexte.** hatvp. direction · président · depuis 03/2025 · déclaré le 2025-06-01
-
-**Fiche retenue.** [AGENCE BRETONNE DE LA BIODIVERSITE (ABB)](https://annuaire-entreprises.data.gouv.fr/entreprise/200090405), siren 200090405, BREST. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `40babdaf-f882-471c-b9f5-61f4922430d4:participationDirigeantDto:15` `siren` `200090405`
-
-## Rattachement 42
-
-**Nom lu.** Campus des Métiers et des Qualifications (CMQ)
-
-**Contexte.** hatvp. direction · Membre de droit des différents CMQ · depuis 01/2016 · déclaré le 2023-11-29
-
-**Fiche retenue.** [CAMPUS DES METIERS ET DES QUALIFICATIONS](https://annuaire-entreprises.data.gouv.fr/entreprise/814672085), siren 814672085, SOTTEVILLE-LES-ROUEN. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `6b320e60-b827-426e-969a-8073fa606ad6:participationDirigeantDto:20` `siren` `814672085`
-
-## Rattachement 43
-
-**Nom lu.** VINCI
-
-**Contexte.** hatvp. participation financière · déclaré le 2024-01-29
-
-**Fiche retenue.** [VINCI](https://annuaire-entreprises.data.gouv.fr/entreprise/552037806), siren 552037806. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `0f8d37db-f196-40ba-bca1-3a120be951d8:participationFinanciereDto:13` `siren` `552037806`
-
-## Rattachement 44
-
-**Nom lu.** McPhy Energy
-
-**Contexte.** hatvp. participation financière · déclaré le 2025-04-18
-
-**Fiche retenue.** [MCPHY ENERGY](https://annuaire-entreprises.data.gouv.fr/entreprise/502205917), siren 502205917. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `ae6e7695-dd57-4c9b-b6ca-7847d5992130:participationFinanciereDto:20` `siren` `502205917`
-
-## Rattachement 45
-
-**Nom lu.** STORENGY
-
-**Contexte.** hatvp. direction · Administrateur · depuis 01/2015 jusqu'à 10/2019 · déclaré le 2022-02-02
-
-**Fiche retenue.** [STORENGY SAS](https://annuaire-entreprises.data.gouv.fr/entreprise/833718653), siren 833718653. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `4794faad-da62-40f8-a76d-8e05539adeb8:participationDirigeantDto:5` `siren` `833718653`
-
-## Rattachement 46
-
-**Nom lu.** ALLIANCE FRANCAISE DES INDUSTRIES DU NUMERIQUE
-
-**Contexte.** lobbying. cité dans 1 action(s) de lobbying
-
-**Fiche retenue.** [ALLIANCE FRANCAISE DES INDUSTRIES DU NUMERIQUE](https://annuaire-entreprises.data.gouv.fr/entreprise/438608630), siren 438608630. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `lobbying` `SIREN:840757587:0f963c81a2a2b2aedd6f0dbfa35da975` `siren` `438608630`
-
-## Rattachement 47
-
-**Nom lu.** CENTRE HOSPITALIER VERDUN SAINT MIHIEL
-
-**Contexte.** hatvp. direction · Membre du CA · depuis 07/2021 · déclaré le 2021-12-22
-
-**Fiche retenue.** [CENTRE HOSPITALIER VERDUN SAINT MIHIEL](https://annuaire-entreprises.data.gouv.fr/entreprise/200039782), siren 200039782, VERDUN. Raison : seul organisme de ce nom dans le répertoire.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `5423e2a6-20e7-4d7e-b2b6-6bbbb583dd80:participationDirigeantDto:8` `siren` `200039782`
-
-## Rattachement 48
-
-**Nom lu.** Ministere de l'Intérieur
-
-**Contexte.** hatvp. activité professionnelle · Haut Fonctionnaire · depuis 10/2018 jusqu'à 10/2023 · déclaré le 2026-04-01
-
-**Fiche retenue.** [Ministère de l'Intérieur](https://lannuaire.service-public.fr/172232), dila 172232. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `fd5ea929-7aa0-41c4-ba39-21861ce3f7a4:activProfCinqDerniereDto:1` `dila` `172232`
-
-## Rattachement 49
-
-**Nom lu.** VINCI
-
-**Contexte.** hatvp. participation financière · déclaré le 2024-06-10
-
-**Fiche retenue.** [VINCI](https://annuaire-entreprises.data.gouv.fr/entreprise/552037806), siren 552037806. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `e02e2d1f-89cd-458b-b2d7-424bfe671519:participationFinanciereDto:26` `siren` `552037806`
-
-## Rattachement 50
-
-**Nom lu.** Commune de Lille
-
-> Conseiller municipal de Lille
-
-**Contexte.** hatvp, déclarant : departement 59. mandat électif · Conseiller municipal de Lille · depuis 01/2023 jusqu'à 12/2023 · déclaré le 2025-08-26
-
-**Fiche retenue.** [Lille](https://annuaire-entreprises.data.gouv.fr/entreprise/215903501), siren 215903501. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `e563d648-99ea-484f-b863-685827ac59b7:mandatElectifDto:6` `siren` `215903501`
-
-## Rattachement 51
-
-**Nom lu.** Association Smile smartgrids
-
-**Contexte.** hatvp. direction · vice président · depuis 10/2021 jusqu'à 10/2023 · déclaré le 2023-09-30
-
-**Fiche retenue.** [SMILE SMARTGRIDS](https://www.data-asso.fr/association/W353015459), rna W353015459, Rennes cedex 7. Raison : seul organisme de ce nom dans le répertoire.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `0d049263-0479-474b-bf16-af656ddb2d27:participationDirigeantDto:12` `rna` `W353015459`
-
-## Rattachement 52
-
-**Nom lu.** Cercle du Cotentin
-
-**Contexte.** hatvp. direction · Président · depuis 06/2014 · déclaré le 2025-04-27
-
-**Fiche retenue.** [LE CERCLE DU COTENTIN (CDC)](https://annuaire-entreprises.data.gouv.fr/entreprise/812921351), siren 812921351, CHERBOURG-EN-COTENTIN. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `40830d04-6d5c-4ec5-9d0d-cda41049f685:participationDirigeantDto:7` `siren` `812921351`
-
-## Rattachement 53
-
-**Nom lu.** Agence d'Attractivité du Bourbonnais
-
-**Contexte.** hatvp. direction · Président · depuis 07/2020 · déclaré le 2021-11-27
-
-**Fiche retenue.** [AGENCE D'ATTRACTIVITE DU BOURBONNAIS](https://annuaire-entreprises.data.gouv.fr/entreprise/200093789), siren 200093789, MOULINS. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `d7c59e01-9708-43d9-87ac-1ffd6657e953:participationDirigeantDto:2` `siren` `200093789`
-
-## Rattachement 54
-
-**Nom lu.** Ministère de l'Europe et des des Affaires Etrangères
-
-**Contexte.** hatvp. activité professionnelle · Ministre délégué chargé de l'Europe · depuis 12/2024 jusqu'à 09/2025 · déclaré le 2025-12-15
-
-**Fiche retenue.** [MINISTERE DE L'EUROPE ET DES AFFAIRES ETRANGERES](https://annuaire-entreprises.data.gouv.fr/entreprise/110006012), siren 110006012. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `b384a97e-fc0f-4fb5-9882-26c1d8a251f0:activProfCinqDerniereDto:5` `siren` `110006012`
-
-## Rattachement 55
-
-**Nom lu.** ALBE FERMETURES Sarl
-
-**Contexte.** hatvp. direction · Gérant de Sarl · depuis 01/2018 jusqu'à 08/2020 · déclaré le 2025-04-07
-
-**Fiche retenue.** [ALBE FERMETURES](https://annuaire-entreprises.data.gouv.fr/entreprise/484900592), siren 484900592, FOLKLING. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `dd52b3d8-d474-48e2-a227-b8cfa2abe33f:participationDirigeantDto:4` `siren` `484900592`
-
-## Rattachement 56
-
-**Nom lu.** Parc National des Ecrins
-
-**Contexte.** hatvp. direction · Administrateur, nommé par le Conseil Départemental · depuis 04/2015 · déclaré le 2021-11-30
-
-**Fiche retenue.** [Parc national des Écrins](https://lannuaire.service-public.fr/172155), dila 172155. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `916c9c89-7982-4047-9682-34e51ab5e51b:participationDirigeantDto:12` `dila` `172155`
-
-## Rattachement 57
-
-**Nom lu.** C2IME
-
-**Contexte.** hatvp. direction · REPRESENTANT TITULAIRE DE LA COMMUNAUTE D'AGGLOMERATION DU VAL DE FENSCH PUIS REPRESENTANT SUPPLEANT AU TITRE DE THIONVILLE FENSCH AGGLOMERATION - AUCUNE FONCTION EXERCEE · depuis 12/2021 · déclaré le 2026-10-09
-
-**Fiche retenue.** [COMMISSARIAT D'INVESTISSEMENT A L'INNOVATION ET LA MOBILISATION ECONOMIQUE (C2IME)](https://annuaire-entreprises.data.gouv.fr/entreprise/809032139), siren 809032139, PONT-A-MOUSSON. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `70abb822-4be7-4d3d-b25f-8beccb2d1f18:participationDirigeantDto:2` `siren` `809032139`
-
-## Rattachement 58
-
-**Nom lu.** Patrimoine Brie et Gatinais (association)
-
-**Contexte.** hatvp. direction · Secrétaire général · depuis 01/2016 jusqu'à 12/2017 · déclaré le 2022-10-03
-
-**Fiche retenue.** [PATRIMOINE BRIE ET GATINAIS (PBG)](https://www.data-asso.fr/association/W773002100), rna W773002100, Montereau-Fault-Yonne. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `11aa6ed8-1ca9-4851-9596-bf08ce4987ab:participationDirigeantDto:7` `rna` `W773002100`
-
-## Rattachement 59
-
-**Nom lu.** L'OREAL
-
-**Contexte.** hatvp. participation financière · déclaré le 2024-01-29
-
-**Fiche retenue.** [L'OREAL](https://annuaire-entreprises.data.gouv.fr/entreprise/632012100), siren 632012100. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `0f8d37db-f196-40ba-bca1-3a120be951d8:participationFinanciereDto:1` `siren` `632012100`
-
-## Rattachement 60
-
-**Nom lu.** Assemblée nationale
-
-> Nièvre(58)
-
-**Contexte.** hatvp. mandat · Député · depuis 08/07/2024 · déclaré le 2024-10-25
-
-**Fiche retenue.** [ASSEMBLEE NATIONALE](https://annuaire-entreprises.data.gouv.fr/entreprise/110000015), siren 110000015, PARIS. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `b24affcf-96bc-4690-abd9-d2265d6d53bb:organe` `siren` `110000015`
-
-## Rattachement 61
-
-**Nom lu.** Association du Théâtre de Chelles
-
-**Contexte.** hatvp. direction · Administrateur · depuis 05/2020 · déclaré le 2026-04-21
-
-**Fiche retenue.** [ASSOCIATION DU THEATRE DE CHELLES](https://annuaire-entreprises.data.gouv.fr/entreprise/333635142), siren 333635142, Chelles. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `70bf2822-a6b8-4f8b-b048-403852f3e2c0:participationDirigeantDto:13` `siren` `333635142`
-
-## Rattachement 62
-
-**Nom lu.** Sénat
-
-> Val-de-Marne(94)
-
-**Contexte.** hatvp. mandat · Sénateur · depuis 24/09/2023 · déclaré le 2025-07-15
-
-**Fiche retenue.** [Sénat](https://lannuaire.service-public.fr/170197), dila 170197. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `0f76b790-8f26-4eee-b6b0-cba5fdc31990:organe` `dila` `170197`
-
-## Rattachement 63
-
-**Nom lu.** Rémy Cointreau
-
-**Contexte.** hatvp. participation financière · déclaré le 2022-09-13
-
-**Fiche retenue.** [REMY COINTREAU](https://annuaire-entreprises.data.gouv.fr/entreprise/302178892), siren 302178892. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `fef7aa46-2220-4837-bbe7-7a54fdbc68da:participationFinanciereDto:18` `siren` `302178892`
-
-## Rattachement 64
-
-**Nom lu.** Centre Hospitalier du Beaujolais Vert
-
-**Contexte.** hatvp. direction · Président du Conseil de Surveillance · depuis 03/2023 · déclaré le 2023-11-01
-
-**Fiche retenue.** [CENTRE HOSPITALIER DU BEAUJOLAIS VERT](https://annuaire-entreprises.data.gouv.fr/entreprise/200076891), siren 200076891, COURS. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `68ff76bd-c0bc-4ab0-b1c8-647a7b4e3693:participationDirigeantDto:6` `siren` `200076891`
-
-## Rattachement 65
-
-**Nom lu.** libéral
-
-**Contexte.** hatvp. activité professionnelle · kinésithérapeute · depuis 01/2018 jusqu'à 12/2018 · déclaré le 2021-12-18
-
-**Fiche retenue.** [LIBERAL](https://www.data-asso.fr/association/W9N1001607), rna W9N1001607, Îles des Pins. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `3dd4ae43-f38f-4ae5-a3ef-da48df9a6e87:activProfCinqDerniereDto:3` `rna` `W9N1001607`
-
-## Rattachement 66
-
-**Nom lu.** Mission locale de Paris
-
-**Contexte.** hatvp. direction · Administrateur · depuis 01/2016 jusqu'à 07/2021 · déclaré le 2021-09-01
-
-**Fiche retenue.** [MISSION LOCALE DE PARIS](https://www.data-asso.fr/association/W751209007), rna W751209007, Paris 18e. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `4342b851-60ab-476f-8efb-2116b81db7e0:participationDirigeantDto:4` `rna` `W751209007`
-
-## Rattachement 67
-
-**Nom lu.** Agence pour l'enseignement du français à l'étranger (AEFE)
-
-**Contexte.** hatvp. direction · membre du CA ès qualité comme représentant du ministère de l'éducation · depuis 11/2019 jusqu'à 08/2024 · déclaré le 2026-02-09
-
-**Fiche retenue.** [AGENCE POUR L'ENSEIGNEMENT FRANCAIS A L'ETRANGER (AEFE)](https://annuaire-entreprises.data.gouv.fr/entreprise/180006082), siren 180006082, SAINT-OUEN-SUR-SEINE. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `1daa4f92-3074-46ed-b827-6bddb2874dd0:participationDirigeantDto:3` `siren` `180006082`
-
-## Rattachement 68
-
-**Nom lu.** Commune de Pluméliau-Bieuzy
-
-> Maire de Pluméliau-Bieuzy
-
-**Contexte.** hatvp, déclarant : departement 56. mandat électif · Maire de Pluméliau-Bieuzy · depuis 01/2015 · déclaré le 2021-08-31
-
-**Fiche retenue.** [Pluméliau-Bieuzy](https://annuaire-entreprises.data.gouv.fr/entreprise/200085041), siren 200085041. Raison : seul organisme de ce nom dans le répertoire.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `94c00b04-4849-4f8a-b2e0-5c6379c42402:mandatElectifDto:1` `siren` `200085041`
-
-## Rattachement 69
-
-**Nom lu.** Ministère
-
-**Contexte.** hatvp. activité professionnelle · Ministre des Outre-Mer · depuis 01/2020 jusqu'à 07/2020 · déclaré le 2025-10-22
-
-**Fiche retenue.** [LE MINISTERE](https://www.data-asso.fr/association/W952008876), rna W952008876, Soisy-sous-Montmorency. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `a18a6b26-b749-41cb-b21f-54c7333b58b4:activProfCinqDerniereDto:2` `rna` `W952008876`
-
-## Rattachement 70
-
 **Nom lu.** Assemblée de la Polynésie française
 
-**Contexte.** hatvp. mandat · Collectivité à statut particulier · Représentant · depuis 11/05/2023 · déclaré le 2023-07-21
+**Contexte.** hatvp. mandat · Collectivité à statut particulier · Représentante · depuis 11/05/2023 · déclaré le 2023-07-07
 
 **Fiche retenue.** [ASSEMBLEE DE LA POLYNESIE FRANCAISE](https://annuaire-entreprises.data.gouv.fr/entreprise/130005812), siren 130005812, PAPEETE. Raison : même nom, écrit autrement.
 
@@ -1009,245 +107,115 @@ Repères : `hatvp` `a18a6b26-b749-41cb-b21f-54c7333b58b4:activProfCinqDerniereDt
 - [ ] faux
 - [ ] impossible à dire
 
-Repères : `hatvp` `49c27510-4253-464d-a58d-083e3a380cc7:organe` `siren` `130005812`
+Repères : `hatvp` `8a4620d5-9aac-4c9d-bc16-6f4798147ab6:organe` `siren` `130005812`
 
-## Rattachement 71
+## Rattachement 8
 
-**Nom lu.** BANCO SANTANDER
+**Nom lu.** Conseil d'administration de l'office polynésien de l’habitat (OPH)
 
-**Contexte.** hatvp. participation financière · déclaré le 2026-07-20
+**Contexte.** hatvp. direction · Membre suppléante · depuis 05/2023 · déclaré le 2023-10-10
 
-**Fiche retenue.** [BANCO SANTANDER  SA (BSCH)](https://annuaire-entreprises.data.gouv.fr/entreprise/722067105), siren 722067105. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `d6c84988-e25e-460f-b6b7-e217682e5d65:participationFinanciereDto:9` `siren` `722067105`
-
-## Rattachement 72
-
-**Nom lu.** Procivis Alsace
-
-**Contexte.** hatvp. direction · Vice Président · depuis 09/2017 jusqu'à 07/2021 · déclaré le 2021-07-18
-
-**Fiche retenue.** [PROCIVIS ALSACE](https://annuaire-entreprises.data.gouv.fr/entreprise/558504270), siren 558504270. Raison : même libellé.
+**Fiche retenue.** [OFFICE POLYNESIEN DE L'HABITAT (OPH)](https://annuaire-entreprises.data.gouv.fr/entreprise/905398699), siren 905398699, PAPEETE. Raison : même nom, écrit autrement.
 
 - [ ] juste
 - [ ] faux
 - [ ] impossible à dire
 
-Repères : `hatvp` `f331b558-cad5-4604-ac77-b8b9d20cedff:participationDirigeantDto:4` `siren` `558504270`
+Repères : `hatvp` `69fd591f-760d-47ce-8c34-fe0e414d8c62:participationDirigeantDto:4` `siren` `905398699`
 
-## Rattachement 73
+## Rattachement 9
 
-**Nom lu.** Pas-de-Calais Habitat
+**Nom lu.** Association Fraternité Nièvre Ukraine
 
-**Contexte.** hatvp. direction · Office Public de l'Habitat · depuis 03/2021 · déclaré le 2026-06-17
+**Contexte.** hatvp. direction · Présidente · depuis 03/2022 jusqu'à 12/2024 · déclaré le 2024-01-27
 
-**Fiche retenue.** [PAS DE CALAIS HABITAT](https://annuaire-entreprises.data.gouv.fr/entreprise/344077672), siren 344077672. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `854dfaac-99e3-47a4-aa5c-3208a73efa5c:participationDirigeantDto:1` `siren` `344077672`
-
-## Rattachement 74
-
-**Nom lu.** THALES
-
-**Contexte.** hatvp. participation financière · déclaré le 2025-11-07
-
-**Fiche retenue.** [THALES](https://annuaire-entreprises.data.gouv.fr/entreprise/552059024), siren 552059024. Raison : même nom, écrit autrement.
+**Fiche retenue.** [ASSOCIATION FRATERNITE NIEVRE UKRAINE](https://annuaire-entreprises.data.gouv.fr/entreprise/922607643), siren 922607643, DAMPIERRE-SOUS-BOUHY. Raison : seul organisme de ce nom dans le répertoire.
 
 - [ ] juste
 - [ ] faux
 - [ ] impossible à dire
 
-Repères : `hatvp` `51bd773b-e99d-4c07-932b-3d8cd603673a:participationFinanciereDto:14` `siren` `552059024`
+Repères : `hatvp` `191d17d0-24c0-4fbc-9614-efbc6be22b5d:participationDirigeantDto:3` `siren` `922607643`
 
-## Rattachement 75
+## Rattachement 10
 
-**Nom lu.** école associative n'yamba
+**Nom lu.** Epinorpa
 
-**Contexte.** hatvp. direction · presidente · depuis 09/2016 jusqu'à 09/2018 · déclaré le 2021-10-21
+**Contexte.** hatvp. direction · Administrateur · depuis 09/2017 jusqu'à 09/2022 · déclaré le 2022-09-17
 
-**Fiche retenue.** [ECOLE ASSOCIATIVE N'YAMBA](https://annuaire-entreprises.data.gouv.fr/entreprise/518188834), siren 518188834, Tsingoni. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `dff9d0e9-19f6-47fe-95f5-041da676c27b:participationDirigeantDto:1` `siren` `518188834`
-
-## Rattachement 76
-
-**Nom lu.** Sénat
-
-> Martinique(972)
-
-**Contexte.** hatvp. mandat · Sénateur · depuis 24/09/2023 · déclaré le 2023-11-12
-
-**Fiche retenue.** [Sénat](https://lannuaire.service-public.fr/170197), dila 170197. Raison : même libellé.
+**Fiche retenue.** [EPINORPA](https://annuaire-entreprises.data.gouv.fr/entreprise/442357752), siren 442357752, DOUAI. Raison : même nom, écrit autrement.
 
 - [ ] juste
 - [ ] faux
 - [ ] impossible à dire
 
-Repères : `hatvp` `d008f752-f927-403e-8ae4-e2dde964de89:organe` `dila` `170197`
+Repères : `hatvp` `2cae3997-c744-4cc5-92b5-ad4a60445f3a:participationDirigeantDto:6` `siren` `442357752`
 
-## Rattachement 77
+## Rattachement 11
 
-**Nom lu.** Initiatives 77
+**Nom lu.** ECOLE CENTRALE DE NANTES
 
-**Contexte.** hatvp. direction · Présidente · depuis 09/2021 · déclaré le 2021-10-04
-
-**Fiche retenue.** [INITIATIVES 77](https://www.data-asso.fr/association/W772000751), rna W772000751, Melun. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `8ada2d66-c857-4419-87b1-550783b54a0a:participationDirigeantDto:1` `rna` `W772000751`
-
-## Rattachement 78
-
-**Nom lu.** Comité National Olympique et Sportif Français
-
-**Contexte.** hatvp. direction · Président · depuis 06/2023 · déclaré le 2023-12-03
-
-**Fiche retenue.** [COMITE NATIONAL OLYMPIQUE ET SPORTIF FRANCAIS](https://www.data-asso.fr/association/W759000031), rna W759000031, Paris 13e. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `de4125e1-dcda-40bc-aa3d-88f43887ed69:participationDirigeantDto:16` `rna` `W759000031`
-
-## Rattachement 79
-
-**Nom lu.** AYVENS
-
-**Contexte.** hatvp. participation financière · déclaré le 2025-04-27
-
-**Fiche retenue.** [AYVENS](https://annuaire-entreprises.data.gouv.fr/entreprise/417689395), siren 417689395, PUTEAUX. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `40830d04-6d5c-4ec5-9d0d-cda41049f685:participationFinanciereDto:4` `siren` `417689395`
-
-## Rattachement 80
-
-**Nom lu.** SOLIHA Haute Garonne
-
-**Contexte.** hatvp. direction · Administrateur · depuis 07/2016 · déclaré le 2023-02-12
-
-**Fiche retenue.** [SOLIHA HAUTE GARONNE](https://www.data-asso.fr/association/W313007040), rna W313007040, Toulouse. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `ddf6ec5d-669f-4c20-818e-5f32a85fc39a:participationDirigeantDto:24` `rna` `W313007040`
-
-## Rattachement 81
-
-**Nom lu.** ALLIANCE FRANCAISE DES PLACES DE MARCHE
-
-**Contexte.** lobbying. cité dans 7 action(s) de lobbying
-
-**Fiche retenue.** [ALLIANCE FRANCAISE DES PLACES DE MARCHE](https://annuaire-entreprises.data.gouv.fr/entreprise/922347315), siren 922347315. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `lobbying` `HATVP:H619315209:ee615e5e16014aec05f10252a9302134` `siren` `922347315`
-
-## Rattachement 82
-
-**Nom lu.** Institut national de l'environnement industriel et des risques (INERIS)
-
-> INERIS - Institut national de l'environnement industriel et des risques, EPIC, Écologie, développement et mobilité durables · 181 – Prévention des risques
+> ECOLE CENTRALE DE NANTES, EPSCP, Recherche et enseignement supérieur · 150 – Formations supérieures et recherche universitaire
 
 **Contexte.** operateurs. rattachement
 
-**Fiche retenue.** [INSTITUT NATIONAL DE L'ENVIRONNEMENT INDUSTRIEL ET DES RISQUES](https://annuaire-entreprises.data.gouv.fr/entreprise/381984921), siren 381984921. Raison : même nom, écrit autrement.
+**Fiche retenue.** [ECOLE CENTRALE DE NANTES](https://annuaire-entreprises.data.gouv.fr/entreprise/194401006), siren 194401006, NANTES. Raison : même libellé.
 
 - [ ] juste
 - [ ] faux
 - [ ] impossible à dire
 
-Repères : `operateurs` `INERIS - Institut national de l'environnement industriel et des risques` `siren` `381984921`
+Repères : `operateurs` `ECOLE CENTRALE DE NANTES` `siren` `194401006`
 
-## Rattachement 83
+## Rattachement 12
 
-**Nom lu.** Communauté de Communes de la Côte d'Albâtre
-
-**Contexte.** hatvp. activité professionnelle · Directeur des Services à la Population · depuis 01/2017 jusqu'à 12/2022 · déclaré le 2024-09-06
-
-**Fiche retenue.** [Communauté de communes de la Côte d'Albâtre](https://annuaire-entreprises.data.gouv.fr/entreprise/200069839), siren 200069839. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `dfd52f65-a7c5-4db8-a2fa-4ca3fbff0a38:activProfCinqDerniereDto:1` `siren` `200069839`
-
-## Rattachement 84
-
-**Nom lu.** EURL AIXPERTS ASSOCIES
+**Nom lu.** Safran
 
 **Contexte.** hatvp. participation financière · déclaré le 2021-08-26
 
-**Fiche retenue.** [AIXPERTS ASSOCIES](https://annuaire-entreprises.data.gouv.fr/entreprise/508690278), siren 508690278, AIX-EN-PROVENCE. Raison : même libellé.
+**Fiche retenue.** [SAFRAN](https://annuaire-entreprises.data.gouv.fr/entreprise/562082909), siren 562082909, PARIS. Raison : même libellé.
 
 - [ ] juste
 - [ ] faux
 - [ ] impossible à dire
 
-Repères : `hatvp` `ffe8cb24-2c74-4f7d-a734-78011e1937d2:participationFinanciereDto:1` `siren` `508690278`
+Repères : `hatvp` `8379c1e3-4e0d-44a9-bdf0-256263d54a9a:participationFinanciereDto:1` `siren` `562082909`
 
-## Rattachement 85
+## Rattachement 13
 
-**Nom lu.** Commune de Château-Renault
+**Nom lu.** orange
 
-> Maire de Château-Renault
+**Contexte.** hatvp. activité professionnelle · responsable de boutique · depuis 04/2015 · déclaré le 2021-10-21
 
-**Contexte.** hatvp, déclarant : departement 37. mandat électif · Maire de Château-Renault · depuis 07/2020 · déclaré le 2021-11-21
-
-**Fiche retenue.** [Château-Renault](https://annuaire-entreprises.data.gouv.fr/entreprise/213700636), siren 213700636. Raison : seul organisme de ce nom dans le répertoire.
+**Fiche retenue.** [ORANGE](https://annuaire-entreprises.data.gouv.fr/entreprise/380129866), siren 380129866, ISSY-LES-MOULINEAUX. Raison : même nom, écrit autrement.
 
 - [ ] juste
 - [ ] faux
 - [ ] impossible à dire
 
-Repères : `hatvp` `ff591eb4-0d20-48a0-a85a-8f939982f78a:mandatElectifDto:2` `siren` `213700636`
+Repères : `hatvp` `dff9d0e9-19f6-47fe-95f5-041da676c27b:activProfCinqDerniereDto:1` `siren` `380129866`
 
-## Rattachement 86
+## Rattachement 14
 
-**Nom lu.** Intuitive Surgical
+**Nom lu.** Commission consultative de suivi des conséquences des essais nucléaires
 
-**Contexte.** hatvp. participation financière · déclaré le 2026-04-28
+**Contexte.** hatvp. direction · Membre · depuis 05/2018 jusqu'à 05/2023 · déclaré le 2023-10-07
 
-**Fiche retenue.** [INTUITIVE SURGICAL SA](https://annuaire-entreprises.data.gouv.fr/entreprise/417889177), siren 417889177. Raison : même nom, écrit autrement.
+**Fiche retenue.** [Commission consultative de suivi des conséquences des essais nucléaires](https://www.assemblee-nationale.fr/dyn/org/PO426509), assemblee:organe PO426509. Raison : même libellé.
 
 - [ ] juste
 - [ ] faux
 - [ ] impossible à dire
 
-Repères : `hatvp` `d372a0ae-a746-465b-bd91-6418a6d984d5:participationFinanciereDto:2` `siren` `417889177`
+Repères : `hatvp` `55f4b9c0-454c-430b-9d85-1231f8d70dd7:participationDirigeantDto:11` `assemblee:organe` `PO426509`
 
-## Rattachement 87
+## Rattachement 15
 
 **Nom lu.** Assemblée nationale
 
-> Alpes-Maritimes(06)
+> Nord(59)
 
-**Contexte.** hatvp. mandat · Député · depuis 30/06/2024 · déclaré le 2024-12-10
+**Contexte.** hatvp. mandat · Député · depuis 08/07/2024 · déclaré le 2024-12-10
 
 **Fiche retenue.** [ASSEMBLEE NATIONALE](https://annuaire-entreprises.data.gouv.fr/entreprise/110000015), siren 110000015, PARIS. Raison : même libellé.
 
@@ -1255,129 +223,15 @@ Repères : `hatvp` `d372a0ae-a746-465b-bd91-6418a6d984d5:participationFinanciere
 - [ ] faux
 - [ ] impossible à dire
 
-Repères : `hatvp` `f1757911-70ff-4e2f-92f8-b138dd3178d5:organe` `siren` `110000015`
+Repères : `hatvp` `6b298ebc-7379-4097-816b-f12b2abb5391:organe` `siren` `110000015`
 
-## Rattachement 88
-
-**Nom lu.** MAIRIE DE MONTLUCON
-
-**Contexte.** hatvp, déclarant : departement 03. activité professionnelle · ADJOINTE · depuis 01/2020 jusqu'à 12/2020 · déclaré le 2023-03-13
-
-**Fiche retenue.** [Montluçon](https://annuaire-entreprises.data.gouv.fr/entreprise/210301859), siren 210301859. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `0836d7ee-a539-4f59-9f11-d42470dcb2ab:activProfCinqDerniereDto:2` `siren` `210301859`
-
-## Rattachement 89
-
-**Nom lu.** Sénat
-
-> Val-de-Marne(94)
-
-**Contexte.** hatvp. mandat · Sénateur · depuis 24/09/2023 · déclaré le 2024-05-24
-
-**Fiche retenue.** [Sénat](https://lannuaire.service-public.fr/170197), dila 170197. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `49e3952c-5380-4e5c-8cab-b26427ebdc5a:organe` `dila` `170197`
-
-## Rattachement 90
-
-**Nom lu.** UNIVERSITE BORDEAUX
-
-**Contexte.** hatvp. activité professionnelle · Enseignant · depuis 01/2016 jusqu'à 12/2016 · déclaré le 2021-08-27
-
-**Fiche retenue.** [Université de Bordeaux](https://lannuaire.service-public.fr/1203409), dila 1203409. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `5643b0d8-dbd7-42e2-95cf-f39f4ce512f3:activProfCinqDerniereDto:5` `dila` `1203409`
-
-## Rattachement 91
-
-**Nom lu.** Phyteurop
-
-**Contexte.** hatvp. direction · membre · depuis 01/2017 jusqu'à 01/2023 · déclaré le 2024-06-11
-
-**Fiche retenue.** [PHYTEUROP](https://annuaire-entreprises.data.gouv.fr/entreprise/666580352), siren 666580352. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `b52051df-7757-4413-ae1d-c01053489bba:participationDirigeantDto:32` `siren` `666580352`
-
-## Rattachement 92
-
-**Nom lu.** Association Vers Paris Sans Sida
-
-**Contexte.** hatvp. direction · Membre du conseil d'administration · depuis 07/2021 · déclaré le 2023-02-09
-
-**Fiche retenue.** [VERS PARIS SANS SIDA](https://www.data-asso.fr/association/W751236013), rna W751236013, Paris 10e. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `20ef385d-b226-4f97-b0fd-ea1dbc3c2653:participationDirigeantDto:12` `rna` `W751236013`
-
-## Rattachement 93
-
-**Nom lu.** Centre Choregraphique National de Rennes et de Bretagne
-
-**Contexte.** hatvp. activité professionnelle · employé polyvalent · depuis 01/2015 jusqu'à 12/2016 · déclaré le 2021-09-12
-
-**Fiche retenue.** [CENTRE CHOREGRAPHIQUE NATIONAL DE RENNES ET DE BRETAGNE (CCNRB)](https://annuaire-entreprises.data.gouv.fr/entreprise/314647967), siren 314647967, RENNES. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `685a4a49-769b-48f3-99f2-e06a21188983:activProfCinqDerniereDto:3` `siren` `314647967`
-
-## Rattachement 94
-
-**Nom lu.** Haute Autorité pour la transparence de la vie publique (HATVP)
-
-**Contexte.** hatvp. mandat · Membre ou dirigeant d’une autorité administrative indépendante · membre · depuis 10/12/2021 · déclaré le 2022-07-29
-
-**Fiche retenue.** [Haute Autorité pour la transparence de la vie publique (HATVP)](https://lannuaire.service-public.fr/172183), dila 172183. Raison : même nom, écrit autrement.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `f255bc33-e1f9-4728-9553-17edf9ef2e04:organe` `dila` `172183`
-
-## Rattachement 95
-
-**Nom lu.** Ville de Déols
-
-**Contexte.** hatvp, déclarant : departement 36. activité professionnelle · Directeur de cabinet · depuis 07/2016 jusqu'à 02/2020 · déclaré le 2021-12-06
-
-**Fiche retenue.** [Déols](https://annuaire-entreprises.data.gouv.fr/entreprise/213600638), siren 213600638. Raison : même libellé.
-
-- [ ] juste
-- [ ] faux
-- [ ] impossible à dire
-
-Repères : `hatvp` `c327197f-9c5a-4a4e-9e52-bdd87f47314e:activProfCinqDerniereDto:1` `siren` `213600638`
-
-## Rattachement 96
+## Rattachement 16
 
 **Nom lu.** Assemblée nationale
 
-> Haute-Loire(43)
+> Charente-Maritime(17)
 
-**Contexte.** hatvp. mandat · Député · depuis 10/07/2024 · déclaré le 2025-03-05
+**Contexte.** hatvp. mandat · Député · depuis 07/07/2024 · déclaré le 2025-06-10
 
 **Fiche retenue.** [ASSEMBLEE NATIONALE](https://annuaire-entreprises.data.gouv.fr/entreprise/110000015), siren 110000015, PARIS. Raison : même libellé.
 
@@ -1385,13 +239,113 @@ Repères : `hatvp` `c327197f-9c5a-4a4e-9e52-bdd87f47314e:activProfCinqDerniereDt
 - [ ] faux
 - [ ] impossible à dire
 
-Repères : `hatvp` `afe70991-5591-4405-8c5b-516e77fda013:organe` `siren` `110000015`
+Repères : `hatvp` `3c1d85ad-2790-4e58-a985-4a51207bce55:organe` `siren` `110000015`
 
-## Rattachement 97
+## Rattachement 17
+
+**Nom lu.** PERNOD RICARD
+
+**Contexte.** hatvp. participation financière · déclaré le 2024-01-29
+
+**Fiche retenue.** [PERNOD RICARD](https://annuaire-entreprises.data.gouv.fr/entreprise/582041943), siren 582041943, PARIS. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `0f8d37db-f196-40ba-bca1-3a120be951d8:participationFinanciereDto:10` `siren` `582041943`
+
+## Rattachement 18
+
+**Nom lu.** France Télévisions
+
+**Contexte.** hatvp. direction · Membre bénévole du Conseil d'administration · depuis 09/2022 jusqu'à 07/2023 · déclaré le 2025-12-04
+
+**Fiche retenue.** [FRANCE TELEVISIONS](https://annuaire-entreprises.data.gouv.fr/entreprise/432766947), siren 432766947, PARIS. Raison : même nom, écrit autrement.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `fa7d88ce-61c6-4f1b-a0dd-7599d4021ac3:participationDirigeantDto:2` `siren` `432766947`
+
+## Rattachement 19
+
+**Nom lu.** OMNImeubles SARL
+
+**Contexte.** hatvp. participation financière · déclaré le 2022-11-30
+
+**Fiche retenue.** [OMNIMEUBLES](https://annuaire-entreprises.data.gouv.fr/entreprise/494817307), siren 494817307, SAINT-MAUR-DES-FOSSES. Raison : même nom, écrit autrement.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `fe26ca45-1790-4ef5-b088-e9b91f2530ad:participationFinanciereDto:1` `siren` `494817307`
+
+## Rattachement 20
+
+**Nom lu.** Ministère de la Défense
+
+**Contexte.** hatvp. activité professionnelle · Fonctionnaire · depuis 01/2015 jusqu'à 08/2020 · déclaré le 2026-04-20
+
+**Fiche retenue.** [Ministère de la Défense](https://lannuaire.service-public.fr/172220), dila 172220. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `94067f07-05d0-408a-b253-55f4b3dee778:activProfCinqDerniereDto:1` `dila` `172220`
+
+## Rattachement 21
+
+**Nom lu.** SOTRAPID
+
+**Contexte.** hatvp. activité professionnelle · Directeur Général délégué à la performance Humaine. chargé d'accompagner la performance de l'exploitation et des équipes sur le terrain · depuis 01/2015 jusqu'à 07/2017 · déclaré le 2021-08-22
+
+**Fiche retenue.** [SOTRAPID](https://annuaire-entreprises.data.gouv.fr/entreprise/334536802), siren 334536802, ARNAGE. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `9cbbafc2-f78c-48f2-b365-29d3e17dba61:activProfCinqDerniereDto:1` `siren` `334536802`
+
+## Rattachement 22
+
+**Nom lu.** Ile de La Reunion Tourisme
+
+**Contexte.** hatvp. direction · Membre du conseil d'administration · depuis 06/2021 · déclaré le 2025-08-30
+
+**Fiche retenue.** [ILE DE LA REUNION TOURISME (I R T)](https://annuaire-entreprises.data.gouv.fr/entreprise/501932115), siren 501932115, SAINT-PAUL. Raison : même nom, écrit autrement.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `67b74f70-54a2-4be5-bd56-5382c8952294:participationDirigeantDto:5` `siren` `501932115`
+
+## Rattachement 23
+
+**Nom lu.** Assemblée nationale
+
+> Gironde(33)
+
+**Contexte.** hatvp. mandat · Député · depuis 07/07/2024 · déclaré le 2024-07-19
+
+**Fiche retenue.** [ASSEMBLEE NATIONALE](https://annuaire-entreprises.data.gouv.fr/entreprise/110000015), siren 110000015, PARIS. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `1bcc786c-1cf5-4c53-83af-93065c1898bd:organe` `siren` `110000015`
+
+## Rattachement 24
 
 **Nom lu.** CNFPT
 
-**Contexte.** hatvp. conseil · FORMATEUR · depuis 03/2024 jusqu'à 03/2024 · déclaré le 2026-05-16
+**Contexte.** hatvp. activité professionnelle · FORMATION · depuis 01/2015 · déclaré le 2024-07-07
 
 **Fiche retenue.** [CENTRE NATIONAL DE LA FONCTION PUBLIQUE TERRITORIALE (CNFPT)](https://annuaire-entreprises.data.gouv.fr/entreprise/180014045), siren 180014045, PARIS. Raison : même nom, écrit autrement.
 
@@ -1399,29 +353,831 @@ Repères : `hatvp` `afe70991-5591-4405-8c5b-516e77fda013:organe` `siren` `110000
 - [ ] faux
 - [ ] impossible à dire
 
-Repères : `hatvp` `9486c493-ddb5-4848-b5dd-d165c6920079:activConsultantDto:1` `siren` `180014045`
+Repères : `hatvp` `4b6dfbe3-8995-4bed-ae85-e5be50e6e768:activProfCinqDerniereDto:4` `siren` `180014045`
 
-## Rattachement 98
+## Rattachement 25
 
-**Nom lu.** Mission locale Centre Ouest Bretagne
+**Nom lu.** PIERRE ET VACANCES
 
-**Contexte.** hatvp. direction · Représentant titulaire · depuis 07/2021 · déclaré le 2023-05-16
+**Contexte.** hatvp. participation financière · déclaré le 2024-07-10
 
-**Fiche retenue.** [MISSION LOCALE DU CENTRE OUEST BRETAGNE](https://www.data-asso.fr/association/W222000970), rna W222000970, Carhaix-Plouguer. Raison : même libellé.
+**Fiche retenue.** [PIERRE ET VACANCES](https://annuaire-entreprises.data.gouv.fr/entreprise/316580869), siren 316580869, PARIS. Raison : même nom, écrit autrement.
 
 - [ ] juste
 - [ ] faux
 - [ ] impossible à dire
 
-Repères : `hatvp` `1f4b0469-0085-490f-8790-fb35d513f9fd:participationDirigeantDto:26` `rna` `W222000970`
+Repères : `hatvp` `4d7232b0-5690-4ef4-a9c9-acbc447cd0aa:participationFinanciereDto:15` `siren` `316580869`
 
-## Rattachement 99
+## Rattachement 26
+
+**Nom lu.** HY2GEN FRANCE
+
+**Contexte.** lobbying. cité dans 1 action(s) de lobbying
+
+**Fiche retenue.** [HY2GEN FRANCE](https://annuaire-entreprises.data.gouv.fr/entreprise/879769834), siren 879769834, MARSEILLE. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `lobbying` `SIREN:793795352:b715bacd35bca22682af6def762602af` `siren` `879769834`
+
+## Rattachement 27
+
+**Nom lu.** Commune DE LAVARDAC
+
+> MAIRE DE LA COMMUNE DE LAVARDAC
+
+**Contexte.** hatvp, déclarant : departement 47. mandat électif · MAIRE DE LA COMMUNE DE LAVARDAC · depuis 05/2020 · déclaré le 2024-02-05
+
+**Fiche retenue.** [Lavardac](https://annuaire-entreprises.data.gouv.fr/entreprise/214701435), siren 214701435. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `3cd285ac-06ed-4b05-b8af-1e641a073e28:mandatElectifDto:1` `siren` `214701435`
+
+## Rattachement 28
+
+**Nom lu.** EPIC Regie départementale Chalain Vouglans
+
+**Contexte.** hatvp. direction · Memebre conseil d'administration · depuis 01/2019 · déclaré le 2025-10-16
+
+**Fiche retenue.** [REGIE DEPARTEMENTALE DE CHALAIN-VOUGLANS](https://annuaire-entreprises.data.gouv.fr/entreprise/824247571), siren 824247571, LONS-LE-SAUNIER. Raison : seul organisme de ce nom dans le répertoire.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `ef9491d4-62f7-401d-9d10-15d71a926bb2:participationDirigeantDto:10` `siren` `824247571`
+
+## Rattachement 29
+
+**Nom lu.** Association des Maires Adjoints et Elus départementaux de la Lozère
+
+**Contexte.** hatvp. direction · Membre du bureau · depuis 07/2021 jusqu'à 07/2024 · déclaré le 2024-07-28
+
+**Fiche retenue.** [ASSOCIATION DES MAIRES, ADJOINTS ET ELUS DEPARTEMENTAUX DE LA LOZERE](https://www.data-asso.fr/association/W482000076), rna W482000076, Mende. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `064c5b8d-9a38-4e5a-be98-edbc4140f05e:participationDirigeantDto:2` `rna` `W482000076`
+
+## Rattachement 30
+
+**Nom lu.** MAIRIE DE SUIPPES
+
+**Contexte.** hatvp, déclarant : departement 51. activité professionnelle · DIRECTRICE GENERALE DES SERVICES · depuis 10/2012 jusqu'à 04/2015 · déclaré le 2024-07-24
+
+**Fiche retenue.** [Suippes](https://annuaire-entreprises.data.gouv.fr/entreprise/215105198), siren 215105198. Raison : seul organisme de ce nom dans le répertoire.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `7030ba38-9213-40c0-8136-ab80b40bb394:activProfCinqDerniereDto:1` `siren` `215105198`
+
+## Rattachement 31
+
+**Nom lu.** FGAO
+
+**Contexte.** hatvp. activité professionnelle · Directeur Général · depuis 04/2012 jusqu'à 07/2016 · déclaré le 2023-03-16
+
+**Fiche retenue.** [FONDS GARANTIE ASSUR OBL DE DOMMAGES (FGAO)](https://annuaire-entreprises.data.gouv.fr/entreprise/784394561), siren 784394561, VINCENNES. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `1217b4c1-1e3c-4d53-a3e0-9704ecddcc3e:activProfCinqDerniereDto:1` `siren` `784394561`
+
+## Rattachement 32
+
+**Nom lu.** Institut Maupertuis
+
+**Contexte.** hatvp. direction · Membre · depuis 07/2021 · déclaré le 2021-09-01
+
+**Fiche retenue.** [INSTITUT MAUPERTUIS](https://annuaire-entreprises.data.gouv.fr/entreprise/451864383), siren 451864383, BRUZ. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `9c1cf011-94ea-4adb-8835-04978ad82b40:participationDirigeantDto:9` `siren` `451864383`
+
+## Rattachement 33
+
+**Nom lu.** SPL OTI DU SUD
+
+**Contexte.** hatvp. direction · PRESIDENT DU CONSEIL DE SURVEILLANCE · depuis 01/2020 jusqu'à 11/2020 · déclaré le 2024-12-27
+
+**Fiche retenue.** [OTI DU SUD](https://annuaire-entreprises.data.gouv.fr/entreprise/882699556), siren 882699556, LE TAMPON. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `047f9a8d-ad4f-49ba-b970-143f1fdfef0f:participationDirigeantDto:2` `siren` `882699556`
+
+## Rattachement 34
+
+**Nom lu.** ministère des sports
+
+**Contexte.** hatvp. activité professionnelle · adjoint cheffe du bureau de la communication · depuis 01/2016 jusqu'à 01/2021 · déclaré le 2022-08-25
+
+**Fiche retenue.** [Ministère de la Ville, de la Jeunesse et des Sports](https://lannuaire.service-public.fr/172238), dila 172238. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `c8dd39cc-55a8-4472-b3ce-fe0f3d6868ae:activProfCinqDerniereDto:1` `dila` `172238`
+
+## Rattachement 35
+
+**Nom lu.** Sénat
+
+> Moselle(57)
+
+**Contexte.** hatvp. mandat · Sénateur · depuis 02/10/2023 · déclaré le 2024-06-24
+
+**Fiche retenue.** [Sénat](https://lannuaire.service-public.fr/170197), dila 170197. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `63296a27-3785-42a2-8da6-c5e66a7f2a14:organe` `dila` `170197`
+
+## Rattachement 36
+
+**Nom lu.** LA POSTE
+
+**Contexte.** hatvp. activité professionnelle · Cadre supérieur · depuis 01/2017 jusqu'à 12/2020 · déclaré le 2021-08-17
+
+**Fiche retenue.** [LA POSTE](https://annuaire-entreprises.data.gouv.fr/entreprise/356000000), siren 356000000, PARIS. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `63408757-8ab1-496c-93f9-d45479bce370:activProfCinqDerniereDto:1` `siren` `356000000`
+
+## Rattachement 37
+
+**Nom lu.** Commune de Saint-Maur-des-Fossés
+
+> Maire de Saint-Maur-des-Fossés
+
+**Contexte.** hatvp, déclarant : departement 94. mandat électif · Maire de Saint-Maur-des-Fossés · depuis 01/2019 jusqu'à 08/2024 · déclaré le 2025-03-13
+
+**Fiche retenue.** [Saint-Maur-des-Fossés](https://annuaire-entreprises.data.gouv.fr/entreprise/219400686), siren 219400686. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `1d79146e-dac0-4ee6-a197-26730c6ba733:mandatElectifDto:3` `siren` `219400686`
+
+## Rattachement 38
+
+**Nom lu.** Syndicat Mixte Nord Remois
+
+**Contexte.** hatvp. direction · Presidente · depuis 01/2019 jusqu'à 12/2020 · déclaré le 2025-11-02
+
+**Fiche retenue.** [SYNDICAT MIXTE DU NORD REMOIS](https://annuaire-entreprises.data.gouv.fr/entreprise/200029239), siren 200029239, REIMS. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `2d6c6c51-64af-44f5-b901-e0502fbf8664:participationDirigeantDto:3` `siren` `200029239`
+
+## Rattachement 39
+
+**Nom lu.** ILOA GESTION
+
+**Contexte.** hatvp. participation financière · déclaré le 2021-08-31
+
+**Fiche retenue.** [ILOA GESTION](https://annuaire-entreprises.data.gouv.fr/entreprise/809318801), siren 809318801, SIMARD. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `59dfa642-d4b6-48d0-9ea6-61685d8b082a:participationFinanciereDto:1` `siren` `809318801`
+
+## Rattachement 40
+
+**Nom lu.** Haute Autorité pour la transparence de la vie publique (HATVP)
+
+**Contexte.** hatvp. mandat · Membre ou dirigeant d une autorité administrative indépendante · Président · depuis 13/03/2026 · déclaré le 2026-04-10
+
+**Fiche retenue.** [Haute Autorité pour la transparence de la vie publique (HATVP)](https://lannuaire.service-public.fr/172183), dila 172183. Raison : même nom, écrit autrement.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `96e36365-673a-4989-8445-44001db42a79:organe` `dila` `172183`
+
+## Rattachement 41
+
+**Nom lu.** SEM THEMELIA
+
+**Contexte.** hatvp. direction · Mmebre du conseil d'administration · depuis 07/2019 jusqu'à 07/2024 · déclaré le 2024-08-27
+
+**Fiche retenue.** [THEMELIA (SEM 81)](https://annuaire-entreprises.data.gouv.fr/entreprise/326606381), siren 326606381, ALBI. Raison : même nom, écrit autrement.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `043fbdb2-2e8a-4bbd-b4ea-7c7eb4eb941b:participationDirigeantDto:2` `siren` `326606381`
+
+## Rattachement 42
+
+**Nom lu.** Optimétrie SAS
+
+**Contexte.** hatvp. activité professionnelle · président du comité stratégique · depuis 02/2017 · déclaré le 2021-08-24
+
+**Fiche retenue.** [OPTIMETRIE (OPTIMETRIE)](https://annuaire-entreprises.data.gouv.fr/entreprise/513331108), siren 513331108, LA ROQUE-D'ANTHERON. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `7e674ea5-eb4b-4ca9-9984-85b24d4481bc:activProfCinqDerniereDto:1` `siren` `513331108`
+
+## Rattachement 43
+
+**Nom lu.** SAEDEL
+
+**Contexte.** hatvp. direction · societe d'amenagement · depuis 04/2015 jusqu'à 09/2021 · déclaré le 2023-01-29
+
+**Fiche retenue.** [SOC AMENAGEMENT EQUIPEMENT DEPT 28 (SAEDEL)](https://annuaire-entreprises.data.gouv.fr/entreprise/806520201), siren 806520201, LUCE. Raison : même nom, écrit autrement.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `424ef515-9b70-4273-884b-0e98ea348280:participationDirigeantDto:1` `siren` `806520201`
+
+## Rattachement 44
+
+**Nom lu.** Réseau Canopé
+
+**Contexte.** hatvp. direction · Membre du CA · depuis 08/2019 jusqu'à 07/2024 · déclaré le 2025-11-27
+
+**Fiche retenue.** [RESEAU CANOPE](https://annuaire-entreprises.data.gouv.fr/entreprise/180043010), siren 180043010, CHASSENEUIL-DU-POITOU. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `237cf188-6031-48d2-9e86-b2bc0895b1c6:participationDirigeantDto:16` `siren` `180043010`
+
+## Rattachement 45
+
+**Nom lu.** Troyes Champagne Tourisme
+
+**Contexte.** hatvp. direction · Vice-président · depuis 10/2015 jusqu'à 08/2021 · déclaré le 2021-08-05
+
+**Fiche retenue.** [TROYES CHAMPAGNE TOURISME](https://annuaire-entreprises.data.gouv.fr/entreprise/200049039), siren 200049039, TROYES. Raison : même nom, écrit autrement.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `305aa4f3-c4f1-4dbc-9e17-ba1319e6d88d:participationDirigeantDto:2` `siren` `200049039`
+
+## Rattachement 46
+
+**Nom lu.** Eau du Ponant
+
+**Contexte.** hatvp. direction · Membre · depuis 01/2016 jusqu'à 12/2017 · déclaré le 2022-01-30
+
+**Fiche retenue.** [EAU DU PONANT](https://annuaire-entreprises.data.gouv.fr/entreprise/529268633), siren 529268633, GUIPAVAS. Raison : même nom, écrit autrement.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `43cb752b-df2f-481d-8b80-1080f75fc1eb:participationDirigeantDto:9` `siren` `529268633`
+
+## Rattachement 47
+
+**Nom lu.** Pole métropolitain Centre Franche-Comté
+
+**Contexte.** hatvp. direction · administrateur · depuis 07/2020 · déclaré le 2026-10-01
+
+**Fiche retenue.** [POLE METROPOLITAIN CENTRE FRANCHE-COMTE (PM CFC)](https://annuaire-entreprises.data.gouv.fr/entreprise/200032928), siren 200032928, BESANCON. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `cb1c5cd5-48b4-4950-a0b3-c0e287e6a8c0:participationDirigeantDto:3` `siren` `200032928`
+
+## Rattachement 48
+
+**Nom lu.** EPIC Office de Tourisme du Canal du Midi au St-Chinian
+
+**Contexte.** hatvp. direction · Administratrice · depuis 03/2020 · déclaré le 2023-11-14
+
+**Fiche retenue.** [OFFICE DE TOURISME DU CANAL DU MIDI AU SAINT CHINIAN](https://annuaire-entreprises.data.gouv.fr/entreprise/813053501), siren 813053501, PUISSERGUIER. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `0be437a6-78f3-4d37-9a97-05a89f06e0dd:participationDirigeantDto:1` `siren` `813053501`
+
+## Rattachement 49
+
+**Nom lu.** Sivom Corbières Méditerranée
+
+**Contexte.** hatvp. direction · vice-président · depuis 06/2020 jusqu'à 04/2026 · déclaré le 2026-06-13
+
+**Fiche retenue.** [SIVOM CORBIERES MEDITERRANEE](https://annuaire-entreprises.data.gouv.fr/entreprise/200030310), siren 200030310, SIGEAN. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `c3e4c351-ba35-4722-ad47-635600121882:participationDirigeantDto:1` `siren` `200030310`
+
+## Rattachement 50
+
+**Nom lu.** MORIN IMO
+
+**Contexte.** hatvp. participation financière · déclaré le 2021-08-04
+
+**Fiche retenue.** [SARL MORIN IMO](https://annuaire-entreprises.data.gouv.fr/entreprise/420568719), siren 420568719, SAINT-JEAN-EN-ROYANS. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `f53db226-a67c-4ab0-a352-cef10e84630b:participationFinanciereDto:2` `siren` `420568719`
+
+## Rattachement 51
+
+**Nom lu.** Commune de la roche Maurice
+
+> maire de la roche Maurice
+
+**Contexte.** hatvp, déclarant : region 53. mandat électif · maire de la roche Maurice · depuis 01/2015 jusqu'à 05/2020 · déclaré le 2021-11-10
+
+**Fiche retenue.** [La Roche-Maurice](https://annuaire-entreprises.data.gouv.fr/entreprise/212902373), siren 212902373. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `ba81c256-bfe4-4507-95d4-3e7c9c9658d5:mandatElectifDto:1` `siren` `212902373`
+
+## Rattachement 52
+
+**Nom lu.** MISSION LOCALE OUEST HAUT VAR
+
+**Contexte.** hatvp. direction · MEMBRE · depuis 06/2020 jusqu'à 07/2022 · déclaré le 2022-09-01
+
+**Fiche retenue.** [MISSION LOCALE OUEST HAUT VAR](https://annuaire-entreprises.data.gouv.fr/entreprise/431962885), siren 431962885, BRIGNOLES. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `34d00658-709a-4a75-951f-878d9968e926:participationDirigeantDto:11` `siren` `431962885`
+
+## Rattachement 53
+
+**Nom lu.** SAS FIDECY
+
+**Contexte.** hatvp. participation financière · déclaré le 2023-12-03
+
+**Fiche retenue.** [FIDECY (FIDECY)](https://annuaire-entreprises.data.gouv.fr/entreprise/321817926), siren 321817926, PARIS. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `9637b28e-1b04-428c-baa8-a6cedb7b750a:participationFinanciereDto:1` `siren` `321817926`
+
+## Rattachement 54
+
+**Nom lu.** Collège de Roqua
+
+**Contexte.** hatvp. direction · Administrateur suppléant · depuis 04/2015 jusqu'à 06/2021 · déclaré le 2022-12-18
+
+**Fiche retenue.** [COLLEGE ROQUA (CLG)](https://annuaire-entreprises.data.gouv.fr/entreprise/190711697), siren 190711697, AUBENAS. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `eaa66db7-4aae-46fe-b9ef-5c3918ae08a3:participationDirigeantDto:5` `siren` `190711697`
+
+## Rattachement 55
+
+**Nom lu.** mission locale des villes du nord du bois
+
+**Contexte.** hatvp. direction · membre du CA · depuis 07/2020 · déclaré le 2022-01-09
+
+**Fiche retenue.** [MISSION LOCALE DES VILLES DU NORD DU BOIS](https://annuaire-entreprises.data.gouv.fr/entreprise/189409048), siren 189409048, FONTENAY-SOUS-BOIS. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `cd94d8a4-5f9b-4628-bbe5-b6c97bbf8ef3:participationDirigeantDto:35` `siren` `189409048`
+
+## Rattachement 56
+
+**Nom lu.** ARSUD
+
+**Contexte.** hatvp. direction · Membre · depuis 07/2021 · déclaré le 2021-09-13
+
+**Fiche retenue.** [ARSUD - L'OUTIL DES ARTS ET DU SPECTACLE (ARSUD)](https://annuaire-entreprises.data.gouv.fr/entreprise/281300046), siren 281300046, BOUC-BEL-AIR. Raison : même nom, écrit autrement.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `844c3c98-b608-4f4c-8241-1315729eefaa:participationDirigeantDto:39` `siren` `281300046`
+
+## Rattachement 57
+
+**Nom lu.** Nordsem
+
+**Contexte.** hatvp. direction · Membre du CA · depuis 06/2015 jusqu'à 07/2021 · déclaré le 2022-09-13
+
+**Fiche retenue.** [NORDSEM](https://annuaire-entreprises.data.gouv.fr/entreprise/807393780), siren 807393780, LESQUIN. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `fef7aa46-2220-4837-bbe7-7a54fdbc68da:participationDirigeantDto:2` `siren` `807393780`
+
+## Rattachement 58
+
+**Nom lu.** ENGIE
+
+**Contexte.** hatvp. participation financière · déclaré le 2021-09-10
+
+**Fiche retenue.** [ENGIE](https://annuaire-entreprises.data.gouv.fr/entreprise/542107651), siren 542107651, LA GARENNE-COLOMBES. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `4cf0accd-b7bc-40a4-aea5-e0d4184349b2:participationFinanciereDto:2` `siren` `542107651`
+
+## Rattachement 59
+
+**Nom lu.** Qéopse
+
+**Contexte.** hatvp. conseil · Conseil · depuis 07/2019 jusqu'à 12/2022 · déclaré le 2023-04-08
+
+**Fiche retenue.** [QEOPSE](https://annuaire-entreprises.data.gouv.fr/entreprise/852989938), siren 852989938, PARIS 15. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `4b78e9af-2d0f-4ddd-9961-943749344c99:activConsultantDto:1` `siren` `852989938`
+
+## Rattachement 60
+
+**Nom lu.** Assemblée de la Polynésie française
+
+**Contexte.** hatvp. mandat · Collectivité à statut particulier · Représentant · depuis 30/04/2023 · déclaré le 2023-06-02
+
+**Fiche retenue.** [ASSEMBLEE DE LA POLYNESIE FRANCAISE](https://annuaire-entreprises.data.gouv.fr/entreprise/130005812), siren 130005812, PAPEETE. Raison : même nom, écrit autrement.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `340fe982-6957-4bbc-afab-7320af7bbb2e:organe` `siren` `130005812`
+
+## Rattachement 61
+
+**Nom lu.** Université de Rennes 2
+
+**Contexte.** hatvp. direction · administratrice · depuis 06/2020 · déclaré le 2023-02-17
+
+**Fiche retenue.** [Université de Rennes 2](https://lannuaire.service-public.fr/1209884), dila 1209884. Raison : même nom, écrit autrement.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `03ad8e3c-b969-49c5-af03-2ac6919a00cd:participationDirigeantDto:9` `dila` `1209884`
+
+## Rattachement 62
+
+**Nom lu.** Ehpad saint antoine
+
+**Contexte.** hatvp. direction · Membre du CA · depuis 01/2016 · déclaré le 2022-09-29
+
+**Fiche retenue.** [EHPAD SAINT ANTOINE](https://annuaire-entreprises.data.gouv.fr/entreprise/267300101), siren 267300101, MONTMELIAN. Raison : seul organisme de ce nom dans le répertoire.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `ac2dd696-f800-4d8e-aede-8a1d0d996815:participationDirigeantDto:5` `siren` `267300101`
+
+## Rattachement 63
+
+**Nom lu.** Commune DE BOUC BEL AIR
+
+> MAIRE DE BOUC BEL AIR
+
+**Contexte.** hatvp, déclarant : departement 13. mandat électif · MAIRE DE BOUC BEL AIR · depuis 03/2016 · déclaré le 2022-05-16
+
+**Fiche retenue.** [Bouc-Bel-Air](https://annuaire-entreprises.data.gouv.fr/entreprise/211300157), siren 211300157. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `1003208b-27f9-4390-b305-167be6122f90:mandatElectifDto:4` `siren` `211300157`
+
+## Rattachement 64
+
+**Nom lu.** EPAMSA
+
+**Contexte.** hatvp. direction · Président (1er mandat) · depuis 12/2015 jusqu'à 12/2016 · déclaré le 2021-09-02
+
+**Fiche retenue.** [ETS PUBLIC AMENAGEME MANTOIS SEINE AVAL (EPAMSA)](https://annuaire-entreprises.data.gouv.fr/entreprise/410638100), siren 410638100, MANTES-LA-JOLIE. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `c354aa86-0b95-4fcb-aa2f-97fe9b4340a2:participationDirigeantDto:3` `siren` `410638100`
+
+## Rattachement 65
+
+**Nom lu.** Commune de Villefranque
+
+> Maire de la commune de Villefranque
+
+**Contexte.** hatvp, déclarant : departement 64. mandat électif · Maire de la commune de Villefranque · depuis 05/2020 jusqu'à 08/2021 · déclaré le 2021-08-19
+
+**Fiche retenue.** [Villefranque](https://annuaire-entreprises.data.gouv.fr/entreprise/216405589), siren 216405589. Raison : seul organisme de ce nom dans ce département.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `d53dad73-4210-42a2-910f-0a0cc795e7e6:mandatElectifDto:4` `siren` `216405589`
+
+## Rattachement 66
+
+**Nom lu.** MAIRIE DE MONTLUCON
+
+**Contexte.** hatvp, déclarant : departement 03. activité professionnelle · ADJOINTE · depuis 01/2021 jusqu'à 08/2021 · déclaré le 2021-09-07
+
+**Fiche retenue.** [Montluçon](https://annuaire-entreprises.data.gouv.fr/entreprise/210301859), siren 210301859. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `79adee91-5235-4b32-a6f1-f2ffac2eabbe:activProfCinqDerniereDto:1` `siren` `210301859`
+
+## Rattachement 67
+
+**Nom lu.** Sénat
+
+> Loir-et-Cher(41)
+
+**Contexte.** hatvp. mandat · Sénateur · depuis 24/09/2023 · déclaré le 2025-02-24
+
+**Fiche retenue.** [Sénat](https://lannuaire.service-public.fr/170197), dila 170197. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `08e06c2b-9cc1-4cd8-a339-1301cf102613:organe` `dila` `170197`
+
+## Rattachement 68
+
+**Nom lu.** Commune de Genas
+
+> Maire de Genas
+
+**Contexte.** hatvp, déclarant : departement 69. mandat électif · Maire de Genas · depuis 01/2016 · déclaré le 2021-09-23
+
+**Fiche retenue.** [Genas](https://annuaire-entreprises.data.gouv.fr/entreprise/216902775), siren 216902775. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `7d6f96e3-ddb2-46a7-ab75-5de24592cfc7:mandatElectifDto:1` `siren` `216902775`
+
+## Rattachement 69
+
+**Nom lu.** geiq pro 49
+
+**Contexte.** hatvp. direction · vice president · depuis 03/2024 · déclaré le 2025-05-20
+
+**Fiche retenue.** [GEIQ PRO 49 (GEIQ BTP 49)](https://annuaire-entreprises.data.gouv.fr/entreprise/419480561), siren 419480561, ANGERS. Raison : seul organisme de ce nom dans le répertoire.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `3cbdb9ab-589d-49fa-ab10-1311a7da5416:participationDirigeantDto:1` `siren` `419480561`
+
+## Rattachement 70
+
+**Nom lu.** KERING
+
+**Contexte.** hatvp. participation financière · déclaré le 2021-09-02
+
+**Fiche retenue.** [KERING](https://annuaire-entreprises.data.gouv.fr/entreprise/552075020), siren 552075020, PARIS. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `14716ef9-0d19-4b61-8f8e-9bf2e6ec2e7e:participationFinanciereDto:29` `siren` `552075020`
+
+## Rattachement 71
+
+**Nom lu.** Syndicat Mixte de l'Aeroport Pau Pyrénées
+
+**Contexte.** hatvp. direction · membre suppléant · depuis 09/2021 · déclaré le 2023-03-18
+
+**Fiche retenue.** [SYNDICAT MIXTE DE L AEROPORT PAU PYRENEES](https://annuaire-entreprises.data.gouv.fr/entreprise/200007185), siren 200007185, UZEIN. Raison : même nom, écrit autrement.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `b10a7b69-9494-4077-8f4f-0fbaf9c304dd:participationDirigeantDto:17` `siren` `200007185`
+
+## Rattachement 72
+
+**Nom lu.** Château de Montal SARL
+
+**Contexte.** hatvp. direction · Co-gérant · depuis 09/2021 jusqu'à 12/2024 · déclaré le 2025-02-03
+
+**Fiche retenue.** [CHATEAU DE MONTAL](https://annuaire-entreprises.data.gouv.fr/entreprise/900380551), siren 900380551, PARIS. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `e1c10d46-7195-43d5-b205-2419bd09c3e3:participationDirigeantDto:7` `siren` `900380551`
+
+## Rattachement 73
+
+**Nom lu.** RASSEMBLEMENT NATIONAL
+
+**Contexte.** hatvp. direction · Membre du conseil national et du bureau national · depuis 07/2021 jusqu'à 12/2024 · déclaré le 2024-09-19
+
+**Fiche retenue.** [RASSEMBLEMENT NATIONAL (FN)](https://annuaire-entreprises.data.gouv.fr/entreprise/331309013), siren 331309013, PARIS. Raison : même nom, écrit autrement.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `13804e7e-4279-493a-aabc-631868bd4c24:participationDirigeantDto:1` `siren` `331309013`
+
+## Rattachement 74
+
+**Nom lu.** Association des territoires pour des solutions solidaires
+
+**Contexte.** hatvp. direction · représentant du PCD40 · depuis 07/2021 · déclaré le 2022-07-21
+
+**Fiche retenue.** [ASSOCIATION DES TERRITOIRES POUR DES SOLUTIONS SOLIDAIRES](https://annuaire-entreprises.data.gouv.fr/entreprise/878423862), siren 878423862, BORDEAUX. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `c8ae43a3-3c94-4774-8c68-65f87eb358ce:participationDirigeantDto:32` `siren` `878423862`
+
+## Rattachement 75
+
+**Nom lu.** Crédit agricole
+
+**Contexte.** hatvp. participation financière · déclaré le 2021-12-29
+
+**Fiche retenue.** [CREDIT AGRICOLE SA](https://annuaire-entreprises.data.gouv.fr/entreprise/784608416), siren 784608416, MONTROUGE. Raison : même nom, écrit autrement.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `b1ffbb6d-3500-4a12-8c45-51c1adba51c4:participationFinanciereDto:1` `siren` `784608416`
+
+## Rattachement 76
+
+**Nom lu.** Pole emploi
+
+**Contexte.** hatvp. activité professionnelle · Pas activité · depuis 01/2019 jusqu'à 12/2019 · déclaré le 2026-05-11
+
+**Fiche retenue.** [POLE EMPLOI](https://annuaire-entreprises.data.gouv.fr/entreprise/130005481), siren 130005481. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `ba1940a0-ad7e-43c9-86c0-81d8c79423eb:activProfCinqDerniereDto:1` `siren` `130005481`
+
+## Rattachement 77
+
+**Nom lu.** FEDERATION FRANCAISE EQUITATION
+
+**Contexte.** hatvp. activité professionnelle · CADRE · depuis 01/2011 jusqu'à 12/2011 · déclaré le 2023-11-14
+
+**Fiche retenue.** [FEDERATION FRANCAISE D EQUITATION (FFE)](https://annuaire-entreprises.data.gouv.fr/entreprise/344386701), siren 344386701, LAMOTTE-BEUVRON. Raison : même nom, écrit autrement.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `51e00a96-2422-4ade-b385-55d4d5cd87e7:activProfCinqDerniereDto:1` `siren` `344386701`
+
+## Rattachement 78
+
+**Nom lu.** GIP Cite des métiers du Val-de-Marne
+
+**Contexte.** hatvp. direction · Secrétaire général · depuis 07/2021 jusqu'à 05/2026 · déclaré le 2026-07-20
+
+**Fiche retenue.** [CITE DES METIERS DU VAL DE MARNE](https://annuaire-entreprises.data.gouv.fr/entreprise/799731948), siren 799731948, CHOISY-LE-ROI. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `a1de675b-3dc5-4633-8b6e-0282e2844e0d:participationDirigeantDto:8` `siren` `799731948`
+
+## Rattachement 79
+
+**Nom lu.** Sénat
+
+> Puy-de-Dôme(63)
+
+**Contexte.** hatvp. mandat · Sénateur · depuis 24/09/2023 · déclaré le 2024-02-29
+
+**Fiche retenue.** [Sénat](https://lannuaire.service-public.fr/170197), dila 170197. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `c87fc91a-f81c-4114-b919-90ab2de0cbeb:organe` `dila` `170197`
+
+## Rattachement 80
+
+**Nom lu.** PERNOD RICARD
+
+**Contexte.** hatvp. participation financière · déclaré le 2023-11-27
+
+**Fiche retenue.** [PERNOD RICARD](https://annuaire-entreprises.data.gouv.fr/entreprise/582041943), siren 582041943, PARIS. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `3da94faf-f551-4d8c-b23e-ccec61be172a:participationFinanciereDto:17` `siren` `582041943`
+
+## Rattachement 81
+
+**Nom lu.** Nantes Métropole Aménagement
+
+**Contexte.** hatvp. direction · Administrateur · depuis 01/2016 · déclaré le 2023-11-26
+
+**Fiche retenue.** [NANTES METROPOLE AMENAGEMENT](https://annuaire-entreprises.data.gouv.fr/entreprise/345002281), siren 345002281, NANTES. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `be09e37a-9443-4f03-ae35-fce5f5b3fc92:participationDirigeantDto:2` `siren` `345002281`
+
+## Rattachement 82
 
 **Nom lu.** Assemblée nationale
 
-> Nord(59)
+> Somme(80)
 
-**Contexte.** hatvp. mandat · Député · depuis 30/06/2024 · déclaré le 2024-07-31
+**Contexte.** hatvp. mandat · Député · depuis 07/07/2024 · déclaré le 2025-04-30
 
 **Fiche retenue.** [ASSEMBLEE NATIONALE](https://annuaire-entreprises.data.gouv.fr/entreprise/110000015), siren 110000015, PARIS. Raison : même libellé.
 
@@ -1429,18 +1185,258 @@ Repères : `hatvp` `1f4b0469-0085-490f-8790-fb35d513f9fd:participationDirigeantD
 - [ ] faux
 - [ ] impossible à dire
 
-Repères : `hatvp` `01de32aa-f831-4c01-9f61-223e96ff30dd:organe` `siren` `110000015`
+Repères : `hatvp` `4451c91d-3169-426b-8681-fed7b803e3df:organe` `siren` `110000015`
 
-## Rattachement 100
+## Rattachement 83
 
-**Nom lu.** Association GEM
+**Nom lu.** Syndicat mixte bassin du Lot
 
-**Contexte.** hatvp. direction · Administrateur · depuis 09/2021 jusqu'à 02/2022 · déclaré le 2025-04-02
+**Contexte.** hatvp. direction · membre du comité syndical · depuis 01/2016 · déclaré le 2022-10-14
 
-**Fiche retenue.** [ASSOCIATION GEM (PROVINCIAL)](https://www.data-asso.fr/association/561S0561006977), rna 561S0561006977, LORIENT. Raison : même libellé.
+**Fiche retenue.** [SYNDICAT MIXTE DU BASSIN DU LOT (SMBL)](https://annuaire-entreprises.data.gouv.fr/entreprise/254600877), siren 254600877, CAHORS. Raison : même nom, écrit autrement.
 
 - [ ] juste
 - [ ] faux
 - [ ] impossible à dire
 
-Repères : `hatvp` `8e3d29ce-f304-4814-8983-7c7afceac1c9:participationDirigeantDto:27` `rna` `561S0561006977`
+Repères : `hatvp` `de8f7063-2b3d-467c-a70a-9c3dc6a0cf84:participationDirigeantDto:3` `siren` `254600877`
+
+## Rattachement 84
+
+**Nom lu.** BNP PARIBAS
+
+**Contexte.** hatvp. participation financière · déclaré le 2021-07-29
+
+**Fiche retenue.** [BNP PARIBAS (HELLO BANK!)](https://annuaire-entreprises.data.gouv.fr/entreprise/662042449), siren 662042449, PARIS. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `8bfe0701-18b7-4357-961a-bda28762ec2a:participationFinanciereDto:4` `siren` `662042449`
+
+## Rattachement 85
+
+**Nom lu.** Ecole Supérieure des Technologies Industrielles Avancées
+
+**Contexte.** hatvp. direction · membre du comité stratégique · depuis 09/2021 · déclaré le 2022-09-26
+
+**Fiche retenue.** [ECOLE SUPERIEURE DES TECHNOLOGIES INDUSTRIELLES AVANCEES - ESTIA (ESTIA ECOLE D'INGENIEURS) (ESTIA)](https://annuaire-entreprises.data.gouv.fr/entreprise/824457675), siren 824457675, BIDART. Raison : même nom, écrit autrement.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `c558732e-63fe-4805-a05f-611ce380f916:participationDirigeantDto:13` `siren` `824457675`
+
+## Rattachement 86
+
+**Nom lu.** Parlement européen
+
+**Contexte.** hatvp. mandat · Député européen · depuis 16/07/2024 · déclaré le 2024-09-16
+
+**Fiche retenue.** [Parlement européen](https://lannuaire.service-public.fr/185285), dila 185285. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `ceef9fd0-2248-43be-b2c2-e6ccce36ea2e:organe` `dila` `185285`
+
+## Rattachement 87
+
+**Nom lu.** Tisséo Voyageurs
+
+**Contexte.** hatvp. direction · Membre du conseil d'administration · depuis 07/2020 jusqu'à 09/2022 · déclaré le 2026-07-16
+
+**Fiche retenue.** [TISSEO VOYAGEURS](https://annuaire-entreprises.data.gouv.fr/entreprise/520807876), siren 520807876, TOULOUSE. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `95217691-6530-4d98-9b0f-7641dfca4543:participationDirigeantDto:2` `siren` `520807876`
+
+## Rattachement 88
+
+**Nom lu.** ABC Arbitrage
+
+**Contexte.** hatvp. participation financière · déclaré le 2021-07-28
+
+**Fiche retenue.** [ABC ARBITRAGE](https://annuaire-entreprises.data.gouv.fr/entreprise/400343182), siren 400343182, PARIS. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `20dd292d-f8e6-43b8-9aac-74cd0d15e527:participationFinanciereDto:3` `siren` `400343182`
+
+## Rattachement 89
+
+**Nom lu.** Syndicat mixte des cours d'eau du Sundgau oriental
+
+**Contexte.** hatvp. direction · Membre du Conseil d'Administration · depuis 07/2021 · déclaré le 2022-12-31
+
+**Fiche retenue.** [SYNDICAT MIXTE DES COURS D'EAU DU SUNDGAU ORIENTAL](https://annuaire-entreprises.data.gouv.fr/entreprise/200090074), siren 200090074, COLMAR. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `1b69cee9-ed81-4664-b65c-e469a4b3ec74:participationDirigeantDto:9` `siren` `200090074`
+
+## Rattachement 90
+
+**Nom lu.** Fondation du patrimoine
+
+**Contexte.** hatvp. direction · membre du comité · depuis 07/2021 · déclaré le 2024-11-19
+
+**Fiche retenue.** [FONDATION DU PATRIMOINE](https://annuaire-entreprises.data.gouv.fr/entreprise/413812827), siren 413812827, NEUILLY-SUR-SEINE. Raison : même nom, écrit autrement.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `ac49e382-9ea3-4ae0-8d0d-f32e8b013c24:participationDirigeantDto:5` `siren` `413812827`
+
+## Rattachement 91
+
+**Nom lu.** Ministère de l économie des finances
+
+**Contexte.** hatvp. activité professionnelle · Ministre déléguée en charge des Entreprises du Tourisme et de la Consommation · depuis 02/2024 jusqu'à 09/2024 · déclaré le 2024-11-20
+
+**Fiche retenue.** [Ministère de l'Économie](https://lannuaire.service-public.fr/172224), dila 172224. Raison : même nom, écrit autrement.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `b5093997-0cf0-44b7-875f-9891b8b0cd14:activProfCinqDerniereDto:6` `dila` `172224`
+
+## Rattachement 92
+
+**Nom lu.** Sénat
+
+**Contexte.** hatvp. activité professionnelle · Collaboratrice parlementaire · depuis 10/2020 · déclaré le 2022-03-03
+
+**Fiche retenue.** [Sénat](https://lannuaire.service-public.fr/170197), dila 170197. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `5d3affc2-1b4b-4819-9eb6-3bfabbe8cd2f:activProfCinqDerniereDto:5` `dila` `170197`
+
+## Rattachement 93
+
+**Nom lu.** Collège des Perrières
+
+**Contexte.** hatvp. direction · Administrateur · depuis 04/2015 jusqu'à 06/2021 · déclaré le 2026-04-28
+
+**Fiche retenue.** [COLLEGE LES PERRIERES (CLG)](https://annuaire-entreprises.data.gouv.fr/entreprise/190711564), siren 190711564, ANNONAY. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `4a2ca63a-3a9f-48a6-b7ac-2d5d0bffb419:participationDirigeantDto:2` `siren` `190711564`
+
+## Rattachement 94
+
+**Nom lu.** Assemblée nationale
+
+> Paris(75)
+
+**Contexte.** hatvp. mandat · Député · depuis 01/07/2024 · déclaré le 2025-05-25
+
+**Fiche retenue.** [ASSEMBLEE NATIONALE](https://annuaire-entreprises.data.gouv.fr/entreprise/110000015), siren 110000015, PARIS. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `b9791aa7-77d7-4156-b267-c601ce001c59:organe` `siren` `110000015`
+
+## Rattachement 95
+
+**Nom lu.** Vivendi
+
+**Contexte.** hatvp. participation financière · déclaré le 2025-04-27
+
+**Fiche retenue.** [VIVENDI](https://annuaire-entreprises.data.gouv.fr/entreprise/343134763), siren 343134763. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `40830d04-6d5c-4ec5-9d0d-cda41049f685:participationFinanciereDto:18` `siren` `343134763`
+
+## Rattachement 96
+
+**Nom lu.** Fondation OPEN-C ;
+
+**Contexte.** hatvp. direction · Membre · depuis 06/2021 · déclaré le 2024-09-12
+
+**Fiche retenue.** [FONDATION OPEN-C](https://annuaire-entreprises.data.gouv.fr/entreprise/923395909), siren 923395909, LE CROISIC. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `4643a895-f2b1-4318-a78a-fa526f122829:participationDirigeantDto:11` `siren` `923395909`
+
+## Rattachement 97
+
+**Nom lu.** SPL ENOVA AMENAGEMENT
+
+**Contexte.** hatvp. direction · Membre du Conseil d'Administration élu par le Sicoval · depuis 01/2018 jusqu'à 08/2024 · déclaré le 2025-12-05
+
+**Fiche retenue.** [SPL ENOVA AMENAGEMENT](https://annuaire-entreprises.data.gouv.fr/entreprise/824773659), siren 824773659, LABEGE. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `1fe12ef1-87fb-4d4c-8901-15e06642c7c9:participationDirigeantDto:1` `siren` `824773659`
+
+## Rattachement 98
+
+**Nom lu.** SDDEA
+
+**Contexte.** hatvp. direction · Vice président · depuis 09/2020 jusqu'à 03/2026 · déclaré le 2026-07-05
+
+**Fiche retenue.** [SM DE L'EAU, DE L'ASSAINISSEMENT COLLECTIF, DE L'ASSAINISSEMENT NON-COLLECTIF, DES MILIEUX AQUATIQUES ET DE LA DEMOUSTIC (SDDEA)](https://annuaire-entreprises.data.gouv.fr/entreprise/200062107), siren 200062107, TROYES. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `ea3595f9-dbbb-4ed9-a291-4c4b23b96a24:participationDirigeantDto:4` `siren` `200062107`
+
+## Rattachement 99
+
+**Nom lu.** BNP Paribas
+
+**Contexte.** hatvp. participation financière · déclaré le 2024-12-17
+
+**Fiche retenue.** [BNP PARIBAS (HELLO BANK!)](https://annuaire-entreprises.data.gouv.fr/entreprise/662042449), siren 662042449, PARIS. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `06ad1366-f169-4b9f-805f-1bf129bb6c76:participationFinanciereDto:6` `siren` `662042449`
+
+## Rattachement 100
+
+**Nom lu.** Courchevel Tourisme
+
+**Contexte.** hatvp. activité professionnelle · responsable service presse · depuis 01/2016 jusqu'à 10/2019 · déclaré le 2022-03-10
+
+**Fiche retenue.** [COURCHEVEL TOURISME](https://annuaire-entreprises.data.gouv.fr/entreprise/481375285), siren 481375285, COURCHEVEL. Raison : même libellé.
+
+- [ ] juste
+- [ ] faux
+- [ ] impossible à dire
+
+Repères : `hatvp` `343a11cb-f089-4a32-a6c6-e0308c13d115:activProfCinqDerniereDto:2` `siren` `481375285`
