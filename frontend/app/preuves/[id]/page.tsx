@@ -55,8 +55,8 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
         {listing && (
           <>
             <p>
-              « {listing.label} »{listing.siren && `, SIREN ${listing.siren}`}, inscrit dans cette source.
-              {proof.level === "probable" ? " Rapprochement probable avec " : " Fiche : "}<Link className="text-link" href={`/organisations/${listing.organization.id}`} prefetch={false}>{listing.organization.name}</Link>.
+              « {listing.label} »{listing.siren && `, SIREN ${listing.siren}`}, figure dans cette source.
+              {listing.namesake ? " Plusieurs organismes portent ce nom, tous du même secteur. Fiche : " : proof.level === "probable" ? " Rapprochement probable avec " : " Fiche : "}<Link className="text-link" href={`/organisations/${listing.organization.id}`} prefetch={false}>{listing.organization.name}</Link>.
             </p>
             <p className="note">{listing.from === listing.to ? `Lu dans l’édition du ${showDay(listing.to)}.` : `Lu sans changement du ${showDay(listing.from)} au ${showDay(listing.to)}.`}</p>
           </>

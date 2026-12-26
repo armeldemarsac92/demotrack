@@ -84,6 +84,7 @@ internal static class Withdrawals
             DELETE FROM {schema}.person_member t WHERE {Withdrawn};
             DELETE FROM {schema}.org_member t WHERE {Withdrawn};
             """);
+        await ExecuteAsync($"UPDATE {schema}.org SET sector = NULL, sector_level = NULL, sector_reason = NULL, sector_proof = NULL WHERE NOT EXISTS (SELECT FROM core.org_mention WHERE id = sector_proof) AND sector_proof IS NOT NULL");
         if (removed > 0)
             await ExecuteAsync($"""
                 -- Une mention sans nom, un vote par exemple, ne suffit pas à garder une fiche.
