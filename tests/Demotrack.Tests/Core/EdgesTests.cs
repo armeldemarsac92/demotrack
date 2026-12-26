@@ -47,6 +47,16 @@ public sealed class EdgesTests
         Assert.Equal((Service, Parent, "2"), (edge.From, edge.To, edge.Fact!.Key));
     }
 
+    // Une archive de 2026 contient des décrets de 1991 : le lien vaut pour l'année du décret.
+    [Fact]
+    public void ADecreeCountsForTheYearItIsPublished()
+    {
+        var decree = new Fact(Guid.NewGuid(), "source", "1", "autorité", null, Service, null, Parent, null, null, null, null, null, null, null, new Dictionary<string, string> { ["publié_le"] = "2017-05-25" }, Day, Day);
+        var edge = Assert.Single(Edges.Build([], [], [decree], id => id, _ => null));
+        Assert.Equal([2017], edge.Years);
+        Assert.Null(edge.Start);
+    }
+
     [Fact]
     public void ALinkReadInSeveralEditionsKeepsEveryYearWithTheProofThatGivesIt()
     {
