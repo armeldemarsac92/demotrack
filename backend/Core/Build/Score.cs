@@ -16,13 +16,16 @@ internal sealed record Weights
     // Un nom de famille proche au lieu d'un nom égal. Mesuré sur des paires de même prénom et de même naissance (AGENTS.md).
     internal double Compound { get; init; } = -2.0;
     internal double Letter { get; init; } = -7.4;
+    // La même fonction dans deux actes : la part des paires d'une même personne où elle revient, et ce que l'indice peut peser au plus (#651).
+    internal (double Repeated, double Most) Office { get; init; } = (0.13, 4);
     internal (double Same, double Different) Civility { get; init; } = (0, -4);
     // Deux naissances différentes ne se pèsent pas : elles interdisent la réunion.
     internal (double Same, double Different) Birth { get; init; } = (9, 0);
 }
 
 // Dit si deux mentions de même nom désignent la même personne. Fonction pure : mêmes entrées, même score.
-internal sealed class Score(Func<string, string, double> frequency, int distinctNames, Weights? weights = null)
+// Offices : la part des mentions qui portent chaque fonction. Une fonction courante ne prouve presque rien, comme un nom courant.
+internal sealed class Score(Func<string, string, double> frequency, int distinctNames, Weights? weights = null, IReadOnlyDictionary<string, double>? offices = null)
 {
     // Le nombre de personnes attendues dépasse un peu le nombre de noms distincts, à cause des homonymes.
     private const double PeoplePerName = 1.03;
@@ -53,6 +56,9 @@ internal sealed class Score(Func<string, string, double> frequency, int distinct
         Add("mêmes prénoms suivants", "prénoms suivants différents", weights.OtherNames, a.Name.Others.Count == 0 || b.Name.Others.Count == 0 ? null
             : a.Name.Others.Zip(b.Name.Others).All(pair => pair.First == pair.Second));
         Add("fonction précédente citée", "", weights.PreviousOffice, Follows(a, b) || Follows(b, a) ? true : null);
+        if (offices is not null && a.Offices.Intersect(b.Offices).Select(o => offices.GetValueOrDefault(o)).Where(share => share > 0).DefaultIfEmpty(1).Min() is var held
+            && Math.Min(weights.Office.Most, Math.Log(weights.Office.Repeated / held)) is > 0 and var telling)
+            clues.Add(new("même fonction", telling));
         Add("même civilité", "civilités différentes", weights.Civility, Agree(a.Civility, b.Civility));
         Add("même naissance", "", weights.Birth, a.Birth is null || b.Birth is null ? null : a.Birth == b.Birth);
         return clues;

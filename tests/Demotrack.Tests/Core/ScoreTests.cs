@@ -54,6 +54,22 @@ public sealed class ScoreTests
         Assert.Empty(new Score((_, _) => 1e-5, 1000).Explain(first, new(Guid.NewGuid()) { Name = Names.Read("Paul", "MARTIN") }));
     }
 
+    [Fact]
+    public void AnOfficeIsTheSameInThePlural() =>
+        Assert.Equal(Candidate.Office("Conseillère du commerce extérieur de la France"), Candidate.Office("conseillers du commerce extérieur de la France"));
+
+    // Une fonction rare relie deux actes. Une fonction que tout le monde exerce ne prouve rien.
+    [Theory]
+    [InlineData(0.0061, "même fonction +3,1")]
+    [InlineData(1e-6, "même fonction +4,0")]
+    [InlineData(0.2, null)]
+    public void ASharedOfficeWeighsAccordingToItsRarity(double share, string? clue)
+    {
+        Candidate[] acts = [.. Enumerable.Range(0, 2).Select(_ => new Candidate(Guid.NewGuid()) { Name = Names.Read("Anne", "MARTIN"), Offices = ["conseiller commerce exterieur france"] })];
+        var clues = new Score((_, _) => 1e-5, 1000, null, new Dictionary<string, double> { [acts[0].Offices[0]] = share }).Explain(acts[0], acts[1]);
+        Assert.Equal(clue, clues.Count == 1 ? null : Score.Describe([clues[1]]));
+    }
+
     [Theory]
     [InlineData("administratrice de l'État", "administrateur de l’Etat")]
     [InlineData("conseillère des affaires étrangères", "Conseiller des affaires étrangères")]
