@@ -2,6 +2,7 @@ using Dapper;
 using Demotrack.Core.Sources;
 using Demotrack.Core.Build;
 using Demotrack.Core.Collect;
+using Demotrack.Core.Llm;
 using Npgsql;
 
 namespace Demotrack.Core.Api;
@@ -15,7 +16,7 @@ internal static class Server
         Telemetry.Configure(builder, "demotrack");
         var configuration = builder.Configuration;
         builder.Services.AddSingleton<IHostedService>(services => new Night(database, FileStore.Open(configuration), Fetcher.Client(configuration), sources,
-            clock, configuration.GetValue("Demotrack:Night", new TimeOnly(3, 0)), services.GetRequiredService<ILogger<Night>>()) { Pairs = Golden.Read(configuration), Expected = Appointments.Read(configuration) });
+            clock, configuration.GetValue("Demotrack:Night", new TimeOnly(3, 0)), services.GetRequiredService<ILogger<Night>>()) { Pairs = Golden.Read(configuration), Expected = Appointments.Read(configuration), Llm = OpenAi.Create(Fetcher.Client(configuration), configuration) });
         var app = builder.Build();
         app.MapGet("/api/etat", (CancellationToken token) => StateAsync(database, token));
         app.MapGet("/api/chemin", (Guid de, Guid a, int? depuis, int? jusqua, string[]? type, HttpContext http) => AnswerAsync(database, http,

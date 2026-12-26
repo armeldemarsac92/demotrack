@@ -227,6 +227,9 @@ CREATE TABLE org (
     name       text NOT NULL,
     kind       text,
     sector     text,
+    sector_level text CHECK (sector_level IN ('établi', 'probable')),
+    sector_reason text,
+    sector_proof uuid,                          -- la mention qui l'atteste ; vide : déduit du nom
     siren      text,
     overridden boolean NOT NULL DEFAULT false,  -- une décision manuelle s'applique
     identified boolean NOT NULL                 -- faux : simple libellé, sans référentiel
