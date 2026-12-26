@@ -18,9 +18,10 @@ internal sealed class OpenAi(HttpClient client, string key, string project, bool
 
     public string Model => "gpt-6-luna";
 
-    // Sans clé, aucun envoi n'est possible.
+    // Sans clé, ou avec le jeu d'exemple, aucun envoi n'est possible.
     internal static OpenAi? Create(HttpClient client, IConfiguration configuration) =>
         configuration["OPENAI_API_KEY"] is { Length: > 0 } key && configuration["Demotrack:OpenAi:Project"] is { Length: > 0 } project
+            && configuration["Demotrack:Sample"] is not { Length: > 0 }
             ? new(client, key, project, configuration["Demotrack:OpenAi:Region"] != "Global") : null;
 
     // Un jeton couvre au moins un octet. Au-delà de cette taille, le tarif change : aucun texte n'en approche.
@@ -99,11 +100,13 @@ internal sealed class OpenAi(HttpClient client, string key, string project, bool
             Price(Count(usage, "input_tokens"), Count(details, "cached_tokens"), Count(details, "cache_write_tokens"), Count(usage, "output_tokens")));
     }
 
+    private static readonly JsonSerializerOptions NoNull = new() { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
+
     private string Body(Question question) => JsonSerializer.Serialize(new
     {
-        model = Model, instructions = question.Instructions, input = question.Input, store = false, max_output_tokens = question.MaxOutputTokens,
+        model = Model, instructions = question.Instructions, input = question.Input, store = false, max_output_tokens = question.MaxOutputTokens, reasoning = question.Effort is null ? null : new { effort = question.Effort },
         text = new { format = new { type = "json_schema", name = "reponse", strict = true, schema = JsonElement.Parse(question.Schema) } }
-    });
+    }, NoNull);
 
     private decimal Price(int input, int cached, int written, int output, bool dearest = false) =>
         ((input - cached - written) * (dearest ? CacheWritePrice : InputPrice) + cached * CachedPrice + written * CacheWritePrice + output * OutputPrice)

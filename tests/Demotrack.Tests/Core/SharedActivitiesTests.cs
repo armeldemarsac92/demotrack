@@ -304,6 +304,19 @@ public sealed class SharedActivitiesTests
         Assert.Empty(await fixture.ReadAsync<string>("SELECT kind FROM live.edge WHERE 'salle' = ANY (from_roles || to_roles)"));
     }
 
+    // Un organe parlementaire est public parce que sa source le décrit : cette pièce s'ouvre, comme celle d'un ministère.
+    [Fact]
+    public async Task TheProofOfAParliamentaryBodysSectorOpens()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await DeliverAsync(fixture, Concerts);
+        await fixture.ReadAsync<int>("""UPDATE core.org_mention SET kind = 'organe parlementaire', identifiers = '[{"authority": "assemblee:organe", "value": "PO1"}]' RETURNING 1""");
+        await fixture.BuildAsync();
+        var proof = Assert.Single(await fixture.ReadAsync<Guid>("SELECT sector_proof FROM live.org WHERE sector = 'public' AND sector_level = 'établi'"));
+        await using var db = await fixture.Database.Source.OpenConnectionAsync();
+        Assert.Equal("Salle A", (await Reads.EvidenceAsync(db, proof, default))!.Listing!.Label);
+    }
+
     [Fact]
     public async Task AnOlderActivityWithdrawnIsNoLongerCounted()
     {
@@ -321,7 +334,7 @@ public sealed class SharedActivitiesTests
         await using var fixture = await Fixture.CreateAsync();
         await DeliverAsync(fixture, Concerts);
         await using (var db = await fixture.Database.Source.OpenConnectionAsync())
-            await db.ExecuteAsync("DROP TABLE live.role_held; ALTER TABLE live.episode DROP COLUMN years; ALTER TABLE live.edge DROP COLUMN activity_id, DROP COLUMN years, DROP COLUMN counts, DROP COLUMN recent, DROP COLUMN from_crowded, DROP COLUMN to_crowded, DROP COLUMN shared, DROP COLUMN from_roles, DROP COLUMN to_roles, DROP COLUMN level");
+            await db.ExecuteAsync("ALTER TABLE live.org DROP COLUMN sector_level, DROP COLUMN sector_reason, DROP COLUMN sector_proof; DROP TABLE live.role_held; ALTER TABLE live.episode DROP COLUMN years; ALTER TABLE live.edge DROP COLUMN activity_id, DROP COLUMN years, DROP COLUMN counts, DROP COLUMN recent, DROP COLUMN from_crowded, DROP COLUMN to_crowded, DROP COLUMN shared, DROP COLUMN from_roles, DROP COLUMN to_roles, DROP COLUMN level");
         await Demotrack.Core.Database.PrepareAsync(fixture.Database.Source, default);
         await Withdrawals.WithdrawAsync(fixture.Database.Source, "musique", "c1", "Demande reçue.", fixture.Clock.Now, default);
         await fixture.BuildAsync();
