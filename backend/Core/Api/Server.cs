@@ -25,6 +25,8 @@ internal static class Server
             (db, token) => Links.ReadAsync(db, id, new(depuis, jusqua, type), Math.Clamp(page ?? 1, 1, 10_000), token)));
         app.MapGet("/api/liens/{id:guid}/communs/{other:guid}", (Guid id, Guid other, int? depuis, int? jusqua, string[]? type, int? page, HttpContext http) => AnswerAsync(database, http,
             (db, token) => Links.CommonAsync(db, id, other, new(depuis, jusqua, type), Math.Clamp(page ?? 1, 1, 10_000), token)));
+        app.MapGet("/api/croisements", (string? premier, string? second, int? depuis, int? jusqua, int? page, HttpContext http) => AnswerAsync(database, http,
+            (db, token) => Crossings.ReadAsync(db, premier, second, depuis, jusqua, Math.Clamp(page ?? 1, 1, 10_000), token)));
         app.MapGet("/api/recherche", (string? q, string? type, int? de, int? a, int? limite, HttpContext http) => AnswerAsync(database, http,
             async (db, token) => await Search.RunAsync(db, q is { Length: > LongestSearch } ? q[..LongestSearch] : q ?? "", new(type, de, a), Math.Clamp(limite ?? 20, 1, 50), token)));
         app.MapGet("/api/personnes/{id:guid}", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => Reads.PersonAsync(db, id, token)));

@@ -186,7 +186,7 @@ test("voir le lobbying déclaré par un organisme et celui mené pour lui", asyn
   await expect(section.getByText("Aucune personne n’est nommée dans le répertoire.").first()).toBeHidden();
   await section.getByText("Détail").first().click();
   await expect(section.getByText("Aucune personne n’est nommée dans le répertoire.").first()).toBeVisible();
-  await expect(section.getByRole("table", { name: "Par année de fin d’exercice" }).first()).toBeVisible();
+  await expect(section.getByRole("table", { name: "Par année de début d’exercice" }).first()).toBeVisible();
   await section.getByRole("link", { name: "Voir toutes les actions menées pour cet organisme" }).click();
   await expect(page.getByRole("link", { name: "Menées pour cet organisme (1)" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("link", { name: "FRANCE GAZ", exact: true })).toBeVisible();
@@ -249,6 +249,19 @@ test("les fiches reliées à une personne, puis ce qu'elle partage avec une autr
   await expect(page.getByRole("region", { name: "Liens directs" }).getByRole("link", { name: /^Pièce/ }).first()).toBeVisible();
   await expect(page.getByRole("heading", { name: /^Fiches reliées aux deux/ })).toBeVisible();
   await fitsTheScreen(page);
+});
+
+test("les personnes qui cumulent deux rôles, avec la pièce de chacun", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Navigation principale" }).getByRole("link", { name: "Croisements" }).click();
+  await page.getByLabel("Premier rôle").selectOption("Votant (scrutin)");
+  await page.getByLabel("Second rôle").selectOption("Mandat");
+  await page.getByRole("button", { name: "Croiser" }).click();
+  const results = page.getByRole("region", { name: "Résultats" });
+  await expect(results.getByRole("link", { name: /^Pièce : .*Votant \(scrutin\)/ }).first()).toHaveAttribute("href", /^\/preuves\//);
+  await fitsTheScreen(page);
+  await results.getByRole("link", { name: /^Pièce : .*Mandat/ }).first().click();
+  await expect(page.getByRole("heading", { level: 2, name: "Ce qu’elle atteste" })).toBeVisible();
 });
 
 test("partir d'une activité pour rejoindre une personne", async ({ page }) => {

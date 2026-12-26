@@ -81,9 +81,14 @@ internal static class Paths
     {
         var kinds = (await db.QueryAsync<string>(new CommandDefinition($"SELECT DISTINCT kind FROM {Database.Live}.edge WHERE {Link}", cancellationToken: token))).Order(StringComparer.Ordinal)
             .Select(kind => new KindShown(kind, limits.Kinds is { Length: > 0 } asked ? asked.Contains(kind) : !Loose.Contains(kind))).ToArray();
-        // Un lien sans année certaine disparaît dès qu'une période est choisie.
-        var (first, last) = (Math.Clamp(limits.From ?? 1700, 1700, 2200), Math.Clamp(limits.To ?? 2200, 1700, 2200));
-        return (kinds, new Wanted([.. kinds.Where(k => k.Chosen).Select(k => k.Kind)], [.. kinds.Where(k => !k.Chosen).Select(k => k.Kind)], limits is { From: null, To: null } ? null : [.. Enumerable.Range(first, Math.Max(0, last - first + 1))]));
+        return (kinds, new Wanted([.. kinds.Where(k => k.Chosen).Select(k => k.Kind)], [.. kinds.Where(k => !k.Chosen).Select(k => k.Kind)], Years(limits.From, limits.To)));
+    }
+
+    // Les années d'une période, bornes comprises. Vide sans période. Ce qui n'a pas d'année certaine disparaît dès qu'une période est choisie.
+    internal static int[]? Years(int? from, int? to)
+    {
+        var (first, last) = (Math.Clamp(from ?? 1700, 1700, 2200), Math.Clamp(to ?? 2200, 1700, 2200));
+        return from is null && to is null ? null : [.. Enumerable.Range(first, Math.Max(0, last - first + 1))];
     }
 
     // Tout ce qui relie directement deux fiches, dans les limites demandées.
