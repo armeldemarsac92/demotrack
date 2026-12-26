@@ -143,7 +143,7 @@ test("les amendements d'une députée, filtrés, avec leur page officielle", asy
   await expect(page.getByRole("link", { name: "Amendement n° CE198", exact: true })).toHaveAttribute("href", "https://www.assemblee-nationale.fr/dyn/17/amendements/0772/CION-ECO/CE198");
   await expect(page.getByRole("link", { name: "Déposés (1)" })).toHaveAttribute("aria-current", "page");
   await page.getByRole("link", { name: "Pièce : Amendement n° CE198" }).click();
-  await expect(page.getByText("Amendement n° CE198, déposé le")).toBeVisible();
+  await expect(page.getByText(/^Amendement n° CE198 \(/)).toBeVisible();
   await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
   await page.goBack();
   await page.getByLabel("De", { exact: true }).fill("2026");
@@ -227,6 +227,20 @@ test("un dépôt de comptes confirme le nom d’un organisme à une date", async
   await expect(section.getByRole("link", { name: /exercice clos le 31 décembre 2011/ })).toHaveAttribute("href", "https://www.journal-officiel.gouv.fr/pages/associations-detail-annonce/?q.id=id:542051180_31122011");
 });
 
+test("partir d'une activité pour rejoindre une personne", async ({ page }) => {
+  await search(page, "voynet", /Dominique Voynet/);
+  await page.getByRole("navigation", { name: "Rubriques de la fiche" }).getByRole("link", { name: "Amendements" }).click();
+  await page.getByRole("link", { name: "Pièce : Amendement n° CE198" }).click();
+  await page.getByRole("link", { name: "Trouver le chemin vers une fiche" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Depuis Amendement n° CE198" })).toBeVisible();
+  await page.getByRole("searchbox", { name: "Chercher l’autre fiche" }).fill("voynet");
+  await page.getByRole("button", { name: "Chercher" }).click();
+  await page.getByRole("region", { name: "Résultats" }).getByRole("link", { name: /Dominique Voynet/ }).click();
+  await expect(page.locator("ol.path > li")).toHaveCount(1);
+  await expect(page.getByText("Dominique Voynet : auteur")).toBeVisible();
+  await fitsTheScreen(page);
+});
+
 test("trouver le chemin entre deux personnes, chaque étape avec sa période et sa pièce", async ({ page }) => {
   await search(page, "larcher", /G.rard Larcher/i);
   await page.getByRole("link", { name: "Trouver le chemin vers une autre fiche" }).click();
@@ -235,7 +249,7 @@ test("trouver le chemin entre deux personnes, chaque étape avec sa période et 
   await page.getByRole("region", { name: "Résultats" }).getByRole("link", { name: /Dominique Voynet/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "De Gérard Larcher à Dominique Voynet" })).toBeVisible();
   const steps = page.locator("ol.path > li");
-  await expect(steps).toHaveCount(4);
+  await expect(steps).toHaveCount(3);
   for (const step of await steps.all()) await expect(step.getByRole("link", { name: /^Pièce/ }).first()).toHaveAttribute("href", /^\/preuves\//);
   await fitsTheScreen(page);
   await steps.first().getByRole("link", { name: /^Pièce/ }).first().click();

@@ -1,3 +1,4 @@
+using Demotrack.Core.Build;
 using System.Reflection;
 using Dapper;
 using Npgsql;
@@ -40,10 +41,10 @@ internal static class Database
         // Un chemin et un retrait lisent ces colonnes avant le prochain calcul, dans la version en ligne comme dans la précédente.
         foreach (var schema in await connection.QueryAsync<string>(new CommandDefinition("""
             SELECT n.nspname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 'edge' AND n.nspname IN ('live', 'previous')
-                AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = c.oid AND attname = 'activity_id')
+                AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = c.oid AND attname = 'to_crowded')
             """, transaction: transaction, cancellationToken: token)))
             await connection.ExecuteAsync(new CommandDefinition(
-                $"ALTER TABLE {schema}.edge ADD COLUMN activity_id uuid, ADD COLUMN shared integer, ADD COLUMN from_roles text[], ADD COLUMN to_roles text[], ADD COLUMN level text", transaction: transaction, cancellationToken: token));
+                $"ALTER TABLE {schema}.edge ADD COLUMN IF NOT EXISTS activity_id uuid, ADD COLUMN IF NOT EXISTS recent uuid[], ADD COLUMN IF NOT EXISTS shared integer, ADD COLUMN IF NOT EXISTS from_roles text[], ADD COLUMN IF NOT EXISTS to_roles text[], ADD COLUMN IF NOT EXISTS level text, ADD COLUMN from_crowded boolean NOT NULL DEFAULT false, ADD COLUMN to_crowded boolean NOT NULL DEFAULT false; UPDATE {schema}.edge SET recent = ARRAY[activity_id] WHERE activity_id IS NOT NULL AND recent IS NULL; {Edges.Crowds(schema)}; DROP TABLE crowd", transaction: transaction, cancellationToken: token));
         await transaction.CommitAsync(token);
     }
 

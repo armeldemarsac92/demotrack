@@ -207,6 +207,7 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
                     ON d.id = a.document_id WHERE a.since_build <= @id AND a.until_build IS NULL) v WHERE rank > 1;
                 ANALYZE replaced;
                 {Edges.Shared(Next, "replaced")}
+                {Edges.Crowds(Next)}
             """, new { id }, transaction, commandTimeout: 0, cancellationToken: token));
 
         Step("recherche");

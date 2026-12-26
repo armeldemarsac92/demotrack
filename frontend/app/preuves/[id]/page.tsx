@@ -61,7 +61,12 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
             <p className="note">{listing.from === listing.to ? `Lu dans l’édition du ${showDay(listing.to)}.` : `Lu sans changement du ${showDay(listing.from)} au ${showDay(listing.to)}.`}</p>
           </>
         )}
-        {activity && <p><strong>{activity.title}</strong>{activity.date && `, ${activity.kind === "marché" ? "notifié" : "déposé"} le ${showDate(activity.date)}`}.</p>}
+        {activity && (
+          <>
+            <p>{!activity.title.toLowerCase().startsWith(activity.kind) && `${capital(activity.kind)} : `}<strong>{activity.title}</strong>{activity.date && ` (${showDate(activity.date)})`}.</p>
+            <p><Link className="text-link" href={`/chemin?de=${id}`} prefetch={false}>Trouver le chemin vers une fiche</Link></p>
+          </>
+        )}
         <h2>Le document</h2>
         <dl className="metadata">
           <div><dt>Édition</dt><dd>{proof.editionOn ? showDay(proof.editionOn) : "Non datée"}</dd></div>

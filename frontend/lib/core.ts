@@ -90,10 +90,14 @@ export type Contracts = {
 export type Account = { name: string; closed: PartialDate; source: string; url: string; locator: string };
 export type Accounts = { items: Account[]; files: FileRead[] };
 // steps : vide quand aucun chemin n'est trouvé. total : les fonctions qui relient les deux fiches, episodes : les plus récentes.
-export type Node = { kind: "personne" | "organisme"; id: string; name: string };
+export type Node = { kind: "personne" | "organisme" | "activité"; id: string; name: string };
 export type Path = {
   from: Node; to: Node;
-  steps: { from: Node; to: Node; total: number; episodes: Episode[]; ties: { kind: string; upward: boolean; on: string | null; seenOn: string | null; proof: string }[] }[];
+  steps: {
+    from: Node; to: Node; total: number; episodes: Episode[]; ties: { kind: string; upward: boolean; on: string | null; seenOn: string | null; proof: string }[];
+    // Les activités partagées, par type. total : leur nombre. activities : les plus récentes. Les rôles sont vides du côté d'une activité.
+    shared: { kind: string; total: number; first: string | null; last: string | null; level: string; activities: { id: string; title: string; date: PartialDate | null; fromRoles: string[]; toRoles: string[] }[] }[];
+  }[];
 };
 export type Found = {
   kind: "personne" | "organisme"; id: string; name: string; match: string;
@@ -149,7 +153,7 @@ export const readCore = cache(async <T>(path: string): Promise<T | null> => {
   return (await response.json()).data;
 });
 
-export const pathOf = (node: { kind: "personne" | "organisme"; id: string }) => `/${node.kind === "personne" ? "personnes" : "organisations"}/${node.id}`;
+export const pathOf = (node: Pick<Node, "kind" | "id">) => `/${{ personne: "personnes", organisme: "organisations", "activité": "preuves" }[node.kind]}/${node.id}`;
 
 export const isId = (id: string) => /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id);
 

@@ -10,6 +10,16 @@ internal static class Edges
     // Une activité qui réunit plus de fiches ne rapproche personne : un scrutin, une proposition signée par tout un groupe.
     private const int MostSharing = 20;
 
+    // Une fiche reliée à plus de fiches que cela par un même type de lien ne rapproche personne par ce type : l'Assemblée, un ministère, une grande commission.
+    internal const int MostNeighbours = 200;
+
+    internal static string Crowds(string schema) => $"""
+        CREATE TEMP TABLE crowd ON COMMIT DROP AS SELECT kind, near FROM (SELECT kind, from_id AS near, to_id AS far FROM {schema}.edge UNION SELECT kind, to_id, from_id FROM {schema}.edge) n
+            WHERE near <> far GROUP BY kind, near HAVING count(*) > {MostNeighbours};
+        UPDATE {schema}.edge SET from_crowded = (kind, from_id) IN (SELECT kind, near FROM crowd), to_crowded = (kind, to_id) IN (SELECT kind, near FROM crowd)
+            WHERE (kind, from_id) IN (SELECT kind, near FROM crowd) OR (kind, to_id) IN (SELECT kind, near FROM crowd);
+        """;
+
     // Relie deux fiches qui ont pris part à une même activité : un lien par paire et par type, quelle que soit la source.
     // retired : les versions remplacées, à ne pas compter deux fois. Un lien est établi si une activité au moins l'est des deux côtés. Elle lui sert alors de pièce.
     internal static string Shared(string schema, string retired) => $"""
@@ -24,12 +34,13 @@ internal static class Edges
         CREATE TEMP TABLE pair ON COMMIT DROP AS SELECT a.activity_id, a.kind AS from_kind, a.id AS from_id, b.kind AS to_kind, b.id AS to_id, a.sure AND b.sure AS sure, a.roles AS from_roles, b.roles AS to_roles
             FROM taking a JOIN taking b ON b.activity_id = a.activity_id AND a.id < b.id;
         ANALYZE pair;
-        INSERT INTO {schema}.edge (id, kind, from_kind, from_id, to_kind, to_id, starts_on, ends_on, last_seen, activity_id, shared, from_roles, to_roles, level, source, record_key)
-        SELECT md5(concat_ws('|', g.kind, g.from_id, g.to_id))::uuid, g.kind, g.from_kind, g.from_id, g.to_kind, g.to_id, g.first, g.last, a.last_seen, a.id, g.shared,
+        INSERT INTO {schema}.edge (id, kind, from_kind, from_id, to_kind, to_id, starts_on, ends_on, last_seen, activity_id, recent, shared, from_roles, to_roles, level, source, record_key)
+        SELECT md5(concat_ws('|', g.kind, g.from_id, g.to_id))::uuid, g.kind, g.from_kind, g.from_id, g.to_kind, g.to_id, g.first, g.last, a.last_seen, a.id, g.recent, g.shared,
             ARRAY(SELECT DISTINCT unnest(string_to_array(g.from_roles, '|')) ORDER BY 1), ARRAY(SELECT DISTINCT unnest(string_to_array(g.to_roles, '|')) ORDER BY 1), CASE WHEN g.sure THEN 'établi' ELSE 'probable' END, a.source, a.record_key
         FROM (SELECT a.kind, p.from_kind, p.from_id, p.to_kind, p.to_id, min(a.starts_on) AS first, max(a.starts_on) AS last, count(*) AS shared, bool_or(p.sure) AS sure,
                 string_agg(DISTINCT array_to_string(p.from_roles, '|'), '|') AS from_roles, string_agg(DISTINCT array_to_string(p.to_roles, '|'), '|') AS to_roles,
-                (array_agg(a.id ORDER BY p.sure DESC, a.starts_on DESC NULLS LAST, a.record_key DESC, a.id))[1] AS latest
+                (array_agg(a.id ORDER BY p.sure DESC, a.starts_on DESC NULLS LAST, a.record_key DESC, a.id))[1] AS latest,
+                (array_agg(a.id ORDER BY a.starts_on DESC NULLS LAST, a.record_key DESC, a.id))[1:3] AS recent
             FROM pair p JOIN core.activity a ON a.id = p.activity_id GROUP BY a.kind, p.from_kind, p.from_id, p.to_kind, p.to_id) g JOIN core.activity a ON a.id = g.latest;
         """;
 

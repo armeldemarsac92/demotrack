@@ -305,12 +305,15 @@ CREATE TABLE edge (
     score       double precision,
     reasons     text[] NOT NULL DEFAULT '{}',
     activity_id uuid,                           -- la plus récente des activités partagées. Les dates vont de la première à la dernière.
+    recent      uuid[],                         -- les trois plus récentes
     shared      integer,                        -- combien d'activités de ce type
     from_roles  text[],
     to_roles    text[],
     level       text CHECK (level IN ('établi', 'probable')),
+    from_crowded boolean NOT NULL DEFAULT false, -- la fiche de départ a trop de liens de ce type pour servir d'étape
+    to_crowded  boolean NOT NULL DEFAULT false,
     CHECK (num_nonnulls(episode_id, claim_id, activity_id, score) = 1),
-    CHECK (activity_id IS NULL OR num_nonnulls(shared, from_roles, to_roles, level, source, record_key) = 6),
+    CHECK (activity_id IS NULL OR num_nonnulls(recent, shared, from_roles, to_roles, level, source, record_key) = 7),
     CHECK (claim_id IS NULL OR num_nonnulls(source, record_key, document_id, locator, excerpt) = 5)
 );
 CREATE INDEX ON edge (from_id);
