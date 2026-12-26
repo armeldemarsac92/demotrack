@@ -146,6 +146,13 @@ test("les amendements d'une députée, filtrés, avec leur page officielle", asy
   await expect(page.getByText(/^Amendement n° CE198 \(/)).toBeVisible();
   await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
   await page.goBack();
+  await page.getByRole("combobox", { name: "Sort" }).selectOption("Rejeté");
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await expect(page.getByRole("link", { name: "Déposés (0)" })).toBeVisible();
+  await page.getByRole("combobox", { name: "Sort" }).selectOption("Adopté");
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await expect(page.getByRole("link", { name: "Déposés (1)" })).toBeVisible();
+  await expect(page.getByText(/Adopté le \d/)).toBeVisible();
   await page.getByLabel("De", { exact: true }).fill("2026");
   await page.getByRole("button", { name: "Filtrer" }).click();
   await expect(page.getByRole("link", { name: "Déposés (0)" })).toBeVisible();
@@ -179,7 +186,7 @@ test("voir le lobbying déclaré par un organisme et celui mené pour lui", asyn
   await expect(section.getByText("Aucune personne n’est nommée dans le répertoire.").first()).toBeHidden();
   await section.getByText("Détail").first().click();
   await expect(section.getByText("Aucune personne n’est nommée dans le répertoire.").first()).toBeVisible();
-  await expect(section.getByRole("table", { name: "Par année de fin d’exercice" }).first()).toBeVisible();
+  await expect(section.getByRole("table", { name: "Par année de début d’exercice" }).first()).toBeVisible();
   await section.getByRole("link", { name: "Voir toutes les actions menées pour cet organisme" }).click();
   await expect(page.getByRole("link", { name: "Menées pour cet organisme (1)" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("link", { name: "FRANCE GAZ", exact: true })).toBeVisible();

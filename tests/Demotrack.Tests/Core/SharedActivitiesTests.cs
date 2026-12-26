@@ -35,7 +35,7 @@ public sealed class SharedActivitiesTests
                     PersonMention? person = role == "salle" ? null : (name[0] == '?' ? new PersonMention(name, name, name, "", "", "") : new(name, name, name, name, name.Split(' ')[0], name.Split(' ')[^1])) with { Identifiers = [new("musique", name)] };
                     OrgMention? hall = role == "salle" ? new(name, name, name, name) { Identifiers = [new("dila", name)] } : null;
                     yield return person is null ? hall! : person;
-                    yield return new Participation($"{concert.Key.Key}:{name}", name, role, activity, role) { Person = person, Org = hall };
+                    yield return new Participation($"{concert.Key.Key}:{name}", name, role, activity, role) { Person = person, Org = hall, Value = role == "invité" ? "non-votant, invité" : null };
                 }
             }
         }
@@ -180,6 +180,24 @@ public sealed class SharedActivitiesTests
         Assert.Equal(["b"], await fixture.ReadAsync<string>($"SELECT source FROM core.claim WHERE id = '{link.Proof}'"));
     }
 
+    // Une déclaration plus récente atteste aussi la fonction, mais celle de la période demandée passe avant.
+    [Fact]
+    public async Task AProofOfTheChosenPeriodComesFirst()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.DeliverAsync("a", new(2025, 11, 1), "1;Alix;Fictive;P1;Directrice;Service A;2020");
+        await fixture.DeliverAsync("b", new(2026, 12, 1), "1;Alix;Fictive;P1;Directrice;Service A;2020");
+        await fixture.BuildAsync();
+        await using var db = await fixture.Database.Source.OpenConnectionAsync();
+        var id = Assert.Single(await fixture.ReadAsync<Guid>("SELECT id FROM live.person"));
+        foreach (var (to, source) in new[] { ((int?)null, "b"), (2025, "a"), (2023, "b") })
+        {
+            var link = Assert.Single(Assert.Single((await Links.ReadAsync(db, id, new(To: to), 1, default))!.Groups).Items).Link;
+            var held = Assert.Single((await Crossings.ReadAsync(db, "fonction", "fonction", null, to, 1, default))!.Items).First;
+            Assert.All(new[] { link.Proof, held.Proof }, proof => Assert.Equal([source], db.Query<string>("SELECT source FROM core.claim WHERE id = @proof", new { proof })));
+        }
+    }
+
     [Fact]
     public async Task EveryLinkOfACardIsListedWithItsProofAndSoAreTheCardsTwoShare()
     {
@@ -213,7 +231,7 @@ public sealed class SharedActivitiesTests
         await using var fixture = await Fixture.CreateAsync();
         // Une fonction se croise aussi avec une participation. Sam n'a qu'un rôle.
         await fixture.DeliverAsync("essai", new(2026, 12, 1), "1;Alix;Fictive;P1;Directrice;Service A;2020");
-        await DeliverAsync(fixture, Concerts + "\nc3;2022-06-21;cheffe;Alix Fictive\nc3;2022-06-21;cheffe;Sam Test");
+        await DeliverAsync(fixture, Concerts + "\nc3;2022-06-21;cheffe;Alix Fictive\nc3;2022-06-21;cheffe;Sam Test\nc3;2022-06-21;invité;Jean Exemple");
         await using var db = await fixture.Database.Source.OpenConnectionAsync();
 
         Assert.Equal(["Alix Fictive 2 2021-2022 c3 / 1 2019-2019 c1"], await HeldAsync("concert:cheffe", "concert:chanteuse"));
@@ -221,7 +239,7 @@ public sealed class SharedActivitiesTests
         Assert.Empty(await HeldAsync("concert:cheffe", "concert:chanteuse", from: 2020));
         Assert.Empty(await HeldAsync("concert:cheffe", "inconnu"));
         // Tirée des données, sans liste écrite dans le code.
-        Assert.Equal(["concert:chanteuse 1", "concert:cheffe 2", "concert:public 1", "concert:salle 1", "fonction 1", "scrutin:votant 1"],
+        Assert.Equal(["concert:chanteuse 1", "concert:cheffe 2", "concert:non-votant 1", "concert:public 1", "concert:salle 1", "fonction 1", "scrutin:votant 1"],
             (await Crossings.ReadAsync(db, null, null, null, null, 1, default))!.Roles.Select(r => $"{r.Key} {r.Cards}"));
 
         await Withdrawals.WithdrawAsync(fixture.Database.Source, "musique", "c1", "Demande reçue.", fixture.Clock.Now, default);
@@ -233,6 +251,25 @@ public sealed class SharedActivitiesTests
             return [.. (await Crossings.ReadAsync(db, first, second, from, to, 1, default))!.Items.Select(i => $"{i.Card.Name} {Shown(i.First)} / {Shown(i.Second)}")];
             string Shown(HeldShown held) => $"{held.Total} {held.First}-{held.Last} {keys[held.Proof]}";
         }
+    }
+
+    // La clé d'une participation ne contient pas toujours celle de l'organisme cité : un marché et son titulaire, par exemple.
+    [Fact]
+    public async Task AWithdrawnMentionTakesItsLinksAndRolesAway()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await DeliverAsync(fixture, Concerts);
+        // Une autre pièce cite la même salle : sa fiche reste.
+        await fixture.ReadAsync<int>("""
+            INSERT INTO core.org_mention (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, label, identifiers, attributes)
+            SELECT gen_random_uuid(), source, 'autre', 'autre', document_id, 'l', 'e', first_seen, last_seen, label, identifiers, attributes FROM core.org_mention RETURNING 1
+            """);
+        await fixture.BuildAsync();
+        Assert.Equal(2, (await fixture.ReadAsync<int>("SELECT unnest(counts) FROM live.role_held WHERE role = 'salle'")).Sum());
+        await Withdrawals.WithdrawAsync(fixture.Database.Source, "musique", "Salle A", "Demande reçue.", fixture.Clock.Now, default);
+        Assert.Single(await fixture.ReadAsync<string>("SELECT name FROM live.org"));
+        Assert.Empty(await fixture.ReadAsync<string>("SELECT role FROM live.role_held WHERE role = 'salle'"));
+        Assert.Empty(await fixture.ReadAsync<string>("SELECT kind FROM live.edge WHERE 'salle' = ANY (from_roles || to_roles)"));
     }
 
     [Fact]

@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { AmendmentRows, covered } from "@/components/amendments";
 import { FilesRead } from "@/components/files";
-import { ListFilters, Pager, Roles } from "@/components/lists";
+import { ListFilters, Pager, Roles, outcomes } from "@/components/lists";
 import { isId, readCore, type Amendments } from "@/lib/core";
 import { query, readFilters } from "@/lib/person";
 
@@ -11,7 +11,7 @@ const SIZE = 50;
 
 async function read({ params, searchParams }: Props) {
   const [{ id }, asked] = await Promise.all([params, searchParams]);
-  const filters = { ...readFilters(asked), role: asked.role === "cosignataire" ? "cosignataire" : "auteur" };
+  const filters = { ...readFilters(asked), role: asked.role === "cosignataire" ? "cosignataire" : "auteur", sort: outcomes.find((outcome) => outcome === asked.sort) ?? "" };
   const amendments = isId(id) ? await readCore<Amendments>(`personnes/${id}/amendements?${query({ ...filters, limite: SIZE })}`) : null;
   if (!amendments) notFound();
   if (amendments.files.length === 0) redirect(`/personnes/${id}`);

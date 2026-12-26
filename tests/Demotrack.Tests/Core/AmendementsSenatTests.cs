@@ -21,6 +21,14 @@ public sealed class AmendementsSenatTests
         Assert.Contains(Rows.OfType<Activity>(), a => a.Kind == AmendementsAssemblee.Bill && a.Key == amendment.Details[AmendementsAssemblee.BillKey]);
     }
 
+    // Le parent est donné par l'identifiant d'une version : le numéro, lui, ne change pas.
+    [Fact]
+    public void ASubAmendmentKeepsTheNumberOfTheAmendmentItChanges()
+    {
+        Assert.Equal("senat-105433-COM-38", Amendment("Amendement n° COM-31 rectifié").Details[AmendementsAssemblee.ParentKey]);
+        Assert.Contains(Rows.OfType<Activity>(), a => a.Key == "senat-105433-COM-38" && !a.Details.ContainsKey(AmendementsAssemblee.ParentKey));
+    }
+
     [Fact]
     public void ASenatorSigningForACommitteeIsTheAuthor() => Assert.Equal(("04033B", AmendementsAssemblee.Author), Assert.Single(Signers("Amendement n° 194")));
 
