@@ -58,16 +58,26 @@ public sealed class ScoreTests
     public void AnOfficeIsTheSameInThePlural() =>
         Assert.Equal(Candidate.Office("Conseillère du commerce extérieur de la France"), Candidate.Office("conseillers du commerce extérieur de la France"));
 
-    // Une fonction rare relie deux actes. Une fonction que tout le monde exerce ne prouve rien.
+    // Un mot rare relie deux actes. Un mot que tout le monde porte ne prouve rien.
     [Theory]
-    [InlineData(0.0061, "même fonction +3,1")]
-    [InlineData(1e-6, "même fonction +4,0")]
-    [InlineData(0.2, null)]
-    public void ASharedOfficeWeighsAccordingToItsRarity(double share, string? clue)
+    [InlineData(0.0061, "medecin ophtalmologie", "syndicat ophtalmologie", "fonctions proches +2,1")]
+    [InlineData(0.0061, "conseiller ophtalmologie", "conseiller ophtalmologie", "même fonction +2,1")]
+    [InlineData(1e-6, "medecin ophtalmologie", "syndicat ophtalmologie", "fonctions proches +4,0")]
+    [InlineData(0.2, "medecin ophtalmologie", "syndicat ophtalmologie", null)]
+    [InlineData(1e-6, "medecin ophtalmologie", "sous prefet", null)]
+    public void ASharedWordWeighsAccordingToItsRarity(double share, string first, string second, string? clue) => Assert.Equal(clue, Explain(share, first, second, []));
+
+    // Un même organisme partage déjà son nom : le signe ne compte qu'une fois.
+    [Theory]
+    [InlineData(1e-6, "fonctions proches +1,0")]
+    [InlineData(0.0061, null)]
+    public void WordsOfTheSameOrganizationAreNotCountedTwice(double share, string? clue) => Assert.Equal(clue, Explain(share, "medecin ophtalmologie", "syndicat ophtalmologie", ["societe ophtalmologie"]));
+
+    private static string? Explain(double share, string first, string second, string[] organizations)
     {
-        Candidate[] acts = [.. Enumerable.Range(0, 2).Select(_ => new Candidate(Guid.NewGuid()) { Name = Names.Read("Anne", "MARTIN"), Offices = ["conseiller commerce exterieur france"] })];
-        var clues = new Score((_, _) => 1e-5, 1000, null, new Dictionary<string, double> { [acts[0].Offices[0]] = share }).Explain(acts[0], acts[1]);
-        Assert.Equal(clue, clues.Count == 1 ? null : Score.Describe([clues[1]]));
+        Candidate Act(string office) => new(Guid.NewGuid()) { Name = Names.Read("Anne", "MARTIN"), Offices = [office], Words = office.Split(' '), Organizations = organizations };
+        var clues = new Score((_, _) => 1e-5, 1000, null, new Dictionary<string, double> { ["ophtalmologie"] = share }).Explain(Act(first), Act(second));
+        return clues.Where(c => c.Text is "même fonction" or "fonctions proches").Select(c => Score.Describe([c])).SingleOrDefault();
     }
 
     [Theory]
