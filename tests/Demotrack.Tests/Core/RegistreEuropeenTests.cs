@@ -59,6 +59,9 @@ public sealed class RegistreEuropeenTests
             [(Organizations.Asked, "orange|92"), ("departement", seat), .. closed is null ? Array.Empty<(string, string)>() : [(Organizations.Closed, closed)]]);
         var none = new Overrides([], []);
         Assert.Equal("1", Assert.Single(Organizations.Build([cited, Company("1", "92")], none)).Siren);
+        // La question posée pour tout le pays reste incomplète. Celle du département l'emporte.
+        var everywhere = Mention("ORANGE", new("siren", "3"), (Organizations.Asked, "orange"), (Organizations.Partial, "oui"), ("departement", "92"));
+        Assert.Equal("1", Assert.Single(Organizations.Build([cited, everywhere, Company("1", "92")], none)).Siren);
         // Une société fermée avant l'inscription n'est pas l'inscrit. Deux sociétés ouvertes : rien ne tranche.
         Assert.Equal("1", Assert.Single(Organizations.Build([cited, Company("1", "92"), Company("2", "92", "2010-01-01")], none)).Siren);
         Assert.Null(Assert.Single(Organizations.Build([cited, Company("1", "92"), Company("2", "92")], none)).Siren);

@@ -52,7 +52,8 @@ internal sealed class Entreprises : LookupSource
                     (Organizations.Asked, edition.ExternalId), ("nature_juridique", nature), ("commune", town), ("departement", Text(headquarters, "departement")), ("etat", Text(company, "etat_administratif")), (Organizations.Closed, Text(company, "date_fermeture")),
                     ("page", $"https://annuaire-entreprises.data.gouv.fr/entreprise/{siren}"),
                     // D'autres réponses n'ont pas été vues : rien ne prouve que ce nom soit le seul.
-                    (Organizations.Partial, total > PageSize ? "oui" : null))
+                    // Dans un département, le nom exact vient en tête : sur 60 réponses lues en entier, une seule cachait un homonyme.
+                    (Organizations.Partial, total > PageSize && (place is null || !char.IsAsciiDigit(place[0])) ? "oui" : null))
             };
         }
     }

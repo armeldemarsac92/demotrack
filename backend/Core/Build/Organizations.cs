@@ -180,7 +180,9 @@ internal static class Organizations
         {
             var name = names[same[0]] with { Key = acronyms.GetValueOrDefault(names[same[0]].Key, names[same[0]].Key) };
             var form = same.Select(i => names[i].Form).FirstOrDefault(f => f is not null);
-            var found = Preferred([.. answers[name.Asked].Concat(name.Place is null ? [] : answers[name.Key].Where(i => string.Equals(mentions[i].Attributes.GetValueOrDefault("departement"), name.Place, StringComparison.OrdinalIgnoreCase)))
+            // La réponse à la question précise l'emporte sur celles du même nom dans tout le pays.
+            var precise = answers[name.Asked];
+            var found = Preferred([.. (precise.Any() || name.Place is null ? precise : answers[name.Key].Where(i => string.Equals(mentions[i].Attributes.GetValueOrDefault("departement"), name.Place, StringComparison.OrdinalIgnoreCase)))
                 .Where(i => OrgNames.Fits(form, mentions[i].Attributes.GetValueOrDefault("nature_juridique")))])
                 // Un organisme fermé avant le début de la fonction n'est pas celui où elle est exercée.
                 .Where(i => !(mentions[i].Attributes.GetValueOrDefault(Closed) is { } closed && DateOnly.Parse(closed, CultureInfo.InvariantCulture) < same.Max(s => mentions[s].Held ?? (mentions[s].Attributes.ContainsKey(Seat) ? mentions[s].FirstSeen : null)))).ToArray();
