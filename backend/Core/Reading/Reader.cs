@@ -193,6 +193,9 @@ internal sealed class Reader(NpgsqlDataSource database, FileStore files)
                 return text.Meanwhile;
             }
             count((answers.Any(a => a.Answer is null) ? ToRead.Unreadable : ToRead.Read) + text.Year, 1);
+            // Sans aucune réponse lisible, la lecture provisoire reste. Avec une partie des réponses, elles valent mieux qu'elle.
+            if (answers.All(a => a.Answer is null))
+                return text.Meanwhile;
             return text.Rows(answers.Where(a => a.Answer is not null).Select(a => JsonElement.Parse(a.Answer!)));
         }
     }

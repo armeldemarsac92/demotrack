@@ -37,6 +37,32 @@ public sealed class JorfNightTests
     }
 
     [Fact]
+    public async Task AnUnreadableAnswerKeepsTheProvisionalReading()
+    {
+        await using var night = await Nights.StartAsync();
+        await night.DeliverAsync("JORF_20000829-000000", Article("JORFARTI000000000001", Title, "2000-08-29", "M. Joël LE LEUR, ingénieur, est nommé sous-directeur à l'administration centrale."));
+        var provisional = await night.FactsAsync();
+        Assert.Single(provisional);
+        await night.AskAsync();
+        night.Llm.Answer(night.Last, null);
+        await night.AskAsync();
+        Assert.Equal(provisional, await night.FactsAsync());
+        Assert.Single(night.Readings);
+        Assert.Equal("1", Assert.Single(await night.Fixture.ReadAsync<string>("SELECT reading->>'illisibles : 2000' FROM core.document")));
+    }
+
+    [Fact]
+    public async Task AnUnreadableFileLeavesTheOtherQuestionsAsked()
+    {
+        await using var night = await Nights.StartAsync();
+        await night.Fixture.DeliverAsync("hatvp", new(2026, 12, 1), "1;Alix;Fictive;P1;Directrice;Régie des eaux;2020-03-01");
+        await night.DeliverAsync("JORF_20000829-000000", Article("JORFARTI000000000001", Title, "2000-08-29", "M. Joël LE LEUR, ingénieur, est nommé sous-directeur à l'administration centrale."));
+        Directory.Delete(Path.Combine(night.Fixture.Folder, "jorf"), recursive: true);
+        Assert.StartsWith("jorf : ", (await Assert.ThrowsAsync<InvalidOperationException>(night.AskAsync)).Message, StringComparison.Ordinal);
+        Assert.Contains(night.Llm.Lots.Values.SelectMany(l => l.Values), q => q.Input.Contains("Régie des eaux", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task ACorrectionReplacesTheFactAndKeepsBothPieces()
     {
         await using var night = await Nights.StartAsync();
