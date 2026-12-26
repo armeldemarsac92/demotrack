@@ -10,6 +10,7 @@ export function LinkFilters({ action, label, hidden = {}, since, until, kinds }:
   return (
     <form className="graph-filters list-filters" action={action} method="get" aria-label={label}>
       {Object.entries(hidden).map(([name, value]) => <input type="hidden" name={name} value={value} key={name} />)}
+          <input type="hidden" name="filtre" value="1" />
       <label>De<input name="depuis" type="number" min={1950} max={2100} placeholder="2019" defaultValue={since} /></label>
       <label>À<input name="jusqua" type="number" min={1950} max={2100} placeholder="2026" defaultValue={until} /></label>
       <button className="button button-primary" type="submit">Filtrer</button>

@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { Waypoints } from "lucide-react";
 import { LinkFilters, LinkLine, Name, PeriodNote } from "@/components/links";
 import { Pager } from "@/components/lists";
-import { capital, isId, readCore, type Links } from "@/lib/core";
+import { capital, isId, pathOf, readCore, type Links } from "@/lib/core";
 import { readLimits } from "@/lib/links";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> };
@@ -31,8 +31,9 @@ export default async function LinksPage(props: Props) {
     <div className="frame standard-page narrow">
       <header className="page-heading">
         <div className="overline"><Waypoints size={18} aria-hidden="true" /> Fiches reliées</div>
-        <h1><Name node={card} /></h1>
+        <h1>{card.name}</h1>
         <p>Les fiches reliées, par type de lien. Une activité qui réunit plus de 20 fiches, comme la plupart des scrutins, ne compte pas. Un lien ne prouve pas que deux personnes se connaissent.</p>
+        <p><Link className="text-link" href={pathOf(card)} prefetch={false}>Revenir à la fiche</Link></p>
       </header>
       <LinkFilters action={base} label="Filtrer les liens" since={since} until={until} kinds={kinds} />
       <PeriodNote since={since} until={until} />

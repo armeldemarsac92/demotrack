@@ -6,7 +6,8 @@ export const textOf = (value: Query[string]) => (typeof value === "string" ? val
 export function readLimits(query: Query) {
   const year = (key: string) => (/^\d{4}$/.test(textOf(query[key])) ? textOf(query[key]) : "");
   const [since, until] = [year("depuis"), year("jusqua")];
-  const kinds = [query.type ?? []].flat();
+  // Tout décocher n'envoie aucun type : le repère du formulaire le distingue d'une page sans filtre.
+  const kinds = [query.type ?? (query.filtre ? "" : [])].flat();
   const filters = [...(since ? [["depuis", since]] : []), ...(until ? [["jusqua", until]] : []), ...kinds.map((kind) => ["type", kind])];
   return { since, until, kinds, filters, page: Math.max(1, Number(textOf(query.page)) || 1) };
 }

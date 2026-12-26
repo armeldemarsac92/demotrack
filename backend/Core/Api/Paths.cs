@@ -35,7 +35,7 @@ internal static class Paths
     internal const string Chosen = "kind = ANY (@kinds) AND (@years::int[] IS NULL OR years && @years)";
 
     // Years : vide quand aucune période n'est demandée.
-    internal sealed record Wanted(string[] Kinds, int[]? Years)
+    internal sealed record Wanted(string[] Kinds, string[] Refused, int[]? Years)
     {
         internal bool Fits(int? year) => Years is null || year is { } known && Years.Contains(known);
     }
@@ -83,7 +83,7 @@ internal static class Paths
             .Select(kind => new KindShown(kind, limits.Kinds is { Length: > 0 } asked ? asked.Contains(kind) : !Loose.Contains(kind))).ToArray();
         // Un lien sans année certaine disparaît dès qu'une période est choisie.
         var (first, last) = (Math.Clamp(limits.From ?? 1700, 1700, 2200), Math.Clamp(limits.To ?? 2200, 1700, 2200));
-        return (kinds, new Wanted([.. kinds.Where(k => k.Chosen).Select(k => k.Kind)], limits is { From: null, To: null } ? null : [.. Enumerable.Range(first, Math.Max(0, last - first + 1))]));
+        return (kinds, new Wanted([.. kinds.Where(k => k.Chosen).Select(k => k.Kind)], [.. kinds.Where(k => !k.Chosen).Select(k => k.Kind)], limits is { From: null, To: null } ? null : [.. Enumerable.Range(first, Math.Max(0, last - first + 1))]));
     }
 
     // Tout ce qui relie directement deux fiches, dans les limites demandées.
@@ -164,9 +164,9 @@ internal static class Paths
     private static async Task<ILookup<Guid, Guid>> NeighboursAsync(NpgsqlConnection db, Guid[] nodes, Guid[] ends, Wanted wanted, CancellationToken token) =>
         (await db.QueryAsync<(Guid Near, Guid Far)>(new CommandDefinition($"""
             WITH open AS (SELECT from_id, to_id FROM {Database.Live}.edge WHERE (from_id = ANY (@nodes) OR to_id = ANY (@nodes)) AND {Chosen} AND (NOT from_crowded OR from_id = ANY (@ends)) AND (NOT to_crowded OR to_id = ANY (@ends))),
-                taking AS (SELECT activity_id, person_id, org_id FROM core.participation WHERE activity_id IN (SELECT id FROM core.activity WHERE id = ANY (@chosen) AND (@years::int[] IS NULL OR extract(year FROM starts_on)::int = ANY (@years))) AND {Ballots.Published})
+                taking AS (SELECT activity_id, person_id, org_id FROM core.participation WHERE activity_id IN (SELECT id FROM core.activity WHERE id = ANY (@chosen) AND kind <> ALL (@refused) AND (@years::int[] IS NULL OR extract(year FROM starts_on)::int = ANY (@years))) AND {Ballots.Published})
             SELECT from_id, to_id FROM open WHERE from_id = ANY (@nodes) UNION SELECT to_id, from_id FROM open WHERE to_id = ANY (@nodes)
             UNION SELECT t.activity_id, m.person_id FROM taking t JOIN {Database.Live}.person_member m ON m.mention_id = t.person_id
             UNION SELECT t.activity_id, m.org_id FROM taking t JOIN {Database.Live}.org_member m ON m.mention_id = t.org_id
-            """, new { nodes, ends, chosen = nodes.Intersect(ends).ToArray(), wanted.Kinds, wanted.Years }, cancellationToken: token))).ToLookup(n => n.Near, n => n.Far);
+            """, new { nodes, ends, chosen = nodes.Intersect(ends).ToArray(), wanted.Kinds, wanted.Refused, wanted.Years }, cancellationToken: token))).ToLookup(n => n.Near, n => n.Far);
 }

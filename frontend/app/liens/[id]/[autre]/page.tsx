@@ -31,8 +31,9 @@ export default async function CommonPage(props: Props) {
     <div className="frame standard-page narrow">
       <header className="page-heading">
         <div className="overline"><Waypoints size={18} aria-hidden="true" /> En commun</div>
-        <h1><Name node={from} /> et <Name node={to} /></h1>
+        <h1>{from.name} et {to.name}</h1>
         <p>Leurs liens directs, puis les fiches reliées aux deux. Un lien ne prouve pas que deux personnes se connaissent.</p>
+        <p>Leurs fiches : <Name node={from} />, <Name node={to} />.</p>
       </header>
       <LinkFilters action={base} label="Filtrer les liens" since={since} until={until} kinds={kinds} />
       <PeriodNote since={since} until={until} />

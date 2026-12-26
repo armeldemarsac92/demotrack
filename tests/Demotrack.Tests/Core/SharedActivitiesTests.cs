@@ -112,13 +112,15 @@ public sealed class SharedActivitiesTests
         Assert.Equal(("salle", "soliste", new DateOnly(2022, 6, 21)), (last.FromRoles[0], last.ToRoles[0], last.Date!.On));
         Assert.Equal(["Jean Exemple", "Salle A", "Un concert"], Names(await ReadAsync(await FindAsync("Jean Exemple"), rehearsal)));
         Assert.Equal(["Un concert", "Alix Fictive"], Names(await ReadAsync(rehearsal, await FindAsync("Alix Fictive"))));
+        // Son type décoché, l'activité choisie ne mène plus nulle part.
+        Assert.Empty(Names(await ReadAsync(rehearsal, await FindAsync("Alix Fictive"), new(Kinds: ["concert"]))));
 
         async Task<Guid> FindAsync(string name) => (await fixture.ReadAsync<Guid>($"SELECT id FROM live.person WHERE name = '{name}' UNION SELECT id FROM live.org WHERE name = '{name}'"))[0];
         async Task<PathShown> PathAsync(string from, string to) => await ReadAsync(await FindAsync(from), await FindAsync(to));
-        async Task<PathShown> ReadAsync(Guid from, Guid to)
+        async Task<PathShown> ReadAsync(Guid from, Guid to, Limits? limits = null)
         {
             await using var db = await fixture.Database.Source.OpenConnectionAsync();
-            return (await Paths.ReadAsync(db, from, to, new(), default))!;
+            return (await Paths.ReadAsync(db, from, to, limits ?? new(), default))!;
         }
         static string[] Names(PathShown path) => path.Steps.Length == 0 ? [] : [path.From.Name, .. path.Steps.Select(s => s.To.Name)];
     }
@@ -136,6 +138,8 @@ public sealed class SharedActivitiesTests
         Assert.Empty(await LinksAsync(new(From: 2021, To: 2019)));
         Assert.Equal(["répétition 1 -"], await LinksAsync(new(Kinds: ["répétition"])));
         Assert.Empty(await LinksAsync(new(To: 2030, Kinds: ["répétition"])));
+        // Tout décocher ne rétablit pas les types habituels.
+        Assert.Empty(await LinksAsync(new(Kinds: [""])));
 
         async Task<string[]> LinksAsync(Limits limits)
         {
