@@ -78,8 +78,9 @@ internal static class Paths
         var taken = (await db.QueryAsync<TakenRow>(new CommandDefinition($"""
             SELECT a.id, a.kind, concat_ws(' : ', p.title, a.title) AS title, a.starts_raw AS startsRaw, a.starts_on AS startsOn, a.starts_precision AS startsPrecision,
                 coalesce(array_agg(DISTINCT t.role) FILTER (WHERE c.id = @a), ARRAY[]::text[]) AS fromRoles, coalesce(array_agg(DISTINCT t.role) FILTER (WHERE c.id = @b), ARRAY[]::text[]) AS toRoles, bool_or(c.level = 'établi') AS sure
-            FROM core.activity a LEFT JOIN core.activity p ON p.id = a.parent_id JOIN core.participation t ON t.activity_id = a.id JOIN {cards} c ON c.mention_id = coalesce(t.person_id, t.org_id)
-            WHERE a.id = ANY (@ids) AND a.{Ballots.Published} AND t.{Ballots.Published} GROUP BY a.id, p.title HAVING count(DISTINCT c.id) = 2 OR a.id = ANY (@pair)
+            FROM (SELECT * FROM core.activity WHERE id = ANY (@ids) AND {Ballots.Published}) a LEFT JOIN core.activity p ON p.id = a.parent_id
+                JOIN (SELECT * FROM core.participation WHERE activity_id = ANY (@ids) AND {Ballots.Published}) t ON t.activity_id = a.id JOIN {cards} c ON c.mention_id = coalesce(t.person_id, t.org_id)
+            GROUP BY a.id, a.kind, a.title, a.starts_raw, a.starts_on, a.starts_precision, a.record_key, p.title HAVING count(DISTINCT c.id) = 2 OR a.id = ANY (@pair)
             ORDER BY a.starts_on DESC NULLS LAST, a.record_key DESC, a.id
             """, new { a, b, pair = new[] { a, b }, ids = ties.SelectMany(t => (Guid[])t.Recent!).Append(a).Append(b).ToArray() }, cancellationToken: token))).ToArray();
         return [.. taken.Where(t => t.Id == a || t.Id == b).Select(t => new SharedShown(t.Kind, 1, t.StartsOn, t.StartsOn, t.Sure ? "établi" : "probable", [Shown(t)])),

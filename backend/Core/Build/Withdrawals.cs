@@ -23,8 +23,14 @@ internal static class Withdrawals
             INSERT INTO core.withdrawal (source, record_key, reason, withdrawn_at) VALUES (@source, @key, @reason, @now)
             ON CONFLICT (source, record_key) DO NOTHING
             """, new { source, key, reason, now }, transaction, cancellationToken: token));
+        // Un lien compte toutes les activités partagées : sans celle-ci, il est à recalculer.
+        var links = await db.ExecuteAsync(new CommandDefinition($"""
+            DELETE FROM {Database.Live}.edge e USING (SELECT DISTINCT a.kind, coalesce(p.person_id, o.org_id) AS card FROM core.participation t JOIN core.activity a ON a.id = t.activity_id
+                LEFT JOIN {Database.Live}.person_member p ON p.mention_id = t.person_id LEFT JOIN {Database.Live}.org_member o ON o.mention_id = t.org_id WHERE {Withdrawn}) g
+            WHERE e.activity_id IS NOT NULL AND e.kind = g.kind AND g.card IN (e.from_id, e.to_id)
+            """, transaction: transaction, commandTimeout: 0, cancellationToken: token));
         await PurgeReadAsync(db, transaction, "core", token);
-        var removed = await PurgeBuiltAsync(db, transaction, Database.Live, token);
+        var removed = links + await PurgeBuiltAsync(db, transaction, Database.Live, token);
         await transaction.CommitAsync(token);
         return removed;
     }

@@ -153,7 +153,7 @@ export const readCore = cache(async <T>(path: string): Promise<T | null> => {
   return (await response.json()).data;
 });
 
-export const pathOf = (node: { kind: "personne" | "organisme"; id: string }) => `/${node.kind === "personne" ? "personnes" : "organisations"}/${node.id}`;
+export const pathOf = (node: Pick<Node, "kind" | "id">) => `/${{ personne: "personnes", organisme: "organisations", "activité": "preuves" }[node.kind]}/${node.id}`;
 
 export const isId = (id: string) => /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id);
 

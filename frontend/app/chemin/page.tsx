@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { FileText, Route } from "lucide-react";
 import { EpisodeRows } from "@/components/episodes";
 import { Results } from "@/components/results";
-import { isId, pathOf, readCore, showDay, type Found, type Node, type Path } from "@/lib/core";
+import { capital, isId, pathOf, readCore, showDate, showDay, type Found, type Node, type Path } from "@/lib/core";
 
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
 
@@ -40,6 +40,29 @@ function Tie({ step, tie }: { step: Path["steps"][number]; tie: Path["steps"][nu
   );
 }
 
+function Shared({ step, shared }: { step: Path["steps"][number]; shared: Path["steps"][number]["shared"][number] }) {
+  const years = [...new Set([shared.first, shared.last].map((on) => on?.slice(0, 4)).filter(Boolean))].join(" à ");
+  const more = shared.total - shared.activities.length;
+  return (
+    <section>
+      <h3>{capital(shared.kind)}{shared.total > 1 && ` : ${shared.total.toLocaleString("fr-FR")} en commun`}{years && shared.total > 1 && `, ${years}`}</h3>
+      {shared.level === "probable" && <p className="doubt"><strong>Lien probable.</strong> Le rattachement d’une des deux fiches n’est pas certain.</p>}
+      <ul className="hierarchy">
+        {shared.activities.map((activity) => (
+          <li key={activity.id}>
+            <strong>{capital(activity.title)}</strong>
+            <p className="note">{activity.date ? capital(showDate(activity.date)) : "Date non publiée"}</p>
+            {activity.fromRoles.length > 0 && <p>{step.from.name} : {activity.fromRoles.join(", ")}</p>}
+            {activity.toRoles.length > 0 && <p>{step.to.name} : {activity.toRoles.join(", ")}</p>}
+            <p className="proof-links"><FileText size={15} aria-hidden="true" /><Link className="text-link" href={`/preuves/${activity.id}`} prefetch={false}>Pièce<span className="visually-hidden"> : {activity.title}</span></Link></p>
+          </li>
+        ))}
+      </ul>
+      {more > 0 && <p className="note">Et {more.toLocaleString("fr-FR")} autre{more > 1 && "s"}.</p>}
+    </section>
+  );
+}
+
 export default async function PathPage(props: Props) {
   const { path, chosen, q } = await read(props);
   const { from, to, steps } = path;
@@ -51,7 +74,7 @@ export default async function PathPage(props: Props) {
       <header className="page-heading">
         <div className="overline"><Route size={18} aria-hidden="true" /> Chemin entre deux fiches</div>
         <h1>{chosen ? `De ${from.name} à ${to.name}` : `Depuis ${from.name}`}</h1>
-        <p>Le plus court chemin, en quatre liens au plus. Les fiches reliées à plus de 200 autres, comme un ministère ou une grande commission, ne servent pas d’étape. Les participations financières ne comptent pas. Un lien ne prouve pas que deux personnes se connaissent.</p>
+        <p>Le plus court chemin, en quatre liens au plus. Une fiche reliée à plus de 200 autres par un même type de lien, comme un ministère à ses agents, ne sert pas d’étape par ce type. Une activité qui réunit plus de 20 fiches, comme la plupart des scrutins, ne compte pas. Les participations financières ne comptent pas. Un lien ne prouve pas que deux personnes se connaissent.</p>
       </header>
       <form className="search-form" action="/chemin" method="get" role="search">
         <input type="hidden" name="de" value={from.id} />
@@ -73,6 +96,7 @@ export default async function PathPage(props: Props) {
               {step.episodes.length > 0 && <EpisodeRows episodes={step.episodes} people />}
               {step.total > step.episodes.length && <p className="note">Et {step.total - step.episodes.length} autre{step.total - step.episodes.length > 1 && "s"} sur la fiche.</p>}
               {step.ties.length > 0 && <ul className="hierarchy">{step.ties.map((tie) => <Tie step={step} tie={tie} key={tie.proof + tie.upward} />)}</ul>}
+              {step.shared.map((shared) => <Shared step={step} shared={shared} key={shared.kind} />)}
             </li>
           ))}
         </ol>

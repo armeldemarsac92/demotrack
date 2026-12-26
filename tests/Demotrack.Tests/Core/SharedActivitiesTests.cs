@@ -124,6 +124,30 @@ public sealed class SharedActivitiesTests
     }
 
     [Fact]
+    public async Task AnOlderActivityWithdrawnIsNoLongerCounted()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await DeliverAsync(fixture, Concerts);
+        await Withdrawals.WithdrawAsync(fixture.Database.Source, "musique", "c1", "Demande reçue.", fixture.Clock.Now, default);
+        Assert.DoesNotContain(await fixture.ReadAsync<string>(Read), link => link.Contains("2019") || link.Contains("chanteuse"));
+        await fixture.BuildAsync();
+        Assert.Contains("concert | Alix Fictive | cheffe | 1 | 2021 | 2021 | c2 | établi", await fixture.ReadAsync<string>(Read));
+    }
+
+    [Fact]
+    public async Task ABaseFromAnOlderVersionStillAcceptsAWithdrawal()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await DeliverAsync(fixture, Concerts);
+        await using (var db = await fixture.Database.Source.OpenConnectionAsync())
+            await db.ExecuteAsync("ALTER TABLE live.edge DROP COLUMN activity_id, DROP COLUMN recent, DROP COLUMN from_crowded, DROP COLUMN to_crowded, DROP COLUMN shared, DROP COLUMN from_roles, DROP COLUMN to_roles, DROP COLUMN level");
+        await Demotrack.Core.Database.PrepareAsync(fixture.Database.Source, default);
+        await Withdrawals.WithdrawAsync(fixture.Database.Source, "musique", "c1", "Demande reçue.", fixture.Clock.Now, default);
+        await fixture.BuildAsync();
+        Assert.Equal(3, (await fixture.ReadAsync<string>(Read)).Length);
+    }
+
+    [Fact]
     public async Task ALinkIsOnlyAsSureAsBothCards()
     {
         await using var fixture = await Fixture.CreateAsync();
