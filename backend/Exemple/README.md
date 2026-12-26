@@ -14,6 +14,7 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Historique SIRENE : douze organismes, dont Orange, Engie et le Crédit du Nord.
 - Scrutins de l'Assemblée : cinq, dont celui du 3 juillet 2012, où Marie-Arlette Carlotti figure parmi les non-votants.
 - Textes de loi : deux, dont la loi du 28 avril 2025 sur la sûreté dans les transports, présentée par Philippe Tabarot et rapportée par Nadine Bellurot.
+- Registre des déports : les deux décrets de Sébastien Lecornu, avec leur texte.
 - Amendements : trois, dont un du Gouvernement et un de Dominique Voynet, avec les textes qu'ils modifient.
 - Scrutins du Sénat : deux, dont un où le résultat et la liste des noms diffèrent d'une voix.
 - Conseillers régionaux : trois élus réels du Répertoire national, sans leur date de naissance, dont deux d'Île-de-France présents aussi dans la liste de la région.

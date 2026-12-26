@@ -72,6 +72,12 @@ internal sealed partial class Jorf : Source
             yield break;
         foreach (var row in JorfPowers.Read(new(id, textId, title, null, null, published, lines)))
             yield return row;
+        // Le registre des déports donne le numéro du décret, pas son article.
+        if (Deports.Number(title) is { } number)
+            yield return new Activity(id, id, string.Join(' ', lines) is { Length: > 600 } full ? full[..600] + " …" : string.Join(' ', lines), Deports.Article, title)
+            {
+                Starts = SourceDate.Parse(published), Details = new Dictionary<string, string> { ["numéro"] = number, ["texte"] = textId, ["page"] = $"https://www.legifrance.gouv.fr/jorf/article_jo/{id}" }
+            };
         if (!JorfActs.NamesSomeone(act.Attribute("nature")?.Value, title, lines))
         {
             foreach (var row in JorfCited.Read(new(id, textId, title, Nor(), Known(act.Attribute("date_signature")?.Value), published, lines), lines, cited[textId]))

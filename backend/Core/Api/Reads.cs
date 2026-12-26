@@ -38,7 +38,9 @@ internal sealed record EpisodeShown(Guid Id, string Kind, string Title, Referenc
 internal sealed record MatchShown(string Source, string Name, string Level, string[] Reasons);
 internal sealed record HomonymShown(Guid Id, string Name, EpisodeShown? Latest);
 internal sealed record PersonShown(Guid Id, string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden,
-    MatchShown[] Matches, HomonymShown[] Homonyms, bool Votes, bool Amendments, bool Questions, EpisodeShown[] Episodes);
+    MatchShown[] Matches, HomonymShown[] Homonyms, bool Votes, bool Amendments, bool Questions, RecusalShown[] Recusals, EpisodeShown[] Episodes);
+// Un sujet dont un ministre s'est écarté par décret. Ended : le décret qui y a mis fin.
+internal sealed record RecusalShown(Guid Id, string Title, string Office, string Text, DateShown? Signed, DateShown? End, string? Ended, string Url, string? Missing);
 // Une administration placée sous l'autorité d'un ministre, et chaque décret qui le dit.
 internal sealed record Authority(Guid Id, string Name, Succession[] Acts);
 internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? SectorLevel, string? SectorReason, Guid? SectorProof, string? Siren, string? SirenLevel, Guid? SirenProof, Reference[] SameLegalUnit, bool Identified, bool Overridden, string[] Names,
@@ -115,6 +117,7 @@ internal static class Reads
         string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision);
     private sealed record ListingRow(string File, string Sha256, string Source, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string Excerpt, string Level, bool Namesake, Guid OrgId, string Org,
         string Label, string? Siren, DateOnly From, DateOnly To, string? FirstFile, string? FirstSha256);
+    private sealed record RecusalRow(Guid Id, string Title, string Office, string Text, string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision, string? EndsRaw, DateOnly? EndsOn, string? EndsPrecision, string? Ended, string Url, string? Missing);
     private sealed record PersonRow(string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden);
     private sealed record OrgRow(string Name, string? Kind, string? Sector, string? SectorLevel, string? SectorReason, Guid? SectorProof, string? Siren, bool Identified, bool Overridden, bool Deduced, long Total, Array? Names);
 
@@ -143,6 +146,11 @@ internal static class Reads
             """, new { id }, cancellationToken: token));
         return new(id, person.Name, person.GivenNames, person.FamilyName, person.UsageName, person.Level, person.Overridden,
             [.. matches.Select(m => new MatchShown(m.Item1, m.Item2, m.Item3, m.Item4))], [.. homonyms.Select(h => new HomonymShown(h.Id, h.Name, latest.GetValueOrDefault(h.Id)))], votes, amendments, questions,
+            [.. (await db.QueryAsync<RecusalRow>(new CommandDefinition($"""
+                SELECT a.id, a.title, t.value AS office, a.excerpt AS text, a.starts_raw AS startsRaw, a.starts_on AS startsOn, a.starts_precision AS startsPrecision, a.ends_raw AS endsRaw, a.ends_on AS endsOn, a.ends_precision AS endsPrecision,
+                    a.details->>'fin' AS ended, a.details->>'page' AS url, a.details->>'sans_article' AS missing
+                FROM ({Votes.Taken($"'{Deports.Minister}'")}) t JOIN core.activity a ON a.id = t.activity_id ORDER BY a.starts_on DESC, a.record_key DESC
+                """, new { id }, cancellationToken: token))).Select(r => new RecusalShown(r.Id, r.Title, r.Office, r.Text, Date(r.StartsRaw, r.StartsOn, r.StartsPrecision), Date(r.EndsRaw, r.EndsOn, r.EndsPrecision), r.Ended, r.Url, r.Missing))],
             await EpisodesAsync(db, "WHERE e.person_id = @id ORDER BY coalesce(e.starts_on, e.last_seen) DESC, e.title, e.id", new { id }, token));
 
         static string Any(string roles) => $"EXISTS (SELECT FROM core.participation t WHERE t.person_id = ANY (ARRAY(SELECT mention_id FROM {Live}.person_member WHERE person_id = @id)) AND t.role IN ({roles}) AND t.{Ballots.Published})";

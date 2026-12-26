@@ -33,6 +33,7 @@ const uses: Record<string, string> = {
   marches: "Les marchés publics, avec leur acheteur, leurs titulaires, leur montant et leurs modifications, tels que publiés. Les fichiers récents ne donnent que le numéro SIRET : un numéro faux n’est rattaché à aucun organisme.",
   "senat-amendements": "Les amendements déposés depuis 2001, avec leur auteur, leurs cosignataires et le texte visé. Ceux du Gouvernement ne sont attribués à personne. Le Sénat ne nomme plus l’auteur d’un amendement retiré avant la séance.",
   "senat-scrutins": "Les scrutins publics depuis octobre 2006, avec la position de chaque sénateur. Le Sénat ne dit pas sur quel texte porte un scrutin : nous le rattachons quand son intitulé cite le titre d’un seul texte.",
+  deports: "Les décrets qui écartent un ministre d’un sujet pour prévenir un conflit d’intérêts, d’après le registre du Premier ministre, depuis juin 2017.",
   "assemblee-questions": "Les questions des députés au Gouvernement depuis juin 2017, avec le ministre interrogé, le sujet et la date de la réponse. Leur texte se lit sur le site officiel.",
   "senat-questions": "Les questions des sénateurs au Gouvernement depuis 1978, avec le ministre interrogé, le sujet et la date de la réponse. Leur texte se lit sur le site officiel.",
   jorf: "Les nominations publiées, avec leur date et le texte exact. Les décrets d’attributions, qui placent des administrations sous l’autorité d’un ministre.",
