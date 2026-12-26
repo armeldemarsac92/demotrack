@@ -30,7 +30,7 @@ export type Person = {
   id: string; name: string; givenNames: string; familyName: string; usageName: string | null; level: Level; overridden: boolean;
   matches: { source: string; name: string; level: Level; reasons: string[] }[];
   homonyms: { id: string; name: string; latest: Episode | null }[];
-  votes: boolean; amendments: boolean; questions: boolean; presences: boolean;
+  votes: boolean; amendments: boolean; questions: boolean; presences: boolean; colleagues: boolean;
   recusals: Recusal[];
   episodes: Episode[];
 };
@@ -88,6 +88,8 @@ export type Questions = {
   items: { id: string; key: string; number: string; title: string; type: string | null; theme: string | null; minister: string | null; asked: PartialDate | null; closed: PartialDate | null; status: string | null; waiting: boolean; days: number | null; source: string; url: string }[];
   files: FileRead[];
 };
+// from et to : la période où les deux fonctions sont sûrement exercées ensemble. total : les collègues possibles, dont les premiers seulement sont donnés.
+export type Colleagues = { workplaces: { organization: Reference; mine: Episode[]; total: number; colleagues: { theirs: Episode; from: string; to: string }[] }[] };
 // year : null quand la date publiée est impossible. median : le montant du milieu, pour les marchés.
 export type Year = { year: number | null; count: number; median: number | null };
 // declared et served : les totaux. targets : des catégories de responsables, jamais des personnes.
