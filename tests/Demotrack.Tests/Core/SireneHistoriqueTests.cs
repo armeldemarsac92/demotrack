@@ -45,7 +45,7 @@ public sealed class SireneHistoriqueTests
         var edge = Assert.Single(Edges.Build([], [], facts, id => id, siren => cards[siren]));
         Assert.Equal(("succession", cards[SocieteGenerale], cards[CreditDuNord], new DateOnly(2023, 1, 1)), (edge.Kind, edge.From, edge.To, edge.Start));
         // Sans cessation, la vente d'établissements ne relie rien.
-        Assert.Empty(Edges.Build([], [], facts.Where(f => f.Kind != SireneHistorique.Closing), id => id, siren => cards[siren]));
+        Assert.Empty(Edges.Build([], [], facts.Where(f => f.Kind != Claim.Closing), id => id, siren => cards[siren]));
     }
 
     // L'annuaire donne à un service du ministère de la Justice le SIREN de l'Inspection.
