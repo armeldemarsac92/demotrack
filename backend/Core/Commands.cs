@@ -1,6 +1,7 @@
 using Demotrack.Core.Api;
 using Demotrack.Core.Build;
 using Demotrack.Core.Collect;
+using Demotrack.Core.Llm;
 using Demotrack.Core.Reading;
 using Demotrack.Core.Sources;
 
@@ -27,9 +28,10 @@ internal static class Commands
         {
             case ["fetch", ..]:
                 var chosen = Registry.Sources.Where(s => args.Length == 1 || s.Name == args[1]).ToArray();
-                if (args.Length == 2 && chosen.Length == 0)
+                var asks = args.Length == 1 || args[1] == "llm";
+                if (chosen.Length == 0 && !asks)
                 {
-                    Console.Error.WriteLine($"Source inconnue : {args[1]}. Sources : {string.Join(", ", Registry.Sources.Select(s => s.Name))}.");
+                    Console.Error.WriteLine($"Source inconnue : {args[1]}. Sources : {string.Join(", ", Registry.Sources.Select(s => s.Name).Append("llm"))}.");
                     return 2;
                 }
                 using (var client = Fetcher.Client(configuration))
@@ -47,6 +49,10 @@ internal static class Commands
                             (reading.Error is null ? "" : $". ÉCHEC : {reading.Error}"));
                     if (chosen.Any(s => s.Name == "jorf"))
                         Console.Write(await JorfActs.WorkloadAsync(database, stop.Token));
+                    if (asks && OpenAi.Create(client, configuration) is { } llm)
+                        Console.WriteLine((await Sectors.AskAsync(database, llm, TimeProvider.System, stop.Token)).Report());
+                    else if (args.Length == 2 && asks)
+                        Console.WriteLine("LLM : aucune clé, rien n'est envoyé.");
                     return results.Any(r => r.Error is not null) || readings.Any(r => r.Error is not null) ? 1 : 0;
                 }
             case ["serve"]:

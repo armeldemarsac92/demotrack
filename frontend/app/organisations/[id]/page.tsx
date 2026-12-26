@@ -73,6 +73,7 @@ export default async function OrganizationPage(props: Props) {
             {organization.sirenProof && <>{" · "}<Proofs ids={[organization.sirenProof]} about={`SIREN ${siren}`} /></>}
           </p>
         )}
+        {organization.sector && <p>Secteur {organization.sector}, {organization.sectorLevel === "probable" && "probable : "}{organization.sectorReason}{organization.sectorProof && <>{" · "}<Proofs ids={[organization.sectorProof]} about={`secteur ${organization.sector}`} /></>}</p>}
         {association && (
           <p>
             Association n° {association.number}{association.created && `, créée le ${showDay(association.created)}`}{association.closed && `, dissoute le ${showDay(association.closed)}`}.

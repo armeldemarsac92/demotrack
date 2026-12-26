@@ -10,8 +10,8 @@ internal sealed record NodeShown(string Kind, Guid Id, string Name);
 internal sealed record TieShown(string Kind, bool Upward, DateOnly? On, DateOnly? SeenOn, Guid Proof);
 // Une activité partagée, avec les rôles de chacun. Du côté d'une activité choisie comme départ ou arrivée, les rôles sont vides.
 internal sealed record TakenShown(Guid Id, string Title, DateShown? Date, string[] FromRoles, string[] ToRoles);
-// Les activités d'un même type que partagent deux fiches. Total : leur nombre. First et Last : leurs années. Activities : les plus récentes.
-internal sealed record SharedShown(string Kind, int Total, int? First, int? Last, string Level, TakenShown[] Activities);
+// Les activités d'un même type que partagent deux fiches. Total : leur nombre. First et Last : leurs années. Activities : les plus récentes. Doubts : ce qui rend le lien probable.
+internal sealed record SharedShown(string Kind, int Total, int? First, int? Last, string Level, TakenShown[] Activities, Doubt[] Doubts);
 // Total : les fonctions qui relient ces deux fiches. Episodes : les plus récentes.
 internal sealed record StepShown(NodeShown From, NodeShown To, int Total, EpisodeShown[] Episodes, TieShown[] Ties, SharedShown[] Shared);
 // Un type de lien présent dans les données. Chosen : le chemin peut passer par lui.
@@ -117,16 +117,18 @@ internal static class Paths
             GROUP BY a.id, a.kind, a.title, a.starts_raw, a.starts_on, a.starts_precision, a.record_key, p.title HAVING count(DISTINCT c.id) = 2 OR a.id = ANY (@pair)
             ORDER BY a.starts_on DESC NULLS LAST, a.record_key DESC, a.id
             """, new { a, b, pair = new[] { a, b }, ids = ties.SelectMany(t => (Guid[])t.Recent!).Append(a).Append(b).ToArray() }, cancellationToken: token))).ToArray();
-        return [.. taken.Where(t => t.Id == a || t.Id == b).Select(t => new SharedShown(t.Kind, 1, t.StartsOn?.Year, t.StartsOn?.Year, t.Sure ? "établi" : "probable", [Shown(t)])),
+        var doubts = await Doubts.ReadAsync(db, taken.Select(t => t.Id), [a, b], token);
+        return [.. taken.Where(t => t.Id == a || t.Id == b).Select(t => new SharedShown(t.Kind, 1, t.StartsOn?.Year, t.StartsOn?.Year, t.Sure ? "établi" : "probable", [Shown(t)], t.Sure ? [] : Why([t.Id]))),
             .. ties.Select(Within).Where(t => t.Activities.Length > 0)];
 
         SharedShown Within(TieRow tie)
         {
             var years = ((int[])tie.Years).Zip((int[])tie.Counts!).Where(y => wanted.Fits(y.First)).ToArray();
             var dated = years.Where(y => y.First > 0).Select(y => (int?)y.First).ToArray();
-            return new(tie.Kind, years.Sum(y => y.Second), dated.Min(), dated.Max(), tie.Level!,
-                [.. taken.Where(t => ((Guid[])tie.Recent!).Contains(t.Id) && wanted.Fits(t.StartsOn?.Year)).Take(MostActivities).Select(Shown)]);
+            var shown = taken.Where(t => ((Guid[])tie.Recent!).Contains(t.Id) && wanted.Fits(t.StartsOn?.Year)).Take(MostActivities).ToArray();
+            return new(tie.Kind, years.Sum(y => y.Second), dated.Min(), dated.Max(), tie.Level!, [.. shown.Select(Shown)], tie.Level == "probable" ? Why(shown.Select(t => t.Id)) : []);
         }
+        Doubt[] Why(IEnumerable<Guid> activities) => [.. activities.SelectMany(id => doubts[id]).DistinctBy(d => d.Id)];
         static TakenShown Shown(TakenRow t) => new(t.Id, t.Title, t.StartsOn is { } on ? new(t.StartsRaw, on, t.StartsPrecision!) : null, (string[])t.FromRoles, (string[])t.ToRoles);
     }
 

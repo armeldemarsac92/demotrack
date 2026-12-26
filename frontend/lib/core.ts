@@ -25,7 +25,7 @@ export type Person = {
   episodes: Episode[];
 };
 export type Organization = {
-  id: string; name: string; kind: string | null; sector: string | null; siren: string | null; sirenLevel: Level | null; sirenProof: string | null; sameLegalUnit: Reference[]; identified: boolean; overridden: boolean; names: string[];
+  id: string; name: string; kind: string | null; sector: string | null; sectorLevel: Level | null; sectorReason: string | null; sectorProof: string | null; siren: string | null; sirenLevel: Level | null; sirenProof: string | null; sameLegalUnit: Reference[]; identified: boolean; overridden: boolean; names: string[];
   parents: Link[]; children: Link[]; formerParents: FormerLink[]; formerChildren: FormerLink[]; association: { id: string; number: string; created: string | null; closed: string | null } | null; formerNames: { id: string; name: string; from: string | null; until: string }[]; replaces: Succession[]; replacedBy: Succession[];
   listed: { from: string; to: string; current: boolean; proofs: string[] } | null; total: number; episodes: Episode[];
 };
@@ -34,7 +34,7 @@ export type Evidence = {
   statement: { kind: string; from: Reference; to: Reference; start: string | null } | null;
   renaming: { name: string; next: string; until: string } | null;
   registration: { organization: { id: string; name: string }; association: { number: string; created: string | null; closed: string | null } } | null;
-  listing: { organization: Reference; label: string; siren: string | null; from: string; to: string; first: { on: string; file: string; sha256: string } | null } | null;
+  listing: { organization: Reference; label: string; siren: string | null; from: string; to: string; first: { on: string; file: string; sha256: string } | null; namesake: boolean } | null;
   activity: { kind: string; title: string; date: PartialDate | null } | null;
 };
 // Un scrutin. published : le compte annoncé. named : le nombre de votants nommés.
@@ -52,7 +52,7 @@ export type Carrier = { official: string; person: Reference | null; role: string
 // amendments : le nombre d'amendements par sort publié.
 export type Bill = {
   bill: BillListed; url: string; lawUrl: string | null; sponsors: Carrier[]; locator: string; files: FileRead[];
-  steps: { key: string; stage: string; chamber: string | null; title: string; date: PartialDate | null; outcome: string | null; body: string | null; url: string | null; carriers: Carrier[] }[];
+  steps: { id: string; key: string; stage: string; chamber: string | null; title: string; date: PartialDate | null; outcome: string | null; body: string | null; url: string | null; carriers: Carrier[] }[];
   ballots: { key: string; number: string; title: string; date: PartialDate | null; outcome: string | null; source: string }[];
   amendments: { source: string; status: string | null; count: number }[];
 };
@@ -72,8 +72,8 @@ export type Amendments = {
 export type Year = { year: number | null; count: number; median: number | null };
 // declared et served : les totaux. targets : des catégories de responsables, jamais des personnes.
 export type Lobbies = {
-  name: string; declared: number; served: number; years: Year[]; clients: { id: string; name: string; actions: number }[];
-  items: { key: string; subject: string; from: PartialDate | null; to: PartialDate | null; declarants: Reference[]; clients: Reference[]; own: boolean; targets: string[]; decisions: string[]; actions: string[]; url: string }[];
+  name: string; declared: number; served: number; years: Year[]; clients: { id: string; name: string; actions: number; doubt: string[] | null }[];
+  items: { id: string; key: string; subject: string; from: PartialDate | null; to: PartialDate | null; declarants: Reference[]; clients: Reference[]; own: boolean; targets: string[]; decisions: string[]; actions: string[]; url: string; doubts: Doubt[] }[];
   files: FileRead[];
 };
 // awarded et won : les totaux. id : null quand aucune fiche ne porte ce numéro.
@@ -87,7 +87,7 @@ export type Contracts = {
   files: FileRead[];
 };
 // name : le nom écrit dans le dépôt. closed : la clôture de l'exercice.
-export type Account = { name: string; closed: PartialDate; source: string; url: string; locator: string };
+export type Account = { id: string; name: string; closed: PartialDate; source: string; url: string; locator: string };
 export type Accounts = { items: Account[]; files: FileRead[] };
 // steps : vide quand aucun chemin n'est trouvé. total : les fonctions qui relient les deux fiches, episodes : les plus récentes.
 export type Node = { kind: "personne" | "organisme" | "activité"; id: string; name: string };
@@ -96,13 +96,15 @@ export type Path = {
   steps: {
     from: Node; to: Node; total: number; episodes: Episode[]; ties: { kind: string; upward: boolean; on: string | null; seenOn: string | null; proof: string }[];
     // Les activités partagées, par type. total : leur nombre. activities : les plus récentes. Les rôles sont vides du côté d'une activité.
-    shared: { kind: string; total: number; first: number | null; last: number | null; level: string; activities: { id: string; title: string; date: PartialDate | null; fromRoles: string[]; toRoles: string[] }[] }[];
+    shared: { kind: string; total: number; first: number | null; last: number | null; level: string; activities: { id: string; title: string; date: PartialDate | null; fromRoles: string[]; toRoles: string[] }[]; doubts: Doubt[] }[];
   }[];
   // Les types de lien présents dans les données. chosen : le chemin peut passer par eux.
   kinds: { kind: string; chosen: boolean }[];
 };
 // Les liens d'un même type entre deux fiches. first et last : leurs années. proof : la pièce la plus récente.
-export type LinkBy = { kind: string; total: number; first: number | null; last: number | null; level: string; proof: string };
+// Une fiche dont le rattachement à une pièce n'est que probable, et pourquoi.
+export type Doubt = { id: string; name: string; reasons: string[] };
+export type LinkBy = { kind: string; total: number; first: number | null; last: number | null; level: string; proof: string; doubts: Doubt[] };
 // total : les fiches reliées par ce type. items : les plus reliées, ou une page quand un seul type est demandé.
 export type Links = { card: Node; groups: { kind: string; total: number; items: { card: Node; link: LinkBy }[] }[]; kinds: Path["kinds"] };
 export type Common = { from: Node; to: Node; direct: Path["steps"][number]; total: number; items: { card: Node; from: LinkBy[]; to: LinkBy[] }[]; kinds: Path["kinds"] };

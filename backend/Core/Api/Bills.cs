@@ -10,7 +10,7 @@ internal sealed record BillListed(string Key, string Title, string? Procedure, D
 internal sealed record BillsShown(long Total, BillListed[] Items, FileRead[] Files);
 // Person est vide quand aucune fiche ne porte l'identifiant.
 internal sealed record Carrier(string Official, Reference? Person, string Role);
-internal sealed record ActShown(string Key, string Stage, string? Chamber, string Title, DateShown? Date, string? Outcome, string? Body, string? Url, Carrier[] Carriers);
+internal sealed record ActShown(Guid Id, string Key, string Stage, string? Chamber, string Title, DateShown? Date, string? Outcome, string? Body, string? Url, Carrier[] Carriers);
 internal sealed record BallotListed(string Key, string Number, string Title, DateShown? Date, string? Outcome, string Source);
 internal sealed record AmendmentCount(string Source, string? Status, long Count);
 internal sealed record BillShown(BillListed Bill, string Url, string? LawUrl, Carrier[] Sponsors, ActShown[] Steps, BallotListed[] Ballots, AmendmentCount[] Amendments, string Locator, FileRead[] Files);
@@ -70,7 +70,7 @@ internal static class Bills
             GROUP BY 1, 2 ORDER BY 1, 3 DESC, 2
             """, new { texts = Cited(s => s.Texts), bill.Senate }, cancellationToken: token))).ToArray();
         return new(Listed(bill), bill.Url, bill.LawUrl, [.. carriers[bill.Id]],
-            [.. steps.Select(s => new ActShown(s.Key, s.Stage, s.Chamber, s.Title, Date(s.StartsRaw, s.StartsOn, s.StartsPrecision), s.Status, s.Body, s.Url, [.. carriers[s.Id]]))],
+            [.. steps.Select(s => new ActShown(s.Id, s.Key, s.Stage, s.Chamber, s.Title, Date(s.StartsRaw, s.StartsOn, s.StartsPrecision), s.Status, s.Body, s.Url, [.. carriers[s.Id]]))],
             [.. ballots.Select(b => new BallotListed(b.Key, b.Number, b.Title, Date(b.StartsRaw, b.StartsOn, b.StartsPrecision), b.Status, b.Source))],
             [.. amendments.Select(a => new AmendmentCount(a.Source, a.Status, a.Count))], bill.Locator,
             await Amendments.FilesAsync(db, ballots.Select(b => b.DocumentId).Concat(amendments.SelectMany(a => a.Documents)).Append(bill.DocumentId).Distinct().ToArray(), token));
