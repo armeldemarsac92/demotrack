@@ -5,6 +5,7 @@ using Npgsql;
 namespace Demotrack.Core.Api;
 
 internal sealed record PresenceShown(Guid Id, string Title, DateShown? Date, string Presence, Reference? Body, string Source);
+// Id : la ligne de cette personne dans la liste.
 // Present, Excused, Absent : ce que disent les listes publiées. Held : les réunions tenues par les mêmes organes entre la première et la dernière liste. Listed : celles dont la liste est publiée.
 internal sealed record PresencesShown(string Name, long Total, long Present, long Excused, long Absent, long Held, long Listed, PresenceShown[] Items, FileRead[] Files);
 
@@ -21,7 +22,7 @@ internal static class Presences
             return null;
         var rows = (await db.QueryAsync<Row>(new CommandDefinition($"""
             WITH taken AS MATERIALIZED ({Votes.Taken(Roles)}),
-            met AS MATERIALIZED (SELECT a.id, a.record_key, a.title, a.starts_raw, a.starts_on, a.starts_precision, a.source, a.details, t.role, (SELECT b.org_id FROM core.participation b WHERE b.activity_id = a.id AND b.role = '{ReunionsAssemblee.Body}' LIMIT 1) AS body
+            met AS MATERIALIZED (SELECT t.id, a.record_key, a.title, a.starts_raw, a.starts_on, a.starts_precision, a.source, a.details, t.role, (SELECT b.org_id FROM core.participation b WHERE b.activity_id = a.id AND b.role = '{ReunionsAssemblee.Body}' LIMIT 1) AS body
                 FROM taken t JOIN core.activity a ON a.id = t.activity_id),
             matched AS MATERIALIZED (SELECT * FROM met WHERE {Wanted.Matches($"concat_ws(' ', title, details->>'{ReunionsAssemblee.Agenda}')", "starts_on")}),
             span AS (SELECT body, min(starts_on) AS first, max(starts_on) AS last FROM matched GROUP BY body),

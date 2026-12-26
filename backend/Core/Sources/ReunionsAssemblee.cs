@@ -58,14 +58,15 @@ internal sealed class ReunionsAssemblee : Source
             yield break;
         var sitting = Text(meeting, "@xsi:type") == "seance_type";
         var agenda = Assemblee.Each(Assemblee.Child(meeting, "ODJ", "convocationODJ", "item"), "").Select(i => i.Item.ToString().Trim())
-            .Concat(Assemblee.Each(Assemblee.Child(meeting, "ODJ", "pointsODJ", "pointODJ"), "").Select(p => Text(p.Item, "objet"))).OfType<string>().Where(t => t.Length > 0).Distinct().ToArray();
+            .Concat(Assemblee.Each(Assemblee.Child(meeting, "ODJ", "pointsODJ", "pointODJ"), "").Select(p => Text(p.Item, "objet"))).OfType<string>().Select(t => t.TrimStart(' ', '-', '–', '•')).Where(t => t.Length > 0).Distinct().ToArray();
         // Une réunion annulée n'a ni présents ni absents. Une liste où personne n'est présent n'a pas été remplie : elle ne dit rien.
         var listed = Assemblee.Each(Assemblee.Child(meeting, "participants", "participantsInternes", "participantInterne"), "").Select(p => (Actor: Text(p.Item, "acteurRef"), Presence: Text(p.Item, "presence"))).ToArray();
         var published = status == Held && listed.Any(p => p.Presence == Present);
         // Un député de deux commissions réunies ensemble y figure deux fois. Présent pour l'une, il l'est.
         var attendance = published ? listed.GroupBy(p => p.Actor).Select(g => (Actor: g.Key, Presence: new[] { Present, Excused, Absent }.FirstOrDefault(s => g.Any(p => p.Presence == s)))) : [];
         var locator = $"{file}, {id}";
-        var title = agenda.FirstOrDefault() ?? (sitting ? "Séance publique" : "Réunion sans ordre du jour publié");
+        // « Nomination de rapporteurs sur : » se lit avec la ligne suivante.
+        var title = agenda is [var first, var next, ..] && first.EndsWith(':') ? $"{first} {next}" : agenda.FirstOrDefault() ?? (sitting ? "Séance publique" : "Réunion sans ordre du jour publié");
         var activity = new Activity(id, locator, $"{(sitting ? "Séance" : "Réunion")} du {start[..10]} ({status}) : {string.Join(" ; ", agenda)}", Kind, title)
         {
             Starts = SourceDate.Parse(start), Status = status,

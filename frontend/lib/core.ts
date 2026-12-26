@@ -40,7 +40,7 @@ export type Evidence = {
   renaming: { name: string; next: string; until: string } | null;
   registration: { organization: { id: string; name: string }; association: { number: string; created: string | null; closed: string | null } } | null;
   listing: { organization: Reference; label: string; siren: string | null; from: string; to: string; first: { on: string; file: string; sha256: string } | null; namesake: boolean } | null;
-  activity: { kind: string; title: string; date: PartialDate | null } | null;
+  activity: { id: string; kind: string; title: string; date: PartialDate | null; person: Reference | null; role: string | null } | null;
 };
 // Un scrutin. published : le compte annoncé. named : le nombre de votants nommés.
 export type Ballot = {

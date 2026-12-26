@@ -363,6 +363,6 @@ test("voir à quelles réunions une députée est présente, sans confondre avec
   await expect(page.getByRole("link", { name: "Commission des affaires sociales" }).first()).toBeVisible();
   await expect(page.getByText("ont tenu 3 réunions. La liste est publiée pour 2, soit 67 %.")).toBeVisible();
   await fitsTheScreen(page);
-  await page.getByRole("link", { name: /^Pièce/ }).first().click();
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.getByRole("listitem").filter({ hasText: "Absent" }).getByRole("link", { name: /^Pièce/ }).click();
+  await expect(page.getByText("Dominique Voynet : absent.")).toBeVisible();
 });
