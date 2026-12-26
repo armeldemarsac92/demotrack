@@ -116,6 +116,7 @@ export default async function MethodPage() {
             <dl className="definitions">
               <div><dt>Une fiche n’est jamais complète</dt><dd>Elle montre ce que disent les documents lus. Une fonction absente n’est pas une fonction cachée.</dd></div>
               <div><dt>Une date manquante reste manquante</dt><dd>Une personne qui disparaît d’un annuaire n’a pas forcément quitté son poste. Sans document qui atteste la fin, nous écrivons « fin inconnue ».</dd></div>
+              <div><dt>Un passage entre public et privé se lit dans les dates</dt><dd>Il n’est cité que si les dates donnent l’ordre des deux fonctions. Il reste « probable » quand la fin de la première n’est pas écrite, ou quand un organisme n’est relié que par son nom. Le répertoire des représentants d’intérêts ne date pas les personnes : l’ordre reste alors inconnu.</dd></div>
               <div><dt>Les déclarations engagent leur auteur</dt><dd>Les activités déclarées à la HATVP sont reprises telles quelles, fautes de frappe comprises.</dd></div>
               {figures && <div><dt>Certains organismes ne sont qu’un nom</dt><dd>{number.format(figures.unidentified)} organismes cités dans une déclaration ou un acte ne sont pas encore reliés à un référentiel officiel. Un même organisme peut donc avoir plusieurs fiches.</dd></div>}
             </dl>

@@ -354,6 +354,17 @@ test("trouver le chemin entre deux personnes, chaque étape avec sa période et 
   await expect(page.getByRole("link", { name: /officiel/ }).first()).toBeVisible();
 });
 
+test("lister les personnes passées par un cabinet et par le lobbying, avec leurs pièces", async ({ page }) => {
+  await page.goto("/passages");
+  await expect(page.getByRole("heading", { level: 1, name: "Passages entre public et privé" })).toBeVisible();
+  await page.getByRole("link", { name: "Cabinet et lobbying" }).click();
+  const passage = page.getByRole("article").first();
+  await expect(passage.getByText("Ordre inconnu")).toBeVisible();
+  await expect(passage.locator("li")).toHaveCount(2);
+  for (const episode of await passage.locator("li").all()) await expect(episode.getByRole("link", { name: /^Pièce/ }).first()).toHaveAttribute("href", /^\/preuves\//);
+  await fitsTheScreen(page);
+});
+
 test("voir à quelles réunions une députée est présente, sans confondre avec ses votes", async ({ page }) => {
   await search(page, "voynet", /Dominique Voynet/i);
   await page.getByRole("link", { name: "Présences" }).click();
