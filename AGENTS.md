@@ -120,6 +120,7 @@ Exemple exécutable, sur population fictive : `docs/prototype-rapprochement.mjs`
 | Corps ou grade | +2,4 | −1,6 |
 | Ministère (préfixe du NOR) ou tutelle | +2,4 | −0,7 |
 | Même organisme | +3 | 0 |
+| Mot commun aux fonctions ou aux organismes | `ln(0,05 / part des mentions qui portent le mot le plus rare)`, de 0 à +4, moins le poids déjà donné par le corps et l'organisme | 0 |
 | Nom composé qui partage un composant, au lieu du même nom | −2,0 | |
 | Une lettre d'écart, au lieu du même nom | −7,4 | |
 | Prénoms secondaires | +4 | −3 |
@@ -127,7 +128,7 @@ Exemple exécutable, sur population fictive : `docs/prototype-rapprochement.mjs`
 | Civilité | 0 | −4 |
 | Date de naissance | +9 | fusion interdite |
 
-Une valeur absente vaut 0. Corps, ministère et date de naissance sont calculés sur les données réelles du 25 décembre 2026 (#365). Les autres poids restent ceux de départ, faute de paires suffisantes ou d'effet favorable. Les recalculer sur les paires déjà liées par identifiant : `ln(m/u)`, où `m` est la fréquence d'accord chez une même personne et `u` chez deux personnes différentes. Un nouvel indice doit améliorer une mesure.
+Une valeur absente vaut 0. Corps, ministère et date de naissance sont calculés sur les données réelles du 25 décembre 2026 (#365). Le mot commun est mesuré sur 151 034 paires d'une même personne et 25 209 paires d'homonymes du Journal officiel (#651). Les autres poids restent ceux de départ, faute de paires suffisantes ou d'effet favorable. Les recalculer sur les paires déjà liées par identifiant : `ln(m/u)`, où `m` est la fréquence d'accord chez une même personne et `u` chez deux personnes différentes. Un nouvel indice doit améliorer une mesure.
 
 Exception faite une fois, dans #525, pour le corps, le ministère et la date de naissance : les paires liées par identifiant portaient trop peu de ministères (33 paires), et leur corps venait souvent du même acte. `m` a été compté sur les paires dont le nom, à lui seul, donne plus de 99,9 % de certitude, sans regarder les autres indices ni le regroupement. Ne pas l'étendre à un autre poids : le programme confirmerait ses propres choix.
 
@@ -153,7 +154,7 @@ Ne jamais écrire une règle pour un scénario particulier. Un cas mal traité s
 - Une valeur absente du texte est effacée. Le reste de la ligne est conservé.
 - Un seul point d'entrée reçoit un article et rend ce JSON. Le LLM doit pouvoir être remplacé sans toucher au reste.
 - L'autorisation d'envoi vaut pour une source entière, jamais article par article.
-- Toute inférence passe par Batch OpenAI. Plafond de 10 $ par jour, vérifié par la somme des coûts du jour.
+- Toute inférence passe par Batch OpenAI. Aucun plafond de dépense (décision d'Armel du 25 décembre 2026) ; le coût de chaque réponse est enregistré.
 
 ## Mesures
 

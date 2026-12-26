@@ -81,7 +81,7 @@ internal sealed class Night(NpgsqlDataSource database, FileStore files, HttpClie
         logger.LogInformation("Nuit terminée en {Duration}.", watch.Elapsed);
     }
 
-    // Relève les réponses, relit les textes qui les attendaient, puis demande ce qui manque : les organismes d'abord, les textes avec le reste de la dépense du jour.
+    // Relève les réponses, relit les textes qui les attendaient, puis demande ce qui manque : les organismes, puis les textes.
     internal static async Task<Asked[]> AskAsync(NpgsqlDataSource database, FileStore files, IEnumerable<Source> sources, IBatchProvider llm, TimeProvider clock, CancellationToken token)
     {
         var batches = new Batches(database, llm, clock);
