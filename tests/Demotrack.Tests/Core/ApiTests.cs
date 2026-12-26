@@ -421,15 +421,6 @@ public sealed class ApiTests
         }
     }
 
-    private sealed class Copy(Source reader, RemoteFile file) : Source
-    {
-        internal override string Name => reader.Name;
-        internal override string License => reader.License;
-        internal override int ReaderVersion => reader.ReaderVersion;
-        internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) => Task.FromResult<IReadOnlyList<RemoteFile>>([file]);
-        internal override IEnumerable<Row> Read(Stream content, Edition edition) => reader.Read(content, edition);
-    }
-
     [Fact]
     public async Task AnOldAddressLeadsToTheCurrentCard()
     {

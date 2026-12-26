@@ -1,0 +1,70 @@
+{
+ "question": {
+  "@xmlns": "http://schemas.assemblee-nationale.fr/referentiel",
+  "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
+  "@xsi:type": "QuestionOrale_Type",
+  "uid": "QANR5L15QOSD1029",
+  "identifiant": {
+   "numero": "1029",
+   "regime": "5eme R�publique",
+   "legislature": "15"
+  },
+  "type": "QOSD",
+  "indexationAN": {
+   "rubrique": "personnes handicapées",
+   "teteAnalyse": null,
+   "ANALYSE": {
+    "ANA": "Plans d'accompagnement personnalisé aux examens et disparités académiques"
+   }
+  },
+  "auteur": {
+   "identite": {
+    "acteurRef": "PA719798",
+    "mandatRef": "PM722766"
+   },
+   "groupe": {
+    "organeRef": "PO730964",
+    "abrege": "LAREM",
+    "developpe": "La République en Marche"
+   }
+  },
+  "minInt": {
+   "abrege": "Éducation nationale et jeunesse",
+   "developpe": "Ministère de l'éducation nationale et de la jeunesse"
+  },
+  "minAttribs": {
+   "minAttrib": {
+    "denomination": {
+     "abrege": "Éducation nationale et jeunesse",
+     "developpe": "Ministère de l'éducation nationale et de la jeunesse"
+    }
+   }
+  },
+  "textesQuestion": {
+   "texteQuestion": {
+    "infoJO": {
+     "typeJO": "JO_QUESTION",
+     "dateJO": "19/05/2020"
+    }
+   }
+  },
+  "textesReponse": {
+   "texteReponse": {
+    "infoJO": {
+     "typeJO": "JO_DEBAT",
+     "dateJO": "09/12/2020"
+    }
+   }
+  },
+  "cloture": {
+   "codeCloture": "REP_PUB",
+   "libelleCloture": "Réponse publiée",
+   "dateCloture": "09/12/2020",
+   "infoJO": {
+    "typeJO": "JO_DEBAT",
+    "dateJO": "09/12/2020",
+    "pageJO": "3524"
+   }
+  }
+ }
+}
