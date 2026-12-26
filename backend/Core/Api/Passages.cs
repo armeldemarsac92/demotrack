@@ -44,13 +44,14 @@ internal static class Passages
             CASE WHEN a.sector_doubted OR b.sector_doubted THEN 'secteur' END, CASE WHEN {Unsure("a")} OR {Unsure("b")} THEN 'organisme' END)
         """;
 
-    // Le premier exercice dans le nouveau secteur, et la dernière fonction quittée avant. Rien si la personne y exerçait déjà, ou si les dates ne donnent pas l'ordre.
+    // Le premier exercice dans le nouveau secteur, et la dernière fonction quittée avant. Rien si la personne y exerçait déjà, si elle exerçait encore dans l'ancien, ou si les dates ne donnent pas l'ordre.
     // Quand la fin de la première n'est pas écrite, les deux ont pu se chevaucher : le passage n'est que probable.
     private static readonly string Following = $"""
         SELECT DISTINCT ON (b.id) a.id AS before, b.id AS after, b.since, a.text || ' ' || b.text AS text, {Doubts("a.ends_on IS NULL")} AS doubts,
             (extract(year FROM age(b.since, a.until)) * 12 + extract(month FROM age(b.since, a.until)))::int AS months
         FROM steps b JOIN steps a ON a.person_id = b.person_id AND a.since < b.since AND a.until <= b.since
         WHERE a.sector = @left AND b.sector = @right AND b.starts_on IS NOT NULL AND (b.held IS NULL OR b.held <= a.since)
+            AND NOT EXISTS (SELECT FROM steps c WHERE c.person_id = b.person_id AND c.sector = @left AND c.since < b.since AND c.until > b.since)
             AND (@office::text IS NULL OR CASE WHEN @left = 'public' THEN a.office ELSE b.office END = @office)
         ORDER BY b.id, a.until DESC, a.id
         """;

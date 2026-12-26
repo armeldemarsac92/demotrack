@@ -449,6 +449,23 @@ public sealed class ApiTests
         async Task<JsonElement> ListAsync(string path) => (await site.GetAsync(path)).GetProperty("data");
     }
 
+    // Une sénatrice réélue, puis avocate : un mandat est fini, le suivant court encore. C'est un cumul (#395).
+    [Fact]
+    public async Task ARenewedMandateIsNoPassage()
+    {
+        await using var site = await Site.OpenAsync("1;Alix;Fictive;P1;Sénatrice;Service A;2020\n2;Alix;Fictive;P1;Présidente;Service A;2020\n3;Alix;Fictive;P1;Avocate;Société B;2020");
+        await using var db = await site.Fixture.Database.Source.OpenConnectionAsync();
+        await db.ExecuteAsync("""
+            UPDATE live.org SET sector = CASE name WHEN 'Service A' THEN 'public' ELSE 'privé' END, sector_level = 'établi';
+            UPDATE live.episode SET kind = 'mandat', starts_on = '2007-02-26', ends_on = '2011-09-30', first_seen = '2007-02-26', last_seen = '2011-09-30' WHERE title = 'Sénatrice';
+            UPDATE live.episode SET kind = 'mandat', starts_on = '2011-10-01', ends_on = '2017-10-01', first_seen = '2011-10-01', last_seen = '2017-10-01' WHERE title = 'Présidente';
+            UPDATE live.episode SET kind = 'activité professionnelle', starts_on = '2017-03-01', ends_on = NULL, first_seen = '2017-03-01', last_seen = '2017-03-01' WHERE title = 'Avocate';
+            """);
+        Assert.Equal(0, (await site.GetAsync("passages")).GetProperty("data").GetProperty("total").GetInt64());
+        await db.ExecuteAsync("UPDATE live.episode SET ends_on = '2016-10-01', last_seen = '2016-10-01' WHERE title = 'Présidente'");
+        Assert.Equal(1, (await site.GetAsync("passages")).GetProperty("data").GetProperty("total").GetInt64());
+    }
+
     // Le vrai lecteur, sur un fichier d'essai.
     [Fact]
     public async Task ADepositLeavesTheCardWhenItsCancellationArrivesLater()
