@@ -109,7 +109,7 @@ internal sealed class ParlementEuropeen : Source
                 var organization = mandate || sort == "EU_INSTITUTION" ? parliament : bodies.GetValueOrDefault(number);
                 // Ce fichier ne donne que le numéro de l'organe. Son nom vient du fichier des organes.
                 if (organization is null)
-                    yield return bodies[number] = organization = new($"cité:{number}", at, $"organe {number}", number) { Identifiers = [Organ(number)] };
+                    yield return bodies[number] = organization = new($"cité:{number}", at, $"organe {number}", "") { Identifiers = [Organ(number)] };
                 var period = held.TryGetProperty("memberDuring", out var during) ? during : default;
                 var (from, to) = (SourceDate.Parse(Text(period, "startDate")), SourceDate.Parse(Text(period, "endDate")));
                 var title = mandate ? "Député européen" : Roles[role!];
