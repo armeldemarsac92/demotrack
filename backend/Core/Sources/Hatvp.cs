@@ -23,7 +23,8 @@ internal sealed partial class Hatvp : Source
         ("participationFinanciereDto", "participation financière", "nomSociete", null)
     ];
 
-    internal override string Name => "hatvp";
+    internal const string Declarations = "hatvp";
+    internal override string Name => Declarations;
     internal override string License => "Licence ouverte · Haute Autorité pour la transparence de la vie publique";
     internal override bool Sendable => true;
     internal override int ReaderVersion => 6;
