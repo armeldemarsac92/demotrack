@@ -13,7 +13,6 @@ internal sealed class SireneHistorique : Source
 {
     internal const string Renaming = "changement de nom";
     internal const string Next = "nom_suivant";
-    internal const string Closing = "cessation";
 
     internal override string Name => "sirene-historique";
     internal override string License => "Licence ouverte 2.0 · Insee, base SIRENE";
@@ -62,7 +61,7 @@ internal sealed class SireneHistorique : Source
         {
             var history = company.OrderBy(p => p.From ?? DateTime.MinValue).ToArray();
             if (history[^1] is { State: "C", To: null, Seat: { } seat } last && Day(last.From) is { } closed)
-                yield return new Claim($"cessation:{company.Key}", $"siren {company.Key}, dateDebut {closed}", $"SIREN {company.Key} : cessation le {closed}, siège {seat}", Closing)
+                yield return new Claim($"cessation:{company.Key}", $"siren {company.Key}, dateDebut {closed}", $"SIREN {company.Key} : cessation le {closed}, siège {seat}", Claim.Closing)
                 {
                     Starts = SourceDate.Parse(closed), Attributes = Attributes(("siren", company.Key), ("siret", company.Key + seat))
                 };
