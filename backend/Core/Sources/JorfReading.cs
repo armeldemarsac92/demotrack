@@ -93,13 +93,24 @@ internal static partial class JorfReading
             var deduced = organization is null ? Value("organisme_deduit") : null;
             if (deduced is not null && !Proper().Matches(deduced).Select(m => Plain(m.Value)).ToArray().All(w => whole.Contains(w, StringComparison.Ordinal)))
                 deduced = null;
-            yield return new(line, item.GetProperty("mesure").GetString() == "fin", Text("civilite", whole), Text("prenoms", here), Text("nom", here), Said("qualite", 1),
+            yield return new(line, item.GetProperty("mesure").GetString() == "fin", Civility(), Text("prenoms", here), Text("nom", here), Said("qualite", 1),
                 Said("fonction", MostPassages), organization ?? deduced, deduced is not null, Text("lieu", whole), Text("date", whole), Said("fonction_precedente", 1));
 
+            // « MM. » donne « M. » pour chacun.
+            string? Civility() => Value("civilite") is { } value && whole.Contains(Plain(value), StringComparison.Ordinal) ? item.GetProperty("civilite").GetString()!.Trim(' ', ',', ';') : null;
             string? Value(string name) => item.GetProperty(name).GetString()?.Trim(' ', ',', ';', '.') is { Length: > 0 } value ? value : null;
-            string? Text(string name, string within) => Value(name) is { } value && within.Contains(Plain(value), StringComparison.Ordinal) ? item.GetProperty(name).GetString()!.Trim(' ', ',', ';') : null;
+            string? Text(string name, string within) => Value(name) is { } value && Holds(within, Plain(value)) ? item.GetProperty(name).GetString()!.Trim(' ', ',', ';') : null;
             string? Said(string name, int passages) => Value(name) is { } value && Passages(Agreed(value).Split(' '), agreed) <= passages ? item.GetProperty(name).GetString()!.Trim(' ', ',', ';') : null;
         }
+    }
+
+    // Des mots entiers : « Amour » ne se lit pas dans « Amoura », ni « 1 mai » dans « 11 mai ».
+    private static bool Holds(string text, string value)
+    {
+        for (var at = text.IndexOf(value, StringComparison.Ordinal); at >= 0; at = text.IndexOf(value, at + 1, StringComparison.Ordinal))
+            if ((at == 0 || !char.IsLetterOrDigit(text[at - 1])) && (at + value.Length == text.Length || !char.IsLetterOrDigit(text[at + value.Length])))
+                return true;
+        return false;
     }
 
     // « Sont nommés membres titulaires : » devient « membre titulaire ». Une fonction se lit souvent en plusieurs endroits : le titre, l'intertitre et la ligne.

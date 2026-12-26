@@ -79,6 +79,19 @@ public sealed class JorfReadingTests
     public void ANameFromAnotherLineIsErased() =>
         Assert.False(Assert.Single(Check(["Est nommé préfet :", "M. Alix Fictif."], ("nom", "Fictif"), ("fonction", "préfet"))).Complete);
 
+    // Un nom coupé n'est pas celui que donne le texte.
+    [Theory]
+    [InlineData("Amoura", "Mohamed", "11 mai 2003", true)]
+    [InlineData("Amour", "Mohamed", "11 mai 2003", false)]
+    [InlineData("Amoura", "Moha", "11 mai 2003", false)]
+    [InlineData("Amoura", "Mohamed", "1 mai 2003", false)]
+    public void AValueIsMadeOfWholeWords(string family, string given, string date, bool whole)
+    {
+        var measure = Assert.Single(Check(["MM. Mohamed Amoura, préfet du Lot, le 11 mai 2003."], ("civilite", "M."), ("nom", family), ("prenoms", given), ("date", date), ("fonction", "préfet du Lot")));
+        Assert.Equal(whole, (measure.Family, measure.Given, measure.Date) == (family, given, date));
+        Assert.Equal("M.", measure.Civility);
+    }
+
     private static JorfMeasure[] Check(string[] lines, params (string Name, string Value)[] values)
     {
         string[] names = ["civilite", "prenoms", "nom", "qualite", "fonction", "organisme", "organisme_deduit", "lieu", "date", "fonction_precedente"];
