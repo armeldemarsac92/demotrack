@@ -104,8 +104,9 @@ for kind, posts in expected.items():
         # Une fin attestée sans nomination connue ne prouve que le jour de la fin.
         known += bool(terms)
         at, free = FROM, []
-        for i, (start, end, seen, _) in enumerate(terms):
-            follower = next((t[0] for t in terms[i + 1:] if t[0] > start), TODAY)
+        for i, (start, end, seen, person) in enumerate(terms):
+            # L'annuaire redit souvent un titulaire déjà nommé : il n'est pas son propre successeur.
+            follower = next((t[0] for t in terms[i + 1:] if t[0] > start and t[3] != person), TODAY)
             until = min(end or seen or follower, TODAY)
             if until <= at or until <= start:
                 continue
