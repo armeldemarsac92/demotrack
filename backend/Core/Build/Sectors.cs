@@ -31,6 +31,8 @@ internal static class Sectors
         foreach (var established in new[] { true, false })
             if (Common(card.Members.Where(m => m.Established == established).Select(m => m.Mention), established, "d’après sa forme juridique") is { } sector)
                 return sector;
+        if (card.Members.FirstOrDefault(m => m.Mention.Attributes.ContainsKey("secteur")) is { } told)
+            return new(told.Mention.Attributes["secteur"], told.Established, "dit par la source qui décrit l’organisme", told.Mention.Id);
         if (card.Members.FirstOrDefault(m => m.Mention.Kind is not null && m.Mention.Identifiers is [{ Authority: not "siren" }, ..] || m.Mention.Identifiers.Any(n => n.Authority.StartsWith("insee:", StringComparison.Ordinal))) is { } listed)
             return new("public", listed.Established, "service de l’État ou collectivité", listed.Mention.Id);
         return Common(card.Candidates, false, "tous les organismes de ce nom au répertoire sont de ce secteur");

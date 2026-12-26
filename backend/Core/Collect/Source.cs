@@ -38,6 +38,9 @@ internal abstract class Source
     // La liste s'allonge chaque nuit, la dernière édition est donc toujours relue.
     internal virtual string? Keeping => null;
 
+    // Une partie de cette source est lue par le LLM : un fichier est relu quand il attend des réponses, ou quand Keeping a changé. Cette relecture remplace la précédente.
+    internal virtual bool Asks => false;
+
     // Une mention est rendue avant les faits qui la citent, une activité avant ses participants.
     internal abstract IEnumerable<Row> Read(Stream content, Edition edition);
 
@@ -96,5 +99,5 @@ internal abstract class LookupSource : Source
 
 internal static class Registry
 {
-    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp(), new Assemblee(), new ScrutinsAssemblee(), new DossiersLegislatifs(), new AmendementsAssemblee(), new AmendementsSenat(), new QuestionsAssemblee(), new QuestionsSenat(), new Lobbying(), new Marches(), new Senat(), new SenatTableaux(), new ConseillersRegionaux(), new ScrutinsSenat(), new Jorf(), new Rne(), new Communes(), new Operateurs(), new Entreprises(), new Bodacc(), new Associations(), new ComptesAssociations(), new ComptesSocietes(), new SireneHistorique()];
+    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp(), new Assemblee(), new ScrutinsAssemblee(), new DossiersLegislatifs(), new AmendementsAssemblee(), new AmendementsSenat(), new QuestionsAssemblee(), new QuestionsSenat(), new Lobbying(), new Marches(), new Senat(), new SenatTableaux(), new ConseillersRegionaux(), new ScrutinsSenat(), new ParlementEuropeen(), new Jorf(), new Rne(), new Communes(), new Operateurs(), new Entreprises(), new Bodacc(), new Associations(), new ComptesAssociations(), new ComptesSocietes(), new SireneHistorique()];
 }

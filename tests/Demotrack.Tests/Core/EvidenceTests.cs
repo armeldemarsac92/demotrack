@@ -44,7 +44,7 @@ public sealed class EvidenceTests
         FROM live.episode_evidence v JOIN core.document d ON d.id = v.document_id JOIN core.claim c ON c.id = v.claim_id
         """);
 
-    private static async Task StoreAsync(Fixture fixture, Source source, string name, Stream content)
+    internal static async Task StoreAsync(Fixture fixture, Source source, string name, Stream content)
     {
         var (sha256, bytes) = await fixture.Files.SaveAsync(source.Name, content, default);
         await using var db = await fixture.Database.Source.OpenConnectionAsync();
