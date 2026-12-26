@@ -61,10 +61,18 @@ internal static class Organizations
 
     private const string Recycled = "dila";
 
+    // Le numéro d'inscription au registre de transparence de l'Union européenne. Il réunit les pièces d'un inscrit, sans dire quelle personne morale c'est :
+    // son nom est cherché dans les répertoires, comme s'il n'avait pas de numéro.
+    internal const string Registration = "ue:registre";
+    internal const string Unidentified = $"(identifiers = '[]' OR identifiers->0->>'authority' = '{Registration}')";
+    private static bool Official(Organization mention) => mention.Identifiers is [{ Authority: not Registration }, ..];
+
     // Une réponse de répertoire : le nom qui a été demandé, et si d'autres réponses n'ont pas été vues.
     internal const string Asked = "nom_demande";
     internal const string Partial = "liste_partielle";
     internal const string Closed = "fermé_le";
+    // Le département du siège que l'organisme déclare lui-même, au jour de la pièce.
+    internal const string Seat = "siège";
     // Un organisme que la pièce n'écrit pas : « Préfecture du Lot » pour un préfet du Lot. La valeur dit d'où il est déduit.
     internal const string Guessed = "déduit_de";
 
@@ -87,7 +95,7 @@ internal static class Organizations
 
         foreach (var (first, second) in Known(overrides.Joined))
             Join([first, second], "décision manuelle", true);
-        var names = mentions.Take(cited).Select(m => OrgNames.Read(m.Label)).ToArray();
+        var names = mentions.Take(cited).Select(m => OrgNames.Read(m.Label) is var name && m.Attributes.TryGetValue(Seat, out var seat) ? name with { Place = name.Place ?? seat.ToLowerInvariant() } : name).ToArray();
         // La première autorité est la plus précise : deux services au même SIREN restent deux fiches. Elle a pu renuméroter le même organisme.
         foreach (var same in Enumerable.Range(0, cited).SelectMany(i => mentions[i].Identifiers.TakeWhile(n => n.Authority == mentions[i].Identifiers[0].Authority).Select(n => (Number: n, i))).GroupBy(n => n.Number, n => n.i))
         {
@@ -127,11 +135,11 @@ internal static class Organizations
             if (survivors.Length > 0)
                 groups = [.. groups.Where(g => mentions[g[0]].Identifiers is not [{ Authority: Recycled }, ..] || survivors.Contains(g))];
             // Plusieurs organismes portent ce libellé : rien ne dit lequel est cité.
-            var identified = groups.Where(g => mentions[g[0]].Identifiers.Length > 0).ToArray();
+            var identified = groups.Where(g => Official(mentions[g[0]])).ToArray();
             var registered = identified.Where(g => Registries.Contains(mentions[g[0]].Identifiers[0].Authority)).ToArray();
             if (identified.Length > 0 && (registered.Length < 2 || SameLegalUnit(registered))
                 && identified.GroupBy(g => mentions[g[0]].Kind).All(kind => kind.Count() == 1))
-                Join([.. groups.OrderByDescending(g => mentions[g[0]].Identifiers.Length > 0).SelectMany(g => g)], reason, false);
+                Join([.. groups.OrderByDescending(g => Official(mentions[g[0]])).SelectMany(g => g)], reason, false);
             // Un numéro absent du répertoire des communes n'en est pas un : « 75000 » n'est pas Paris.
             if (identified.All(g => mentions[g[0]].Identifiers[0] is { Authority: "insee:COMM" } number && numbers[number].All(i => i < cited)))
                 Identify([.. same]);
@@ -172,10 +180,10 @@ internal static class Organizations
         {
             var name = names[same[0]] with { Key = acronyms.GetValueOrDefault(names[same[0]].Key, names[same[0]].Key) };
             var form = same.Select(i => names[i].Form).FirstOrDefault(f => f is not null);
-            var found = Preferred([.. answers[name.Asked].Concat(name.Place is null ? [] : answers[name.Key].Where(i => mentions[i].Attributes.GetValueOrDefault("departement") == name.Place))
+            var found = Preferred([.. answers[name.Asked].Concat(name.Place is null ? [] : answers[name.Key].Where(i => string.Equals(mentions[i].Attributes.GetValueOrDefault("departement"), name.Place, StringComparison.OrdinalIgnoreCase)))
                 .Where(i => OrgNames.Fits(form, mentions[i].Attributes.GetValueOrDefault("nature_juridique")))])
                 // Un organisme fermé avant le début de la fonction n'est pas celui où elle est exercée.
-                .Where(i => !(mentions[i].Attributes.GetValueOrDefault(Closed) is { } closed && DateOnly.Parse(closed, CultureInfo.InvariantCulture) < same.Max(s => mentions[s].Held))).ToArray();
+                .Where(i => !(mentions[i].Attributes.GetValueOrDefault(Closed) is { } closed && DateOnly.Parse(closed, CultureInfo.InvariantCulture) < same.Max(s => mentions[s].Held ?? (mentions[s].Attributes.ContainsKey(Seat) ? mentions[s].FirstSeen : null)))).ToArray();
             if (Distinct(found) == 1 && !found.Any(i => mentions[i].Attributes.ContainsKey(Partial) || Contradicted(i)))
                 Join([.. found, .. same], name.Place is null ? "seul organisme de ce nom dans le répertoire" : "seul organisme de ce nom dans ce département", false);
             else if (found.Length > 0)
@@ -210,7 +218,7 @@ internal static class Organizations
             var shown = members.Where(i => i < cited).Select(i => mentions[i]).OrderByDescending(m => Registries.Contains(m.Identifiers.FirstOrDefault()?.Authority) ? m.LastSeen : default)
                 .ThenByDescending(m => m.Identifiers.Length > 0).ThenByDescending(m => m.Attributes.GetValueOrDefault("depuis"), StringComparer.Ordinal).ThenByDescending(m => writings[m.Label]).ThenBy(m => m.Label, StringComparer.Ordinal).First();
             var sirens = members.SelectMany(i => mentions[i].Identifiers).Where(i => i.Authority == "siren").Select(i => i.Value).Distinct().Take(2).ToArray();
-            return new(shown.Label, shown.Kind, sirens is [var siren] ? siren : null, members.Any(i => mentions[i].Identifiers.Length > 0),
+            return new(shown.Label, shown.Kind, sirens is [var siren] ? siren : null, members.Any(i => Official(mentions[i])),
                 [.. members.Order().Select(i => new OrganizationMember(mentions[i], !mentions[i].Attributes.ContainsKey(Guessed) && (members.Count == 1 || established[i] || mentions[i].Identifiers.Length > 0),
                     [.. new[] { reasons[i], mentions[i].Attributes.TryGetValue(Guessed, out var origin) ? $"déduit de la {origin}" : null }.OfType<string>()]))]) { Ambiguous = members.Any(ambiguous.ContainsKey), Candidates = [.. members.SelectMany(i => ambiguous.GetValueOrDefault(i, []))] };
         }

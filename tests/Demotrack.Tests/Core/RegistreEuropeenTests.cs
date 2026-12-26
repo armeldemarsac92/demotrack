@@ -1,0 +1,91 @@
+using System.Text;
+using Demotrack.Core.Build;
+using Demotrack.Core.Collect;
+using Demotrack.Core.Reading;
+using Demotrack.Core.Sources;
+using Xunit;
+
+namespace Demotrack.Tests.Core;
+
+// L'extrait est réel : Engie, un cabinet de conseil et une association belge.
+public sealed class RegistreEuropeenTests
+{
+    private static readonly Row[] Rows = Read(new RegistreEuropeen(), "registre-europeen.xml");
+    private static string Code(string label) => Rows.OfType<Participation>().Single(p => p.Role == RegistreEuropeen.Registrant && p.Org!.Label == label).Activity.Key;
+    private static Activity Entry(string label) => Rows.OfType<Activity>().Single(a => a.Key == Code(label));
+
+    [Fact]
+    public void OnlyRegistrantsSeatedInFranceAreRead()
+    {
+        Assert.Equal(["ENGIE", "EUROTRAN Conseil"], Rows.OfType<Participation>().Where(p => p.Role == RegistreEuropeen.Registrant).Select(p => p.Org!.Label).Order(StringComparer.Ordinal));
+        Assert.Equal(new DateOnly(2026, 12, 26), new RegistreEuropeen().PublishedOn(new MemoryStream(Extrait.Bytes("registre-europeen.xml"))));
+    }
+
+    // Une entreprise déclare ses dépenses, un cabinet de conseil ses recettes.
+    [Fact]
+    public void EachRegistrantDeclaresItsOwnKindOfAmount()
+    {
+        Assert.Equal(("2000000-2249999", "Companies & groups", "2011-12-13"), (Entry("ENGIE").Details["dépenses"], Entry("ENGIE").Details["catégorie"], Entry("ENGIE").Starts!.Value!.Value.ToString("yyyy-MM-dd")));
+        Assert.Equal((true, false), (Entry("EUROTRAN Conseil").Details.ContainsKey("recettes"), Entry("EUROTRAN Conseil").Details.ContainsKey("dépenses")));
+    }
+
+    [Fact]
+    public void AClientNamedForTwoYearsIsCountedOnce()
+    {
+        var clients = Rows.OfType<Participation>().Where(p => p.Role == RegistreEuropeen.Client).Select(p => p.Org!.Label).ToArray();
+        Assert.Contains("SNCF Réseau", clients);
+        Assert.Equal(clients.Distinct(), clients);
+    }
+
+    [Fact]
+    public void AnAccreditationProvesOneDayOnly()
+    {
+        var known = Rows.OfType<OrgMention>().SelectMany(o => o.Identifiers).Select(i => i.Value).ToHashSet();
+        var claims = Read(new AccreditationsEuropeennes(), "registre-europeen-personnes.xml", known).OfType<Claim>().ToArray();
+        Assert.NotEmpty(claims);
+        Assert.All(claims, c => Assert.Equal((null, null, true, Lobbying.Representative), (c.Starts, c.Ends, DateOnly.TryParse(c.Attributes["déclaré_le"], out _), c.Kind)));
+        Assert.All(claims, c => Assert.Contains(c.Org!.Identifiers[0].Value, known));
+        // Sans inscrit français connu, personne n'est repris.
+        Assert.Empty(Read(new AccreditationsEuropeennes(), "registre-europeen-personnes.xml", []));
+    }
+
+    // Il y a plus de vingt-cinq sociétés « Orange » : le département du siège désigne la bonne.
+    [Fact]
+    public void TheSeatTellsHomonymsApart()
+    {
+        Assert.Equal("https://recherche-entreprises.api.gouv.fr/search?q=orange&per_page=25&minimal=true&include=siege&departement=92", Assert.Single(new Entreprises().Lookups(["Orange (92)"])).Url);
+        var cited = Mention("Orange", new(Organizations.Registration, "1"), (Organizations.Seat, "92"));
+        Organization Company(string siren, string seat, string? closed = null) => Mention("ORANGE", new("siren", siren),
+            [(Organizations.Asked, "orange|92"), ("departement", seat), .. closed is null ? Array.Empty<(string, string)>() : [(Organizations.Closed, closed)]]);
+        var none = new Overrides([], []);
+        Assert.Equal("1", Assert.Single(Organizations.Build([cited, Company("1", "92")], none)).Siren);
+        // Une société fermée avant l'inscription n'est pas l'inscrit. Deux sociétés ouvertes : rien ne tranche.
+        Assert.Equal("1", Assert.Single(Organizations.Build([cited, Company("1", "92"), Company("2", "92", "2010-01-01")], none)).Siren);
+        Assert.Null(Assert.Single(Organizations.Build([cited, Company("1", "92"), Company("2", "92")], none)).Siren);
+    }
+
+    [Theory]
+    [InlineData("20090", "2A")]
+    [InlineData("20200", "2B")]
+    [InlineData("97200", "972")]
+    [InlineData("92130", "92")]
+    [InlineData("00000", null)]
+    [InlineData("L-1511", null)]
+    public void AFalsePostcodeGivesNoSeat(string post, string? seat) =>
+        Assert.Equal(seat, RegistreEuropeen.Organization("1", "Exemple", post).Attributes.GetValueOrDefault(Organizations.Seat));
+
+    // Le numéro du registre ne dit pas quelle personne morale c'est : il n'empêche pas de la retrouver par son nom.
+    [Fact]
+    public void ARegistrationNumberIsNotAnIdentity()
+    {
+        var card = Assert.Single(Organizations.Build([Mention("Engie", new(Organizations.Registration, "1")), Mention("ENGIE", new("siren", "542107651"))], new([], [])));
+        Assert.Equal(("542107651", true), (card.Siren, card.Identified));
+        Assert.False(Assert.Single(Organizations.Build([Mention("Engie", new(Organizations.Registration, "1"))], new([], []))).Identified);
+    }
+
+    private static Organization Mention(string label, MentionIdentifier identifier, params (string Name, string Value)[] attributes) =>
+        new(Guid.NewGuid(), "source", label, label, null, [identifier], attributes.ToDictionary(a => a.Name, a => a.Value)) { FirstSeen = new(2026, 12, 26), LastSeen = new(2026, 12, 26) };
+
+    private static Row[] Read(Source source, string file, HashSet<string>? kept = null) =>
+        [.. source.Read(new MemoryStream(Extrait.Bytes(file)), new("e", "https://exemple.test", new(2026, 12, 26)) { Kept = kept ?? [] })];
+}
