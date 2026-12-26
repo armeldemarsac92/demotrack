@@ -9,8 +9,8 @@ using Demotrack.Core.Reading;
 
 namespace Demotrack.Core.Sources;
 
-// Journal officiel : les nominations et fins de fonctions que l'ancien connecteur savait reconnaître.
-// La liste des fonctions reconnues n'est pas étendue ici : l'étape 6 remplace ces motifs par une lecture complète.
+// Journal officiel : les nominations et fins de fonctions. Le LLM lit chaque acte nominatif. En attendant sa réponse, des motifs en reconnaissent une partie :
+// leur liste n'est plus étendue.
 internal sealed partial class Jorf : Source
 {
     private const string Folder = "https://echanges.dila.gouv.fr/OPENDATA/JORF/";
@@ -21,7 +21,10 @@ internal sealed partial class Jorf : Source
 
     internal override string Name => "jorf";
     internal override string License => "Licence ouverte 2.0 · Journal officiel, Légifrance / DILA";
-    internal override int ReaderVersion => 2;
+    internal override int ReaderVersion => 4;
+    internal override bool Sendable => true;
+    internal override bool Asks => true;
+    internal override string? Keeping => $"SELECT ((details->>'correction')::jsonb || jsonb_build_object('Document', document_id))::text FROM core.activity WHERE source = 'jorf' AND kind = '{JorfCorrection.Kind}'";
 
     // Le stock le plus récent, puis chaque édition publiée depuis.
     internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
@@ -38,6 +41,7 @@ internal sealed partial class Jorf : Source
 
     internal override IEnumerable<Row> Read(Stream content, Edition edition)
     {
+        var corrections = JorfRows.Load(edition.Kept);
         using var tar = new TarReader(new GZipStream(content, CompressionMode.Decompress));
         while (tar.GetNextEntry() is { } entry)
         {
@@ -50,57 +54,52 @@ internal sealed partial class Jorf : Source
             if (text.IndexOf("nature=\"ARRETE\""u8) < 0 && text.IndexOf("nature=\"DECRET\""u8) < 0 && text.IndexOf("nature=\"DECISION\""u8) < 0)
                 continue;
             bytes.Position = 0;
-            foreach (var row in ReadArticle(XElement.Load(bytes)))
+            foreach (var row in ReadArticle(XElement.Load(bytes), corrections))
                 yield return row;
         }
     }
 
-    private static IEnumerable<Row> ReadArticle(XElement article)
+    private static IEnumerable<Row> ReadArticle(XElement element, ILookup<(string, string?), JorfCorrection> corrections)
     {
-        var id = article.Element("META")?.Element("META_COMMUN")?.Element("ID")?.Value;
-        var act = article.Element("CONTEXTE")?.Element("TEXTE");
+        var id = element.Element("META")?.Element("META_COMMUN")?.Element("ID")?.Value;
+        var act = element.Element("CONTEXTE")?.Element("TEXTE");
         var textId = act?.Attribute("cid")?.Value;
-        var nature = act?.Attribute("nature")?.Value;
         var title = Clean(act?.Elements("TITRE_TXT").FirstOrDefault(t => t.Attribute("id_txt")?.Value == textId)?.Value ?? "");
-        var lines = Lines(article.Element("BLOC_TEXTUEL")?.Element("CONTENU"));
-        if (id is not null && JorfActs.NamesSomeone(nature, title, lines) && Known(act!.Attribute("date_publi")?.Value) is { Length: >= 4 } published)
-            yield return new ToRead(id, id, int.Parse(published[..4], CultureInfo.InvariantCulture));
-        if (id is null || textId is null || nature is not ("ARRETE" or "DECRET" or "DECISION") || ExcludedScope().IsMatch(title))
-            yield break;
-        var government = nature == "DECRET" && GovernmentTitle().IsMatch(title);
-        if (!government && !ActTitle().IsMatch(title) && !CabinetTitle().IsMatch(title))
+        var lines = Lines(element.Element("BLOC_TEXTUEL")?.Element("CONTENU"));
+        if (id is null || textId is null || Known(act!.Attribute("date_publi")?.Value) is not { Length: >= 4 } published || !JorfActs.NamesSomeone(act.Attribute("nature")?.Value, title, lines))
             yield break;
 
-        var nor = act!.Attribute("nor")?.Value.Trim() is { Length: 12 } code ? code : null;
-        var found = false;
-        foreach (var measure in government ? ReadGovernment(lines) : ReadMeasures(lines))
+        (title, var kept) = JorfReading.WithoutBirth(title, lines, int.Parse(published[..4], CultureInfo.InvariantCulture));
+        var article = new JorfArticle(id, textId, title, act.Attribute("nor")?.Value.Trim() is { Length: 12 } code ? code : null, Known(act.Attribute("date_signature")?.Value), published, [.. kept]);
+        if (JorfRows.ReadCorrection(article) is { } correction)
         {
-            found = true;
-            var match = measure.Person;
-            var name = Clean(match.Groups["name"].Value);
-            var (given, family) = Split(name);
-            var excerpt = measure.Heading is null ? lines[measure.Line] : $"{measure.Heading} {lines[measure.Line]}";
-            var locator = $"{id}, alinéa {measure.Line + 1}";
-            var key = $"{id}:{Ids.From(measure.End ? "fin" : "nomination", name, excerpt):N}";
-            var quality = match.Groups["quality"] is { Success: true } q ? q.Value.Trim() : null;
-            // Le numéro de texte et le NOR décrivent l'acte, jamais la personne.
-            var person = new PersonMention(key, locator, excerpt, name, given, family)
-            {
-                Civility = match.Groups["civility"].Value,
-                Attributes = Attributes(("qualité", quality), ("texte", textId), ("nor", nor), ("ministère", nor?[..3]))
-            };
-            yield return person;
-            var date = measure.Date is { } raw ? new SourceDate(raw, ParseDay(raw), "day") : null;
-            yield return new Claim(key, locator, excerpt, "fonction")
-            {
-                Person = person, Title = measure.Title, Starts = measure.End ? null : date, Ends = measure.End ? date : null,
-                Attributes = Attributes(("mesure", measure.End ? "fin de fonctions" : "nomination"), ("acte", title), ("texte", textId),
-                    ("signé_le", Known(act.Attribute("date_signature")?.Value)), ("publié_le", Known(act.Attribute("date_publi")?.Value)),
-                    ("page", $"https://www.legifrance.gouv.fr/jorf/article_jo/{id}"))
-            };
+            yield return JorfRows.Write(correction, article);
+            yield break;
         }
-        if (!found)
-            yield return new Rejection(id, id, "acte nominatif sans mesure reconnue");
+        // L'acte est relu tel que ses rectificatifs le corrigent.
+        var applied = corrections[(JorfRows.Act(title), article.Signed)].ToArray();
+        string[] corrected = [.. article.Lines.Select(line => applied.SelectMany(c => c.Changes).Aggregate(line, JorfRows.Correct))];
+        yield return new ToRead(id, id, article.Year, title, corrected)
+        {
+            Questions = JorfReading.Ask(title, corrected, article.Year),
+            Rows = answers => JorfRows.Write(article, answers.SelectMany(answer => JorfReading.Check(title, corrected, article.Year, answer)), applied),
+            Meanwhile = [.. Recognized(article, act.Attribute("nature")!.Value)]
+        };
+    }
+
+    // En attendant la réponse du LLM : ce que savent lire des motifs écrits à la main.
+    private static IEnumerable<Row> Recognized(JorfArticle article, string nature)
+    {
+        var government = nature == "DECRET" && GovernmentTitle().IsMatch(article.Title);
+        if (ExcludedScope().IsMatch(article.Title) || !government && !ActTitle().IsMatch(article.Title) && !CabinetTitle().IsMatch(article.Title))
+            return [];
+        var measures = (government ? ReadGovernment(article.Lines) : ReadMeasures(article.Lines)).Select(measure =>
+        {
+            var (given, family) = Split(Clean(measure.Person.Groups["name"].Value));
+            return new JorfMeasure(measure.Line, measure.End, measure.Person.Groups["civility"].Value, given, family,
+                measure.Person.Groups["quality"] is { Success: true } quality ? quality.Value.Trim() : null, measure.Title, null, false, null, measure.Date, null);
+        }).ToArray();
+        return measures.Length == 0 ? [new Rejection(article.Id, article.Id, "acte nominatif sans mesure reconnue")] : JorfRows.Write(article, measures);
     }
 
     private sealed record Measure(int Line, Match Person, string Title, string? Date, bool End = false, string? Heading = null);

@@ -1,0 +1,711 @@
+{
+ "data": [
+  {
+   "id": "org/5081",
+   "type": "Organization",
+   "identifier": "5081",
+   "isVersionOf": "org/AFET",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20190702-20220119",
+    "type": "PeriodOfTime",
+    "endDate": "2022-01-19",
+    "startDate": "2019-07-02"
+   },
+   "label": "AFET",
+   "altLabel": {
+    "fr": "Affaires étrangères"
+   },
+   "notation_providerTemporalBodyId": "5081",
+   "notation_codictBodyId": "5081",
+   "prefLabel": {
+    "fr": "Commission des affaires étrangères"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/5097",
+   "type": "Organization",
+   "identifier": "5097",
+   "isVersionOf": "org/LIBE",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20190702-20220119",
+    "type": "PeriodOfTime",
+    "endDate": "2022-01-19",
+    "startDate": "2019-07-02"
+   },
+   "label": "LIBE",
+   "altLabel": {
+    "fr": "Libertés civiles, justice et affaires intérieures"
+   },
+   "notation_providerTemporalBodyId": "5097",
+   "notation_codictBodyId": "5097",
+   "prefLabel": {
+    "fr": "Commission des libertés civiles, de la justice et des affaires intérieures"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/5102",
+   "type": "Organization",
+   "identifier": "5102",
+   "isVersionOf": "org/SEDE",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20190702-20220119",
+    "type": "PeriodOfTime",
+    "endDate": "2022-01-19",
+    "startDate": "2019-07-02"
+   },
+   "label": "SEDE",
+   "altLabel": {
+    "fr": "Sécurité et défense"
+   },
+   "notation_providerTemporalBodyId": "5102",
+   "notation_codictBodyId": "5102",
+   "prefLabel": {
+    "fr": "Sous-commission \"sécurité et défense\""
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_SUB",
+   "hasSubOrganization": [
+    {
+     "id": "org/5081",
+     "type": "Organization",
+     "identifier": "5081",
+     "isVersionOf": "org/AFET",
+     "source": "EU_PARLIAMENT",
+     "temporal": "time-period/20190702-20220119",
+     "label": "AFET",
+     "altLabel": {
+      "fr": "Affaires étrangères"
+     },
+     "notation_providerTemporalBodyId": "5081",
+     "notation_codictBodyId": "5081",
+     "prefLabel": {
+      "fr": "Commission des affaires étrangères"
+     },
+     "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+    }
+   ]
+  },
+  {
+   "id": "org/5112",
+   "type": "Organization",
+   "represents": [
+    "http://publications.europa.eu/resource/authority/country/MAR",
+    "http://publications.europa.eu/resource/authority/country/TUN",
+    "http://publications.europa.eu/resource/authority/country/MRT",
+    "http://publications.europa.eu/resource/authority/country/DZA",
+    "http://publications.europa.eu/resource/authority/country/LBY"
+   ],
+   "identifier": "5112",
+   "isVersionOf": "org/DMAG",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20190702-20240715",
+    "type": "PeriodOfTime",
+    "endDate": "2024-07-15",
+    "startDate": "2019-07-02"
+   },
+   "label": "DMAG",
+   "altLabel": {
+    "fr": "Maghreb"
+   },
+   "notation_codictBodyId": "5112",
+   "notation_providerTemporalBodyId": "5112",
+   "prefLabel": {
+    "fr": "Délégation pour les relations avec les pays du Maghreb et l’Union du Maghreb arabe, y compris les commissions parlementaires mixtes UE-Maroc, UE-Tunisie et UE-Algérie"
+   },
+   "classification": "def/ep-entities/DELEGATION_PARLIAMENTARY"
+  },
+  {
+   "id": "org/5124",
+   "type": "Organization",
+   "represents": [
+    "http://publications.europa.eu/resource/authority/country/CHN"
+   ],
+   "identifier": "5124",
+   "isVersionOf": "org/D-CN",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20190702-20240715",
+    "type": "PeriodOfTime",
+    "endDate": "2024-07-15",
+    "startDate": "2019-07-02"
+   },
+   "label": "D-CN",
+   "altLabel": {
+    "fr": "Chine"
+   },
+   "notation_codictBodyId": "5124",
+   "notation_providerTemporalBodyId": "5124",
+   "prefLabel": {
+    "fr": "Délégation pour les relations avec la République populaire de Chine"
+   },
+   "classification": "def/ep-entities/DELEGATION_PARLIAMENTARY"
+  },
+  {
+   "id": "org/5143",
+   "type": "Organization",
+   "represents": [
+    "http://publications.europa.eu/resource/authority/country/LBN",
+    "http://publications.europa.eu/resource/authority/country/BIH",
+    "http://publications.europa.eu/resource/authority/country/ALB",
+    "http://publications.europa.eu/resource/authority/country/TUN",
+    "http://publications.europa.eu/resource/authority/country/MRT",
+    "http://publications.europa.eu/resource/authority/country/ISR",
+    "http://publications.europa.eu/resource/authority/country/SYR",
+    "http://publications.europa.eu/resource/authority/country/TUR",
+    "http://publications.europa.eu/resource/authority/country/MCO",
+    "http://publications.europa.eu/resource/authority/country/MAR",
+    "http://publications.europa.eu/resource/authority/country/PSE",
+    "http://publications.europa.eu/resource/authority/country/DZA",
+    "http://publications.europa.eu/resource/authority/country/JOR",
+    "http://publications.europa.eu/resource/authority/country/MNE",
+    "http://publications.europa.eu/resource/authority/country/EGY"
+   ],
+   "identifier": "5143",
+   "isVersionOf": "org/DMED",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20190702-20240715",
+    "type": "PeriodOfTime",
+    "endDate": "2024-07-15",
+    "startDate": "2019-07-02"
+   },
+   "label": "DMED",
+   "altLabel": {
+    "fr": "Union pour la Méditerranée"
+   },
+   "notation_providerTemporalBodyId": "5143",
+   "notation_codictBodyId": "5143",
+   "prefLabel": {
+    "fr": "Délégation à l'Assemblée parlementaire de l'Union pour la Méditerranée"
+   },
+   "classification": "def/ep-entities/DELEGATION_PARLIAMENTARY_ASSEMBLY"
+  },
+  {
+   "id": "org/5146",
+   "type": "Organization",
+   "represents": [
+    "http://publications.europa.eu/resource/authority/country/HRV",
+    "http://publications.europa.eu/resource/authority/country/ALB",
+    "http://publications.europa.eu/resource/authority/country/USA",
+    "http://publications.europa.eu/resource/authority/country/EST",
+    "http://publications.europa.eu/resource/authority/country/NOR",
+    "http://publications.europa.eu/resource/authority/country/SVK",
+    "http://publications.europa.eu/resource/authority/country/ITA",
+    "http://publications.europa.eu/resource/authority/country/LVA",
+    "http://publications.europa.eu/resource/authority/country/DEU",
+    "http://publications.europa.eu/resource/authority/country/LUX",
+    "http://publications.europa.eu/resource/authority/country/MKD",
+    "http://publications.europa.eu/resource/authority/country/DNK",
+    "http://publications.europa.eu/resource/authority/country/SWE",
+    "http://publications.europa.eu/resource/authority/country/MNE",
+    "http://publications.europa.eu/resource/authority/country/CAN",
+    "http://publications.europa.eu/resource/authority/country/CZE",
+    "http://publications.europa.eu/resource/authority/country/TUR",
+    "http://publications.europa.eu/resource/authority/country/FRA",
+    "http://publications.europa.eu/resource/authority/country/BGR",
+    "http://publications.europa.eu/resource/authority/country/ESP",
+    "http://publications.europa.eu/resource/authority/country/LTU",
+    "http://publications.europa.eu/resource/authority/country/GBR",
+    "http://publications.europa.eu/resource/authority/country/NLD",
+    "http://publications.europa.eu/resource/authority/country/GRC",
+    "http://publications.europa.eu/resource/authority/country/POL",
+    "http://publications.europa.eu/resource/authority/country/SVN",
+    "http://publications.europa.eu/resource/authority/country/FIN",
+    "http://publications.europa.eu/resource/authority/country/PRT",
+    "http://publications.europa.eu/resource/authority/country/BEL",
+    "http://publications.europa.eu/resource/authority/country/HUN",
+    "http://publications.europa.eu/resource/authority/country/ISL",
+    "http://publications.europa.eu/resource/authority/country/ROU"
+   ],
+   "identifier": "5146",
+   "isVersionOf": "org/DNAT",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20190702-20240715",
+    "type": "PeriodOfTime",
+    "endDate": "2024-07-15",
+    "startDate": "2019-07-02"
+   },
+   "label": "DNAT",
+   "altLabel": {
+    "fr": "OTAN"
+   },
+   "notation_providerTemporalBodyId": "5146",
+   "notation_codictBodyId": "5146",
+   "prefLabel": {
+    "fr": "Délégation pour les relations avec l'Assemblée parlementaire de l'OTAN"
+   },
+   "classification": "def/ep-entities/DELEGATION_PARLIAMENTARY_ASSEMBLY"
+  },
+  {
+   "id": "org/5158",
+   "type": "Organization",
+   "identifier": "5158",
+   "isVersionOf": "org/PRCO",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20190702-20240715",
+    "type": "PeriodOfTime",
+    "endDate": "2024-07-15",
+    "startDate": "2019-07-02"
+   },
+   "label": "PRCO",
+   "altLabel": {
+    "fr": "Conférence des présidents des commissions"
+   },
+   "notation_codictBodyId": "5158",
+   "notation_providerTemporalBodyId": "5158",
+   "prefLabel": {
+    "fr": "Conférence des présidents des commissions"
+   },
+   "classification": "def/ep-entities/GOVERNING_BODY"
+  },
+  {
+   "id": "org/5159",
+   "type": "Organization",
+   "identifier": "5159",
+   "isVersionOf": "org/PRDE",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20190702-20240715",
+    "type": "PeriodOfTime",
+    "endDate": "2024-07-15",
+    "startDate": "2019-07-02"
+   },
+   "label": "PRDE",
+   "altLabel": {
+    "fr": "Conférence des présidents des délégations"
+   },
+   "notation_codictBodyId": "5159",
+   "notation_providerTemporalBodyId": "5159",
+   "prefLabel": {
+    "fr": "Conférence des présidents des délégations"
+   },
+   "classification": "def/ep-entities/GOVERNING_BODY"
+  },
+  {
+   "id": "org/5704",
+   "type": "Organization",
+   "identifier": "5704",
+   "isVersionOf": "org/RENEW",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20190702-20240715",
+    "type": "PeriodOfTime",
+    "endDate": "2024-07-15",
+    "startDate": "2019-07-02"
+   },
+   "label": "Renew",
+   "altLabel": {
+    "fr": "Renew Europe"
+   },
+   "notation_providerTemporalBodyId": "5704",
+   "notation_codictBodyId": "5704",
+   "prefLabel": {
+    "fr": "Groupe Renew Europe"
+   },
+   "classification": "def/ep-entities/EU_POLITICAL_GROUP"
+  },
+  {
+   "id": "org/6182",
+   "type": "Organization",
+   "identifier": "6182",
+   "isVersionOf": "org/INGE",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20200914-20220323",
+    "type": "PeriodOfTime",
+    "endDate": "2022-03-23",
+    "startDate": "2020-09-14"
+   },
+   "label": "INGE",
+   "altLabel": {
+    "fr": "Ingérence étrangère dans l’ensemble des processus démocratiques de l’Union européenne, y compris la désinformation"
+   },
+   "notation_providerTemporalBodyId": "6182",
+   "notation_codictBodyId": "6182",
+   "prefLabel": {
+    "fr": "Commission spéciale sur l’ingérence étrangère dans l’ensemble des processus démocratiques de l’Union européenne, y compris la désinformation"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_TEMPORARY"
+  },
+  {
+   "id": "org/6344",
+   "type": "Organization",
+   "represents": [
+    "http://publications.europa.eu/resource/authority/country/GBR"
+   ],
+   "identifier": "6344",
+   "isVersionOf": "org/D-UK",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20211005-20240715",
+    "type": "PeriodOfTime",
+    "endDate": "2024-07-15",
+    "startDate": "2021-10-05"
+   },
+   "label": "D-UK",
+   "altLabel": {
+    "fr": "Royaume-Uni"
+   },
+   "notation_codictBodyId": "6344",
+   "notation_providerTemporalBodyId": "6344",
+   "prefLabel": {
+    "fr": "Délégation à l’Assemblée parlementaire de partenariat UE-Royaume-Uni"
+   },
+   "classification": "def/ep-entities/DELEGATION_JOINT_COMMITTEE"
+  },
+  {
+   "id": "org/6360",
+   "type": "Organization",
+   "identifier": "6360",
+   "isVersionOf": "org/LIBE",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20220120-20240715",
+    "type": "PeriodOfTime",
+    "endDate": "2024-07-15",
+    "startDate": "2022-01-20"
+   },
+   "label": "LIBE",
+   "altLabel": {
+    "fr": "Libertés civiles, justice et affaires intérieures"
+   },
+   "notation_codictBodyId": "6360",
+   "notation_providerTemporalBodyId": "6360",
+   "prefLabel": {
+    "fr": "Commission des libertés civiles, de la justice et des affaires intérieures"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/6365",
+   "type": "Organization",
+   "identifier": "6365",
+   "isVersionOf": "org/AFET",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20220120-20240715",
+    "type": "PeriodOfTime",
+    "endDate": "2024-07-15",
+    "startDate": "2022-01-20"
+   },
+   "label": "AFET",
+   "altLabel": {
+    "fr": "Affaires étrangères"
+   },
+   "notation_codictBodyId": "6365",
+   "notation_providerTemporalBodyId": "6365",
+   "prefLabel": {
+    "fr": "Commission des affaires étrangères"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/6371",
+   "type": "Organization",
+   "identifier": "6371",
+   "isVersionOf": "org/SEDE",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20220120-20240715",
+    "type": "PeriodOfTime",
+    "endDate": "2024-07-15",
+    "startDate": "2022-01-20"
+   },
+   "label": "SEDE",
+   "altLabel": {
+    "fr": "Sécurité et défense"
+   },
+   "notation_providerTemporalBodyId": "6371",
+   "notation_codictBodyId": "6371",
+   "prefLabel": {
+    "fr": "Sous-commission \"sécurité et défense\""
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_SUB",
+   "hasSubOrganization": [
+    {
+     "id": "org/6365",
+     "type": "Organization",
+     "identifier": "6365",
+     "isVersionOf": "org/AFET",
+     "source": "EU_PARLIAMENT",
+     "temporal": "time-period/20220120-20240715",
+     "label": "AFET",
+     "altLabel": {
+      "fr": "Affaires étrangères"
+     },
+     "notation_codictBodyId": "6365",
+     "notation_providerTemporalBodyId": "6365",
+     "prefLabel": {
+      "fr": "Commission des affaires étrangères"
+     },
+     "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+    }
+   ]
+  },
+  {
+   "id": "org/6417",
+   "type": "Organization",
+   "identifier": "6417",
+   "isVersionOf": "org/ING2",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20220324-20230812",
+    "type": "PeriodOfTime",
+    "endDate": "2023-08-12",
+    "startDate": "2022-03-24"
+   },
+   "label": "ING2",
+   "altLabel": {
+    "fr": "Commission spéciale sur l’ingérence et la désinformation et sur le renforcement de l’intégrité du PE"
+   },
+   "notation_codictBodyId": "6417",
+   "notation_providerTemporalBodyId": "6417",
+   "prefLabel": {
+    "fr": "Commission spéciale sur l’ingérence étrangère dans l’ensemble des processus démocratiques de l’Union européenne, y compris la désinformation, et sur le renforcement de l’intégrité, de la transparence et de la responsabilité au Parlement européen"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_TEMPORARY"
+  },
+  {
+   "id": "org/6562",
+   "type": "Organization",
+   "identifier": "6562",
+   "isVersionOf": "org/AFET",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20240716",
+    "type": "PeriodOfTime",
+    "startDate": "2024-07-16"
+   },
+   "label": "AFET",
+   "altLabel": {
+    "fr": "Affaires étrangères"
+   },
+   "notation_codictBodyId": "6562",
+   "notation_providerTemporalBodyId": "6562",
+   "prefLabel": {
+    "fr": "Commission des affaires étrangères"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/6586",
+   "type": "Organization",
+   "identifier": "6586",
+   "isVersionOf": "org/LIBE",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20240716",
+    "type": "PeriodOfTime",
+    "startDate": "2024-07-16"
+   },
+   "label": "LIBE",
+   "altLabel": {
+    "fr": "Libertés civiles, justice et affaires intérieures"
+   },
+   "notation_codictBodyId": "6586",
+   "notation_providerTemporalBodyId": "6586",
+   "prefLabel": {
+    "fr": "Commission des libertés civiles, de la justice et des affaires intérieures"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/6596",
+   "type": "Organization",
+   "represents": [
+    "http://publications.europa.eu/resource/authority/country/AZE",
+    "http://publications.europa.eu/resource/authority/country/GEO",
+    "http://publications.europa.eu/resource/authority/country/ARM"
+   ],
+   "identifier": "6596",
+   "isVersionOf": "org/DSCA",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20240716",
+    "type": "PeriodOfTime",
+    "startDate": "2024-07-16"
+   },
+   "label": "DSCA",
+   "altLabel": {
+    "fr": "Arménie, Azerbaïdjan, Géorgie"
+   },
+   "notation_providerTemporalBodyId": "6596",
+   "notation_codictBodyId": "6596",
+   "prefLabel": {
+    "fr": "Délégation au comité parlementaire de partenariat UE-Arménie, à la commission de coopération parlementaire UE-Azerbaïdjan et à la commission parlementaire d’association UE-Géorgie"
+   },
+   "classification": "def/ep-entities/DELEGATION_PARLIAMENTARY"
+  },
+  {
+   "id": "org/6604",
+   "type": "Organization",
+   "represents": [
+    "http://publications.europa.eu/resource/authority/country/USA"
+   ],
+   "identifier": "6604",
+   "isVersionOf": "org/D-US",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20240716",
+    "type": "PeriodOfTime",
+    "startDate": "2024-07-16"
+   },
+   "label": "D-US",
+   "altLabel": {
+    "fr": "États-Unis"
+   },
+   "notation_codictBodyId": "6604",
+   "notation_providerTemporalBodyId": "6604",
+   "prefLabel": {
+    "fr": "Délégation pour les relations avec les États-Unis"
+   },
+   "classification": "def/ep-entities/DELEGATION_PARLIAMENTARY"
+  },
+  {
+   "id": "org/6629",
+   "type": "Organization",
+   "represents": [
+    "http://publications.europa.eu/resource/authority/country/GBR"
+   ],
+   "identifier": "6629",
+   "isVersionOf": "org/D-UK",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20240716",
+    "type": "PeriodOfTime",
+    "startDate": "2024-07-16"
+   },
+   "label": "D-UK",
+   "altLabel": {
+    "fr": "Royaume-Uni"
+   },
+   "notation_codictBodyId": "6629",
+   "notation_providerTemporalBodyId": "6629",
+   "prefLabel": {
+    "fr": "Délégation à l’Assemblée parlementaire de partenariat UE-Royaume-Uni"
+   },
+   "classification": "def/ep-entities/DELEGATION_JOINT_COMMITTEE"
+  },
+  {
+   "id": "org/6633",
+   "type": "Organization",
+   "identifier": "6633",
+   "isVersionOf": "org/PRCO",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20240716",
+    "type": "PeriodOfTime",
+    "startDate": "2024-07-16"
+   },
+   "label": "PRCO",
+   "altLabel": {
+    "fr": "Conférence des présidents des commissions"
+   },
+   "notation_providerTemporalBodyId": "6633",
+   "notation_codictBodyId": "6633",
+   "prefLabel": {
+    "fr": "Conférence des présidents des commissions"
+   },
+   "classification": "def/ep-entities/GOVERNING_BODY"
+  },
+  {
+   "id": "org/7006",
+   "type": "Organization",
+   "identifier": "7006",
+   "isVersionOf": "org/SEDE",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20240716-20250119",
+    "type": "PeriodOfTime",
+    "endDate": "2025-01-19",
+    "startDate": "2024-07-16"
+   },
+   "label": "SEDE",
+   "altLabel": {
+    "fr": "Sécurité et défense"
+   },
+   "notation_codictBodyId": "7006",
+   "notation_providerTemporalBodyId": "7006",
+   "prefLabel": {
+    "fr": "Sous-commission \"sécurité et défense\""
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_SUB",
+   "hasSubOrganization": [
+    "org/6562"
+   ]
+  },
+  {
+   "id": "org/7035",
+   "type": "Organization",
+   "identifier": "7035",
+   "isVersionOf": "org/RENEW",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20240716",
+    "type": "PeriodOfTime",
+    "startDate": "2024-07-16"
+   },
+   "label": "Renew",
+   "altLabel": {
+    "fr": "Renew Europe"
+   },
+   "notation_providerTemporalBodyId": "7035",
+   "notation_codictBodyId": "7035",
+   "prefLabel": {
+    "fr": "Groupe Renew Europe"
+   },
+   "classification": "def/ep-entities/EU_POLITICAL_GROUP"
+  },
+  {
+   "id": "org/7911",
+   "type": "Organization",
+   "identifier": "7911",
+   "isVersionOf": "org/SEDE",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20250120",
+    "type": "PeriodOfTime",
+    "startDate": "2025-01-20"
+   },
+   "label": "SEDE",
+   "altLabel": {
+    "fr": "Sécurité et défense"
+   },
+   "notation_providerTemporalBodyId": "7911",
+   "notation_codictBodyId": "7911",
+   "prefLabel": {
+    "fr": "Commission de la sécurité et de la défense"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/7914",
+   "type": "Organization",
+   "identifier": "7914",
+   "isVersionOf": "org/EUDS",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20250120",
+    "type": "PeriodOfTime",
+    "startDate": "2025-01-20"
+   },
+   "label": "EUDS",
+   "altLabel": {
+    "fr": "Bouclier européen de la démocratie"
+   },
+   "notation_providerTemporalBodyId": "7914",
+   "notation_codictBodyId": "7914",
+   "prefLabel": {
+    "fr": "Commission spéciale sur le bouclier européen de la démocratie"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_TEMPORARY"
+  }
+ ]
+}
