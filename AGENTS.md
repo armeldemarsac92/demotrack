@@ -82,7 +82,7 @@ Conservées d'un calcul à l'autre :
 - `withdrawal` : source, clé, motif, date.
 - `build` : une ligne par calcul, avec ses mesures.
 
-Reconstruites à chaque calcul : `person`, `person_member`, `person_redirect`, `org`, `org_member`, `org_redirect`, `episode`, `episode_evidence`, `edge`, `search_entry`.
+Reconstruites à chaque calcul : `person`, `person_member`, `person_redirect`, `org`, `org_member`, `org_redirect`, `episode`, `episode_evidence`, `edge`, `role_held`, `search_entry`.
 
 Ajouter une source, c'est ajouter un connecteur et des types. Jamais une table.
 

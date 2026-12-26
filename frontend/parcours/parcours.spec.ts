@@ -241,6 +241,19 @@ test("les fiches reliées à une personne, puis ce qu'elle partage avec une autr
   await fitsTheScreen(page);
 });
 
+test("les personnes qui cumulent deux rôles, avec la pièce de chacun", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Navigation principale" }).getByRole("link", { name: "Croisements" }).click();
+  await page.getByLabel("Premier rôle").selectOption("Votant (scrutin)");
+  await page.getByLabel("Second rôle").selectOption("Mandat");
+  await page.getByRole("button", { name: "Croiser" }).click();
+  const results = page.getByRole("region", { name: "Résultats" });
+  await expect(results.getByRole("link", { name: /^Pièce : .*Votant \(scrutin\)/ }).first()).toHaveAttribute("href", /^\/preuves\//);
+  await fitsTheScreen(page);
+  await results.getByRole("link", { name: /^Pièce : .*Mandat/ }).first().click();
+  await expect(page.getByRole("heading", { level: 2, name: "Ce qu’elle atteste" })).toBeVisible();
+});
+
 test("partir d'une activité pour rejoindre une personne", async ({ page }) => {
   await search(page, "voynet", /Dominique Voynet/);
   await page.getByRole("navigation", { name: "Rubriques de la fiche" }).getByRole("link", { name: "Amendements" }).click();

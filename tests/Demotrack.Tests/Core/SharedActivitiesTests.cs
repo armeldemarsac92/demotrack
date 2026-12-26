@@ -180,6 +180,34 @@ public sealed class SharedActivitiesTests
     }
 
     [Fact]
+    public async Task CardsThatHoldTwoRolesAreListedWithBothProofs()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        // Une fonction se croise aussi avec une participation. Sam n'a qu'un rôle.
+        await fixture.DeliverAsync("essai", new(2026, 12, 1), "1;Alix;Fictive;P1;Directrice;Service A;2020");
+        await DeliverAsync(fixture, Concerts + "\nc3;2022-06-21;cheffe;Alix Fictive\nc3;2022-06-21;cheffe;Sam Test");
+        await using var db = await fixture.Database.Source.OpenConnectionAsync();
+
+        Assert.Equal(["Alix Fictive 2 2021-2022 c3 / 1 2019-2019 c1"], await HeldAsync("concert:cheffe", "concert:chanteuse"));
+        Assert.Equal(["Alix Fictive 1 2021-2021 c2 / 1 2019-2019 c1"], await HeldAsync("concert:cheffe", "concert:chanteuse", to: 2021));
+        Assert.Empty(await HeldAsync("concert:cheffe", "concert:chanteuse", from: 2020));
+        Assert.Empty(await HeldAsync("concert:cheffe", "inconnu"));
+        // Tirée des données, sans liste écrite dans le code.
+        Assert.Equal(["concert:chanteuse 1", "concert:cheffe 2", "concert:public 1", "concert:salle 1", "fonction 1", "scrutin:votant 1"],
+            (await Crossings.ReadAsync(db, null, null, null, null, 1, default))!.Roles.Select(r => $"{r.Key} {r.Cards}"));
+
+        await Withdrawals.WithdrawAsync(fixture.Database.Source, "musique", "c1", "Demande reçue.", fixture.Clock.Now, default);
+        Assert.Empty(await HeldAsync("concert:cheffe", "concert:chanteuse"));
+
+        async Task<string[]> HeldAsync(string first, string second, int? from = null, int? to = null)
+        {
+            var keys = (await fixture.ReadAsync<(Guid, string)>("SELECT id, record_key FROM core.activity")).ToDictionary(a => a.Item1, a => a.Item2);
+            return [.. (await Crossings.ReadAsync(db, first, second, from, to, 1, default))!.Items.Select(i => $"{i.Card.Name} {Shown(i.First)} / {Shown(i.Second)}")];
+            string Shown(HeldShown held) => $"{held.Total} {held.First}-{held.Last} {keys[held.Proof]}";
+        }
+    }
+
+    [Fact]
     public async Task AnOlderActivityWithdrawnIsNoLongerCounted()
     {
         await using var fixture = await Fixture.CreateAsync();
@@ -196,7 +224,7 @@ public sealed class SharedActivitiesTests
         await using var fixture = await Fixture.CreateAsync();
         await DeliverAsync(fixture, Concerts);
         await using (var db = await fixture.Database.Source.OpenConnectionAsync())
-            await db.ExecuteAsync("ALTER TABLE live.edge DROP COLUMN activity_id, DROP COLUMN years, DROP COLUMN counts, DROP COLUMN recent, DROP COLUMN from_crowded, DROP COLUMN to_crowded, DROP COLUMN shared, DROP COLUMN from_roles, DROP COLUMN to_roles, DROP COLUMN level");
+            await db.ExecuteAsync("DROP TABLE live.role_held; ALTER TABLE live.episode DROP COLUMN years; ALTER TABLE live.edge DROP COLUMN activity_id, DROP COLUMN years, DROP COLUMN counts, DROP COLUMN recent, DROP COLUMN from_crowded, DROP COLUMN to_crowded, DROP COLUMN shared, DROP COLUMN from_roles, DROP COLUMN to_roles, DROP COLUMN level");
         await Demotrack.Core.Database.PrepareAsync(fixture.Database.Source, default);
         await Withdrawals.WithdrawAsync(fixture.Database.Source, "musique", "c1", "Demande reçue.", fixture.Clock.Now, default);
         await fixture.BuildAsync();
@@ -209,7 +237,7 @@ public sealed class SharedActivitiesTests
         await using var fixture = await Fixture.CreateAsync();
         await DeliverAsync(fixture, Concerts);
         await using var db = await fixture.Database.Source.OpenConnectionAsync();
-        await db.ExecuteAsync("ALTER TABLE live.edge DROP COLUMN years, DROP COLUMN counts, DROP COLUMN recent, DROP COLUMN from_crowded, DROP COLUMN to_crowded");
+        await db.ExecuteAsync("DROP TABLE live.role_held; ALTER TABLE live.episode DROP COLUMN years; ALTER TABLE live.edge DROP COLUMN years, DROP COLUMN counts, DROP COLUMN recent, DROP COLUMN from_crowded, DROP COLUMN to_crowded");
         await Demotrack.Core.Database.PrepareAsync(fixture.Database.Source, default);
         var ids = await fixture.ReadAsync<Guid>("SELECT id FROM live.person WHERE name = 'Alix Fictive' UNION ALL SELECT id FROM live.org");
         Assert.Single(Assert.Single(Assert.Single((await Paths.ReadAsync(db, ids[0], ids[1], new(), default))!.Steps).Shared).Activities);

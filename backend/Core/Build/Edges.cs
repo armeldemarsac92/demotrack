@@ -7,6 +7,20 @@ internal sealed record Edge(Guid Id, string Kind, bool FromPerson, Guid From, bo
 
 internal static class Edges
 {
+    // Ce que chaque fiche a fait, par type d'activité et par rôle : toutes les activités comptent, même celles qui réunissent beaucoup de monde.
+    internal static string Roles(string schema, string retired) => $"""
+        INSERT INTO {schema}.role_held (card_kind, card_id, kind, role, years, counts, proofs, level)
+        SELECT card_kind, card_id, kind, role, array_agg(year ORDER BY year), array_agg(done ORDER BY year), array_agg(right(latest, 36)::uuid ORDER BY year), CASE WHEN bool_or(sure) THEN 'établi' ELSE 'probable' END
+        FROM (SELECT c.card_kind, c.card_id, a.kind, c.role, coalesce(extract(year FROM a.starts_on)::int, 0) AS year, count(DISTINCT a.id)::int AS done,
+                max((coalesce(to_char(a.starts_on, 'YYYYMMDD'), '') || a.id::text) COLLATE "C") AS latest, bool_or(c.level = 'établi') AS sure
+            FROM (SELECT t.activity_id, 'personne' AS card_kind, m.person_id AS card_id, m.level, t.role FROM core.participation t JOIN {schema}.person_member m ON m.mention_id = t.person_id WHERE t.until_build IS NULL
+                UNION ALL SELECT t.activity_id, 'organisme', m.org_id, m.level, t.role FROM core.participation t JOIN {schema}.org_member m ON m.mention_id = t.org_id WHERE t.until_build IS NULL) c
+                JOIN core.activity a ON a.id = c.activity_id
+            WHERE a.id NOT IN (SELECT id FROM {retired}) GROUP BY c.card_kind, c.card_id, a.kind, c.role, year) y
+        GROUP BY card_kind, card_id, kind, role;
+        ANALYZE {schema}.role_held;
+        """;
+
     // Une activité qui réunit plus de fiches ne rapproche personne : un scrutin, une proposition signée par tout un groupe.
     private const int MostSharing = 20;
 
@@ -74,9 +88,11 @@ internal static class Edges
 
     private static Edge Of(Episode episode, string kind, bool toPerson, Guid to) =>
         new(Ids.From("lien", episode.Id.ToString(), to.ToString()), kind, true, episode.Person, toPerson, to, episode.Title, episode.Start?.On, episode.End?.On, episode.Id, null,
-            Years(episode.Start?.On, episode.End?.On, episode.FirstSeen, episode.LastSeen, episode.Proofs.Any(p => p.Proves.Contains("fin"))));
+            Years(episode));
 
     // Les années où le lien est certain. Sans date écrite, seules comptent celles où une pièce le dit. ended : la fin est attestée sans date, ou n'a pas de sens.
+    internal static int[] Years(Episode episode) => Years(episode.Start?.On, episode.End?.On, episode.FirstSeen, episode.LastSeen, episode.Proofs.Any(p => p.Proves.Contains("fin")));
+
     private static int[] Years(DateOnly? start, DateOnly? end, DateOnly first, DateOnly last, bool ended)
     {
         var to = end?.Year ?? (ended ? start?.Year : last.Year);
