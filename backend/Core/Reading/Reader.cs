@@ -16,10 +16,9 @@ internal sealed class Reader(NpgsqlDataSource database, FileStore files)
     // Relire les fichiers qui attendent des réponses du LLM.
     internal bool Again { get; init; }
 
-    // Les questions encore jamais posées, les textes les plus récents d'abord. Plus qu'on ne peut en payer en un jour.
+    // Les questions encore jamais posées, les textes les plus récents d'abord.
     internal IReadOnlyList<Question> Missing => [.. missing.UnorderedItems.OrderByDescending(q => q.Priority).Select(q => q.Element)];
     private readonly PriorityQueue<Question, int> missing = new();
-    private const int MostMissing = 20_000;
     private const string Known = "corrections connues";
 
     private static readonly string[] SharedColumns =
@@ -187,10 +186,7 @@ internal sealed class Reader(NpgsqlDataSource database, FileStore files)
             count(ToRead.Label + text.Year, 1);
             var answers = text.Questions.Select(q => known.GetValueOrDefault(q.Sha256)).ToArray();
             foreach (var question in text.Questions.Where(q => !known.ContainsKey(q.Sha256)))
-                if (missing.Count < MostMissing)
-                    missing.Enqueue(question, text.Year);
-                else
-                    missing.EnqueueDequeue(question, text.Year);
+                missing.Enqueue(question, text.Year);
             if (answers.Any(a => a.State is null or "envoyé"))
             {
                 count(ToRead.Waiting, 1);

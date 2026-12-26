@@ -153,7 +153,7 @@ Ne jamais écrire une règle pour un scénario particulier. Un cas mal traité s
 - Une valeur absente du texte est effacée. Le reste de la ligne est conservé.
 - Un seul point d'entrée reçoit un article et rend ce JSON. Le LLM doit pouvoir être remplacé sans toucher au reste.
 - L'autorisation d'envoi vaut pour une source entière, jamais article par article.
-- Toute inférence passe par Batch OpenAI. Plafond de 10 $ par jour, vérifié par la somme des coûts du jour.
+- Toute inférence passe par Batch OpenAI. Aucun plafond de dépense (décision d'Armel du 25 décembre 2026) ; le coût de chaque réponse est enregistré.
 
 ## Mesures
 
