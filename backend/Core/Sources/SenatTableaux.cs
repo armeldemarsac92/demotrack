@@ -1,0 +1,130 @@
+using System.Text;
+using Demotrack.Core.Collect;
+using Demotrack.Core.Reading;
+
+namespace Demotrack.Core.Sources;
+
+// Les tableaux que le Sénat publie à côté de son export SQL : mêmes sénateurs, mêmes mandats, mêmes numéros. Ils suffisent quand l'export est vide.
+internal sealed class SenatTableaux : Source
+{
+    private const string People = "ODSEN_GENERAL";
+    private const string Mandates = "ODSEN_ELUSEN";
+    private const string Committees = "ODSEN_COMS";
+
+    internal override string Name => "senat-tableaux";
+    internal override string License => "Licence ouverte du Sénat (data.senat.fr/licence) · Sénat";
+    internal override int ReaderVersion => 1;
+
+    // La licence demande la date de mise à jour : le serveur la donne avec chaque fichier.
+    internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
+    {
+        var files = new List<RemoteFile>();
+        foreach (var name in new[] { People, Mandates, Committees })
+        {
+            var url = $"https://data.senat.fr/data/senateurs/{name}.csv";
+            using var head = await client.SendAsync(new HttpRequestMessage(HttpMethod.Head, url), token);
+            head.EnsureSuccessStatusCode();
+            files.Add(new(name, url, head.Content.Headers.LastModified is { } on ? DateOnly.FromDateTime(on.DateTime) : null));
+        }
+        return files;
+    }
+
+    internal override IEnumerable<Row> Read(Stream content, Edition edition)
+    {
+        var people = new Dictionary<string, PersonMention>(StringComparer.Ordinal);
+        var committees = new Dictionary<string, OrgMention>(StringComparer.Ordinal);
+        var senate = new OrgMention("senat", "en-tête", "Sénat", "Sénat") { Kind = "assemblée", Identifiers = [Dila.Senate] };
+        if (edition.ExternalId == Mandates)
+            yield return senate;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (place, row) in Lines(content))
+        {
+            if (row("Matricule") is not { } id || row("Prénom usuel") is not { } given || row("Nom usuel") is not { } family)
+            {
+                yield return new Rejection(place, place, "sénateur sans matricule ou sans nom");
+                continue;
+            }
+            if (!people.TryGetValue(id, out var person))
+            {
+                people.Add(id, person = new($"{edition.ExternalId}:{id}", place, $"{row("Qualité")} {given} {family}, matricule {id}".Trim(), $"{given} {family}", given, family)
+                {
+                    Civility = row("Qualité"), Identifiers = [new("senat", id)],
+                    Birth = edition.ExternalId == People ? Day("Date naissance") : null,
+                    Attributes = Attributes(("profession", edition.ExternalId == People ? row("Description de la profession") : null), ("page", Senat.Page(family, given, id)))
+                });
+                yield return person;
+            }
+            if (edition.ExternalId == Mandates)
+                yield return Fact("elusen", "Identifiant mandat", "mandat", senate, "Sénateur", "Date de début de mandat", "Date de fin de mandat", row("Commentaire") ?? row("Motif début de mandat"), row("Motif fin de mandat"));
+            else if (edition.ExternalId == Committees)
+            {
+                // Une commission mixte paritaire n'a pas de nom ici. La source code l'absence de commission comme une commission.
+                if (row("Nom commission") is not { } name || name == "Aucune" || row("Type commission") is not { } type || type == "Commission mixte paritaire")
+                {
+                    yield return new Rejection(place, place, "commission sans nom");
+                    continue;
+                }
+                if (!committees.TryGetValue(name, out var committee))
+                    yield return committees[name] = committee = new($"commission:{name}", place, name, name)
+                    {
+                        Kind = "organe parlementaire", Identifiers = [new("senat:organe", name)], Attributes = Attributes(("type", type))
+                    };
+                // Une ligne par fonction : l'appartenance s'y répète.
+                if (seen.Add(row("Id d'appartenance") ?? place))
+                    yield return Fact("memcom", "Id d'appartenance", "fonction parlementaire", committee, "Membre", "Début d'appartenance", "Fin d'appartenance");
+                if (row("Fonction") is { } title)
+                    yield return Fact("fonmemcom", "Id de fonction", "fonction parlementaire", committee, title, "Début de fonction", "Fin de fonction");
+            }
+
+            string? Day(string column) => row(column)?.Split(' ')[0];
+            Row Fact(string table, string number, string kind, OrgMention organization, string title, string starts, string ends, string? entry = null, string? exit = null)
+            {
+                var (from, to) = (SourceDate.Parse(Day(starts)), SourceDate.Parse(Day(ends)));
+                if (from?.Value > to?.Value)
+                    return new Rejection(place, place, "fin antérieure au début");
+                return new Claim($"{id}:{table}:{row(number)}", place, $"{person.RawName}. {title}, {organization.Label}" + (from is null ? "" : $", depuis {from.Raw}") + Assemblee.Reason(entry)
+                    + (to is null ? "" : $", jusqu'à {to.Raw}{Assemblee.Reason(exit)}"), kind) { Person = person, Org = organization, Title = title, Starts = from, Ends = to };
+            }
+        }
+    }
+
+    // Les lignes après l'en-tête. Le fichier commence par la requête qui l'a produit, en commentaire.
+    private static IEnumerable<(string Place, Func<string, string?> Row)> Lines(Stream content)
+    {
+        using var reader = new StreamReader(content, Encoding.Latin1);
+        Dictionary<string, int>? header = null;
+        for (var number = 1; reader.ReadLine() is { } line; number++)
+        {
+            if (line.Length == 0 || header is null && line[0] == '%')
+                continue;
+            var cells = Cells(line);
+            if (header is null)
+                header = cells.Select((name, i) => (name, i)).ToDictionary(c => c.name, c => c.i);
+            else if (cells.Count == header.Count)
+                yield return ($"ligne {number}", name => cells[header[name]].Trim() is { Length: > 0 } text ? text : null);
+            else
+                throw new InvalidDataException($"Ligne {number} : {cells.Count} colonnes au lieu de {header.Count}.");
+        }
+        if (header is null)
+            throw new InvalidDataException("Le tableau du Sénat est vide.");
+    }
+
+    private static List<string> Cells(string line)
+    {
+        var (cells, cell, quoted) = (new List<string>(), new StringBuilder(), false);
+        for (var i = 0; i < line.Length; i++)
+            if (line[i] == '"' && quoted && i + 1 < line.Length && line[i + 1] == '"')
+                cell.Append(line[++i]);
+            else if (line[i] == '"')
+                quoted = !quoted;
+            else if (line[i] == ',' && !quoted)
+            {
+                cells.Add(cell.ToString());
+                cell.Clear();
+            }
+            else
+                cell.Append(line[i]);
+        cells.Add(cell.ToString());
+        return cells;
+    }
+}

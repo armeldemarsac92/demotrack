@@ -15,7 +15,7 @@ internal sealed class Senat : Source
 
     internal override string Name => "senat";
     internal override string License => "Licence ouverte du Sénat (data.senat.fr/licence) · Sénat";
-    internal override int ReaderVersion => 4;
+    internal override int ReaderVersion => 5;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) =>
         Task.FromResult<IReadOnlyList<RemoteFile>>([new("export_sens", "https://data.senat.fr/data/senateurs/export_sens.zip")]);
@@ -46,7 +46,7 @@ internal sealed class Senat : Source
                 Civility = row["quacod"], Birth = row["sendatnai"]?.Split(' ')[0],
                 Identifiers = [new("senat", id), .. string.IsNullOrEmpty(page) ? (Identifier[])[] : [new("hatvp:page", page)]],
                 Attributes = Attributes(("profession", row["sendespro"]),
-                    ("page", $"https://www.senat.fr/senateur/{Slug(family)}_{Slug(given)}{id.ToLowerInvariant()}.html"))
+                    ("page", Page(family, given, id)))
             };
             people.Add(id, person);
             yield return person;
@@ -77,7 +77,8 @@ internal sealed class Senat : Source
                 label = $"Commission mixte paritaire : {label}";
             var committee = new OrgMention($"commission:{id}", row.Locator, label, label)
             {
-                Kind = "organe parlementaire", Identifiers = [new("senat:organe", id)], Attributes = Attributes(("type", type))
+                // Les tableaux du Sénat (SenatTableaux) ne donnent que son nom court.
+                Kind = "organe parlementaire", Identifiers = [new("senat:organe", id), .. row["typorgcod"] != "CMP" && row["comlibameli"] is { } brief ? (Identifier[])[new("senat:organe", brief)] : []], Attributes = Attributes(("type", type))
             };
             committees.Add(id, committee);
             yield return committee;
@@ -142,6 +143,7 @@ internal sealed class Senat : Source
     private static string? Cause(Dictionary<string, Line> causes, string? code, string column) => code is not null && causes.TryGetValue(code, out var cause) ? cause[column] : null;
 
     // L'adresse des pages du Sénat : sans accents, les mots séparés par « _ ».
+    internal static string Page(string family, string given, string id) => $"https://www.senat.fr/senateur/{Slug(family)}_{Slug(given)}{id.ToLowerInvariant()}.html";
     private static string Slug(string name) => Build.Names.Letters(name).Replace(' ', '_');
 
     // La date entière si elle existe, sinon l'année seule.

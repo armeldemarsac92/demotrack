@@ -136,6 +136,7 @@ export const sourceNames: Record<string, string> = {
   "assemblee-dossiers": "Dossiers législatifs (Assemblée nationale)",
   "assemblee-amendements": "Amendements de l’Assemblée nationale",
   senat: "Sénat",
+  "senat-tableaux": "Sénat (tableaux des sénateurs)",
   "senat-scrutins": "Scrutins du Sénat",
   marches: "Marchés publics (données essentielles)",
   "comptes-associations": "Comptes déposés (Journal officiel des associations)",
