@@ -37,7 +37,7 @@ internal sealed partial record Candidate(Guid Id)
         var known = new Dictionary<string, string>(StringComparer.Ordinal);
         return [.. inputs.People.Select(person =>
         {
-            var held = facts[person.Id].Where(f => f.OrgId is not null).Select(f => organizations[f.OrgId!.Value]).Distinct().ToArray();
+            var held = facts[person.Id].Where(f => f.OrgId is { } org && organizations.ContainsKey(org)).Select(f => organizations[f.OrgId!.Value]).Distinct().ToArray();
             var offices = facts[person.Id].Select(f => f.Title).OfType<string>().Select(Office).Distinct().ToArray();
             var years = facts[person.Id].SelectMany(f => new[] { f.StartsOn?.Year, f.EndsOn?.Year, Year(f.Attributes, "signé_le") })
                 .Append(Year(person.Attributes, "déposée_le")).OfType<int>().ToArray();

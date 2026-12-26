@@ -87,6 +87,18 @@ public sealed class OrganizationsTests
     public void TheNameShownIsTheOneThatWasWritten() =>
         Assert.Equal("SEM Haute-Marne Immobail", Assert.Single(Build(Mention("SEM Haute-Marne Immobail"), Mention("SEM Haute-Marne Immobail"), Mention("HAUTE-MARNE IMMOBAIL"))).Name);
 
+    // Un organe cité par son seul numéro prend le nom de ses autres pièces, et le dernier s'il en a changé.
+    [Fact]
+    public void TheLatestDatedNameIsShownAndABareNumberFollows()
+    {
+        Organization Named(string number, string name, string since) => Mention(name, "organe parlementaire", ("europarl:organe", number), ("europarl:organe", "REGI")) with { Attributes = new Dictionary<string, string> { ["depuis"] = since } };
+        var card = Assert.Single(Build(Named("3", "Commission de la politique régionale", "1999-07-21"),
+            Named("5", "Commission de la politique régionale", "2002-01-17"), Named("4", "Commission du développement régional", "2024-07-16")));
+        Assert.Equal("Commission du développement régional", card.Name);
+        var bare = new[] { Mention("", null, ("europarl:organe", "4")), Mention("", null, ("europarl:organe", "9")) };
+        Assert.Equal([(bare[0], 0)], OrganizationCard.Follow([card], bare).Select(f => (f.Mention, f.Card)));
+    }
+
     [Fact]
     public void ANameWithTwoLegalFormsIsNotJoined() => Assert.Equal(3, Build(Mention("GIP DU CAMPUS"), Mention("SPL Le Campus"), Mention("Campus")).Length);
 
