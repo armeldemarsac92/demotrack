@@ -7,6 +7,7 @@ namespace Demotrack.Core.Api;
 
 internal sealed record DateShown(string? Raw, DateOnly On, string Precision);
 internal sealed record Reference(Guid Id, string Name);
+internal sealed record GroupShown(Guid Id, string Name, Guid Proof);
 // Un lien entre deux organismes, avec les faits qui l'attestent : chacun ouvre sa pièce.
 internal sealed record LinkShown(Guid Id, string Name, Guid[] Proofs);
 // Un rattachement que la source ne donne plus, avec la dernière date où elle le donnait.
