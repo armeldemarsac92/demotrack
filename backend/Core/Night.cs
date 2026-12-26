@@ -87,9 +87,9 @@ internal sealed class Night(NpgsqlDataSource database, FileStore files, HttpClie
         var batches = new Batches(database, llm, clock);
         await batches.CollectAsync(token);
         var reader = new Reader(database, files) { Again = true };
-        foreach (var result in await reader.RunAsync(sources.Where(s => s.Asks), token))
-            if (result.Error is not null)
-                throw new InvalidOperationException($"{result.Source} : {result.Error}");
-        return [await Sectors.AskAsync(database, llm, clock, token), await batches.AskAsync(reader.Missing, token)];
+        var failures = (await reader.RunAsync(sources.Where(s => s.Asks), token)).Where(r => r.Error is not null).Select(r => $"{r.Source} : {r.Error}").ToArray();
+        Asked[] asked = [await Sectors.AskAsync(database, llm, clock, token), await batches.AskAsync(reader.Missing, token)];
+        // Une source illisible n'empêche pas de poser les questions des autres.
+        return failures.Length == 0 ? asked : throw new InvalidOperationException(string.Join(" ; ", failures));
     }
 }
