@@ -33,7 +33,6 @@ internal sealed record Deposit(string Siren, string Name, SourceDate Closed, str
 {
     internal const string Kind = "dépôt de comptes";
     internal const string Depositor = "déposant";
-    internal const string Cancelled = "annulé";
 
     internal bool Withdrawn { get; init; }
 
@@ -53,7 +52,7 @@ internal sealed record Deposit(string Siren, string Name, SourceDate Closed, str
             var key = $"{deposit.Siren}:{deposit.Closed.Value:yyyy-MM-dd}";
             var activity = new Activity(key, deposit.Place, text, Kind, deposit.Name)
             {
-                Starts = deposit.Closed, Status = deposit.Withdrawn ? Cancelled : null,
+                Starts = deposit.Closed, Status = deposit.Withdrawn ? Activity.Cancelled : null,
                 Details = new Dictionary<string, string>(new[] { ("page", (string?)deposit.Page), ("publié_le", deposit.Published) }.Where(d => d.Item2 is not null).Select(d => KeyValuePair.Create(d.Item1, d.Item2!)))
             };
             yield return activity;

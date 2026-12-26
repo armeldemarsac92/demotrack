@@ -10,6 +10,7 @@ export default async function PersonLayout(props: PersonProps & { children: Reac
   if (declared(person).length > 0) tabs.push(["interets", "Intérêts déclarés"]);
   if (person.votes) tabs.push(["votes", "Votes"]);
   if (person.amendments) tabs.push(["amendements", "Amendements"]);
+  if (person.questions) tabs.push(["questions", "Questions"]);
   return (
     <div className="frame standard-page">
       <header className="page-heading">

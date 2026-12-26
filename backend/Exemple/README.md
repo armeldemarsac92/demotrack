@@ -13,6 +13,7 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Fusions et intercommunalités : trois exemples.
 - Historique SIRENE : douze organismes, dont Orange, Engie et le Crédit du Nord.
 - Scrutins de l'Assemblée : cinq, dont celui du 3 juillet 2012, où Marie-Arlette Carlotti figure parmi les non-votants.
+- Textes de loi : deux, dont la loi du 28 avril 2025 sur la sûreté dans les transports, présentée par Philippe Tabarot et rapportée par Nadine Bellurot.
 - Amendements : trois, dont un du Gouvernement et un de Dominique Voynet, avec les textes qu'ils modifient.
 - Scrutins du Sénat : deux, dont un où le résultat et la liste des noms diffèrent d'une voix.
 - Conseillers régionaux : trois élus réels du Répertoire national, sans leur date de naissance, dont deux d'Île-de-France présents aussi dans la liste de la région.
@@ -22,3 +23,5 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Associations : neuf lignes du répertoire national, sans les adresses.
 - `records` : les dépôts de comptes d'Engie depuis 2024, tels que le BODACC les rend. Aucune annonce sur ses dirigeants.
 - Comptes des associations : trois dépôts réels.
+- Tableaux du Sénat (`ODSEN_*.csv`) : les mêmes sept sénateurs, avec leurs mandats et leurs commissions.
+- Questions au Gouvernement : des députés de trois législatures, dont Dominique Voynet, et de deux sénateurs, sans leur texte.

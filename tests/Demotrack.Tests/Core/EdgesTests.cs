@@ -18,6 +18,24 @@ public sealed class EdgesTests
         Assert.All(edges, e => Assert.Equal((Alix, episode.Id, "Collaboratrice", new DateOnly(2024, 1, 1), null), (e.From, e.Episode!.Value, e.Label, e.Start!.Value, e.End)));
     }
 
+    // Une fonction ne vaut que pour les années où ses dates, ou une pièce, la disent exercée. Les deux pièces sont lues en 2025 et en 2026.
+    [Theory]
+    [InlineData("2023", "2024", false, "2023 2024")]
+    [InlineData("2023", null, false, "2023 2024 2025 2026")]
+    [InlineData("2023", null, true, "2023")]
+    [InlineData(null, "2024", false, "2024")]
+    [InlineData(null, null, false, "2025 2026")]
+    [InlineData(null, null, true, "")]
+    [InlineData("2024", "2023", false, "")]
+    public void ALinkKeepsOnlyTheYearsItsDatesProve(string? start, string? end, bool ended, string years)
+    {
+        var fact = new Fact(Guid.NewGuid(), "source", "1", "fonction", Alix, Service, null, null, "Cheffe", null, null, null, null, null, null, new Dictionary<string, string>(), Day, Day);
+        var episode = new Episode(Guid.NewGuid(), Alix, Service, null, "fonction", "Cheffe", On(start), On(end), Day.AddYears(-1), Day, true, [new(fact, ended ? ["fin"] : ["fonction"], true)]);
+        Assert.Equal(years, string.Join(' ', Assert.Single(Edges.Build([], [episode], [], id => id, _ => null)).Years));
+
+        static When? On(string? year) => year is null ? null : new(year, new(int.Parse(year), 1, 1), "year");
+    }
+
     [Fact]
     public void AServiceIsLinkedOnceToTheOneItDependsOnByItsLatestProof()
     {
@@ -27,6 +45,19 @@ public sealed class EdgesTests
         var loop = old with { Id = Guid.NewGuid(), OtherOrgId = Service };
         var edge = Assert.Single(Edges.Build([], [], [old, recent, loop], id => id, _ => null));
         Assert.Equal((Service, Parent, "2"), (edge.From, edge.To, edge.Fact!.Key));
+    }
+
+    [Fact]
+    public void ALinkReadInSeveralEditionsKeepsEveryYearWithTheProofThatGivesIt()
+    {
+        var old = new Fact(Guid.NewGuid(), "source", "ancien", "rattachement", null, Service, null, Parent, null, null, null, null, null, null, null, new Dictionary<string, string>(), new(2022, 7, 4), new(2023, 8, 1));
+        var recent = old with { Id = Guid.NewGuid(), Key = "récent", FirstSeen = new(2023, 9, 1), LastSeen = new(2024, 11, 1) };
+        // Une pièce qui n'ajoute aucune année n'ajoute aucun lien.
+        var again = old with { Id = Guid.NewGuid(), Key = "bis", FirstSeen = new(2023, 1, 1) };
+        var edges = Edges.Build([], [], [old, recent, again], id => id, _ => null);
+        Assert.Equal([2022, 2023, 2024], edges.SelectMany(e => e.Years).Order());
+        Assert.Equal(["ancien: 2022", "récent: 2023 2024"], edges.Select(e => $"{e.Fact!.Key}: {string.Join(' ', e.Years)}").Order(StringComparer.Ordinal));
+        Assert.Equal(2, edges.DistinctBy(e => e.Id).Count());
     }
 
     [Fact]

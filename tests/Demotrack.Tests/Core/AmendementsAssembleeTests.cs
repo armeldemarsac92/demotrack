@@ -24,6 +24,14 @@ public sealed class AmendementsAssembleeTests
     [Fact]
     public void AnAmendmentOfTheGovernmentIsNobodys() => Assert.Empty(Signers(Amendment("Amendement n° 96")));
 
+    [Fact]
+    public void ASubAmendmentKeepsTheAmendmentItChangesAndTheDayOfTheDecision()
+    {
+        var amendment = Amendment("Amendement n° 96");
+        Assert.Equal(("AMANR5L17PO838901BTC1357P0D1N000046", "2025-05-07"), (amendment.Details[AmendementsAssemblee.ParentKey], amendment.Details[AmendementsAssemblee.Decided]));
+        Assert.DoesNotContain(AmendementsAssemblee.ParentKey, Amendment("Amendement n° CE198").Details.Keys);
+    }
+
     // « 6 (Rect) » se trouve à l'adresse « 6 ».
     [Fact]
     public void ACorrectedAmendmentKeepsItsAddress() => Assert.EndsWith("/2621/AN/6", Amendment("Amendement n° 6 (Rect)").Details["page"], StringComparison.Ordinal);

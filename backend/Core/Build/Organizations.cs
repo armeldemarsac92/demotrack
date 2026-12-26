@@ -11,6 +11,7 @@ internal sealed record OrganizationCard(string Name, string? Kind, string? Siren
 {
     // Plusieurs organismes d'un répertoire portent ce nom.
     internal bool Ambiguous { get; init; }
+    internal Organization[] Candidates { get; init; } = [];
 
     // Les noms qu'aucune autre source n'identifie : combien le répertoire en rattache.
     internal static Lookup Count(IEnumerable<OrganizationCard> cards)
@@ -64,7 +65,7 @@ internal static class Organizations
     internal const string Partial = "liste_partielle";
     internal const string Closed = "fermé_le";
 
-    internal static OrganizationCard[] Build(IReadOnlyList<Organization> mentions, Overrides overrides, Func<Dilemma, string?>? choose = null)
+    internal static OrganizationCard[] Build(IReadOnlyList<Organization> mentions, Overrides overrides)
     {
         // Une réponse n'est pas une fiche : elle n'entre que dans celle du nom qu'elle identifie.
         mentions = [.. mentions.OrderBy(m => m.Attributes.ContainsKey(Asked)).ThenBy(m => m.Id)];
@@ -74,7 +75,7 @@ internal static class Organizations
             .SelectMany(g => g.Any(i => mentions[i].Identifiers[0].Authority == "insee:COMM") ? g.Where(i => mentions[i].Identifiers[0].Authority == "insee:COMM") : g)
             .ToLookup(i => mentions[i].Attributes[Asked]);
         var numbers = Enumerable.Range(0, mentions.Count).Where(i => mentions[i].Identifiers.Length > 0).ToLookup(i => mentions[i].Identifiers[0]);
-        var ambiguous = new HashSet<int>();
+        var ambiguous = new Dictionary<int, Organization[]>();
         var index = mentions.Select((m, i) => (m.Id, i)).ToDictionary(m => m.Id, m => m.i);
         var of = mentions.Select((_, i) => new List<int> { i }).ToArray();
         var reasons = new string?[mentions.Count];
@@ -169,21 +170,8 @@ internal static class Organizations
                 .Where(i => !(mentions[i].Attributes.GetValueOrDefault(Closed) is { } closed && DateOnly.Parse(closed, CultureInfo.InvariantCulture) < same.Max(s => mentions[s].Held))).ToArray();
             if (Distinct(found) == 1 && !found.Any(i => mentions[i].Attributes.ContainsKey(Partial) || Contradicted(i)))
                 Join([.. found, .. same], name.Place is null ? "seul organisme de ce nom dans le répertoire" : "seul organisme de ce nom dans ce département", false);
-            else if (Ask(same, found) is { } choice && found.Where(i => mentions[i].Identifiers[0].Value == choice).ToArray() is { Length: > 0 } chosen)
-                Join([.. chosen, .. same], Dilemma.Reason, false);
             else if (found.Length > 0)
-                ambiguous.Add(same[0]);
-        }
-
-        // Rien n'est demandé si la liste est incomplète, si l'envoi n'est pas autorisé, ou si un texte contient le nom d'une personne qui a cité cet organisme.
-        string? Ask(int[] same, int[] found)
-        {
-            var candidates = found.Select(i => mentions[i]).DistinctBy(m => m.Identifiers[0]).OrderBy(m => m.Identifiers[0].Value, StringComparer.Ordinal).ToArray();
-            var labels = same.Where(i => mentions[i].Sendable).Select(i => mentions[i].Label).Distinct().Order(StringComparer.Ordinal).ToArray();
-            if (choose is null || labels.Length == 0 || candidates.Length is < 2 or > Dilemma.Most || candidates.Any(c => c.Identifiers[0].Authority != "siren" || c.Attributes.ContainsKey(Partial)))
-                return null;
-            var words = labels.Concat(candidates.Select(c => c.Label)).SelectMany(l => Names.Label(l).Split(' ')).ToHashSet();
-            return same.SelectMany(i => mentions[i].Citing).Any(name => Names.Label(name).Split(' ').All(words.Contains)) ? null : choose(new(labels, candidates));
+                ambiguous[same[0]] = [.. found.Select(i => mentions[i])];
         }
 
         IEnumerable<(int First, int Second)> Known(IEnumerable<(Guid First, Guid Second)> pairs) =>
@@ -216,7 +204,7 @@ internal static class Organizations
             var sirens = members.SelectMany(i => mentions[i].Identifiers).Where(i => i.Authority == "siren").Select(i => i.Value).Distinct().Take(2).ToArray();
             return new(shown.Label, shown.Kind, sirens is [var siren] ? siren : null, members.Any(i => mentions[i].Identifiers.Length > 0),
                 [.. members.Order().Select(i => new OrganizationMember(mentions[i], members.Count == 1 || established[i] || mentions[i].Identifiers.Length > 0,
-                    reasons[i] is { } reason ? [reason] : []))]) { Ambiguous = members.Any(ambiguous.Contains) };
+                    reasons[i] is { } reason ? [reason] : []))]) { Ambiguous = members.Any(ambiguous.ContainsKey), Candidates = [.. members.SelectMany(i => ambiguous.GetValueOrDefault(i, []))] };
         }
     }
 }

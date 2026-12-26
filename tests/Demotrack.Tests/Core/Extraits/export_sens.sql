@@ -113,3 +113,14 @@ COPY dpt (dptnum, dptcod, dptlib, dptnbrsen, dptmodscrsen, dptser, regcod, dptnu
 590	59	Nord	11	RP	B	26	590	Nord	du 	Nord	ACTIF	Nord	Nord	Nord	1	\N	1959-04-28 00:00:00	\N	http://www.cg59.fr/	\N	\N
 \.
 
+COPY etadebman (etadebmancod, etadebmanlic) FROM stdin;
+ELECTION	Election
+REN1	Renouvellement 1
+REMPLACE	Remplace
+\.
+
+COPY etafinman (etafinmancod, etafinmanlic) FROM stdin;
+FINMAN	Fin de mandat
+ACTIF	En Cours
+\.
+

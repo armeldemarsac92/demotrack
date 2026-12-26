@@ -11,18 +11,17 @@ internal sealed class ScrutinsAssemblee : Source
     internal const string Kind = "scrutin";
     internal const string Voter = "votant";
     internal const string EveryName = "DecompteNominatif";
-    internal const string NonVoter = "non-votant";
 
     // Ce que dit le décompte publié, et sous quels noms il range les votants.
     internal static readonly (string Position, string Published, string[] Lists)[] Positions =
     [
         ("pour", "pour", ["pours", "pour"]), ("contre", "contre", ["contres", "contre"]), ("abstention", "abstentions", ["abstentions", "abstention"]),
-        (NonVoter, "nonVotants", ["nonVotants", "nonVotant", "nonVotantsVolontaires"])
+        (Participation.NonVoter, "nonVotants", ["nonVotants", "nonVotant", "nonVotantsVolontaires"])
     ];
 
     internal override string Name => "assemblee-scrutins";
     internal override string License => "Licence ouverte · Assemblée nationale";
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 2;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
     {
@@ -68,6 +67,7 @@ internal sealed class ScrutinsAssemblee : Source
             Starts = SourceDate.Parse(day), Status = Assemblee.Child(ballot, "sort") is { } outcome ? Text(outcome, "code") : null,
             Details = Attributes([("numéro", number), ("législature", legislature), ("page", $"https://www.assemblee-nationale.fr/dyn/{legislature}/scrutins/{number}"),
                 ("type", Assemblee.Child(ballot, "typeVote") is { } type ? Text(type, "libelleTypeVote") : null), ("publication", Text(ballot, "modePublicationDesVotes")),
+                (DossiersLegislatifs.Key, Assemblee.Child(ballot, "objet", "dossierLegislatif") is { } folder ? Text(folder, "dossierRef") : null),
                 .. Positions.Select(p => (p.Position, published is { } count ? Text(count, p.Published) : null))])
         };
         yield return activity;
@@ -87,7 +87,7 @@ internal sealed class ScrutinsAssemblee : Source
                         yield return voter;
                     }
                     // La source dit pourquoi un député présent n'a pas pris part au vote. Une absence n'y est jamais écrite.
-                    var note = Text(vote, "parDelegation") == "true" ? "par délégation" : position != NonVoter ? null : Text(vote, "causePositionVote") switch
+                    var note = Text(vote, "parDelegation") == "true" ? "par délégation" : position != Participation.NonVoter ? null : Text(vote, "causePositionVote") switch
                     {
                         "PAN" => "préside l'Assemblée nationale", "PSE" => "préside la séance", "MG" => "membre du Gouvernement", _ => null
                     };

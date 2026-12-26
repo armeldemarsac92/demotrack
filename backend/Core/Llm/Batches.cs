@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Dapper;
 using Npgsql;
 
@@ -15,7 +16,14 @@ internal sealed record Question(string PromptVersion, string Instructions, strin
 }
 
 // Une réponse payée. Answer est vide quand elle n'est pas du JSON.
-internal sealed record Reply(string QuestionId, string? Answer, decimal Cost);
+internal sealed partial record Reply(string QuestionId, string? Answer, decimal Cost)
+{
+    // PostgreSQL refuse un caractère nul ou une moitié de caractère. Un signe de remplacement prend sa place : le reste de la réponse est gardé.
+    internal string? Storable => Answer is null ? null : Refused().Replace(Answer, @"\ufffd");
+
+    [GeneratedRegex(@"(?<=(?<!\\)(?:\\\\)*)\\u(?:0000|d[89ab][0-9a-f]{2}(?!\\ud[c-f])|(?<!\\ud[89ab][0-9a-f]{2}\\u)d[c-f][0-9a-f]{2})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Refused();
+}
 
 // Ce qu'est devenu un lot chez le fournisseur.
 internal sealed record Lot(bool Finished, IReadOnlyList<Reply> Replies, string? Problem = null);
@@ -73,6 +81,12 @@ internal sealed class Batches(NpgsqlDataSource database, IBatchProvider provider
             sent, sent + known.Values.Count(k => k.State == "envoyé"), refused, problems);
     }
 
+    // Les réponses « choix » d'une consigne, par empreinte du texte lu.
+    internal static async Task<Dictionary<string, string?>> ChoicesAsync(NpgsqlConnection db, string version, CancellationToken token) =>
+        (await db.QueryAsync<(string Sha, string? Choice)>(new CommandDefinition(
+            "SELECT DISTINCT ON (input_sha256) input_sha256, answer->>'choix' FROM core.llm_answer WHERE prompt_version = @version AND state = 'répondu' ORDER BY input_sha256, answered_at DESC, model",
+            new { version }, cancellationToken: token))).ToDictionary(r => r.Sha, r => r.Choice);
+
     // Relève les lots terminés. Une question restée sans réponse n'a pas été payée : elle pourra être reposée.
     private async Task<List<string>> CollectAsync(NpgsqlConnection db, CancellationToken token)
     {
@@ -95,7 +109,7 @@ internal sealed class Batches(NpgsqlDataSource database, IBatchProvider provider
                 """, new
             {
                 id, now = clock.GetUtcNow(), ids = lot?.Replies.Select(r => r.QuestionId).ToArray() ?? [],
-                answers = lot?.Replies.Select(r => r.Answer).ToArray() ?? [], costs = lot?.Replies.Select(r => r.Cost).ToArray() ?? []
+                answers = lot?.Replies.Select(r => r.Storable).ToArray() ?? [], costs = lot?.Replies.Select(r => r.Cost).ToArray() ?? []
             }, transaction, cancellationToken: token));
             await db.ExecuteAsync(new CommandDefinition("DELETE FROM core.llm_answer WHERE batch_id = @id AND state = 'envoyé'",
                 new { id }, transaction, cancellationToken: token));

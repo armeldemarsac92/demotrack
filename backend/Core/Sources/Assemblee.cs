@@ -10,9 +10,12 @@ internal sealed class Assemblee : Source
 {
     private const string Folder = "https://data.assemblee-nationale.fr/static/openData/repository/17/amo/";
 
+    // Le type d'un groupe politique, dans les attributs de l'organisme.
+    internal const string Group = "GP";
+
     internal override string Name => "assemblee";
     internal override string License => "Licence ouverte · Assemblée nationale";
-    internal override int ReaderVersion => 4;
+    internal override int ReaderVersion => 5;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) =>
         Task.FromResult<IReadOnlyList<RemoteFile>>(
@@ -40,6 +43,8 @@ internal sealed class Assemblee : Source
         }
 
         var written = new HashSet<OrgMention>();
+        var people = new Dictionary<string, PersonMention>(StringComparer.Ordinal);
+        var substitutes = new List<(string Id, string Mandate, string Place, string Holder, OrgMention Assembly, string? Starts, string? Ends)>();
         foreach (var entry in zip.Entries.Where(e => e.FullName.StartsWith("json/acteur/", StringComparison.Ordinal)))
         {
             using var json = Parse(entry);
@@ -47,9 +52,30 @@ internal sealed class Assemblee : Source
             {
                 if (row is Claim { Org: { } body } && written.Add(body))
                     yield return body;
+                if (row is PersonMention { Identifiers: [{ Authority: "assemblee" } id, ..] } person)
+                    people.TryAdd(id.Value, person);
                 yield return row;
             }
+            substitutes.AddRange(ReadSubstitutes(json.RootElement.GetProperty("acteur"), $"{entry.FullName}#/acteur", bodies));
         }
+        // Le fichier ne donne que le numéro d'un suppléant. Son nom n'est connu que s'il a siégé.
+        foreach (var (id, mandate, place, holder, assembly, starts, ends) in substitutes)
+            yield return !people.TryGetValue(id, out var person) ? new Rejection($"{mandate}:{id}", place, "suppléant sans nom dans le fichier")
+                : new Claim($"{mandate}:suppléant:{id}", place, $"{person.RawName} ({id}). Suppléant de {holder}, {assembly.Label}{(starts is null ? "" : $", depuis le {starts}")}{(ends is null ? "" : $", jusqu'au {ends}")}", "suppléance")
+                {
+                    Person = person, Org = assembly, Title = "Suppléant", Starts = SourceDate.Parse(starts), Ends = SourceDate.Parse(ends)
+                };
+    }
+
+    private static IEnumerable<(string, string, string, string, OrgMention, string?, string?)> ReadSubstitutes(JsonElement actor, string locator, Dictionary<string, OrgMention> bodies)
+    {
+        if (Text(actor.GetProperty("uid"), "#text") is not { } holder || Child(actor, "etatCivil", "ident") is not { } civil)
+            yield break;
+        foreach (var (mandate, place) in Each(Child(actor, "mandats", "mandat"), $"{locator}/mandats/mandat"))
+            if (Text(mandate, "typeOrgane") == "ASSEMBLEE" && Text(Child(mandate, "organes") ?? default, "organeRef") is { } body && bodies.TryGetValue(body, out var assembly))
+                foreach (var (substitute, at) in Each(Child(mandate, "suppleants", "suppleant"), $"{place}/suppleants/suppleant"))
+                    if (Text(substitute, "suppleantRef") is { } id)
+                        yield return (id, $"{holder}:{Text(mandate, "uid")}", at, $"{Text(civil, "prenom")} {Text(civil, "nom")}", assembly, Text(substitute, "dateDebut"), Text(substitute, "dateFin"));
     }
 
     // Chaque législature a sa propre « Assemblée nationale » : une seule fiche les réunit.
@@ -134,7 +160,7 @@ internal sealed class Assemblee : Source
         }
     }
 
-    private static string Reason(string? cause) => cause is null ? "" : $" ({char.ToLowerInvariant(cause[0])}{cause[1..]})";
+    internal static string Reason(string? cause) => cause is null ? "" : $" ({char.ToLowerInvariant(cause[0])}{cause[1..]})";
 
     private static IEnumerable<Row> ReadStaff(JsonElement mandate, string locator, string mandateId, PersonMention employer, OrgMention assembly)
     {
