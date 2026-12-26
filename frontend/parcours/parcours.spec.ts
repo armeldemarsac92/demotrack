@@ -141,6 +141,18 @@ test("les votes d'une élue des deux assemblées, filtrés, avec leur pièce off
   await expect(page.getByRole("link", { name: /Scrutin officiel/ }).first()).toBeVisible();
 });
 
+test("les questions d'une députée : la réponse, ou le temps écoulé sans elle", async ({ page }) => {
+  await search(page, "voynet", /Dominique Voynet/);
+  await page.getByRole("link", { name: "Questions", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Questions au Gouvernement" })).toBeVisible();
+  await expect(page.getByText(/^Réponse le .+, après [\d\s]+ jours?$/).first()).toBeVisible();
+  await fitsTheScreen(page);
+  await page.getByRole("link", { name: /^Sans réponse \(/ }).click();
+  await expect(page.getByText(/^Sans réponse depuis [\d\s]+ jours?$/).first()).toBeVisible();
+  await expect(page.getByText(/^Réponse le/)).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /^Pièce : / }).first()).toHaveAttribute("href", /^\/preuves\//);
+});
+
 test("les amendements d'une députée, filtrés, avec leur page officielle", async ({ page }) => {
   await search(page, "voynet", /Dominique Voynet/);
   await page.getByRole("navigation", { name: "Rubriques de la fiche" }).getByRole("link", { name: "Amendements" }).click();

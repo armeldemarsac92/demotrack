@@ -1,0 +1,93 @@
+{
+ "question": {
+  "@xmlns": "http://schemas.assemblee-nationale.fr/referentiel",
+  "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
+  "@xsi:type": "QuestionEcrite_Type",
+  "uid": "QANR5L17QE12867",
+  "identifiant": {
+   "numero": "12867",
+   "regime": "5eme Republique",
+   "legislature": "17"
+  },
+  "type": "QE",
+  "indexationAN": {
+   "rubrique": "transports ferroviaires",
+   "teteAnalyse": null,
+   "analyses": {
+    "analyse": "Le train de nuit comme alternative au TGV sur l'axe Franche-Comté / Côte d'Azur"
+   }
+  },
+  "auteur": {
+   "identite": {
+    "acteurRef": "PA2940",
+    "mandatRef": "PM842531"
+   },
+   "groupe": {
+    "organeRef": "PO845439",
+    "abrege": "ECOS",
+    "developpe": "Écologiste et Social"
+   }
+  },
+  "minInt": {
+   "organeRef": "PO873659",
+   "abrege": "Transports",
+   "developpe": "Ministère des transports"
+  },
+  "minAttribs": {
+   "minAttrib": {
+    "infoJO": {
+     "typeJO": "JO_QUESTION",
+     "dateJO": "2026-02-10",
+     "pageJO": null,
+     "numJO": null,
+     "urlLegifrance": null,
+     "referenceNOR": null
+    },
+    "denomination": {
+     "organeRef": "PO873659",
+     "abrege": "Transports",
+     "developpe": "Ministère des transports"
+    }
+   }
+  },
+  "textesQuestion": {
+   "texteQuestion": {
+    "infoJO": {
+     "typeJO": "JO_QUESTION",
+     "dateJO": "2026-02-10",
+     "pageJO": "1181",
+     "numJO": "20260006",
+     "urlLegifrance": null,
+     "referenceNOR": null
+    }
+   }
+  },
+  "textesReponse": {
+   "texteReponse": {
+    "infoJO": {
+     "typeJO": "JO_QUESTION",
+     "dateJO": "2026-04-28",
+     "pageJO": "3800",
+     "numJO": "20260017",
+     "urlLegifrance": null,
+     "referenceNOR": null
+    }
+   }
+  },
+  "cloture": {
+   "codeCloture": "REP_PUB",
+   "libelleCloture": "Réponse publiée",
+   "dateCloture": "2026-04-28",
+   "infoJO": {
+    "typeJO": "JO_QUESTION",
+    "dateJO": "2026-04-28",
+    "pageJO": "3800",
+    "numJO": "20260017",
+    "urlLegifrance": null,
+    "referenceNOR": null
+   }
+  },
+  "signalement": null,
+  "renouvellements": null
+ }
+}

@@ -1,0 +1,68 @@
+{
+ "question": {
+  "@xmlns": "http://schemas.assemblee-nationale.fr/referentiel",
+  "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
+  "@xsi:type": "QuestionOrale_Type",
+  "uid": "QANR5L17QOSD834",
+  "identifiant": {
+   "numero": "834",
+   "regime": "5eme Republique",
+   "legislature": "17"
+  },
+  "type": "QOSD",
+  "indexationAN": {
+   "rubrique": "personnes handicapées",
+   "teteAnalyse": null,
+   "analyses": {
+    "analyse": "Non-respect des effectifs réglementaires des classes ULIS"
+   }
+  },
+  "auteur": {
+   "identite": {
+    "acteurRef": "PA2940",
+    "mandatRef": "PM842531"
+   },
+   "groupe": {
+    "organeRef": "PO845439",
+    "abrege": "ECOS",
+    "developpe": "Écologiste et Social"
+   }
+  },
+  "minInt": {
+   "organeRef": "PO873652",
+   "abrege": "Éducation nationale",
+   "developpe": "Ministère de l’éducation nationale"
+  },
+  "minAttribs": {
+   "minAttrib": {
+    "infoJO": {
+     "typeJO": "JO_QUESTION",
+     "dateJO": "2026-11-17",
+     "pageJO": null,
+     "numJO": null,
+     "urlLegifrance": null,
+     "referenceNOR": null
+    },
+    "denomination": {
+     "organeRef": "PO873652",
+     "abrege": "Éducation nationale",
+     "developpe": "Ministère de l’éducation nationale"
+    }
+   }
+  },
+  "textesQuestion": {
+   "texteQuestion": {
+    "infoJO": {
+     "typeJO": "JO_QUESTION",
+     "dateJO": "2026-11-17",
+     "pageJO": null,
+     "numJO": "20260046",
+     "urlLegifrance": null,
+     "referenceNOR": null
+    }
+   }
+  },
+  "textesReponse": null,
+  "cloture": null
+ }
+}
