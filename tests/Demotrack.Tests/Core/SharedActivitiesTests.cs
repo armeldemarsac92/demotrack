@@ -32,7 +32,7 @@ public sealed class SharedActivitiesTests
                 foreach (var part in concert)
                 {
                     var (role, name) = (part[2], part[3]);
-                    PersonMention? person = role == "salle" ? null : new(name, name, name, name, name.Split(' ')[0], name.Split(' ')[^1]) { Identifiers = [new("musique", name)] };
+                    PersonMention? person = role == "salle" ? null : (name[0] == '?' ? new PersonMention(name, name, name, "", "", "") : new(name, name, name, name, name.Split(' ')[0], name.Split(' ')[^1])) with { Identifiers = [new("musique", name)] };
                     OrgMention? hall = role == "salle" ? new(name, name, name, name) { Identifiers = [new("dila", name)] } : null;
                     yield return person is null ? hall! : person;
                     yield return new Participation($"{concert.Key.Key}:{name}", name, role, activity, role) { Person = person, Org = hall, Value = role == "invité" ? "non-votant, invité" : null };
@@ -150,6 +150,18 @@ public sealed class SharedActivitiesTests
             Assert.All(path.Steps.SelectMany(s => s.Shared), s => Assert.Equal(s.Total, s.Activities.Length));
             return [.. path.Steps.SelectMany(s => s.Shared).Select(s => $"{s.Kind} {s.Total} {s.First}-{s.Last}")];
         }
+    }
+
+    // Un signataire que la source ne nomme pas n'a pas de fiche, mais il était là. Trois autres participants en ont une.
+    [Theory]
+    [InlineData(17, 3)]
+    [InlineData(18, 0)]
+    public async Task ParticipantsWithoutACardCountInTheLimit(int unnamed, int linked)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await DeliverAsync(fixture, string.Join('\n', Concerts.Split('\n')[2..].Concat(Enumerable.Range(1, unnamed).Select(n => $"c2;2021-06-21;public;?{n}"))));
+        Assert.Equal(2, Assert.Single(await fixture.ReadAsync<int>("SELECT count(*)::int FROM live.person")));
+        Assert.Equal(linked, Assert.Single(await fixture.ReadAsync<int>("SELECT count(*)::int FROM live.edge WHERE activity_id IS NOT NULL")));
     }
 
     [Fact]
