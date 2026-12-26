@@ -9,9 +9,9 @@ internal sealed record DateShown(string? Raw, DateOnly On, string Precision);
 internal sealed record Reference(Guid Id, string Name);
 internal sealed record GroupShown(Guid Id, string Name, Guid Proof);
 // Un lien entre deux organismes, avec les faits qui l'attestent : chacun ouvre sa pièce.
-internal sealed record LinkShown(Guid Id, string Name, Guid[] Proofs);
+internal sealed record LinkShown(Guid Id, string Name, Guid[] Proofs, Doubt[] Doubts);
 // Un rattachement que la source ne donne plus, avec la dernière date où elle le donnait.
-internal sealed record FormerLink(Guid Id, string Name, Guid[] Proofs, DateOnly SeenOn);
+internal sealed record FormerLink(Guid Id, string Name, Guid[] Proofs, DateOnly SeenOn, Doubt[] Doubts);
 // Id : la mention du répertoire, qui ouvre sa pièce.
 internal sealed record Registered(Guid Id, string Number, DateOnly? Created, DateOnly? Closed);
 internal sealed record FormerName(Guid Id, string Name, DateOnly? From, DateOnly Until);
@@ -39,10 +39,10 @@ internal sealed record MatchShown(string Source, string Name, string Level, stri
 internal sealed record HomonymShown(Guid Id, string Name, EpisodeShown? Latest);
 internal sealed record PersonShown(Guid Id, string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden,
     MatchShown[] Matches, HomonymShown[] Homonyms, bool Votes, bool Amendments, bool Questions, bool Presences, RecusalShown[] Recusals, EpisodeShown[] Episodes);
-// Un sujet dont un ministre s'est écarté par décret. Ended : le décret qui y a mis fin.
-internal sealed record RecusalShown(Guid Id, string Title, string Office, string Text, DateShown? Signed, DateShown? End, string? Ended, string Url, string? Missing);
+// Un sujet dont un ministre s'est écarté par décret. Ended : le décret qui y a mis fin. Repeal : sa pièce.
+internal sealed record RecusalShown(Guid Id, string Title, string Office, string Text, DateShown? Signed, DateShown? End, string? Ended, Guid? Repeal, string Url, string? Missing, Doubt[] Doubts);
 // Une administration placée sous l'autorité d'un ministre, et chaque décret qui le dit.
-internal sealed record Authority(Guid Id, string Name, Succession[] Acts);
+internal sealed record Authority(Guid Id, string Name, Succession[] Acts, Doubt[] Doubts);
 internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? SectorLevel, string? SectorReason, Guid? SectorProof, string? Siren, string? SirenLevel, Guid? SirenProof, Reference[] SameLegalUnit, bool Identified, bool Overridden, string[] Names,
     LinkShown[] Parents, LinkShown[] Children, FormerLink[] FormerParents, FormerLink[] FormerChildren, Registered? Association, FormerName[] FormerNames, Succession[] Replaces, Succession[] ReplacedBy, Authority[] Under, Authority[] Over, Presence? Listed, long Total, EpisodeShown[] Episodes);
 // File et Sha256 : le fichier lu, que le repère situe. Son empreinte prouve qu'il n'a pas changé.
@@ -62,7 +62,7 @@ internal sealed record ListingShown(Reference Organization, string Label, string
 internal sealed record EditionShown(DateOnly On, string File, string Sha256);
 internal sealed record RegistrationShown(Reference Organization, Registered Association);
 internal sealed record RenamingShown(string Name, string Next, DateOnly Until);
-internal sealed record StatementShown(string Kind, Reference From, Reference To, DateOnly? Start);
+internal sealed record StatementShown(string Kind, Reference From, Reference To, DateOnly? Start, Doubt[] Doubts);
 
 // Ce que le site lit. Jamais une date de naissance : aucune requête ne touche birth_raw.
 internal static class Reads
@@ -118,7 +118,7 @@ internal static class Reads
         string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision, Guid Id, string? Role, Guid? PersonId, string? Person);
     private sealed record ListingRow(string File, string Sha256, string Source, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string Excerpt, string Level, bool Namesake, Guid OrgId, string Org,
         string Label, string? Siren, DateOnly From, DateOnly To, string? FirstFile, string? FirstSha256);
-    private sealed record RecusalRow(Guid Id, string Title, string Office, string Text, string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision, string? EndsRaw, DateOnly? EndsOn, string? EndsPrecision, string? Ended, string Url, string? Missing);
+    private sealed record RecusalRow(Guid Id, string Title, string Office, string Text, string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision, string? EndsRaw, DateOnly? EndsOn, string? EndsPrecision, string? Ended, Guid? Repeal, string Url, string? Missing);
     private sealed record PersonRow(string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden);
     private sealed record OrgRow(string Name, string? Kind, string? Sector, string? SectorLevel, string? SectorReason, Guid? SectorProof, string? Siren, bool Identified, bool Overridden, bool Deduced, long Total, Array? Names);
 
@@ -145,13 +145,16 @@ internal static class Reads
         var (votes, amendments, questions, presences) = await db.QuerySingleAsync<(bool, bool, bool, bool)>(new CommandDefinition($"""
             SELECT {Any($"'{ScrutinsAssemblee.Voter}'")}, {Any($"'{AmendementsAssemblee.Author}', '{AmendementsAssemblee.Cosigner}'")}, {Any($"'{QuestionsAssemblee.Asker}'")}, {Any($"'{ReunionsAssemblee.Present}', '{ReunionsAssemblee.Excused}', '{ReunionsAssemblee.Absent}'")}
             """, new { id }, cancellationToken: token));
+        var recusals = (await db.QueryAsync<RecusalRow>(new CommandDefinition($"""
+                SELECT a.id, a.title, t.value AS office, a.excerpt AS text, a.starts_raw AS startsRaw, a.starts_on AS startsOn, a.starts_precision AS startsPrecision, a.ends_raw AS endsRaw, a.ends_on AS endsOn, a.ends_precision AS endsPrecision,
+                    a.details->>'fin' AS ended,
+                    (SELECT f.id FROM core.activity f WHERE f.source = a.source AND f.record_key = a.details->>'abrogé_par' AND f.{Ballots.Published} ORDER BY f.last_seen DESC, f.id LIMIT 1) AS repeal, a.details->>'page' AS url, a.details->>'sans_article' AS missing
+                FROM ({Votes.Taken($"'{Deports.Minister}'")}) t JOIN core.activity a ON a.id = t.activity_id ORDER BY a.starts_on DESC, a.record_key DESC
+                """, new { id }, cancellationToken: token))).ToArray();
+        var doubts = await Doubts.ReadAsync(db, recusals.Select(r => r.Id), [id], token);
         return new(id, person.Name, person.GivenNames, person.FamilyName, person.UsageName, person.Level, person.Overridden,
             [.. matches.Select(m => new MatchShown(m.Item1, m.Item2, m.Item3, m.Item4))], [.. homonyms.Select(h => new HomonymShown(h.Id, h.Name, latest.GetValueOrDefault(h.Id)))], votes, amendments, questions, presences,
-            [.. (await db.QueryAsync<RecusalRow>(new CommandDefinition($"""
-                SELECT a.id, a.title, t.value AS office, a.excerpt AS text, a.starts_raw AS startsRaw, a.starts_on AS startsOn, a.starts_precision AS startsPrecision, a.ends_raw AS endsRaw, a.ends_on AS endsOn, a.ends_precision AS endsPrecision,
-                    a.details->>'fin' AS ended, a.details->>'page' AS url, a.details->>'sans_article' AS missing
-                FROM ({Votes.Taken($"'{Deports.Minister}'")}) t JOIN core.activity a ON a.id = t.activity_id ORDER BY a.starts_on DESC, a.record_key DESC
-                """, new { id }, cancellationToken: token))).Select(r => new RecusalShown(r.Id, r.Title, r.Office, r.Text, Date(r.StartsRaw, r.StartsOn, r.StartsPrecision), Date(r.EndsRaw, r.EndsOn, r.EndsPrecision), r.Ended, r.Url, r.Missing))],
+            [.. recusals.Select(r => new RecusalShown(r.Id, r.Title, r.Office, r.Text, Date(r.StartsRaw, r.StartsOn, r.StartsPrecision), Date(r.EndsRaw, r.EndsOn, r.EndsPrecision), r.Ended, r.Repeal, r.Url, r.Missing, [.. doubts[r.Id]]))],
             await EpisodesAsync(db, "WHERE e.person_id = @id ORDER BY coalesce(e.starts_on, e.last_seen) DESC, e.title, e.id", new { id }, token));
 
         static string Any(string roles) => $"EXISTS (SELECT FROM core.participation t WHERE t.person_id = ANY (ARRAY(SELECT mention_id FROM {Live}.person_member WHERE person_id = @id)) AND t.role IN ({roles}) AND t.{Ballots.Published})";
@@ -179,14 +182,13 @@ internal static class Reads
         // Un lien lu dans plusieurs pièces en a une par période : la fiche montre la dernière.
         static string Last(string edge) => $"NOT EXISTS (SELECT FROM {Live}.edge n WHERE n.from_id = {edge}.from_id AND n.to_id = {edge}.to_id AND n.kind = {edge}.kind AND (n.last_seen, n.claim_id) > ({edge}.last_seen, {edge}.claim_id))";
         // Le ministère des anciennes éditions ne sert que si aucun rattachement plus fin n'est connu.
-        var links = (await db.QueryAsync<(bool Parent, Guid Id, string Name, DateOnly SeenOn, bool Current, Guid Proof)>(new CommandDefinition($"""
-            SELECT e.from_id = @id, o.id, o.name, e.last_seen, e.last_seen >= {Recent}, e.claim_id FROM {Live}.edge e JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
+        var links = (await db.QueryAsync<(bool Parent, Guid Id, string Name, DateOnly SeenOn, bool Current, Array Proofs)>(new CommandDefinition($"""
+            SELECT e.from_id = @id, o.id, o.name, e.last_seen, e.last_seen >= {Recent}, ARRAY[e.claim_id] FROM {Live}.edge e JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
             WHERE (e.kind IN ('rattachement', 'classement') OR e.kind = 'ministère' AND NOT EXISTS (SELECT FROM {Live}.edge d WHERE d.from_id = e.from_id AND d.kind IN ('rattachement', 'classement')))
                 AND (e.from_id = @id OR e.to_id = @id) AND {Last("e")}
             -- Un programme budgétaire ou une catégorie n'est pas une tutelle : le ministère qui les porte l'est.
-            UNION SELECT true, o.id, o.name, least(e.last_seen, f.last_seen), least(e.last_seen, f.last_seen) >= {Recent}, proof FROM {Live}.edge e
+            UNION SELECT true, o.id, o.name, least(e.last_seen, f.last_seen), least(e.last_seen, f.last_seen) >= {Recent}, ARRAY[e.claim_id, f.claim_id] FROM {Live}.edge e
                 JOIN {Live}.org p ON p.id = e.to_id AND p.kind IN ('{Operateurs.Kind}', '{Operateurs.Category.Replace("'", "''")}') JOIN {Live}.edge f ON f.from_id = p.id AND f.kind = 'rattachement' JOIN {Live}.org o ON o.id = f.to_id
-                CROSS JOIN LATERAL unnest(ARRAY[e.claim_id, f.claim_id]) proof
             WHERE e.from_id = @id AND e.kind = 'rattachement' AND {Last("e")} AND {Last("f")} ORDER BY 3, 2
             """, new { id }, cancellationToken: token))).ToArray();
         var successions = (await db.QueryAsync<(bool Newer, Guid Id, string Name, DateOnly On, Guid Proof)>(new CommandDefinition($"""
@@ -198,6 +200,8 @@ internal static class Reads
                 JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
             WHERE e.kind = '{JorfPowers.Kind}' AND @id IN (e.from_id, e.to_id) ORDER BY 4 DESC, o.name, o.id, e.claim_id
             """, new { id }, cancellationToken: token))).ToArray();
+        // Les organismes que les pièces d'un lien ne désignent que par leur nom le rendent probable.
+        var doubts = await Doubts.ReadAsync(db, links.SelectMany(l => (Guid[])l.Proofs).Concat(authorities.Select(a => a.Proof)), links.Select(l => l.Id).Concat(authorities.Select(a => a.Id)).Append(id), token);
         // Le répertoire des associations, quand un seul numéro est rattaché.
         var associations = (await db.QueryAsync<Registered>(new CommandDefinition($"{Registrations} WHERE k.org_id = @id AND m.source = 'associations' {LatestEdition} LIMIT 2",
             new { id }, cancellationToken: token))).ToArray();
@@ -226,11 +230,13 @@ internal static class Reads
                 LIMIT {PageSize} OFFSET @skip
                 """, new { id, skip = (long)(page - 1) * PageSize }, token));
 
-        Authority[] Powers(bool under) => [.. authorities.Where(a => a.Under == under).GroupBy(a => (a.Id, a.Name)).Select(a => new Authority(a.Key.Id, a.Key.Name, [.. a.Select(x => new Succession(x.Id, x.Act, [x.Proof], x.On))]))];
+        Authority[] Powers(bool under) => [.. authorities.Where(a => a.Under == under).GroupBy(a => (a.Id, a.Name)).Select(a => new Authority(a.Key.Id, a.Key.Name, [.. a.Select(x => new Succession(x.Id, x.Act, [x.Proof], x.On))], Why(a.Select(x => new[] { x.Proof }))))];
+        // Une seule façon certaine d'établir le lien suffit.
+        Doubt[] Why(IEnumerable<Guid[]> ways) => ways.Select(proofs => proofs.SelectMany(p => doubts[p]).DistinctBy(d => d.Id).ToArray()).MinBy(d => d.Length)!;
         Succession[] Successors(bool newer) => [.. successions.Where(s => s.Newer == newer).GroupBy(s => (s.Id, s.Name, s.On)).Select(s => new Succession(s.Key.Id, s.Key.Name, [.. s.Select(x => x.Proof).Distinct()], s.Key.On))];
-        LinkShown[] Links(bool parent) => [.. links.Where(l => l.Parent == parent && l.Current).GroupBy(l => (l.Id, l.Name)).Select(l => new LinkShown(l.Key.Id, l.Key.Name, [.. l.Select(x => x.Proof).Distinct()]))];
+        LinkShown[] Links(bool parent) => [.. links.Where(l => l.Parent == parent && l.Current).GroupBy(l => (l.Id, l.Name)).Select(l => new LinkShown(l.Key.Id, l.Key.Name, [.. l.SelectMany(x => (Guid[])x.Proofs).Distinct()], Why(l.Select(x => (Guid[])x.Proofs))))];
         FormerLink[] Former(bool parent) => [.. links.Where(l => l.Parent == parent && !l.Current).GroupBy(l => (l.Id, l.Name)).Where(l => !links.Any(x => x.Parent == parent && x.Current && x.Id == l.Key.Id))
-            .Select(l => new FormerLink(l.Key.Id, l.Key.Name, [.. l.Select(x => x.Proof).Distinct()], l.Max(x => x.SeenOn))).OrderByDescending(l => l.SeenOn)];
+            .Select(l => new FormerLink(l.Key.Id, l.Key.Name, [.. l.SelectMany(x => (Guid[])x.Proofs).Distinct()], l.Max(x => x.SeenOn), Why(l.Select(x => (Guid[])x.Proofs)))).OrderByDescending(l => l.SeenOn)];
     }
 
     // La pièce seule, avec le fait qu'elle atteste. Vide quand elle a été retirée ou remplacée.
@@ -247,11 +253,12 @@ internal static class Reads
             """, new { id }, cancellationToken: token));
         if (link is null)
             return await RegistrationAsync(db, id, token) ?? await ListingAsync(db, id, token) ?? await ActivityAsync(db, id, token);
+        Doubt[] doubts = [.. (await Doubts.ReadAsync(db, [id], [link.FromId, link.ToId], token))[id]];
         // Un ancien nom relie une fiche à elle-même.
         return link.Next is { } next && link.FromId == link.ToId ? new(Proof(link, "ancien nom"), link.File, link.Sha256, null, null) { Renaming = new(link.Label!, next, link.EndsOn!.Value) }
-            : new(Proof(link, "lien"), link.File, link.Sha256, null, new(link.Kind, new(link.FromId, link.From), new(link.ToId, link.To), link.StartsOn));
+            : new(Proof(link, "lien"), link.File, link.Sha256, null, new(link.Kind, new(link.FromId, link.From), new(link.ToId, link.To), link.StartsOn, doubts));
 
-        ProofShown Proof(LinkRow row, string proves) => new(id, row.Source, row.Page ?? row.File, row.Page is not null, row.License, row.EditionOn, row.CheckedOn, row.Locator, row.Excerpt, [proves], "établi");
+        ProofShown Proof(LinkRow row, string proves) => new(id, row.Source, row.Page ?? row.File, row.Page is not null, row.License, row.EditionOn, row.CheckedOn, row.Locator, row.Excerpt, [proves], doubts.Length > 0 ? "probable" : "établi");
     }
 
     private static async Task<EvidenceShown?> RegistrationAsync(NpgsqlConnection db, Guid id, CancellationToken token)
