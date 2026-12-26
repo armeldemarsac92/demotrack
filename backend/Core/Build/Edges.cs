@@ -1,3 +1,4 @@
+using Demotrack.Core.Reading;
 using Demotrack.Core.Sources;
 
 namespace Demotrack.Core.Build;
@@ -14,7 +15,7 @@ internal static class Edges
         SELECT card_kind, card_id, kind, role, array_agg(year ORDER BY year), array_agg(done ORDER BY year), array_agg(right(latest, 36)::uuid ORDER BY year), CASE WHEN bool_or(sure) THEN 'établi' ELSE 'probable' END
         FROM (SELECT c.kind AS card_kind, c.id AS card_id, a.kind, r.role, coalesce(extract(year FROM a.starts_on)::int, 0) AS year, count(*)::int AS done,
                 max((coalesce(to_char(a.starts_on, 'YYYYMMDD'), '') || a.id::text) COLLATE "C") AS latest, bool_or(c.sure) AS sure
-            FROM taking c JOIN core.activity a ON a.id = c.activity_id AND a.status IS DISTINCT FROM '{Deposit.Cancelled}', unnest(c.roles) r (role) GROUP BY c.kind, c.id, a.kind, r.role, year) y
+            FROM taking c JOIN core.activity a ON a.id = c.activity_id AND a.status IS DISTINCT FROM '{Activity.Cancelled}', unnest(c.roles) r (role) GROUP BY c.kind, c.id, a.kind, r.role, year) y
         GROUP BY card_kind, card_id, kind, role;
         ANALYZE {schema}.role_held;
         """;
@@ -39,7 +40,7 @@ internal static class Edges
         SET LOCAL work_mem = '128MB';
         CREATE TEMP TABLE taking ON COMMIT DROP AS SELECT * FROM (
             SELECT activity_id, kind, id, bool_or(level = 'établi') AS sure, array_agg(DISTINCT role) AS roles, count(*) OVER (PARTITION BY activity_id) AS present, bool_and(level IS NOT NULL) AS carded FROM (
-                SELECT t.activity_id, 'personne' AS kind, coalesce(m.person_id, t.person_id) AS id, m.level, CASE WHEN split_part(t.value, ', ', 1) = '{ScrutinsAssemblee.NonVoter}' THEN '{ScrutinsAssemblee.NonVoter}' ELSE t.role END AS role FROM core.participation t LEFT JOIN {schema}.person_member m ON m.mention_id = t.person_id WHERE t.until_build IS NULL AND t.person_id IS NOT NULL
+                SELECT t.activity_id, 'personne' AS kind, coalesce(m.person_id, t.person_id) AS id, m.level, CASE WHEN split_part(t.value, ', ', 1) = '{Participation.NonVoter}' THEN '{Participation.NonVoter}' ELSE t.role END AS role FROM core.participation t LEFT JOIN {schema}.person_member m ON m.mention_id = t.person_id WHERE t.until_build IS NULL AND t.person_id IS NOT NULL
                 UNION ALL SELECT t.activity_id, 'organisme', coalesce(m.org_id, t.org_id), m.level, t.role FROM core.participation t LEFT JOIN {schema}.org_member m ON m.mention_id = t.org_id WHERE t.until_build IS NULL AND t.org_id IS NOT NULL) c
             WHERE activity_id NOT IN (SELECT id FROM {retired}) GROUP BY activity_id, kind, id) v WHERE carded;
         ANALYZE taking;
