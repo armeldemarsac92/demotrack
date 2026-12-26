@@ -38,7 +38,7 @@ internal static class Lobby
             SELECT t.activity_id FROM core.participation t WHERE t.org_id = ANY (ARRAY(SELECT mention_id FROM {Database.Live}.org_member WHERE org_id = @id)) AND t.role = @role AND t.{Ballots.Published}
             """;
         var years = await db.QueryAsync<YearShown>(new CommandDefinition($"""
-            SELECT extract(year FROM a.ends_on)::int AS year, count(*) AS count, NULL::numeric AS median FROM core.activity a WHERE a.kind = '{Lobbying.Kind}' AND a.id IN ({taken}) GROUP BY 1 ORDER BY 1 DESC NULLS LAST
+            SELECT extract(year FROM a.starts_on)::int AS year, count(*) AS count, NULL::numeric AS median FROM core.activity a WHERE a.kind = '{Lobbying.Kind}' AND a.id IN ({taken}) GROUP BY 1 ORDER BY 1 DESC NULLS LAST
             """, new { id, role = served ? Lobbying.Client : Lobbying.Declarant }, cancellationToken: token));
         var clients = await db.QueryAsync<ClientShown>(new CommandDefinition($"""
             SELECT o.id, o.name, count(DISTINCT t.activity_id) AS actions FROM core.participation t JOIN {Database.Live}.org_member k ON k.mention_id = t.org_id JOIN {Database.Live}.org o ON o.id = k.org_id

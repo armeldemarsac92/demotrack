@@ -32,7 +32,7 @@ export function LobbyRows({ items }: { items: Lobbies["items"] }) {
 export function LobbyYears({ years }: { years: Lobbies["years"] }) {
   return (
     <>
-      <Years years={years} caption="Par année de fin d’exercice" unit="Actions" />
+      <Years years={years} caption="Par année de début d’exercice" unit="Actions" />
       <p className="note">Les déclarations arrivent après la fin de chaque exercice : la dernière année est incomplète.</p>
     </>
   );

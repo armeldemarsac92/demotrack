@@ -106,6 +106,10 @@ export type LinkBy = { kind: string; total: number; first: number | null; last: 
 // total : les fiches reliées par ce type. items : les plus reliées, ou une page quand un seul type est demandé.
 export type Links = { card: Node; groups: { kind: string; total: number; items: { card: Node; link: LinkBy }[] }[]; kinds: Path["kinds"] };
 export type Common = { from: Node; to: Node; direct: Path["steps"][number]; total: number; items: { card: Node; from: LinkBy[]; to: LinkBy[] }[]; kinds: Path["kinds"] };
+// key : « marché:titulaire », ou une fonction, « mandat ». cards : les fiches qui ont ce rôle.
+export type Role = { key: string; kind: string; role: string | null; cards: number };
+export type Held = Omit<LinkBy, "kind">;
+export type Crossings = { roles: Role[]; total: number; items: { card: Node; first: Held; second: Held }[] };
 export type Found = {
   kind: "personne" | "organisme"; id: string; name: string; match: string;
   type: string | null; parent: string | null; people: number | null; latest: Episode | null;

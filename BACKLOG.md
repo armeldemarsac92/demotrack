@@ -16,3 +16,6 @@ Une ligne par idée ou remarque non retenue : date, origine, idée, raison. Rien
 - 2026-12-25, écriture de #404 : l'Assemblée publie aussi les mises au point, où un député déclare après coup avoir voulu voter autrement. Le vote officiel ne change pas. Non retenu : le ticket ne le demande pas.
 - Entre la lecture d'une archive et la publication du calcul, la liste des amendements cite l'archive la plus récente où la personne a signé, même pour un amendement que cette archive vient de corriger. L'écart dure jusqu'au calcul suivant (#590).
 - Un même marché publié par deux plateformes, avec deux numéros, compte deux fois. Exemple probable : Karcher et Toulouse, 10 décembre 2025, numéros 25V et 202625V0520 (vérification de #620).
+- Une fiche de lobbying peut dire qu'elle n'a aucune action à déclarer, et compter quand même pour une action : 2 cas certains sur 113 454, dont CACIB en 2019 (vérification de #621).
+- Un même marché publié sous deux SIRET du même acheteur compte deux fois : marché 202525M015 (vérification de #621).
+- Deux fonctions déclarées à un jour d'écart, ou sous deux titres successifs du même poste, comptent pour deux dans un croisement (vérification de #621).

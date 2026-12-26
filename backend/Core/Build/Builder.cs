@@ -175,9 +175,9 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
         var written = matching.Cards.SelectMany((card, i) => card.SelectMany(m => Notices.Names(mentions[m.Mention])).Select(name => (Card: personIds[i], name))).Distinct().ToLookup(x => x.Card, x => x.name);
         episodes = Notices.Confirm(episodes, inputs.Facts, id => sirens[id], id => written[id]);
         await WriteAsync("episode", ["id", "person_id", "org_id", "kind", "title", "starts_raw", "starts_on", "starts_precision", "ends_raw", "ends_on", "ends_precision",
-                "first_seen", "last_seen", "level"],
+                "first_seen", "last_seen", "level", "years"],
             episodes.Select(e => new object?[] { e.Id, e.Person, e.Org, e.Kind, e.Title, e.Start?.Raw, e.Start?.On, e.Start?.Precision, e.End?.Raw, e.End?.On, e.End?.Precision,
-                e.FirstSeen, e.LastSeen, Level(e.Established) }));
+                e.FirstSeen, e.LastSeen, Level(e.Established), Edges.Years(e) }));
         // La page exacte : celle du fait, sinon celle de la personne chez ce producteur, s'il n'en a qu'une.
         var pages = matching.Cards.SelectMany((card, i) => card.Select(m => mentions[m.Mention]).Select(p => (Card: personIds[i], p.Source, Page: p.Attributes.GetValueOrDefault("page"))))
             .Where(p => p.Page is not null).Distinct().GroupBy(p => (p.Card, p.Source)).Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single().Page);
@@ -208,6 +208,7 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
                 ANALYZE replaced;
                 {Edges.Shared(Next, "replaced")}
                 {Edges.Crowds(Next)}
+                {Edges.Roles(Next)}
             """, new { id }, transaction, commandTimeout: 0, cancellationToken: token));
 
         Step("recherche");
