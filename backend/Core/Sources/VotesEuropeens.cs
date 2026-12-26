@@ -163,7 +163,7 @@ internal sealed partial class VotesEuropeens : Source
     }
 
     private static IEnumerable<(string Number, string Role, string? Value)> Attendance(JsonElement sitting) =>
-        Strings(sitting, "had_participant_person").Select(p => (Last(p)!, ReunionsAssemblee.Present, (string?)null)).Concat(Strings(sitting, "had_excused_person").Select(p => (Last(p)!, ReunionsAssemblee.Excused, (string?)null))).DistinctBy(p => p.Item1);
+        Strings(sitting, "had_participant_person").Select(p => (Last(p)!, Participation.Present, (string?)null)).Concat(Strings(sitting, "had_excused_person").Select(p => (Last(p)!, Participation.Excused, (string?)null))).DistinctBy(p => p.Item1);
 
     // Un élu peut déclarer après coup ce qu'il voulait voter. Le résultat ne change pas : les deux sont dits.
     private static IEnumerable<(string Number, string Role, string? Value)> Votes(JsonElement vote)

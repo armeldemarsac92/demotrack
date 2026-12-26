@@ -1,5 +1,4 @@
 using Demotrack.Core.Reading;
-using Demotrack.Core.Sources;
 
 namespace Demotrack.Core.Build;
 
@@ -40,7 +39,7 @@ internal static class Edges
         SET LOCAL work_mem = '128MB';
         CREATE TEMP TABLE taking ON COMMIT DROP AS SELECT * FROM (
             SELECT activity_id, kind, id, bool_or(level = 'établi') AS sure, array_agg(DISTINCT role) AS roles, count(*) OVER (PARTITION BY activity_id) AS present, bool_and(level IS NOT NULL) AS carded FROM (
-                SELECT t.activity_id, 'personne' AS kind, coalesce(m.person_id, t.person_id) AS id, m.level, CASE WHEN split_part(t.value, ', ', 1) = '{Participation.NonVoter}' THEN '{Participation.NonVoter}' ELSE t.role END AS role FROM core.participation t LEFT JOIN {schema}.person_member m ON m.mention_id = t.person_id WHERE t.until_build IS NULL AND t.person_id IS NOT NULL AND t.role NOT IN ('{ReunionsAssemblee.Excused}', '{ReunionsAssemblee.Absent}')
+                SELECT t.activity_id, 'personne' AS kind, coalesce(m.person_id, t.person_id) AS id, m.level, CASE WHEN split_part(t.value, ', ', 1) = '{Participation.NonVoter}' THEN '{Participation.NonVoter}' ELSE t.role END AS role FROM core.participation t LEFT JOIN {schema}.person_member m ON m.mention_id = t.person_id WHERE t.until_build IS NULL AND t.person_id IS NOT NULL AND t.role NOT IN ('{Participation.Excused}', '{Participation.Absent}')
                 UNION ALL SELECT t.activity_id, 'organisme', coalesce(m.org_id, t.org_id), m.level, t.role FROM core.participation t LEFT JOIN {schema}.org_member m ON m.mention_id = t.org_id WHERE t.until_build IS NULL AND t.org_id IS NOT NULL) c
             WHERE activity_id NOT IN (SELECT id FROM {retired}) GROUP BY activity_id, kind, id) v WHERE carded;
         ANALYZE taking;
@@ -65,7 +64,7 @@ internal static class Edges
     {
         var held = episodes.ToArray();
         // Une société est reprise quand elle cesse et que son siège passe à une autre, à un mois près. Vendre un établissement ne suffit pas.
-        var closed = facts.Where(f => f.Kind == SireneHistorique.Closing).ToLookup(f => f.Attributes["siret"], f => f.StartsOn);
+        var closed = facts.Where(f => f.Kind == Claim.Closing).ToLookup(f => f.Attributes["siret"], f => f.StartsOn);
         return
         [
             .. held.Where(e => e.Org is not null).Select(e => Of(e, e.Kind, false, e.Org!.Value)),

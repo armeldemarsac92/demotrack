@@ -10,7 +10,6 @@ namespace Demotrack.Core.Sources;
 internal sealed class ReunionsAssemblee : Source
 {
     internal const string Kind = "réunion", Body = "organe réuni";
-    internal const string Present = "présent", Excused = "excusé", Absent = "absent";
     internal const string Held = "Confirmé", List = "liste", Published = "publiée", Agenda = "ordre_du_jour", Type = "type", Committee = "commission", Sitting = "séance";
 
     internal override string Name => "assemblee-reunions";
@@ -61,9 +60,9 @@ internal sealed class ReunionsAssemblee : Source
             .Concat(Assemblee.Each(Assemblee.Child(meeting, "ODJ", "pointsODJ", "pointODJ"), "").Select(p => Text(p.Item, "objet"))).OfType<string>().Select(t => t.TrimStart(' ', '-', '–', '•')).Where(t => t.Length > 0).Distinct().ToArray();
         // Une réunion annulée n'a ni présents ni absents. Une liste où personne n'est présent n'a pas été remplie : elle ne dit rien.
         var listed = Assemblee.Each(Assemblee.Child(meeting, "participants", "participantsInternes", "participantInterne"), "").Select(p => (Actor: Text(p.Item, "acteurRef"), Presence: Text(p.Item, "presence"))).ToArray();
-        var published = status == Held && listed.Any(p => p.Presence == Present);
+        var published = status == Held && listed.Any(p => p.Presence == Participation.Present);
         // Un député de deux commissions réunies ensemble y figure deux fois. Présent pour l'une, il l'est.
-        var attendance = published ? listed.GroupBy(p => p.Actor).Select(g => (Actor: g.Key, Presence: new[] { Present, Excused, Absent }.FirstOrDefault(s => g.Any(p => p.Presence == s)))) : [];
+        var attendance = published ? listed.GroupBy(p => p.Actor).Select(g => (Actor: g.Key, Presence: new[] { Participation.Present, Participation.Excused, Participation.Absent }.FirstOrDefault(s => g.Any(p => p.Presence == s)))) : [];
         var locator = $"{file}, {id}";
         // « Nomination de rapporteurs sur : » se lit avec la ligne suivante.
         var title = agenda is [var first, var next, ..] && first.EndsWith(':') ? $"{first} {next}" : agenda.FirstOrDefault() ?? (sitting ? "Séance publique" : "Réunion sans ordre du jour publié");

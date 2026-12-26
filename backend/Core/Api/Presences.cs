@@ -1,4 +1,5 @@
 using Dapper;
+using Demotrack.Core.Reading;
 using Demotrack.Core.Sources;
 using Npgsql;
 
@@ -12,7 +13,7 @@ internal sealed record PresencesShown(string Name, long Total, long Present, lon
 // Les réunions où la liste publiée nomme une personne, de la plus récente à la plus ancienne. Sans liste publiée, rien n'est dit.
 internal static class Presences
 {
-    private static readonly string Roles = $"'{ReunionsAssemblee.Present}', '{ReunionsAssemblee.Excused}', '{ReunionsAssemblee.Absent}'";
+    private static readonly string Roles = $"'{Participation.Present}', '{Participation.Excused}', '{Participation.Absent}'";
 
     private sealed record Row(long Total, long Present, long Excused, long Absent, long Held, long Listed, Array? Documents, Guid? Id, string Title, string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision, string Role, string Source, Guid? BodyId, string? Body);
 
@@ -31,7 +32,7 @@ internal static class Presences
             listed AS (SELECT * FROM matched ORDER BY starts_on DESC NULLS LAST, record_key DESC LIMIT @size OFFSET @skip)
             SELECT n.*, (SELECT count(*) FROM held) AS held, (SELECT count(*) FROM held WHERE listed) AS listed, (SELECT array_agg(DISTINCT document_id) FROM taken) AS documents,
                 a.id, a.title, a.starts_raw AS startsRaw, a.starts_on AS startsOn, a.starts_precision AS startsPrecision, a.role, a.source, o.id AS bodyId, o.name AS body
-            FROM (SELECT count(*) AS total, count(*) FILTER (WHERE role = '{ReunionsAssemblee.Present}') AS present, count(*) FILTER (WHERE role = '{ReunionsAssemblee.Excused}') AS excused, count(*) FILTER (WHERE role = '{ReunionsAssemblee.Absent}') AS absent FROM matched) n
+            FROM (SELECT count(*) AS total, count(*) FILTER (WHERE role = '{Participation.Present}') AS present, count(*) FILTER (WHERE role = '{Participation.Excused}') AS excused, count(*) FILTER (WHERE role = '{Participation.Absent}') AS absent FROM matched) n
                 LEFT JOIN listed a ON true LEFT JOIN {Database.Live}.org_member k ON k.mention_id = a.body LEFT JOIN {Database.Live}.org o ON o.id = k.org_id ORDER BY a.starts_on DESC NULLS LAST, a.record_key DESC
             """, new { id, words = wanted.Words, from = wanted.From, to = wanted.To, size, skip = (long)(page - 1) * size }, cancellationToken: token))).ToArray();
         var name = await db.QuerySingleAsync<string>(new CommandDefinition($"SELECT name FROM {Database.Live}.person WHERE id = @id", new { id }, cancellationToken: token));
