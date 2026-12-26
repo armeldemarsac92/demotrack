@@ -391,6 +391,11 @@ h3, h4 { line-height: 1.28; }
 .graph-filters .list-query { flex: 1 1 230px; }
 .graph-filters .list-query input { width: 100%; }
 .list-filters { margin-top: 18px; }
+.kinds { flex-basis: 100%; }
+.kinds summary { width: fit-content; padding-block: 8px; font-weight: 650; cursor: pointer; }
+.graph-filters .kinds fieldset { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0 18px; }
+.graph-filters .kinds label { display: flex; align-items: center; gap: 9px; min-height: 40px; font-weight: 400; }
+.graph-filters .kinds input { width: 18px; min-height: 18px; margin: 0; }
 .narrow .empty { margin-block: 16px; }
 .tabs { display: flex; flex-wrap: wrap; gap: 4px 22px; margin-bottom: 30px; border-bottom: 1px solid var(--line); }
 .tabs a { padding: 10px 0; border-bottom: 3px solid transparent; font-weight: 650; }

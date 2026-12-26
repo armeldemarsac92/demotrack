@@ -18,7 +18,8 @@ internal static class Server
             clock, configuration.GetValue("Demotrack:Night", new TimeOnly(3, 0)), services.GetRequiredService<ILogger<Night>>()) { Pairs = Golden.Read(configuration), Expected = Appointments.Read(configuration) });
         var app = builder.Build();
         app.MapGet("/api/etat", (CancellationToken token) => StateAsync(database, token));
-        app.MapGet("/api/chemin", (Guid de, Guid a, HttpContext http) => AnswerAsync(database, http, (db, token) => Paths.ReadAsync(db, de, a, token)));
+        app.MapGet("/api/chemin", (Guid de, Guid a, int? depuis, int? jusqua, string[]? type, HttpContext http) => AnswerAsync(database, http,
+            (db, token) => Paths.ReadAsync(db, de, a, new(depuis, jusqua, type), token)));
         app.MapGet("/api/recherche", (string? q, string? type, int? de, int? a, int? limite, HttpContext http) => AnswerAsync(database, http,
             async (db, token) => await Search.RunAsync(db, q is { Length: > LongestSearch } ? q[..LongestSearch] : q ?? "", new(type, de, a), Math.Clamp(limite ?? 20, 1, 50), token)));
         app.MapGet("/api/personnes/{id:guid}", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => Reads.PersonAsync(db, id, token)));

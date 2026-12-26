@@ -15,9 +15,14 @@ async function read({ searchParams }: Props) {
   const [from, to, q] = [text("de"), text("a"), text("q").slice(0, 300)];
   if (!isId(from) || (to && !isId(to))) notFound();
   // Sans arrivée, la page connaît déjà le départ et demande l'autre fiche.
-  const path = await readCore<Path>(`chemin?de=${from}&a=${to || from}`);
+  const year = (key: string) => (/^\d{4}$/.test(text(key)) ? text(key) : "");
+  const [since, until] = [year("depuis"), year("jusqua")];
+  const kinds = [query.type ?? []].flat();
+  // Les filtres suivent le visiteur quand il change de fiche.
+  const filters = [...(since ? [["depuis", since]] : []), ...(until ? [["jusqua", until]] : []), ...kinds.map((kind) => ["type", kind])];
+  const path = await readCore<Path>(`chemin?${new URLSearchParams([["de", from], ["a", to || from], ...filters])}`);
   if (!path) notFound();
-  return { path, chosen: Boolean(to) && path.from.id !== path.to.id, q };
+  return { path, chosen: Boolean(to) && path.from.id !== path.to.id, q, since, until, filters };
 }
 
 export async function generateMetadata(props: Props) {
@@ -41,7 +46,7 @@ function Tie({ step, tie }: { step: Path["steps"][number]; tie: Path["steps"][nu
 }
 
 function Shared({ step, shared }: { step: Path["steps"][number]; shared: Path["steps"][number]["shared"][number] }) {
-  const years = [...new Set([shared.first, shared.last].map((on) => on?.slice(0, 4)).filter(Boolean))].join(" à ");
+  const years = [...new Set([shared.first, shared.last].filter(Boolean))].join(" à ");
   const more = shared.total - shared.activities.length;
   return (
     <section>
@@ -64,7 +69,7 @@ function Shared({ step, shared }: { step: Path["steps"][number]; shared: Path["s
 }
 
 export default async function PathPage(props: Props) {
-  const { path, chosen, q } = await read(props);
+  const { path, chosen, q, since, until, filters } = await read(props);
   const { from, to, steps } = path;
   const found = q && !chosen ? await readCore<Found[]>(`recherche?${new URLSearchParams({ q, limite: String(LIMIT) })}`) : null;
   const others = found?.filter((item) => item.id !== from.id);
@@ -74,20 +79,38 @@ export default async function PathPage(props: Props) {
       <header className="page-heading">
         <div className="overline"><Route size={18} aria-hidden="true" /> Chemin entre deux fiches</div>
         <h1>{chosen ? `De ${from.name} à ${to.name}` : `Depuis ${from.name}`}</h1>
-        <p>Le plus court chemin, en quatre liens au plus. Une fiche reliée à plus de 200 autres par un même type de lien, comme un ministère à ses agents, ne sert pas d’étape par ce type. Une activité qui réunit plus de 20 fiches, comme la plupart des scrutins, ne compte pas. Les participations financières ne comptent pas. Un lien ne prouve pas que deux personnes se connaissent.</p>
+        <p>Le plus court chemin, en quatre liens au plus. Une fiche reliée à plus de 200 autres par un même type de lien, comme un ministère à ses agents, ne sert pas d’étape par ce type. Une activité qui réunit plus de 20 fiches, comme la plupart des scrutins, ne compte pas. Les participations financières ne comptent pas, sauf si vous les cochez. Un lien ne prouve pas que deux personnes se connaissent.</p>
       </header>
       <form className="search-form" action="/chemin" method="get" role="search">
         <input type="hidden" name="de" value={from.id} />
+        {filters.map(([name, value]) => <input type="hidden" name={name} value={value} key={name + value} />)}
         <label className="visually-hidden" htmlFor="other">Chercher l’autre fiche</label>
         <div className="search-field"><input id="other" type="search" name="q" defaultValue={q} maxLength={300} required placeholder={chosen ? "Une autre personne, un autre organisme…" : "Une personne ou un organisme…"} /></div>
         <button className="button button-primary" type="submit">Chercher</button>
       </form>
       {others && (
         <section className="search-results" aria-label="Résultats">
-          {others.length === 0 ? <p className="empty">Aucun résultat.</p> : <Results results={others} href={(item) => `/chemin?de=${from.id}&a=${item.id}`} />}
+          {others.length === 0 ? <p className="empty">Aucun résultat.</p> : <Results results={others} href={(item) => `/chemin?${new URLSearchParams([["de", from.id], ["a", item.id], ...filters])}`} />}
         </section>
       )}
-      {chosen && steps.length === 0 && <p className="empty">Aucun chemin en quatre liens au plus entre ces deux fiches.</p>}
+      {chosen && (
+        <form className="graph-filters list-filters" action="/chemin" method="get" aria-label="Filtrer le chemin">
+          <input type="hidden" name="de" value={from.id} />
+          <input type="hidden" name="a" value={to.id} />
+          <label>De<input name="depuis" type="number" min={1950} max={2100} placeholder="2019" defaultValue={since} /></label>
+          <label>À<input name="jusqua" type="number" min={1950} max={2100} placeholder="2026" defaultValue={until} /></label>
+          <button className="button button-primary" type="submit">Filtrer</button>
+          <details className="kinds">
+            <summary>Types de lien</summary>
+            <fieldset>
+              <legend className="visually-hidden">Types de lien</legend>
+              {path.kinds.map(({ kind, chosen }) => <label key={kind}><input type="checkbox" name="type" value={kind} defaultChecked={chosen} />{capital(kind)}</label>)}
+            </fieldset>
+          </details>
+        </form>
+      )}
+      {chosen && (since || until) && <p className="note">Seuls comptent les liens dont une date ou une pièce atteste qu’ils existaient pendant ces années. Un lien sans date est écarté.</p>}
+      {chosen && steps.length === 0 && <p className="empty">Aucun chemin en quatre liens au plus entre ces deux fiches{filters.length > 0 && ", avec ces filtres"}.</p>}
       {chosen && steps.length > 0 && (
         <ol className="path">
           {steps.map((step) => (

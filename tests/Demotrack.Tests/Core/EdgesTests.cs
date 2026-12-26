@@ -18,6 +18,24 @@ public sealed class EdgesTests
         Assert.All(edges, e => Assert.Equal((Alix, episode.Id, "Collaboratrice", new DateOnly(2024, 1, 1), null), (e.From, e.Episode!.Value, e.Label, e.Start!.Value, e.End)));
     }
 
+    // Une fonction ne vaut que pour les années où ses dates, ou une pièce, la disent exercée. Les deux pièces sont lues en 2025 et en 2026.
+    [Theory]
+    [InlineData("2023", "2024", false, "2023 2024")]
+    [InlineData("2023", null, false, "2023 2024 2025 2026")]
+    [InlineData("2023", null, true, "2023")]
+    [InlineData(null, "2024", false, "2024")]
+    [InlineData(null, null, false, "2025 2026")]
+    [InlineData(null, null, true, "")]
+    [InlineData("2024", "2023", false, "")]
+    public void ALinkKeepsOnlyTheYearsItsDatesProve(string? start, string? end, bool ended, string years)
+    {
+        var fact = new Fact(Guid.NewGuid(), "source", "1", "fonction", Alix, Service, null, null, "Cheffe", null, null, null, null, null, null, new Dictionary<string, string>(), Day, Day);
+        var episode = new Episode(Guid.NewGuid(), Alix, Service, null, "fonction", "Cheffe", On(start), On(end), Day.AddYears(-1), Day, true, [new(fact, ended ? ["fin"] : ["fonction"], true)]);
+        Assert.Equal(years, string.Join(' ', Assert.Single(Edges.Build([], [episode], [], id => id, _ => null)).Years));
+
+        static When? On(string? year) => year is null ? null : new(year, new(int.Parse(year), 1, 1), "year");
+    }
+
     [Fact]
     public void AServiceIsLinkedOnceToTheOneItDependsOnByItsLatestProof()
     {

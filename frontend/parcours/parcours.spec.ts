@@ -252,6 +252,17 @@ test("trouver le chemin entre deux personnes, chaque étape avec sa période et 
   await expect(steps).toHaveCount(3);
   for (const step of await steps.all()) await expect(step.getByRole("link", { name: /^Pièce/ }).first()).toHaveAttribute("href", /^\/preuves\//);
   await fitsTheScreen(page);
+  // Sans les activités partagées, le chemin est plus long. Avant leurs fonctions, il n'y en a pas.
+  await page.getByText("Types de lien").first().click();
+  for (const kind of ["Amendement", "Scrutin", "Dossier législatif", "Étape"]) await page.getByRole("checkbox", { name: kind, exact: true }).uncheck();
+  await expect(page.getByRole("checkbox", { name: "Participation financière" })).not.toBeChecked();
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await expect(steps).toHaveCount(4);
+  await page.getByRole("spinbutton", { name: "À" }).fill("1960");
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await expect(page.getByText(/^Aucun chemin en quatre liens au plus/)).toBeVisible();
+  await expect(page.getByText("Un lien sans date est écarté.")).toBeVisible();
+  await page.goBack();
   await steps.first().getByRole("link", { name: /^Pièce/ }).first().click();
   await expect(page.getByRole("link", { name: /officiel/ }).first()).toBeVisible();
 });
