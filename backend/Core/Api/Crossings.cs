@@ -35,8 +35,9 @@ internal static class Crossings
             """, new { kindOne = one.Kind, roleOne = one.Role, kindTwo = two.Kind, roleTwo = two.Role, years = Paths.Years(from, to), skip = (page - 1) * PageSize }, cancellationToken: token))).ToArray();
         // Une fonction se prouve par la pièce la plus récente, de la période s'il y en a une.
         var episodes = (await db.QueryAsync<(Guid Episode, Guid Claim)>(new CommandDefinition($"""
-            SELECT DISTINCT ON (v.episode_id) v.episode_id, v.claim_id FROM {Database.Live}.episode_evidence v JOIN core.document d ON d.id = v.document_id
-            WHERE v.episode_id = ANY (@ids) ORDER BY v.episode_id, coalesce(@years::int[] IS NULL OR extract(year FROM d.published_on)::int = ANY (@years), false) DESC, d.published_on DESC NULLS LAST, v.claim_id
+            SELECT DISTINCT ON (v.episode_id) v.episode_id, v.claim_id FROM {Database.Live}.episode_evidence v JOIN core.document d ON d.id = v.document_id JOIN core.claim c ON c.id = v.claim_id
+                CROSS JOIN LATERAL (SELECT coalesce((c.attributes->>'déclaré_le')::date, d.published_on) AS day) said
+            WHERE v.episode_id = ANY (@ids) ORDER BY v.episode_id, coalesce(@years::int[] IS NULL OR extract(year FROM said.day)::int = ANY (@years), false) DESC, said.day DESC NULLS LAST, v.claim_id
             """, new { ids = rows.SelectMany(r => new[] { r.FirstProof, r.SecondProof }).ToArray(), years = Paths.Years(from, to) }, cancellationToken: token))).ToDictionary(e => e.Episode, e => e.Claim);
         return new(roles, rows.FirstOrDefault()?.Total ?? 0, [.. rows.Select(r => new CrossingShown(new(r.Kind, r.Id, r.Name),
             new((int)r.FirstTotal, r.FirstFrom, r.FirstTo, r.FirstLevel, episodes.GetValueOrDefault(r.FirstProof, r.FirstProof)), new((int)r.SecondTotal, r.SecondFrom, r.SecondTo, r.SecondLevel, episodes.GetValueOrDefault(r.SecondProof, r.SecondProof))))]);
