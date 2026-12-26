@@ -164,16 +164,18 @@ internal static class Reads
                 (SELECT array_agg(DISTINCT m.label) FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id WHERE k.org_id = @id AND m.label <> '') AS names
             FROM {Live}.org WHERE id = @id
             """, new { id }, cancellationToken: token));
+        // Un lien lu dans plusieurs pièces en a une par période : la fiche montre la dernière.
+        static string Last(string edge) => $"NOT EXISTS (SELECT FROM {Live}.edge n WHERE n.from_id = {edge}.from_id AND n.to_id = {edge}.to_id AND n.kind = {edge}.kind AND (n.last_seen, n.claim_id) > ({edge}.last_seen, {edge}.claim_id))";
         // Le ministère des anciennes éditions ne sert que si aucun rattachement plus fin n'est connu.
         var links = (await db.QueryAsync<(bool Parent, Guid Id, string Name, DateOnly SeenOn, bool Current, Guid Proof)>(new CommandDefinition($"""
             SELECT e.from_id = @id, o.id, o.name, e.last_seen, e.last_seen >= {Recent}, e.claim_id FROM {Live}.edge e JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
             WHERE (e.kind IN ('rattachement', 'classement') OR e.kind = 'ministère' AND NOT EXISTS (SELECT FROM {Live}.edge d WHERE d.from_id = e.from_id AND d.kind IN ('rattachement', 'classement')))
-                AND (e.from_id = @id OR e.to_id = @id)
+                AND (e.from_id = @id OR e.to_id = @id) AND {Last("e")}
             -- Un programme budgétaire ou une catégorie n'est pas une tutelle : le ministère qui les porte l'est.
             UNION SELECT true, o.id, o.name, least(e.last_seen, f.last_seen), least(e.last_seen, f.last_seen) >= {Recent}, proof FROM {Live}.edge e
                 JOIN {Live}.org p ON p.id = e.to_id AND p.kind IN ('{Operateurs.Kind}', '{Operateurs.Category.Replace("'", "''")}') JOIN {Live}.edge f ON f.from_id = p.id AND f.kind = 'rattachement' JOIN {Live}.org o ON o.id = f.to_id
                 CROSS JOIN LATERAL unnest(ARRAY[e.claim_id, f.claim_id]) proof
-            WHERE e.from_id = @id AND e.kind = 'rattachement' ORDER BY 3, 2
+            WHERE e.from_id = @id AND e.kind = 'rattachement' AND {Last("e")} AND {Last("f")} ORDER BY 3, 2
             """, new { id }, cancellationToken: token))).ToArray();
         var successions = (await db.QueryAsync<(bool Newer, Guid Id, string Name, DateOnly On, Guid Proof)>(new CommandDefinition($"""
             SELECT e.from_id = @id, o.id, o.name, e.starts_on, e.claim_id FROM {Live}.edge e JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END

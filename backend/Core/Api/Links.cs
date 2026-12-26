@@ -3,7 +3,7 @@ using Npgsql;
 
 namespace Demotrack.Core.Api;
 
-// Les liens d'un même type entre deux fiches. Total : le nombre de fonctions, d'activités ou de faits. First et Last : leurs années. Proof : la pièce la plus récente.
+// Les liens d'un même type entre deux fiches. Total : le nombre de fonctions ou d'activités. Un rattachement compte pour un, même lu dans plusieurs pièces. First et Last : leurs années. Proof : la pièce la plus récente.
 internal sealed record LinkShownBy(string Kind, int Total, int? First, int? Last, string Level, Guid Proof);
 internal sealed record LinkedShown(NodeShown Card, LinkShownBy Link);
 // Total : le nombre de fiches reliées par ce type. Items : les plus reliées, ou une page.
@@ -65,7 +65,7 @@ internal static class Links
         return [.. rows.GroupBy(r => (r.Kind, r.Other)).Select(g =>
         {
             var years = g.SelectMany(r => (int[])r.Years).Where(y => y > 0 && wanted.Fits(y)).Select(y => (int?)y).ToArray();
-            return new Group(g.Key.Kind, g.Key.Other, [.. g], g.Sum(r => r.Counts is null ? 1 : ((int[])r.Years).Zip((int[])r.Counts).Where(y => wanted.Fits(y.First)).Sum(y => y.Second)), years.Min(), years.Max());
+            return new Group(g.Key.Kind, g.Key.Other, [.. g], g.Sum(r => r.Counts is null ? r.Episode is null ? 0 : 1 : ((int[])r.Years).Zip((int[])r.Counts).Where(y => wanted.Fits(y.First)).Sum(y => y.Second)) + (g.Any(r => r is { Counts: null, Episode: null }) ? 1 : 0), years.Min(), years.Max());
         })];
     }
 
