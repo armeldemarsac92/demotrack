@@ -67,6 +67,26 @@ public sealed partial class BatchesTests
         Assert.Equal(1, (await batches.AskAsync([Ask("c")], default)).Sent);
     }
 
+    // PostgreSQL refuse ces caractères : une seule réponse arrêtait la relève de toutes les autres.
+    [Theory]
+    [InlineData(@"Andr\u0000e", "Andr\ufffde")]
+    [InlineData(@"Andr\ud83d", "Andr\ufffd")]
+    [InlineData(@"\udE00 fin", "\ufffd fin")]
+    [InlineData(@"\ud83d\ude00", "\ud83d\ude00")]
+    [InlineData(@"C:\\u0000", @"C:\u0000")]
+    public async Task ACharacterPostgresRefusesDoesNotStopTheOthers(string written, string kept)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var provider = new FakeProvider();
+        var batches = new Batches(fixture.Database.Source, provider, fixture.Clock);
+        await batches.AskAsync([Ask("a"), Ask("b")], default);
+        provider.Answer("a", $$"""{"nom":"{{written}}","fonction":"préfet"}""");
+        provider.Answer("b");
+        var answers = (await batches.AskAsync([Ask("a"), Ask("b")], default)).Answers;
+        Assert.Equal(2, answers.Count);
+        Assert.Equal((kept, "préfet"), (answers[Ask("a")].GetProperty("nom").GetString(), answers[Ask("a")].GetProperty("fonction").GetString()));
+    }
+
     // Du nom cité au secteur : la question part, la réponse sert au calcul suivant.
     [Fact]
     public async Task AnAnswerGivesTheSectorInTheNextBuild()
