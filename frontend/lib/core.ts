@@ -138,6 +138,7 @@ export const sourceNames: Record<string, string> = {
   communes: "Répertoire des communes (INSEE et DGCL)",
   operateurs: "Opérateurs de l’État (Direction du budget)",
   bodacc: "Annonces commerciales (BODACC)",
+  "parlement-europeen": "Parlement européen (portail de données)",
   dila: "Annuaire de l’administration",
   hatvp: "Déclaration à la HATVP",
   assemblee: "Assemblée nationale",

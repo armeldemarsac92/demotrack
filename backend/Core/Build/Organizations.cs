@@ -30,17 +30,18 @@ internal sealed record OrganizationCard(string Name, string? Kind, string? Siren
         return new(linked, ambiguous, unknown);
     }
 
-    // Les mentions sans nom, qui ne donnent qu'un SIRET. L'établissement va à la fiche qui porte ce SIRET.
+    // Les mentions sans nom, qui ne donnent qu'un numéro. L'établissement d'un SIRET va à la fiche qui porte ce SIRET.
     // Sinon à la seule fiche de la personne morale, sauf si elle désigne un autre établissement.
     internal static IEnumerable<(Organization Mention, int Card, string Reason)> Follow(IReadOnlyList<OrganizationCard> cards, IEnumerable<Organization> nameless)
     {
         var sites = cards.SelectMany((card, i) => card.Members.SelectMany(m => m.Mention.Identifiers).Where(n => n.Authority == "siret").Distinct().Select(n => (n.Value, i))).ToLookup(s => s.Value, s => s.i);
         var located = sites.SelectMany(s => s).ToHashSet();
         var units = cards.Select((card, i) => (card.Siren, i)).Where(c => c.Siren is not null).ToLookup(c => c.Siren!, c => c.i);
+        var numbered = cards.SelectMany((card, i) => card.Members.SelectMany(m => m.Mention.Identifiers).Distinct().Select(n => (Number: n, i))).ToLookup(n => n.Number, n => n.i);
         foreach (var mention in nameless)
             foreach (var number in mention.Identifiers)
             {
-                var found = number.Authority == "siret" ? sites[number.Value] : units[number.Value];
+                var found = number.Authority switch { "siret" => sites[number.Value], "siren" => units[number.Value], _ => numbered[number] };
                 if (found.Take(2).ToArray() is [var card] && (number.Authority == "siret" || !located.Contains(card)))
                 {
                     yield return (mention, card, $"même identifiant officiel ({number.Authority} {number.Value})");
@@ -204,10 +205,10 @@ internal static class Organizations
 
         OrganizationCard Card(List<int> members)
         {
-            // Le nom affiché vient d'un répertoire si possible, dans sa dernière édition, sinon de l'écriture la plus fréquente.
+            // Le nom affiché vient d'un répertoire si possible, dans sa dernière édition, sinon du nom daté le plus récent, sinon de l'écriture la plus fréquente.
             var writings = members.GroupBy(i => mentions[i].Label).ToDictionary(g => g.Key, g => g.Count());
             var shown = members.Where(i => i < cited).Select(i => mentions[i]).OrderByDescending(m => Registries.Contains(m.Identifiers.FirstOrDefault()?.Authority) ? m.LastSeen : default)
-                .ThenByDescending(m => m.Identifiers.Length > 0).ThenByDescending(m => writings[m.Label]).ThenBy(m => m.Label, StringComparer.Ordinal).First();
+                .ThenByDescending(m => m.Identifiers.Length > 0).ThenByDescending(m => m.Attributes.GetValueOrDefault("depuis"), StringComparer.Ordinal).ThenByDescending(m => writings[m.Label]).ThenBy(m => m.Label, StringComparer.Ordinal).First();
             var sirens = members.SelectMany(i => mentions[i].Identifiers).Where(i => i.Authority == "siren").Select(i => i.Value).Distinct().Take(2).ToArray();
             return new(shown.Label, shown.Kind, sirens is [var siren] ? siren : null, members.Any(i => mentions[i].Identifiers.Length > 0),
                 [.. members.Order().Select(i => new OrganizationMember(mentions[i], !mentions[i].Attributes.ContainsKey(Guessed) && (members.Count == 1 || established[i] || mentions[i].Identifiers.Length > 0),

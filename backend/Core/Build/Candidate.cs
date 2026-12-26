@@ -49,7 +49,7 @@ internal sealed partial record Candidate(Guid Id)
                     .OfType<string>().SelectMany(t => t.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Distinct()],
                 Corps = ReadCorps(person.Attributes.GetValueOrDefault("grade")) ?? (ReadCorps(quality) is { } read && corps.Contains(read) ? read : null),
                 Ministry = person.Attributes.GetValueOrDefault("ministère"),
-                Organizations = [.. facts[person.Id].Where(f => f.OrgId is not null).Select(f => organizations[f.OrgId!.Value]).Distinct()],
+                Organizations = [.. facts[person.Id].Where(f => f.OrgId is { } org && organizations.ContainsKey(org)).Select(f => organizations[f.OrgId!.Value]).Distinct()],
                 Offices = [.. facts[person.Id].Select(f => f.Title).OfType<string>().Select(Comparable).Distinct()],
                 PreviousOffice = previous is null ? null : Comparable(previous),
                 FirstYear = years.Length == 0 ? null : years.Min(), LastYear = years.Length == 0 ? null : years.Max()
