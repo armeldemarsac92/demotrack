@@ -241,6 +241,25 @@ public sealed class SharedActivitiesTests
         }
     }
 
+    // La clé d'une participation ne contient pas toujours celle de l'organisme cité : un marché et son titulaire, par exemple.
+    [Fact]
+    public async Task AWithdrawnMentionTakesItsLinksAndRolesAway()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await DeliverAsync(fixture, Concerts);
+        // Une autre pièce cite la même salle : sa fiche reste.
+        await fixture.ReadAsync<int>("""
+            INSERT INTO core.org_mention (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, label, identifiers, attributes)
+            SELECT gen_random_uuid(), source, 'autre', 'autre', document_id, 'l', 'e', first_seen, last_seen, label, identifiers, attributes FROM core.org_mention RETURNING 1
+            """);
+        await fixture.BuildAsync();
+        Assert.Equal(2, (await fixture.ReadAsync<int>("SELECT unnest(counts) FROM live.role_held WHERE role = 'salle'")).Sum());
+        await Withdrawals.WithdrawAsync(fixture.Database.Source, "musique", "Salle A", "Demande reçue.", fixture.Clock.Now, default);
+        Assert.Single(await fixture.ReadAsync<string>("SELECT name FROM live.org"));
+        Assert.Empty(await fixture.ReadAsync<string>("SELECT role FROM live.role_held WHERE role = 'salle'"));
+        Assert.Empty(await fixture.ReadAsync<string>("SELECT kind FROM live.edge WHERE 'salle' = ANY (from_roles || to_roles)"));
+    }
+
     [Fact]
     public async Task AnOlderActivityWithdrawnIsNoLongerCounted()
     {

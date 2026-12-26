@@ -186,7 +186,7 @@ test("voir le lobbying déclaré par un organisme et celui mené pour lui", asyn
   await expect(section.getByText("Aucune personne n’est nommée dans le répertoire.").first()).toBeHidden();
   await section.getByText("Détail").first().click();
   await expect(section.getByText("Aucune personne n’est nommée dans le répertoire.").first()).toBeVisible();
-  await expect(section.getByRole("table", { name: "Par année de fin d’exercice" }).first()).toBeVisible();
+  await expect(section.getByRole("table", { name: "Par année de début d’exercice" }).first()).toBeVisible();
   await section.getByRole("link", { name: "Voir toutes les actions menées pour cet organisme" }).click();
   await expect(page.getByRole("link", { name: "Menées pour cet organisme (1)" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("link", { name: "FRANCE GAZ", exact: true })).toBeVisible();

@@ -23,10 +23,12 @@ internal static class Withdrawals
             INSERT INTO core.withdrawal (source, record_key, reason, withdrawn_at) VALUES (@source, @key, @reason, @now)
             ON CONFLICT (source, record_key) DO NOTHING
             """, new { source, key, reason, now }, transaction, cancellationToken: token));
-        // Un lien ou un rôle compte toutes ses activités : sans celle-ci, il est à recalculer.
+        // Un lien ou un rôle compte toutes ses activités : sans celle-ci, il est à recalculer. La clé retirée est celle de la participation, de l'activité ou de la personne citée.
         var links = await db.ExecuteAsync(new CommandDefinition($"""
             CREATE TEMP TABLE withdrawn ON COMMIT DROP AS SELECT DISTINCT a.kind, coalesce(p.person_id, o.org_id) AS card FROM core.participation t JOIN core.activity a ON a.id = t.activity_id
-                LEFT JOIN {Database.Live}.person_member p ON p.mention_id = t.person_id LEFT JOIN {Database.Live}.org_member o ON o.mention_id = t.org_id WHERE {Withdrawn};
+                LEFT JOIN {Database.Live}.person_member p ON p.mention_id = t.person_id LEFT JOIN {Database.Live}.org_member o ON o.mention_id = t.org_id
+                WHERE {Withdrawn} OR t.activity_id IN (SELECT id FROM core.activity t WHERE {Withdrawn})
+                    OR t.person_id IN (SELECT id FROM core.person_mention t WHERE {Withdrawn}) OR t.org_id IN (SELECT id FROM core.org_mention t WHERE {Withdrawn});
             DELETE FROM {Database.Live}.edge e USING withdrawn g WHERE e.activity_id IS NOT NULL AND e.kind = g.kind AND g.card IN (e.from_id, e.to_id);
             DELETE FROM {Database.Live}.role_held r USING withdrawn g WHERE r.kind = g.kind AND r.card_id = g.card;
             DROP TABLE withdrawn
