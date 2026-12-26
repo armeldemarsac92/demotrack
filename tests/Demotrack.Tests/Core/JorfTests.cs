@@ -8,7 +8,7 @@ namespace Demotrack.Tests.Core;
 public sealed class JorfTests
 {
     private static readonly Row[] Rows =
-        [.. new Jorf().Read(Extrait.TarFolder("jorf"), new("JORF_20261223-220122", "https://exemple.test", new(2026, 12, 23)))];
+        [.. new Jorf().Read(Extrait.TarFolder("jorf"), new("JORF_20261223-220122", "https://exemple.test", new(2026, 12, 23))).SelectMany(row => row is ToRead text ? text.Meanwhile : [row])];
     private static readonly Claim[] Claims = [.. Rows.OfType<Claim>()];
 
     [Fact]

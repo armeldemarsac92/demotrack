@@ -32,6 +32,16 @@ public sealed class OrganizationsTests
         Assert.Equal([(true, 1, "110000015"), (true, 1, "110000015"), (false, 2, null)], cards.OrderByDescending(c => c.Identified).Select(c => (c.Identified, c.Members.Length, c.Siren)));
     }
 
+    [Fact]
+    public void AGenericNameInTheActsOfSeveralMinistriesIsSeveralBodies()
+    {
+        static Organization Of(string label, string? ministry) => Mention(label) with { Attributes = ministry is null ? new Dictionary<string, string>() : new() { ["ministère"] = ministry } };
+        Assert.Equal([2, 1, 1], Build(Of("cabinet du ministre", "INT"), Of("Cabinet du ministre", "INT"), Of("cabinet du ministre", "TRA"), Of("cabinet du ministre", null)).Select(c => c.Members.Length).OrderDescending());
+        Assert.Single(Build(Of("commission d'agrément", "INT"), Of("commission d'agrément", null)));
+        // Un répertoire connaît ce nom : un seul organisme.
+        Assert.Single(Build(Of("Office national des forêts", "AGR"), Of("Office national des forêts", "DEV"), Mention("Office national des forêts", "service", ("dila", "a"))));
+    }
+
     [Theory]
     [InlineData("SDIS 01", "SDIS 02", 2)]
     [InlineData("Commission mixte paritaire : loi de finances pour 2025", "Commission mixte paritaire : loi de finances pour 2026", 2)]
