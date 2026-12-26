@@ -279,16 +279,17 @@ test("trouver le chemin entre deux personnes, chaque étape avec sa période et 
   await page.getByRole("region", { name: "Résultats" }).getByRole("link", { name: /Dominique Voynet/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "De Gérard Larcher à Dominique Voynet" })).toBeVisible();
   const steps = page.locator("ol.path > li");
-  await expect(steps).toHaveCount(3);
+  await expect(steps).toHaveCount(4);
   for (const step of await steps.all()) await expect(step.getByRole("link", { name: /^Pièce/ }).first()).toHaveAttribute("href", /^\/preuves\//);
   await fitsTheScreen(page);
-  // Sans les activités partagées, le chemin est plus long. Avant leurs fonctions, il n'y en a pas.
+  // Un type décoché le reste. Avant leurs fonctions, il n'y a pas de chemin.
   await page.getByText("Types de lien").first().click();
-  await page.getByRole("checkbox", { name: "Scrutin", exact: true }).uncheck();
+  await page.getByRole("checkbox", { name: "Action de lobbying", exact: true }).uncheck();
   await expect(page.getByRole("checkbox", { name: "Participation financière" })).not.toBeChecked();
   await page.getByRole("button", { name: "Filtrer" }).click();
   await expect(steps).toHaveCount(4);
   await page.getByText("Types de lien").first().click();
+  await expect(page.getByRole("checkbox", { name: "Action de lobbying", exact: true })).not.toBeChecked();
   for (const box of await page.getByRole("checkbox", { checked: true }).all().then((all) => all.reverse())) await box.uncheck();
   await page.getByRole("button", { name: "Filtrer" }).click();
   await expect(page.getByText(/^Aucun chemin en quatre liens au plus/)).toBeVisible();
