@@ -49,7 +49,7 @@ internal sealed record EvidenceShown(ProofShown Proof, string File, string Sha25
     public ListingShown? Listing { get; init; }
     public ActivityShown? Activity { get; init; }
 }
-// Un marché ou un amendement, tel que sa ligne le montre.
+// Une activité, telle que sa ligne la montre.
 internal sealed record ActivityShown(string Kind, string Title, DateShown? Date);
 // Un organisme inscrit dans un référentiel. First : la première édition lue où cette inscription figure, si ce n'est pas la pièce elle-même.
 internal sealed record ListingShown(Reference Organization, string Label, string? Siren, DateOnly From, DateOnly To, EditionShown? First);
@@ -264,13 +264,13 @@ internal static class Reads
         };
     }
 
-    // Un marché ou un amendement : le fichier qui le porte, et non le dernier de sa source.
+    // Une activité, de n'importe quel type : le fichier qui la porte, et non le dernier de sa source.
     private static async Task<EvidenceShown?> ActivityAsync(NpgsqlConnection db, Guid id, CancellationToken token)
     {
         var row = await db.QueryFirstOrDefaultAsync<ActivityRow>(new CommandDefinition($"""
             SELECT d.url AS file, d.sha256, a.source, a.details->>'page' AS page, d.license, d.published_on AS editionOn, (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn, a.locator, a.excerpt,
                 a.kind, a.title, a.starts_raw AS startsRaw, a.starts_on AS startsOn, a.starts_precision AS startsPrecision
-            FROM core.activity a JOIN core.document d ON d.id = a.document_id WHERE a.id = @id AND a.kind IN ('{Marches.Kind}', '{AmendementsAssemblee.Kind}') AND a.{Ballots.Published}
+            FROM core.activity a JOIN core.document d ON d.id = a.document_id WHERE a.id = @id AND a.{Ballots.Published}
             """, new { id }, cancellationToken: token));
         return row is null ? null : new(new(id, row.Source, row.Page ?? row.File, row.Page is not null, row.License, row.EditionOn, row.CheckedOn, row.Locator, row.Excerpt, [row.Kind], "établi"), row.File, row.Sha256, null, null)
         {
