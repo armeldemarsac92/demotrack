@@ -68,10 +68,11 @@ public sealed class VotesEuropeensTests
     public void AttendanceIsReadOnlyWhenTheListIsPublished()
     {
         var rows = Read("seances-2019", """
-            {"data":[{"activity_id":"MTG-PL-2019-01-14","activity_date":"2019-01-14","activity_label":{"fr":"Lundi 14 janvier 2019"}},
+            {"data":[{"activity_id":"MTG-PL-2019-01-14","eli-dl:activity_date":{"@value":"2019-01-14T00:00:00+01:00","type":"xsd:dateTime"},"activity_label":{"fr":"Lundi 14 janvier 2019"}},
               {"activity_id":"MTG-PL-2019-07-02","activity_date":"2019-07-02","activity_label":{"fr":"Mardi 2 juillet 2019"},"had_participant_person":["person/1","person/9"],"had_excused_person":["person/2"]}]}
             """, "1", "2");
         Assert.Equal([false, true], rows.OfType<Activity>().Select(a => a.Details.ContainsKey(ReunionsAssemblee.List)));
+        Assert.Equal([new DateOnly(2019, 1, 14), new(2019, 7, 2)], rows.OfType<Activity>().Select(a => a.Starts!.Value!.Value));
         Assert.Equal([("1", ReunionsAssemblee.Present), ("2", ReunionsAssemblee.Excused)], rows.OfType<Participation>().Where(p => p.Person is not null).Select(p => (p.Person!.Key, p.Role)));
         Assert.All(rows.OfType<Participation>().Where(p => p.Org is not null), p => Assert.Equal(Dila.EuropeanParliament, p.Org!.Identifiers.Single()));
     }

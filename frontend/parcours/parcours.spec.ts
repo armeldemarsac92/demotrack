@@ -401,7 +401,7 @@ test("voir à quelles réunions une députée est présente, sans confondre avec
   await expect(page.getByText("Dominique Voynet : absent.")).toBeVisible();
 });
 
-test("voir comment une eurodéputée a voté, et le compte de tous les votants", async ({ page }) => {
+test("voir comment une eurodéputée a voté, le compte de tous les votants, et sa présence", async ({ page }) => {
   await search(page, "loiseau", /Nathalie Loiseau/i);
   await page.getByRole("link", { name: "Votes" }).click();
   await page.getByRole("link", { name: /viande bovine de haute qualité.*procédure d'approbation/ }).click();
@@ -410,4 +410,7 @@ test("voir comment une eurodéputée a voté, et le compte de tous les votants",
   await page.getByText("Voir les noms (1)").click();
   await expect(page.getByRole("link", { name: /Nathalie LOISEAU/i })).toBeVisible();
   await fitsTheScreen(page);
+  await page.goBack();
+  await page.getByRole("link", { name: "Présences" }).click();
+  await expect(page.getByText("1 présent, 0 excusé, 0 absent")).toBeVisible();
 });
