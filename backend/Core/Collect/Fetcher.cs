@@ -102,7 +102,7 @@ internal sealed class Fetcher(NpgsqlDataSource database, FileStore files, HttpCl
 
         using var response = await GetAsync(source, file.Url, token);
         response.EnsureSuccessStatusCode();
-        await using var content = await response.Content.ReadAsStreamAsync(token);
+        await using var content = new Resumed(client, file.Url, response, TimeSpan.FromSeconds(2));
         var (sha256, bytes) = await files.SaveAsync(source.Name, content, token);
         if (bytes == 0 || response.Content.Headers.ContentLength is { } announced && announced != bytes)
             throw new InvalidDataException($"{file.ExternalId} : fichier vide ou incomplet.");
