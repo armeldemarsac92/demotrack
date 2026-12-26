@@ -65,6 +65,7 @@ export default async function BillPage(props: Props) {
                     {step.carriers.length > 0 && <p><People carriers={step.carriers} role /></p>}
                     <p className="note">{[step.date ? showDate(step.date) : "Date non publiée", joint(step) ? step.chamber : step.body && capital(step.body)].filter(Boolean).join(" · ")}</p>
                     {step.url && <p><a className="text-link" href={step.url} rel="noreferrer">Décision officielle<ArrowUpRight size={15} aria-hidden="true" /></a></p>}
+                    <p><Link className="text-link" href={`/preuves/${step.id}`} prefetch={false}>Pièce<span className="visually-hidden"> : {stage.name}, {step.title}</span></Link></p>
                   </li>
                 ))}
               </ul>
