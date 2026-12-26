@@ -447,6 +447,11 @@ public sealed class ApiTests
         Assert.Equal(JsonValueKind.Null, both.GetProperty("months").ValueKind);
         Assert.Equal(0, (await ListAsync("passages")).GetProperty("total").GetInt64());
 
+        // Le collaborateur d'un député n'est connu que par la liste du jour : aucune date, donc aucun ordre (#453).
+        await db.ExecuteAsync("UPDATE live.episode SET title = 'Collaboratrice', kind = 'collaboration parlementaire', starts_on = NULL, ends_on = NULL WHERE title = 'Directrice de cabinet'");
+        Assert.Equal(1, (await ListAsync("passages?sens=cabinet-lobbying&type=parlement")).GetProperty("total").GetInt64());
+        Assert.Equal(0, (await ListAsync("passages?sens=cabinet-lobbying&type=cabinet")).GetProperty("total").GetInt64());
+
         // Chaque doute est dit.
         await db.ExecuteAsync("UPDATE live.org_member SET level = 'probable'; UPDATE live.org SET sector_level = 'probable'; UPDATE live.episode SET level = 'probable'");
         both = Assert.Single((await ListAsync("passages?sens=cabinet-lobbying")).GetProperty("items").EnumerateArray());
