@@ -25,6 +25,7 @@ public sealed class ParlementEuropeenTests
     [Theory]
     [InlineData("NATIONAL_POLITICAL_GROUP")]
     [InlineData("INTERGROUPS")]
+    [InlineData("WORKING_GROUP")]
     public void APartyOrAnIntergroupIsNotRead(string sort)
     {
         var rows = Read("deputes-1", $$"""
@@ -60,7 +61,7 @@ public sealed class ParlementEuropeenTests
         var web = new FakeWeb();
         web.Pages[api + "meps?format=application%2Fld%2Bjson&country-of-representation=FR&offset=0&limit=5000"] = """{"data":[{"identifier":"100"},{"identifier":"20"}]}""";
         web.Pages[api + "corporate-bodies?format=application%2Fld%2Bjson&offset=0&limit=20000"] =
-            """{"data":[{"identifier":"7","classification":"def/ep-entities/EU_POLITICAL_GROUP"},{"identifier":"8","classification":"def/ep-entities/NATIONAL_POLITICAL_GROUP"}]}""";
+            """{"data":[{"identifier":"7","classification":"def/ep-entities/EU_POLITICAL_GROUP"},{"identifier":"8","classification":"def/ep-entities/NATIONAL_POLITICAL_GROUP"},{"identifier":"9","classification":"def/ep-entities/WORKING_GROUP"}]}""";
         var files = await new ParlementEuropeen().ListAsync(new HttpClient(web), default);
         Assert.Equal([("deputes-1", api + "meps/20,100?format=application%2Fld%2Bjson"), ("organes-1", api + "corporate-bodies/7?format=application%2Fld%2Bjson&language=fr")], files.Select(f => (f.ExternalId, f.Url)));
     }
@@ -77,6 +78,7 @@ public sealed class ParlementEuropeenTests
         await fixture.ReadAsync(new ParlementEuropeen());
         await fixture.BuildAsync();
         Assert.Equal(["Commission de la sécurité et de la défense"], await fixture.ReadAsync<string>("SELECT o.name FROM live.episode e JOIN live.org o ON o.id = e.org_id WHERE e.starts_raw = '2025-01-23' AND e.ends_raw IS NULL"));
+        Assert.Equal(["international établi"], await fixture.ReadAsync<string>("SELECT DISTINCT sector || ' ' || sector_level FROM live.org"));
         Assert.Equal(0, Assert.Single(await fixture.ReadAsync<long>("SELECT count(*) FROM live.episode WHERE org_id IS NULL")));
         Assert.Equal(0, Assert.Single(await fixture.ReadAsync<long>("SELECT count(*) FROM live.search_entry WHERE text ~ '^[0-9]*$'")));
     }
