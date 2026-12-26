@@ -45,7 +45,7 @@ internal static partial class JorfReading
         items = Object([("ligne", new { type = "integer" }), ("mesure", new { type = "string", @enum = new[] { "nomination", "fin" } }), .. Texts.Select(t => (t, (object)new { type = new[] { "string", "null" } }))])
     })));
 
-    private static object Object(params (string Name, object Value)[] fields) =>
+    internal static object Object(params (string Name, object Value)[] fields) =>
         new { type = "object", properties = fields.ToDictionary(f => f.Name, f => f.Value), required = fields.Select(f => f.Name), additionalProperties = false };
 
     // Une longue liste est coupée en plusieurs questions. Chacune rappelle le titre et le dernier intertitre. Un morceau qui ne nomme personne n'est pas envoyé.
@@ -108,7 +108,7 @@ internal static partial class JorfReading
     }
 
     // Des mots entiers : « Amour » ne se lit pas dans « Amoura », ni « 1 mai » dans « 11 mai ».
-    private static bool Holds(string text, string value)
+    internal static bool Holds(string text, string value)
     {
         for (var at = text.IndexOf(value, StringComparison.Ordinal); at >= 0; at = text.IndexOf(value, at + 1, StringComparison.Ordinal))
             if ((at == 0 || !char.IsLetterOrDigit(text[at - 1])) && (at + value.Length == text.Length || !char.IsLetterOrDigit(text[at + value.Length])))
@@ -118,6 +118,8 @@ internal static partial class JorfReading
 
     // « Sont nommés membres titulaires : » devient « membre titulaire ». Une fonction se lit souvent en plusieurs endroits : le titre, l'intertitre et la ligne.
     private const int MostPassages = 3;
+
+    internal static bool Said(string value, string text, int passages) => Passages(Agreed(value).Split(' '), $" {Agreed(text)} ") <= passages;
 
     // En combien de passages du texte se lit cette valeur, aux accords près. Un seul mot absent suffit à l'écarter.
     private static int Passages(string[] words, string text)
@@ -181,7 +183,7 @@ internal static partial class JorfReading
     private static partial Regex BornNear();
 
     // La casse, les espaces et les variantes d'apostrophe ou de tiret ne font pas une valeur inventée.
-    private static string Plain(string text) => Spaces().Replace(text.ToLowerInvariant().Replace('’', '\'').Replace('‑', '-').Replace('–', '-'), " ").Trim(' ', ',', ';', '.');
+    internal static string Plain(string text) => Spaces().Replace(text.ToLowerInvariant().Replace('’', '\'').Replace('‑', '-').Replace('–', '-'), " ").Trim(' ', ',', ';', '.');
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spaces();

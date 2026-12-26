@@ -141,6 +141,8 @@ internal sealed record Participation(string Key, string Locator, string Excerpt,
 internal sealed record ToRead(string Key, string Locator, int Year, string Title, IReadOnlyList<string> Lines) : Row(Key, Locator, "")
 {
     internal const string Label = "à lire : ", Read = "lus : ", Unreadable = "illisibles : ", Waiting = "en attente";
+    // Devant chaque compte. Vide pour un acte qui nomme quelqu'un : seuls ceux-là entrent dans la mesure des actes lus.
+    internal string Scope { get; init; } = "";
     internal IReadOnlyList<Question> Questions { get; init; } = [];
     internal Func<IEnumerable<JsonElement>, IEnumerable<Row>> Rows { get; init; } = _ => [];
     internal IReadOnlyList<Row> Meanwhile { get; init; } = [];

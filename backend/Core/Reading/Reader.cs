@@ -183,7 +183,7 @@ internal sealed class Reader(NpgsqlDataSource database, FileStore files)
 
         IEnumerable<Row> Take(ToRead text)
         {
-            count(ToRead.Label + text.Year, 1);
+            count(text.Scope + ToRead.Label + text.Year, 1);
             var answers = text.Questions.Select(q => known.GetValueOrDefault(q.Sha256)).ToArray();
             foreach (var question in text.Questions.Where(q => !known.ContainsKey(q.Sha256)))
                 missing.Enqueue(question, text.Year);
@@ -192,7 +192,7 @@ internal sealed class Reader(NpgsqlDataSource database, FileStore files)
                 count(ToRead.Waiting, 1);
                 return text.Meanwhile;
             }
-            count((answers.Any(a => a.Answer is null) ? ToRead.Unreadable : ToRead.Read) + text.Year, 1);
+            count(text.Scope + (answers.Any(a => a.Answer is null) ? ToRead.Unreadable : ToRead.Read) + text.Year, 1);
             // Sans aucune réponse lisible, la lecture provisoire reste. Avec une partie des réponses, elles valent mieux qu'elle.
             if (answers.All(a => a.Answer is null))
                 return text.Meanwhile;

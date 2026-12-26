@@ -91,7 +91,7 @@ internal static partial class JorfPowers
         return name.Length is > 5 and < 200 && name.Contains(' ') ? char.ToUpperInvariant(name[0]) + name[1..] : null;
     }
 
-    private static string Cut(string text, string name)
+    internal static string Cut(string text, string name)
     {
         if (text.Length <= LongestExcerpt)
             return text;
