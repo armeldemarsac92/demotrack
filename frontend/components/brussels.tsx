@@ -80,7 +80,7 @@ function Registrations({ items, served }: { items: Brussels["registered"]; serve
           {served && <h4>{names(item.registrants, item.doubts)}</h4>}
           {item.category && <p>{say(item.category)}. {item.represents && `${say(item.represents)}.`}</p>}
           {item.measure && item.amount && <p>{item.measure[0].toUpperCase() + item.measure.slice(1)}{item.measure === "budget" ? " total" : " de lobbying"}{item.year && ` en ${item.year}`} : <strong>{amount(item.amount)}</strong></p>}
-          {item.staff && <p>{count(item.staff)} personne{Number(item.staff) >= 2 && "s"} chargée{Number(item.staff) >= 2 && "s"} de ces activités{item.fullTime && `, soit ${count(item.fullTime)} équivalent temps plein`}.</p>}
+          {item.staff && <p>{count(item.staff)} personne{Number(item.staff) >= 2 && "s"} chargée{Number(item.staff) >= 2 && "s"} de ces activités{item.fullTime && `, soit ${count(item.fullTime)} en équivalent temps plein`}.</p>}
           {!served && item.clients.length > 0 && <p>Clients déclarés : {names(item.clients, item.doubts)}</p>}
           <Doubts doubts={item.doubts} />
           {item.subjects.length > 0 && (
