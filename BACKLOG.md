@@ -19,3 +19,4 @@ Une ligne par idée ou remarque non retenue : date, origine, idée, raison. Rien
 - Une fiche de lobbying peut dire qu'elle n'a aucune action à déclarer, et compter quand même pour une action : 2 cas certains sur 113 454, dont CACIB en 2019 (vérification de #621).
 - Un même marché publié sous deux SIRET du même acheteur compte deux fois : marché 202525M015 (vérification de #621).
 - Deux fonctions déclarées à un jour d'écart, ou sous deux titres successifs du même poste, comptent pour deux dans un croisement (vérification de #621).
+- Une ligne d'un texte cité par l'annuaire est publiée sans retirer une date de naissance qu'elle contiendrait. Aucun cas sur 385 extraits réels (revue de #653).
