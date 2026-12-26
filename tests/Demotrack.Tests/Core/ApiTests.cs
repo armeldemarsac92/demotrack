@@ -417,6 +417,7 @@ public sealed class ApiTests
         {
             var passage = Assert.Single(found.GetProperty("items").EnumerateArray());
             Assert.Equal((months, level), (passage.GetProperty("months").GetInt32(), passage.GetProperty("level").GetString()));
+            Assert.Equal(level == "établi" ? [] : ["fin non écrite"], Doubts(passage));
             Assert.Equal(("Directrice", "Consultante"), (passage.GetProperty("before").GetProperty("title").GetString(), passage.GetProperty("after").GetProperty("title").GetString()));
             Assert.All(new[] { "before", "after" }, side => Assert.NotEmpty(passage.GetProperty(side).GetProperty("proofs").EnumerateArray()));
             Assert.Equal(0, (await ListAsync($"passages?niveau={(level == "établi" ? "probable" : "établi")}")).GetProperty("total").GetInt64());
@@ -431,6 +432,12 @@ public sealed class ApiTests
         Assert.Equal(JsonValueKind.Null, both.GetProperty("months").ValueKind);
         Assert.Equal(0, (await ListAsync("passages")).GetProperty("total").GetInt64());
 
+        // Chaque doute est dit.
+        await db.ExecuteAsync("UPDATE live.org_member SET level = 'probable'; UPDATE live.org SET sector_level = 'probable'; UPDATE live.episode SET level = 'probable'");
+        both = Assert.Single((await ListAsync("passages?sens=cabinet-lobbying")).GetProperty("items").EnumerateArray());
+        Assert.Equal(["personne", "secteur", "organisme"], Doubts(both));
+
+        static string[] Doubts(JsonElement passage) => [.. passage.GetProperty("doubts").EnumerateArray().Select(d => d.GetString()!)];
         async Task<JsonElement> ListAsync(string path) => (await site.GetAsync(path)).GetProperty("data");
     }
 

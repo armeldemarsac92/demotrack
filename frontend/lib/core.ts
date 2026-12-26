@@ -17,7 +17,7 @@ export type Episode = {
   start: PartialDate | null; end: PartialDate | null; state: "en cours" | "terminée" | "à venir" | "fin inconnue";
   firstSeen: string; seenOn: string; level: Level; proofs: Proof[]; organizationReasons: string[] | null;
 };
-export type Passage = { before: Episode; after: Episode; months: number | null; level: Level };
+export type Passage = { before: Episode; after: Episode; months: number | null; level: Level; doubts: string[] };
 export type Passages = { total: number; established: number; probable: number; items: Passage[] };
 export type Person = {
   id: string; name: string; givenNames: string; familyName: string; usageName: string | null; level: Level; overridden: boolean;
@@ -81,7 +81,9 @@ export type Questions = {
 export type Year = { year: number | null; count: number; median: number | null };
 // declared et served : les totaux. targets : des catégories de responsables, jamais des personnes.
 export type Lobbies = {
-  name: string; declared: number; served: number; years: Year[]; clients: { id: string; name: string; actions: number; doubt: string[] | null }[];
+  name: string; declared: number; served: number; years: Year[];
+  means: { id: string; from: PartialDate; to: PartialDate; spending: string; staff: string | null; url: string; subjects: { name: string; actions: number }[] }[];
+  clients: { id: string; name: string; actions: number; doubt: string[] | null }[];
   items: { id: string; key: string; subject: string; from: PartialDate | null; to: PartialDate | null; declarants: Reference[]; clients: Reference[]; own: boolean; targets: string[]; decisions: string[]; actions: string[]; url: string; doubts: Doubt[] }[];
   files: FileRead[];
 };

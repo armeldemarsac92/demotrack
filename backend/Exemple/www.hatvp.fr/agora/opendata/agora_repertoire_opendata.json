@@ -67,7 +67,27 @@
          ]
         }
        }
-      ]
+      ],
+      "montantDepense": "> = 2 250 000 euros et < 2 500 000 euros",
+      "nombreSalaries": 3.56
+     }
+    },
+    {
+     "publicationCourante": {
+      "exerciceId": 29460,
+      "dateDebut": "01-01-2024",
+      "dateFin": "31-12-2024",
+      "montantDepense": "> = 2 250 000 euros et < 2 500 000 euros",
+      "nombreSalaries": 3.52
+     }
+    },
+    {
+     "publicationCourante": {
+      "exerciceId": 23769,
+      "dateDebut": "01-01-2023",
+      "dateFin": "31-12-2023",
+      "montantDepense": "> = 1 250 000 euros et < 1 500 000 euros",
+      "nombreSalaries": 7.0
      }
     }
    ],
@@ -157,7 +177,9 @@
          ]
         }
        }
-      ]
+      ],
+      "montantDepense": "> = 300 000 euros et < 400 000 euros",
+      "nombreSalaries": 4.0
      }
     }
    ],
@@ -263,7 +285,9 @@
          ]
         }
        }
-      ]
+      ],
+      "montantDepense": "< 10 000 euros",
+      "nombreSalaries": 0.05
      }
     }
    ],

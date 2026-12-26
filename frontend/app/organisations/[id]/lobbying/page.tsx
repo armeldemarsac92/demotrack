@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { Megaphone } from "lucide-react";
 import { FilesRead } from "@/components/files";
 import { Pager, Roles } from "@/components/lists";
-import { Clients, LobbyRows, LobbyYears } from "@/components/lobbying";
+import { Clients, LobbyMeans, LobbyRows, LobbyYears } from "@/components/lobbying";
 import { isId, readCore, type Lobbies } from "@/lib/core";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string | string[]; role?: string | string[] }> };
@@ -17,7 +17,7 @@ async function read({ params, searchParams }: Props) {
   const lobbies = isId(id) ? await readCore<Lobbies>(`organismes/${id}/lobbying?role=${encodeURIComponent(role)}&page=${page}&limite=${SIZE}`) : null;
   if (!lobbies) notFound();
   // Une ancienne adresse, ou un organisme sans action déclarée.
-  if (lobbies.declared + lobbies.served === 0) redirect(`/organisations/${id}`);
+  if (lobbies.declared + lobbies.served + lobbies.means.length === 0) redirect(`/organisations/${id}`);
   return { id, page, role, lobbies };
 }
 
@@ -38,6 +38,7 @@ export default async function LobbyingPage(props: Props) {
       </header>
       <Roles roles={[["déclarant", "Déclarées", lobbies.declared], ["client", "Menées pour cet organisme", lobbies.served]]} role={role} href={href} />
       {lobbies.years.length > 0 && <LobbyYears years={lobbies.years} />}
+      {role === "déclarant" && <LobbyMeans means={lobbies.means} />}
       {role === "déclarant" && <Clients clients={lobbies.clients} />}
       {lobbies.items.length > 0 ? <LobbyRows items={lobbies.items} /> : <p className="empty">Aucune action dans cette liste.</p>}
       <Pager page={page} pages={Math.ceil((role === "client" ? lobbies.served : lobbies.declared) / SIZE)} href={href} />

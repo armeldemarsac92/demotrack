@@ -14,6 +14,13 @@ const ways = [["public-prive", "Du public au privé"], ["prive-public", "Du priv
 const offices = [["gouvernement", "Gouvernement"], ["cabinet", "Cabinet"], ["mandat", "Mandat électif"], ["parlement", "Collaboration parlementaire"], ["administration", "Administration"]] as const;
 const levels = [["établi", "Établis"], ["probable", "Probables"]] as const;
 
+const doubts: Record<string, string> = {
+  "fin non écrite": "la fin de la première fonction n’est pas écrite, les deux ont pu se chevaucher",
+  personne: "le rapprochement de la personne est probable",
+  organisme: "un organisme n’est reconnu que par son nom",
+  secteur: "un secteur est déduit du nom de l’organisme",
+};
+
 function Choice({ name, label, all, options, value }: { name: string; label: string; all: string; options: readonly (readonly [string, string])[]; value: string }) {
   return <label>{label}<select name={name} defaultValue={value}><option value="">{all}</option>{options.map(([key, text]) => <option value={key} key={key}>{text}</option>)}</select></label>;
 }
@@ -22,7 +29,7 @@ function delay({ before, months }: Passage) {
   if (months === null) return "Ordre inconnu : le répertoire des représentants d’intérêts ne date pas les personnes.";
   const years = Math.floor(months / 12);
   const time = months < 1 ? "moins d’un mois" : months < 24 ? `${months} mois` : `${years} ans`;
-  return before.end ? `Délai entre les deux : ${time}.` : `Délai entre les deux : au plus ${time}. La fin de la première fonction n’est pas écrite : les deux ont pu se chevaucher.`;
+  return before.end ? `Délai entre les deux : ${time}.` : `Délai entre les deux : au plus ${time}.`;
 }
 
 export default async function PassagesPage({ searchParams }: Props) {
@@ -57,6 +64,7 @@ export default async function PassagesPage({ searchParams }: Props) {
           <article className="passage" key={passage.after.id}>
             <h2><Link className="text-link" href={`/personnes/${passage.after.person.id}`} prefetch={false}>{passage.after.person.name}</Link></h2>
             <p><span className="tag">{passage.level === "établi" ? "Établi" : "Probable"}</span> {delay(passage)}</p>
+            {passage.doubts.length > 0 && <p className="note">Pourquoi probable : {passage.doubts.map((doubt) => doubts[doubt]).join(" ; ")}.</p>}
             <EpisodeRows episodes={[passage.before, passage.after]} />
           </article>
         ))}
