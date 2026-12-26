@@ -42,7 +42,7 @@ export type Ballot = {
   key: string; number: string; title: string; date: PartialDate | null; outcome: string | null; type: string | null; everyVoteNamed: boolean;
   tallies: { position: string; published: number | null; named: number }[];
   // group : le groupe politique le jour du scrutin.
-  votes: { official: string; person: Reference | null; position: string; note: string | null; group: Reference | null }[];
+  votes: { official: string; person: Reference | null; position: string; note: string | null; group: (Reference & { proof: string }) | null }[];
   source: string; url: string; license: string; editionOn: string | null; checkedOn: string; locator: string; file: string; sha256: string; bill: BillListed | null;
 };
 export type FileRead = { source: string; license: string; editionOn: string | null; checkedOn: string; file: string; sha256: string };
@@ -60,7 +60,7 @@ export type Bill = {
 // total : les votes retenus par la recherche. items : une page de la liste.
 export type Votes = {
   name: string; total: number;
-  items: { key: string; number: string; title: string; date: PartialDate | null; position: string; note: string | null; outcome: string | null; source: string; url: string; group: Reference | null }[];
+  items: { key: string; number: string; title: string; date: PartialDate | null; position: string; note: string | null; outcome: string | null; source: string; url: string; group: (Reference & { proof: string }) | null }[];
   files: FileRead[];
 };
 // authored et cosigned : les totaux. items : une page de la liste demandée.

@@ -87,7 +87,14 @@ test("une ancienne adresse mène à une page qui existe", async ({ page }) => {
 test("Un scrutin montre qui a voté, et la fiche de chacun", async ({ page }) => {
   await page.goto("/scrutins/VTANR5L14V1");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Scrutin n° 1 du 3 juillet 2012");
-  await expect(page.getByText("Groupe ce jour-là : Socialiste, républicain et citoyen")).toHaveCount(1);
+  // Le groupe du jour ouvre sa fiche et sa pièce.
+  const group = page.getByRole("listitem").filter({ hasText: "Groupe ce jour-là : Socialiste, républicain et citoyen" });
+  await expect(group).toHaveCount(1);
+  for (const [link, path] of [["Socialiste, républicain et citoyen", "/organisations/"], ["Pièce : groupe Socialiste, républicain et citoyen", "/preuves/"]]) {
+    const href = await group.getByRole("link", { name: link, exact: true, includeHidden: true }).getAttribute("href");
+    expect(href).toContain(path);
+    expect((await page.request.get(href!)).status()).toBe(200);
+  }
   const absent = page.getByRole("region", { name: "Non-votants (26)" });
   await expect(absent).toContainText("La source ne dit pas qu’elles étaient absentes");
   await absent.getByText("Voir les noms (26)").click();

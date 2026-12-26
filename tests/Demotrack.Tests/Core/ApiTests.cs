@@ -252,6 +252,8 @@ public sealed class ApiTests
         Assert.Null(await GroupAsync(day.AddYears(-1), null, "commission"));
         Assert.NotNull(await GroupAsync(day.AddYears(-1), day));
         Assert.NotNull(await GroupAsync(day, null));
+        var proof = (await site.GetAsync("scrutins/VTANR5L17V10349")).GetProperty("data").GetProperty("votes").EnumerateArray().Single(v => v.GetProperty("group").ValueKind == JsonValueKind.Object).GetProperty("group").GetProperty("proof").GetGuid();
+        Assert.Equal(JsonValueKind.Object, (await site.GetAsync($"preuves/{proof}")).GetProperty("data").ValueKind);
 
         // Un votant sans nom ne fait pas vivre une fiche à lui seul.
         await Withdrawals.WithdrawAsync(site.Fixture.Database.Source, "essai", "1", "Demande reçue.", site.Fixture.Clock.Now, default);
