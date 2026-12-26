@@ -11,6 +11,9 @@ internal sealed class Lobbying : Source
     internal const string Id = "lobbying";
     internal const string Kind = "action de lobbying";
     internal const string Declarant = "déclarant";
+    // Les moyens d'un exercice : la tranche de dépenses et les personnes employées. Une déclaration à part de ses actions.
+    internal const string Means = "moyens du lobbying";
+    internal const string Spender = "déclarant des moyens";
     internal const string Client = "client";
     internal const string Representative = "représentation d'intérêts";
     // Sépare les valeurs d'une liste dans un détail.
@@ -20,7 +23,7 @@ internal sealed class Lobbying : Source
 
     internal override string Name => Id;
     internal override string License => "Licence ouverte · HATVP";
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 2;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) =>
         Task.FromResult<IReadOnlyList<RemoteFile>>([new("repertoire", "https://www.hatvp.fr/agora/opendata/agora_repertoire_opendata.json")]);
@@ -93,6 +96,16 @@ internal sealed class Lobbying : Source
         foreach (var (exercise, j) in Items(publication, "exercices"))
         {
             var period = exercise.GetProperty("publicationCourante");
+            if (Text(period, "exerciceId") is { } number && Text(period, "montantDepense") is { } spending)
+            {
+                var (from, to, staff, at) = (SourceDate.Parse(Text(period, "dateDebut")), SourceDate.Parse(Text(period, "dateFin")), Text(period, "nombreSalaries"), $"{place}.exercices[{j}].publicationCourante");
+                var means = new Activity($"exercice:{number}", at, $"{declarant.Label}, exercice du {from?.Raw} au {to?.Raw}. Dépenses : {spending}." + (staff is null ? "" : $" Personnes employées : {staff}."), Means, $"Moyens déclarés par {declarant.Label}")
+                {
+                    Starts = from, Ends = to, Details = Attributes(("dépenses", spending), ("effectif", staff), ("page", Page(declarant)))
+                };
+                yield return means;
+                yield return new Participation($"exercice:{number}:{declarant.Key}", at, declarant.Label, means, Spender) { Org = declarant };
+            }
             foreach (var (sheet, k) in Items(period, "activites"))
             {
                 var current = sheet.GetProperty("publicationCourante");

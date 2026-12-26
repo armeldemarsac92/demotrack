@@ -38,7 +38,7 @@ internal sealed record EpisodeShown(Guid Id, string Kind, string Title, Referenc
 internal sealed record MatchShown(string Source, string Name, string Level, string[] Reasons);
 internal sealed record HomonymShown(Guid Id, string Name, EpisodeShown? Latest);
 internal sealed record PersonShown(Guid Id, string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden,
-    MatchShown[] Matches, HomonymShown[] Homonyms, bool Votes, bool Amendments, bool Questions, EpisodeShown[] Episodes);
+    MatchShown[] Matches, HomonymShown[] Homonyms, bool Votes, bool Amendments, bool Questions, bool Presences, EpisodeShown[] Episodes);
 internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? SectorLevel, string? SectorReason, Guid? SectorProof, string? Siren, string? SirenLevel, Guid? SirenProof, Reference[] SameLegalUnit, bool Identified, bool Overridden, string[] Names,
     LinkShown[] Parents, LinkShown[] Children, FormerLink[] FormerParents, FormerLink[] FormerChildren, Registered? Association, FormerName[] FormerNames, Succession[] Replaces, Succession[] ReplacedBy, Presence? Listed, long Total, EpisodeShown[] Episodes);
 // File et Sha256 : le fichier lu, que le repère situe. Son empreinte prouve qu'il n'a pas changé.
@@ -51,7 +51,8 @@ internal sealed record EvidenceShown(ProofShown Proof, string File, string Sha25
     public ActivityShown? Activity { get; init; }
 }
 // Une activité, telle que sa ligne la montre.
-internal sealed record ActivityShown(string Kind, string Title, DateShown? Date);
+// Person et Role : quand la pièce vise la ligne d'une personne, comme une présence à une réunion.
+internal sealed record ActivityShown(Guid Id, string Kind, string Title, DateShown? Date, Reference? Person, string? Role);
 // Un organisme inscrit dans un référentiel. First : la première édition lue où cette inscription figure, si ce n'est pas la pièce elle-même.
 internal sealed record ListingShown(Reference Organization, string Label, string? Siren, DateOnly From, DateOnly To, EditionShown? First, bool Namesake);
 internal sealed record EditionShown(DateOnly On, string File, string Sha256);
@@ -110,7 +111,7 @@ internal static class Reads
     private sealed record LinkRow(string File, string Sha256, string Source, string? Page, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string Excerpt,
         string Kind, Guid FromId, string From, Guid ToId, string To, DateOnly? StartsOn, DateOnly? EndsOn, string? Label, string? Next);
     private sealed record ActivityRow(string File, string Sha256, string Source, string? Page, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string Excerpt, string Kind, string Title,
-        string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision);
+        string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision, Guid Id, string? Role, Guid? PersonId, string? Person);
     private sealed record ListingRow(string File, string Sha256, string Source, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string Excerpt, string Level, bool Namesake, Guid OrgId, string Org,
         string Label, string? Siren, DateOnly From, DateOnly To, string? FirstFile, string? FirstSha256);
     private sealed record PersonRow(string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden);
@@ -136,11 +137,11 @@ internal static class Reads
             WHERE e.kind = 'homonyme possible' AND (e.from_id = @id OR e.to_id = @id) ORDER BY e.score DESC, p.id
             """, new { id }, cancellationToken: token))).ToArray();
         var latest = await LatestAsync(db, [.. homonyms.Select(h => h.Id)], token);
-        var (votes, amendments, questions) = await db.QuerySingleAsync<(bool, bool, bool)>(new CommandDefinition($"""
-            SELECT {Any($"'{ScrutinsAssemblee.Voter}'")}, {Any($"'{AmendementsAssemblee.Author}', '{AmendementsAssemblee.Cosigner}'")}, {Any($"'{QuestionsAssemblee.Asker}'")}
+        var (votes, amendments, questions, presences) = await db.QuerySingleAsync<(bool, bool, bool, bool)>(new CommandDefinition($"""
+            SELECT {Any($"'{ScrutinsAssemblee.Voter}'")}, {Any($"'{AmendementsAssemblee.Author}', '{AmendementsAssemblee.Cosigner}'")}, {Any($"'{QuestionsAssemblee.Asker}'")}, {Any($"'{ReunionsAssemblee.Present}', '{ReunionsAssemblee.Excused}', '{ReunionsAssemblee.Absent}'")}
             """, new { id }, cancellationToken: token));
         return new(id, person.Name, person.GivenNames, person.FamilyName, person.UsageName, person.Level, person.Overridden,
-            [.. matches.Select(m => new MatchShown(m.Item1, m.Item2, m.Item3, m.Item4))], [.. homonyms.Select(h => new HomonymShown(h.Id, h.Name, latest.GetValueOrDefault(h.Id)))], votes, amendments, questions,
+            [.. matches.Select(m => new MatchShown(m.Item1, m.Item2, m.Item3, m.Item4))], [.. homonyms.Select(h => new HomonymShown(h.Id, h.Name, latest.GetValueOrDefault(h.Id)))], votes, amendments, questions, presences,
             await EpisodesAsync(db, "WHERE e.person_id = @id ORDER BY coalesce(e.starts_on, e.last_seen) DESC, e.title, e.id", new { id }, token));
 
         static string Any(string roles) => $"EXISTS (SELECT FROM core.participation t WHERE t.person_id = ANY (ARRAY(SELECT mention_id FROM {Live}.person_member WHERE person_id = @id)) AND t.role IN ({roles}) AND t.{Ballots.Published})";
@@ -269,17 +270,19 @@ internal static class Reads
         };
     }
 
-    // Une activité, de n'importe quel type : le fichier qui la porte, et non le dernier de sa source.
+    // Une activité, de n'importe quel type, ou la part qu'y prend une personne : le fichier qui la porte, et non le dernier de sa source.
     private static async Task<EvidenceShown?> ActivityAsync(NpgsqlConnection db, Guid id, CancellationToken token)
     {
         var row = await db.QueryFirstOrDefaultAsync<ActivityRow>(new CommandDefinition($"""
-            SELECT d.url AS file, d.sha256, a.source, a.details->>'page' AS page, d.license, d.published_on AS editionOn, (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn, a.locator, a.excerpt,
-                a.kind, a.title, a.starts_raw AS startsRaw, a.starts_on AS startsOn, a.starts_precision AS startsPrecision
-            FROM core.activity a JOIN core.document d ON d.id = a.document_id WHERE a.id = @id AND a.{Ballots.Published}
+            SELECT d.url AS file, d.sha256, a.source, a.details->>'page' AS page, d.license, d.published_on AS editionOn, (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn, coalesce(t.locator, a.locator) AS locator, a.excerpt,
+                a.kind, a.title, a.starts_raw AS startsRaw, a.starts_on AS startsOn, a.starts_precision AS startsPrecision, a.id, t.role, p.id AS personId, p.name AS person
+            FROM (SELECT * FROM core.activity WHERE {Ballots.Published}) a LEFT JOIN (SELECT * FROM core.participation WHERE id = @id AND {Ballots.Published}) t ON t.activity_id = a.id
+                LEFT JOIN {Live}.person_member k ON k.mention_id = t.person_id LEFT JOIN {Live}.person p ON p.id = k.person_id
+            JOIN core.document d ON d.id = coalesce(t.document_id, a.document_id) WHERE a.id = coalesce((SELECT activity_id FROM core.participation WHERE id = @id), @id) AND (a.id = @id OR p.id IS NOT NULL)
             """, new { id }, cancellationToken: token));
         return row is null ? null : new(new(id, row.Source, row.Page ?? row.File, row.Page is not null, row.License, row.EditionOn, row.CheckedOn, row.Locator, row.Excerpt, [row.Kind], "établi"), row.File, row.Sha256, null, null)
         {
-            Activity = new(row.Kind, row.Title, Date(row.StartsRaw, row.StartsOn, row.StartsPrecision))
+            Activity = new(row.Id, row.Kind, row.Title, Date(row.StartsRaw, row.StartsOn, row.StartsPrecision), Refer(row.PersonId, row.Person), row.Role)
         };
     }
 

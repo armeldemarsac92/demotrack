@@ -220,6 +220,19 @@ test("voir le lobbying déclaré par un organisme et celui mené pour lui", asyn
   await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
 });
 
+test("les dépenses de lobbying d’un organisme, exercice par exercice", async ({ page }) => {
+  await search(page, "engie", /^ENGIE$/i);
+  const section = page.getByRole("region", { name: "Lobbying" });
+  await expect(section.getByText(/^de 2 250 000 à 2 500 000 €/)).toHaveCount(2);
+  await section.getByRole("link", { name: "Voir les 3 exercices" }).click();
+  await expect(page.getByText("de 1 250 000 à 1 500 000 €, 7 personnes employées")).toBeVisible();
+  await page.getByText(/^Sujets déclarés/).first().click();
+  await expect(page.getByText(/, 1 action$/).first()).toBeVisible();
+  await fitsTheScreen(page);
+  await page.getByRole("link", { name: /^Pièce : exercice du/ }).first().click();
+  await expect(page.locator("blockquote")).toContainText("Dépenses");
+});
+
 test("les clients d’un lobbyiste mènent à leur fiche", async ({ page }) => {
   await search(page, "france gaz", /^FRANCE GAZ$/i);
   const section = page.getByRole("region", { name: "Lobbying" });
@@ -339,4 +352,17 @@ test("trouver le chemin entre deux personnes, chaque étape avec sa période et 
   await page.goBack();
   await steps.first().getByRole("link", { name: /^Pièce/ }).first().click();
   await expect(page.getByRole("link", { name: /officiel/ }).first()).toBeVisible();
+});
+
+test("voir à quelles réunions une députée est présente, sans confondre avec ses votes", async ({ page }) => {
+  await search(page, "voynet", /Dominique Voynet/i);
+  await page.getByRole("link", { name: "Présences" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "Présences aux réunions" })).toBeVisible();
+  await expect(page.getByText("1 présent, 0 excusé, 1 absent")).toBeVisible();
+  // La troisième réunion a eu lieu sans liste publiée : elle compte, mais ne dit rien de la députée.
+  await expect(page.getByRole("link", { name: "Commission des affaires sociales" }).first()).toBeVisible();
+  await expect(page.getByText("ont tenu 3 réunions. La liste est publiée pour 2, soit 67 %.")).toBeVisible();
+  await fitsTheScreen(page);
+  await page.getByRole("listitem").filter({ hasText: "Absent" }).getByRole("link", { name: /^Pièce/ }).click();
+  await expect(page.getByText("Dominique Voynet : absent.")).toBeVisible();
 });

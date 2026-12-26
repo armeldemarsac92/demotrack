@@ -33,6 +33,19 @@ public sealed class MeasuresTests
             await fixture.ReadAsync<string>("SELECT message FROM core.build WHERE state = 'publié'")));
     }
 
+    // Le répertoire du lobbying nomme aussi des dirigeants : ses déclarants ne sont pas des employeurs déclarés.
+    [Fact]
+    public async Task ALobbyingDeclarantIsNotADeclaredEmployer()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.DeliverAsync("hatvp", new(2026, 12, 1), "1;Alix;Fictive;;Directrice;Employeur;2020-01-01");
+        await fixture.DeliverAsync("lobbying", new(2026, 12, 1), "2;Camille;Inventée;;Directrice;Déclarant;2020-01-01");
+        await fixture.ReadAsync<int>("UPDATE core.claim SET kind = 'direction' RETURNING 1");
+        await fixture.BuildAsync();
+        Assert.Equal(2, Assert.Single(await fixture.ReadAsync<long>("SELECT count(*) FROM live.episode WHERE kind = 'direction'")));
+        Assert.Equal(1, Assert.Single(await fixture.ReadAsync<long>("SELECT (measures->>'employers')::bigint FROM core.build")));
+    }
+
     [Fact]
     public void APrecisionUnderTheThresholdBlocks()
     {

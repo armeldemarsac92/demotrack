@@ -64,7 +64,10 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
         {activity && (
           <>
             <p>{!activity.title.toLowerCase().startsWith(activity.kind) && `${capital(activity.kind)} : `}<strong>{activity.title}</strong>{activity.date && ` (${showDate(activity.date)})`}.</p>
-            <p><Link className="text-link" href={`/chemin?de=${id}`} prefetch={false}>Trouver le chemin vers une fiche</Link></p>
+            {activity.person && (
+              <p><Link className="text-link" href={`/personnes/${activity.person.id}`} prefetch={false}>{activity.person.name}</Link> : <strong>{activity.role}</strong>.</p>
+            )}
+            <p><Link className="text-link" href={`/chemin?de=${activity.id}`} prefetch={false}>Trouver le chemin vers une fiche</Link></p>
           </>
         )}
         <h2>Le document</h2>

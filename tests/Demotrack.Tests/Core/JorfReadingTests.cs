@@ -22,6 +22,7 @@ public sealed class JorfReadingTests
     // Un décret peut donner la date de naissance sans le dire.
     [InlineData("Fictif (Alix), 1er mars 1923, capitaine. Officier du 7 juillet 1996.", "Fictif (Alix), , capitaine. Officier du 7 juillet 1996.")]
     [InlineData("Fictif (Alix), 12.03.60, capitaine", "Fictif (Alix), , capitaine")]
+    [InlineData("Fictif (Alix, Bo) (3 juin 66).", "Fictif (Alix, Bo) ().")]
     [InlineData("Fictif (Alix) (1960), capitaine", "Fictif (Alix) (), capitaine")]
     // Quand rien n'est sûr, la ligne n'est pas envoyée.
     [InlineData("Mme Fictive, née à Lyon, année 1960, est nommée préfète.", "")]
