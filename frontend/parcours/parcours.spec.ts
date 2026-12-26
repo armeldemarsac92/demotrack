@@ -354,6 +354,28 @@ test("trouver le chemin entre deux personnes, chaque étape avec sa période et 
   await expect(page.getByRole("link", { name: /officiel/ }).first()).toBeVisible();
 });
 
+test("voir les collègues possibles d’une personne, avec leur période et leur pièce", async ({ page }) => {
+  await search(page, "riallot", /Annie RIALLOT/i);
+  await page.getByRole("link", { name: "Collègues possibles" }).click();
+  const place = page.getByRole("region", { name: "Cour de justice de la République" });
+  await expect(place.getByRole("link", { name: /Rémy HEITZ/i })).toBeVisible();
+  await expect(place.getByText(/^En même temps, au moins (de|en) /).first()).toBeVisible();
+  await fitsTheScreen(page);
+  await place.getByRole("link", { name: /^Pièce/ }).first().click();
+  await expect(page).toHaveURL(/\/preuves\//);
+});
+
+test("lister les personnes passées par un cabinet et par le lobbying, avec leurs pièces", async ({ page }) => {
+  await page.goto("/passages");
+  await expect(page.getByRole("heading", { level: 1, name: "Passages entre public et privé" })).toBeVisible();
+  await page.getByRole("link", { name: "Cabinet et lobbying" }).click();
+  const passage = page.getByRole("article").first();
+  await expect(passage.getByText("Ordre inconnu")).toBeVisible();
+  await expect(passage.locator("li")).toHaveCount(2);
+  for (const episode of await passage.locator("li").all()) await expect(episode.getByRole("link", { name: /^Pièce/ }).first()).toHaveAttribute("href", /^\/preuves\//);
+  await fitsTheScreen(page);
+});
+
 test("voir à quelles réunions une députée est présente, sans confondre avec ses votes", async ({ page }) => {
   await search(page, "voynet", /Dominique Voynet/i);
   await page.getByRole("link", { name: "Présences" }).click();
