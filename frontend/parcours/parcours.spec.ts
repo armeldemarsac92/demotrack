@@ -110,6 +110,10 @@ test("une loi se suit de son dépôt à sa promulgation, avec ceux qui l'ont por
   await expect(page.getByText("Présenté par")).toContainText("Philippe Tabarot");
   await path.getByRole("link", { name: "Nadine Bellurot" }).first().click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Nadine Bellurot");
+  await page.goBack();
+  await page.getByRole("main").getByRole("link", { name: /^Pièce : 1ère lecture · Sénat, / }).first().click();
+  await expect(page.locator("blockquote")).toBeVisible();
+  await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
   expect((await page.goto("/textes/inconnu"))?.status()).toBe(404);
 });
 
@@ -191,6 +195,9 @@ test("voir le lobbying déclaré par un organisme et celui mené pour lui", asyn
   await expect(page.getByRole("link", { name: "Menées pour cet organisme (1)" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("link", { name: "FRANCE GAZ", exact: true })).toBeVisible();
   await fitsTheScreen(page);
+  await page.getByRole("main").getByRole("link", { name: /^Pièce : / }).first().click();
+  await expect(page.locator("blockquote")).toBeVisible();
+  await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
 });
 
 test("les clients d’un lobbyiste mènent à leur fiche", async ({ page }) => {
@@ -232,6 +239,9 @@ test("un dépôt de comptes confirme le nom d’un organisme à une date", async
   const section = page.getByRole("region", { name: "Comptes déposés" });
   await expect(section.getByText("FONDATION D'ENTREPRISE TOTAL").first()).toBeVisible();
   await expect(section.getByRole("link", { name: /exercice clos le 31 décembre 2011/ })).toHaveAttribute("href", "https://www.journal-officiel.gouv.fr/pages/associations-detail-annonce/?q.id=id:542051180_31122011");
+  await page.getByRole("main").getByRole("link", { name: /^Pièce : comptes clos le / }).first().click();
+  await expect(page.locator("blockquote")).toBeVisible();
+  await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
 });
 
 test("les fiches reliées à une personne, puis ce qu'elle partage avec une autre", async ({ page }) => {

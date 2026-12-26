@@ -23,7 +23,7 @@ const uses: Record<string, string> = {
   bodacc: "Les dirigeants publiés par les entreprises, pour confirmer une fonction déclarée.",
   hatvp: "Les mandats, activités et employeurs que les responsables publics déclarent.",
   "assemblee-scrutins": "Les scrutins publics depuis juillet 2012, avec la position de chaque député nommé. Jusqu’en 2016, une partie des scrutins ne nomme que les députés en désaccord avec leur groupe.",
-  "assemblee-dossiers": "Les textes de loi depuis juin 2017, de leur dépôt à leur promulgation, dans les deux chambres, avec leurs rapporteurs. Les réunions et les séances ne sont pas reprises.",
+  "assemblee-dossiers": "Les textes de loi depuis juin 2017, de leur dépôt à leur promulgation, dans les deux chambres, avec leurs rapporteurs. Les réunions et les séances ne sont pas reprises. Le fichier lu est celui de l’Assemblée : environ 85 textes déposés au Sénat depuis 2017 n’y figurent pas.",
   "assemblee-amendements": "Les amendements de la législature en cours, avec leur auteur, leurs cosignataires et le texte visé. Ceux du Gouvernement ne sont attribués à personne.",
   assemblee: "Les députés, leurs mandats, leurs commissions et leurs collaborateurs. Les ministres et leurs périodes. La liste des députés est incomplète avant le 20 juin 2007.",
   senat: "Les sénateurs, leurs mandats, avec la personne remplacée le cas échéant, et leurs commissions.",

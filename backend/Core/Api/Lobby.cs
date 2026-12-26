@@ -5,7 +5,7 @@ using Npgsql;
 namespace Demotrack.Core.Api;
 
 // Targets : des catégories de responsables, jamais des personnes. Own : l'action est menée pour le déclarant lui-même.
-internal sealed record LobbyShown(string Key, string Subject, DateShown? From, DateShown? To, Reference[] Declarants, Reference[] Clients, bool Own, string[] Targets, string[] Decisions, string[] Actions, string Url);
+internal sealed record LobbyShown(Guid Id, string Key, string Subject, DateShown? From, DateShown? To, Reference[] Declarants, Reference[] Clients, bool Own, string[] Targets, string[] Decisions, string[] Actions, string Url);
 internal sealed record ClientShown(Guid Id, string Name, long Actions);
 // Years : les actions de la liste demandée, par année de fin d'exercice. Clients : pour qui l'organisme a déclaré agir. Declared et Served : les actions déclarées par l'organisme, et celles menées pour lui par un autre. Items : une page de la liste demandée.
 internal sealed record LobbiesShown(string Name, long Declared, long Served, YearShown[] Years, ClientShown[] Clients, LobbyShown[] Items, FileRead[] Files);
@@ -46,7 +46,7 @@ internal static class Lobby
             """, new { id, role = Lobbying.Declarant }, cancellationToken: token));
         var name = await db.QuerySingleAsync<string>(new CommandDefinition($"SELECT name FROM {Database.Live}.org WHERE id = @id", new { id }, cancellationToken: token));
         return new(name, rows[0].Declared, rows[0].Served, [.. years], [.. clients],
-            [.. shown.Select(r => new LobbyShown(r.Key!, r.Title, Date(r.StartsRaw, r.StartsOn, r.StartsPrecision), Date(r.EndsRaw, r.EndsOn, r.EndsPrecision),
+            [.. shown.Select(r => new LobbyShown(r.Id!.Value, r.Key!, r.Title, Date(r.StartsRaw, r.StartsOn, r.StartsPrecision), Date(r.EndsRaw, r.EndsOn, r.EndsPrecision),
                 [.. parties[(r.Id!.Value, Lobbying.Declarant)]], [.. parties[(r.Id!.Value, Lobbying.Client)]], r.Own, List(r.Targets), List(r.Decisions), List(r.Actions), r.Url))],
             await Amendments.FilesAsync(db, rows[0].Documents, token));
 
