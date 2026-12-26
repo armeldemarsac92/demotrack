@@ -29,6 +29,16 @@ public sealed class LobbyingTests
         Assert.Equal(("oui", "01-01-2025", "31-12-2025"), (sheet.Details["en_propre"], sheet.Starts!.Raw, sheet.Ends!.Raw));
     }
 
+    // Les moyens sont déclarés par exercice, à part des actions : l'exercice 2023 d'Engie n'a ici aucune fiche.
+    [Fact]
+    public void EachExerciseKeepsItsSpendingRangeAndItsStaff()
+    {
+        var means = Rows.OfType<Participation>().Where(p => p.Role == Lobbying.Spender && p.Org!.Label == "ENGIE").Select(p => p.Activity).ToArray();
+        Assert.Equal([("01-01-2023", "> = 1 250 000 euros et < 1 500 000 euros", "7.0"), ("01-01-2024", "> = 2 250 000 euros et < 2 500 000 euros", "3.52"), ("01-01-2025", "> = 2 250 000 euros et < 2 500 000 euros", "3.56")],
+            means.Select(a => (a.Starts!.Raw, a.Details["dépenses"], a.Details["effectif"])).Order());
+        Assert.All(means, a => Assert.Equal(Lobbying.Means, a.Kind));
+    }
+
     // Le répertoire ne liste plus ce client : seul son nom est connu.
     [Fact]
     public void AClientNoLongerListedIsKnownByItsName() =>

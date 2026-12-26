@@ -40,6 +40,9 @@ internal sealed record Placed(Fact Fact, Guid Person, bool Established, Guid? Or
     // Un fait sans aucune date dit que la fonction était exercée le jour où la pièce l'énonce.
     internal When? Held => Start is null && End is null && Signed is null ? Day(Fact, "déclaré_le") ?? new(null, Fact.FirstSeen, "day") : null;
 
+    // Une ligne datée et sans fin, que sa source tient à jour, dit que la fonction est encore exercée. Une case vide dans une déclaration ne dit rien.
+    internal When? Ongoing => Start is not null && End is null && Stated is null ? new(null, Fact.LastSeen, "day") : null;
+
     private static When? Day(Fact fact, string name) => DateOnly.TryParseExact(fact.Attributes.GetValueOrDefault(name), "yyyy-MM-dd", out var on) ? new(null, on, "day") : null;
 }
 
@@ -97,7 +100,7 @@ internal static class Episodes
         || Outside(a, b) || Outside(b, a);
 
     private static bool Outside(Placed a, Placed b) =>
-        a.End is { } end && ((b.Start ?? b.Held)?.IsAfter(end) ?? false) || a.Start is { } start && b.Held is { } held && start.IsAfter(held);
+        a.End is { } end && (((b.Start ?? b.Held)?.IsAfter(end) ?? false) || (b.Ongoing?.IsAfter(end) ?? false)) || a.Start is { } start && b.Held is { } held && start.IsAfter(held);
 
     // Une pièce cite l'acte de nomination sans en reprendre les mots. C'est la même fonction si l'acte contient son intitulé
     // et au moins la moitié des autres mots de son organisme. Chacun doit être le meilleur choix de l'autre.
