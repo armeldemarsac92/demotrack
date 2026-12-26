@@ -8,13 +8,13 @@ internal sealed record Edge(Guid Id, string Kind, bool FromPerson, Guid From, bo
 internal static class Edges
 {
     // Ce que chaque fiche a fait, par type d'activité et par rôle : toutes les activités comptent, même celles qui réunissent beaucoup de monde.
-    // Lit la table « taking » que Shared prépare.
+    // Un dépôt annulé ne compte pas. Lit la table « taking » que Shared prépare.
     internal static string Roles(string schema) => $"""
         INSERT INTO {schema}.role_held (card_kind, card_id, kind, role, years, counts, proofs, level)
         SELECT card_kind, card_id, kind, role, array_agg(year ORDER BY year), array_agg(done ORDER BY year), array_agg(right(latest, 36)::uuid ORDER BY year), CASE WHEN bool_or(sure) THEN 'établi' ELSE 'probable' END
         FROM (SELECT c.kind AS card_kind, c.id AS card_id, a.kind, r.role, coalesce(extract(year FROM a.starts_on)::int, 0) AS year, count(*)::int AS done,
                 max((coalesce(to_char(a.starts_on, 'YYYYMMDD'), '') || a.id::text) COLLATE "C") AS latest, bool_or(c.sure) AS sure
-            FROM taking c JOIN core.activity a ON a.id = c.activity_id, unnest(c.roles) r (role) GROUP BY c.kind, c.id, a.kind, r.role, year) y
+            FROM taking c JOIN core.activity a ON a.id = c.activity_id AND a.status IS DISTINCT FROM '{Deposit.Cancelled}', unnest(c.roles) r (role) GROUP BY c.kind, c.id, a.kind, r.role, year) y
         GROUP BY card_kind, card_id, kind, role;
         ANALYZE {schema}.role_held;
         """;
