@@ -19,7 +19,7 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Scrutins du Sénat : deux, dont un où le résultat et la liste des noms diffèrent d'une voix.
 - Conseillers régionaux : trois élus réels du Répertoire national, sans leur date de naissance, dont deux d'Île-de-France présents aussi dans la liste de la région.
 - Amendements du Sénat : quatre, dont un de Bruno Retailleau et un de Nadine Bellurot, sans leur texte.
-- Répertoire du lobbying : trois déclarants, dont Engie, avec une fiche d'activité chacun, sans leurs coordonnées.
+- Répertoire du lobbying : trois déclarants, dont Engie, avec une fiche d'activité chacun et leurs dépenses déclarées, sans leurs coordonnées.
 - Marchés publics : six marchés réels, dont deux de la ville du Cannet présents dans deux éditions et deux obtenus par Engie.
 - Journal officiel : des nominations, et le décret du 10 octobre 2024 sur les attributions du ministre de l'intérieur.
 - Associations : neuf lignes du répertoire national, sans les adresses.
@@ -27,3 +27,4 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Comptes des associations : trois dépôts réels.
 - Tableaux du Sénat (`ODSEN_*.csv`) : les mêmes sept sénateurs, avec leurs mandats et leurs commissions.
 - Questions au Gouvernement : des députés de trois législatures, dont Dominique Voynet, et de deux sénateurs, sans leur texte.
+- Parlement européen : Nathalie Loiseau, sans date de naissance, coordonnées, parti national ni intergroupe, avec les organes où elle a siégé.
