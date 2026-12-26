@@ -58,14 +58,14 @@ internal sealed class SenatTableaux : Source
                 yield return Fact("elusen", "Identifiant mandat", "mandat", senate, "Sénateur", "Date de début de mandat", "Date de fin de mandat", row("Commentaire") ?? row("Motif début de mandat"), row("Motif fin de mandat"));
             else if (edition.ExternalId == Committees)
             {
-                // Une commission mixte paritaire n'a pas de nom ici. La source code l'absence de commission comme une commission.
-                if (row("Nom commission") is not { } name || name == "Aucune" || row("Type commission") is not { } type || type == "Commission mixte paritaire")
+                // Une commission mixte paritaire n'a pas de nom ici.
+                if (row("Nom commission") is not { } name || !Names(name) || row("Type commission") is not { } type || type == "Commission mixte paritaire")
                 {
                     yield return new Rejection(place, place, "commission sans nom");
                     continue;
                 }
                 if (!committees.TryGetValue(name, out var committee))
-                    yield return committees[name] = committee = new($"commission:{name}", place, name, name)
+                    yield return committees[name] = committee = new($"commission:{name}", place, name, Whole(name))
                     {
                         Kind = "organe parlementaire", Identifiers = [new("senat:organe", name)], Attributes = Attributes(("type", type))
                     };
@@ -87,6 +87,19 @@ internal sealed class SenatTableaux : Source
             }
         }
     }
+
+    // La source code l'absence de commission comme une commission. Un code (« RURA ») ou un nom que plusieurs commissions ont porté n'en désigne aucune.
+    internal static bool Names(string brief) => brief is not ("Aucune" or "Commission spéciale") && brief.Any(char.IsLower);
+
+    // Le Sénat abrège ici les commissions temporaires.
+    private static string Whole(string brief) => brief.Split(' ', 2) switch
+    {
+        ["CE", var about] => $"Commission d'enquête : {about}",
+        ["CS", var about] => $"Commission spéciale : {about}",
+        ["MCI", var about] => $"Mission commune d'information {about}",
+        ["MI", var about] => $"Mission d'information {about}",
+        _ => brief
+    };
 
     // Les lignes après l'en-tête. Le fichier commence par la requête qui l'a produit, en commentaire.
     private static IEnumerable<(string Place, Func<string, string?> Row)> Lines(Stream content)

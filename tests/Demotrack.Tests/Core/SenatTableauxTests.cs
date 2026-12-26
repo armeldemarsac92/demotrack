@@ -31,6 +31,14 @@ public sealed class SenatTableauxTests
         Assert.Contains(rows, r => r is Rejection { Reason: "commission sans nom" });
     }
 
+    [Theory]
+    [InlineData("commission des finances", true)]
+    [InlineData("CE Tiktok", true)]
+    [InlineData("Commission spéciale", false)]
+    [InlineData("RURA", false)]
+    [InlineData("Aucune", false)]
+    public void ACodeOrACommonNameIsNoCommittee(string brief, bool named) => Assert.Equal(named, SenatTableaux.Names(brief));
+
     [Fact]
     public void AnEmptyOrTruncatedTableIsRefused()
     {

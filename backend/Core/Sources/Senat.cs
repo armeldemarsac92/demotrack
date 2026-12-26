@@ -78,7 +78,7 @@ internal sealed class Senat : Source
             var committee = new OrgMention($"commission:{id}", row.Locator, label, label)
             {
                 // Les tableaux du Sénat (SenatTableaux) ne donnent que son nom court.
-                Kind = "organe parlementaire", Identifiers = [new("senat:organe", id), .. row["typorgcod"] != "CMP" && row["comlibameli"] is { } brief ? (Identifier[])[new("senat:organe", brief)] : []], Attributes = Attributes(("type", type))
+                Kind = "organe parlementaire", Identifiers = [new("senat:organe", id), .. row["typorgcod"] != "CMP" && row["comlibameli"] is { } brief && SenatTableaux.Names(brief) ? (Identifier[])[new("senat:organe", brief)] : []], Attributes = Attributes(("type", type))
             };
             committees.Add(id, committee);
             yield return committee;
