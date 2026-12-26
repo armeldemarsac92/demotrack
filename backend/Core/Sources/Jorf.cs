@@ -21,7 +21,7 @@ internal sealed partial class Jorf : Source
 
     internal override string Name => "jorf";
     internal override string License => "Licence ouverte 2.0 · Journal officiel, Légifrance / DILA";
-    internal override int ReaderVersion => 2;
+    internal override int ReaderVersion => 3;
     internal override bool Sendable => true;
 
     // Le stock le plus récent, puis chaque édition publiée depuis.
