@@ -25,3 +25,4 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Comptes des associations : trois dépôts réels.
 - Tableaux du Sénat (`ODSEN_*.csv`) : les mêmes sept sénateurs, avec leurs mandats et leurs commissions.
 - Questions au Gouvernement : des députés de trois législatures, dont Dominique Voynet, et de deux sénateurs, sans leur texte.
+- Parlement européen : Dominique Voynet et Marie-Arlette Carlotti, sans date de naissance, coordonnées ni parti national, avec les organes où elles ont siégé.

@@ -1,0 +1,818 @@
+{
+ "data": [
+  {
+   "id": "org/5",
+   "type": "Organization",
+   "identifier": "5",
+   "isVersionOf": "org/AGRI",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/19890726-19920114",
+    "type": "PeriodOfTime",
+    "endDate": "1992-01-14",
+    "startDate": "1989-07-26"
+   },
+   "label": "AGRI",
+   "altLabel": {
+    "fr": "Agriculture, pêche et développement rural"
+   },
+   "notation_codictBodyId": "5",
+   "notation_providerTemporalBodyId": "5",
+   "prefLabel": {
+    "fr": "Commission de l'agriculture, de la pêche et du développement rural"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/11",
+   "type": "Organization",
+   "identifier": "11",
+   "isVersionOf": "org/TRAN",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/19890726-19920114",
+    "type": "PeriodOfTime",
+    "endDate": "1992-01-14",
+    "startDate": "1989-07-26"
+   },
+   "label": "TRAN",
+   "altLabel": {
+    "fr": "Transports et tourisme"
+   },
+   "notation_providerTemporalBodyId": "11",
+   "notation_codictBodyId": "11",
+   "prefLabel": {
+    "fr": "Commission des transports et du tourisme"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/15",
+   "type": "Organization",
+   "identifier": "15",
+   "isVersionOf": "org/INST",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/19890726-19920114",
+    "type": "PeriodOfTime",
+    "endDate": "1992-01-14",
+    "startDate": "1989-07-26"
+   },
+   "label": "INST",
+   "altLabel": {
+    "fr": "Commission institutionnelle"
+   },
+   "notation_codictBodyId": "15",
+   "notation_providerTemporalBodyId": "15",
+   "prefLabel": {
+    "fr": "Commission institutionnelle"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/99",
+   "type": "Organization",
+   "identifier": "99",
+   "isVersionOf": {
+    "id": "org/ASOC",
+    "type": "Organization",
+    "identifier": "ASOC",
+    "source": "EU_PARLIAMENT",
+    "label": "ASOC",
+    "altLabel": {
+     "fr": "Emploi et affaires sociales"
+    },
+    "prefLabel": {
+     "fr": "Commission des affaires sociales et de l'emploi"
+    },
+    "hasCurrentVersion": "org/99",
+    "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+   },
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/19940721-19970115",
+    "type": "PeriodOfTime",
+    "endDate": "1997-01-15",
+    "startDate": "1994-07-21"
+   },
+   "label": "ASOC",
+   "altLabel": {
+    "fr": "Emploi et affaires sociales"
+   },
+   "notation_codictBodyId": "99",
+   "notation_providerTemporalBodyId": "99",
+   "prefLabel": {
+    "fr": "Commission des affaires sociales et de l'emploi"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/104",
+   "type": "Organization",
+   "identifier": "104",
+   "isVersionOf": "org/DEVE",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/19940721-19970115",
+    "type": "PeriodOfTime",
+    "endDate": "1997-01-15",
+    "startDate": "1994-07-21"
+   },
+   "label": "DEVE",
+   "altLabel": {
+    "fr": "Développement et coopération"
+   },
+   "notation_codictBodyId": "104",
+   "notation_providerTemporalBodyId": "104",
+   "prefLabel": {
+    "fr": "Commission du développement et de la coopération"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/121",
+   "type": "Organization",
+   "identifier": "121",
+   "isVersionOf": "org/RELA",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/19970116-19990719",
+    "type": "PeriodOfTime",
+    "endDate": "1999-07-19",
+    "startDate": "1997-01-16"
+   },
+   "label": "RELA",
+   "altLabel": {
+    "fr": "Relations économiques extérieures"
+   },
+   "notation_codictBodyId": "121",
+   "notation_providerTemporalBodyId": "121",
+   "prefLabel": {
+    "fr": "Commission des relations économiques extérieures"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/123",
+   "type": "Organization",
+   "identifier": "123",
+   "isVersionOf": "org/EMPL",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/19970116-19990719",
+    "type": "PeriodOfTime",
+    "endDate": "1999-07-19",
+    "startDate": "1997-01-16"
+   },
+   "label": "EMPL",
+   "altLabel": {
+    "fr": "Emploi et affaires sociales"
+   },
+   "notation_providerTemporalBodyId": "123",
+   "notation_codictBodyId": "123",
+   "prefLabel": {
+    "fr": "Commission de l'emploi et des affaires sociales"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/128",
+   "type": "Organization",
+   "identifier": "128",
+   "isVersionOf": "org/DEVE",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/19970116-19990719",
+    "type": "PeriodOfTime",
+    "endDate": "1999-07-19",
+    "startDate": "1997-01-16"
+   },
+   "label": "DEVE",
+   "altLabel": {
+    "fr": "Développement et coopération"
+   },
+   "notation_codictBodyId": "128",
+   "notation_providerTemporalBodyId": "128",
+   "prefLabel": {
+    "fr": "Commission du développement et de la coopération"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/370",
+   "type": "Organization",
+   "identifier": "370",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/19950712-19970115",
+    "type": "PeriodOfTime",
+    "endDate": "1997-01-15",
+    "startDate": "1995-07-12"
+   },
+   "label": "D02",
+   "altLabel": {
+    "fr": "Russie"
+   },
+   "notation_codictBodyId": "370",
+   "notation_providerTemporalBodyId": "370",
+   "prefLabel": {
+    "fr": "Délégation pour les relations avec la Russie"
+   },
+   "classification": "def/ep-entities/DELEGATION_PARLIAMENTARY"
+  },
+  {
+   "id": "org/404",
+   "type": "Organization",
+   "identifier": "404",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/19970116-19971013",
+    "type": "PeriodOfTime",
+    "endDate": "1997-10-13",
+    "startDate": "1997-01-16"
+   },
+   "label": "D10",
+   "altLabel": {
+    "fr": "Maghreb"
+   },
+   "notation_codictBodyId": "404",
+   "notation_providerTemporalBodyId": "404",
+   "prefLabel": {
+    "fr": "Délégation pour les relations avec les pays du Maghreb et l'Union du Maghreb arabe"
+   },
+   "classification": "def/ep-entities/DELEGATION_PARLIAMENTARY"
+  },
+  {
+   "id": "org/419",
+   "type": "Organization",
+   "identifier": "419",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/19971014-19990223",
+    "type": "PeriodOfTime",
+    "endDate": "1999-02-23",
+    "startDate": "1997-10-14"
+   },
+   "label": "D07",
+   "altLabel": {
+    "fr": "Maghreb"
+   },
+   "notation_codictBodyId": "419",
+   "notation_providerTemporalBodyId": "419",
+   "prefLabel": {
+    "fr": "Délégation pour les relations avec les pays du Maghreb et l'Union du Maghreb arabe"
+   },
+   "classification": "def/ep-entities/DELEGATION_PARLIAMENTARY"
+  },
+  {
+   "id": "org/493",
+   "type": "Organization",
+   "identifier": "493",
+   "isVersionOf": "org/V",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/19890719-19990719",
+    "type": "PeriodOfTime",
+    "endDate": "1999-07-19",
+    "startDate": "1989-07-19"
+   },
+   "label": "V",
+   "altLabel": {
+    "fr": "Verts au Parlement européen"
+   },
+   "notation_providerTemporalBodyId": "493",
+   "notation_codictBodyId": "493",
+   "prefLabel": {
+    "fr": "Groupe des Verts au Parlement européen"
+   },
+   "classification": "def/ep-entities/EU_POLITICAL_GROUP"
+  },
+  {
+   "id": "org/509",
+   "type": "Organization",
+   "identifier": "509",
+   "isVersionOf": "org/PSE",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/19930421-20040719",
+    "type": "PeriodOfTime",
+    "endDate": "2004-07-19",
+    "startDate": "1993-04-21"
+   },
+   "label": "PSE",
+   "altLabel": {
+    "fr": "Parti socialiste européen"
+   },
+   "notation_codictBodyId": "509",
+   "notation_providerTemporalBodyId": "509",
+   "prefLabel": {
+    "fr": "Groupe parlementaire du Parti socialiste européen"
+   },
+   "classification": "def/ep-entities/EU_POLITICAL_GROUP"
+  },
+  {
+   "id": "org/528",
+   "type": "Organization",
+   "identifier": "528",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/19971002-19990719",
+    "type": "PeriodOfTime",
+    "endDate": "1999-07-19",
+    "startDate": "1997-10-02"
+   },
+   "label": "ACP",
+   "altLabel": {
+    "fr": "Assemblée paritaire ACP-UE"
+   },
+   "notation_providerTemporalBodyId": "528",
+   "notation_codictBodyId": "528",
+   "prefLabel": {
+    "fr": "Membres du Parlement européen à l'Assemblée paritaire de l'accord conclu entre les Etats d'Afrique, des Caraïbes et du Pacifique et l'Union européenne (ACP-UE)"
+   },
+   "classification": "def/ep-entities/DELEGATION_PARLIAMENTARY_ASSEMBLY"
+  },
+  {
+   "id": "org/560",
+   "type": "Organization",
+   "identifier": "560",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/19990224-19990719",
+    "type": "PeriodOfTime",
+    "endDate": "1999-07-19",
+    "startDate": "1999-02-24"
+   },
+   "label": "D06",
+   "altLabel": {
+    "fr": "Maghreb"
+   },
+   "notation_codictBodyId": "560",
+   "notation_providerTemporalBodyId": "560",
+   "prefLabel": {
+    "fr": "Délégation pour les relations avec les pays du Maghreb et l'Union du Maghreb arabe"
+   },
+   "classification": "def/ep-entities/DELEGATION_PARLIAMENTARY"
+  },
+  {
+   "id": "org/973",
+   "type": "Organization",
+   "identifier": "973",
+   "isVersionOf": "org/DEVE",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/19990720-20020114",
+    "type": "PeriodOfTime",
+    "endDate": "2002-01-14",
+    "startDate": "1999-07-20"
+   },
+   "label": "DEVE",
+   "altLabel": {
+    "fr": "Développement et coopération"
+   },
+   "notation_providerTemporalBodyId": "973",
+   "notation_codictBodyId": "973",
+   "prefLabel": {
+    "fr": "Commission du développement et de la coopération"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/975",
+   "type": "Organization",
+   "identifier": "975",
+   "isVersionOf": {
+    "id": "org/AFET",
+    "type": "Organization",
+    "identifier": "AFET",
+    "source": "EU_PARLIAMENT",
+    "label": "AFET",
+    "altLabel": {
+     "fr": "Affaires étrangères"
+    },
+    "prefLabel": {
+     "fr": "Commission des affaires étrangères"
+    },
+    "hasCurrentVersion": {
+     "id": "org/6562",
+     "isVersionOf": "org/AFET"
+    },
+    "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+   },
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/19990720-20020114",
+    "type": "PeriodOfTime",
+    "endDate": "2002-01-14",
+    "startDate": "1999-07-20"
+   },
+   "label": "AFET",
+   "altLabel": {
+    "fr": "Affaires étrangères,droits de l'homme, ..."
+   },
+   "notation_providerTemporalBodyId": "975",
+   "notation_codictBodyId": "975",
+   "prefLabel": {
+    "fr": "Commission des affaires étrangères, des droits de l'homme, de la sécurité commune et de la politique de défense"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/1029",
+   "type": "Organization",
+   "identifier": "1029",
+   "isVersionOf": "org/ACP",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/19990914-20020114",
+    "type": "PeriodOfTime",
+    "endDate": "2002-01-14",
+    "startDate": "1999-09-14"
+   },
+   "label": "ACP",
+   "altLabel": {
+    "fr": "Assemblée Parlementaire paritaire ACP-UE"
+   },
+   "notation_providerTemporalBodyId": "1029",
+   "notation_codictBodyId": "1029",
+   "prefLabel": {
+    "fr": "Membres du Parlement européen à l'Assemblée Parlementaire paritaire de l'accord conclu entre les Etats d'Afrique, des Caraïbes et du Pacifique et l'Union européenne (ACP-UE)"
+   },
+   "classification": "def/ep-entities/DELEGATION_PARLIAMENTARY_ASSEMBLY"
+  },
+  {
+   "id": "org/1071",
+   "type": "Organization",
+   "identifier": "1071",
+   "isVersionOf": "org/AFET",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20020115-20040719",
+    "type": "PeriodOfTime",
+    "endDate": "2004-07-19",
+    "startDate": "2002-01-15"
+   },
+   "label": "AFET",
+   "altLabel": {
+    "fr": "Affaires étrangères,droits de l'homme, ..."
+   },
+   "notation_codictBodyId": "1071",
+   "notation_providerTemporalBodyId": "1071",
+   "prefLabel": {
+    "fr": "Commission des affaires étrangères, des droits de l'homme, de la sécurité commune et de la politique de défense"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/1084",
+   "type": "Organization",
+   "identifier": "1084",
+   "isVersionOf": "org/DEVE",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20020115-20040719",
+    "type": "PeriodOfTime",
+    "endDate": "2004-07-19",
+    "startDate": "2002-01-15"
+   },
+   "label": "DEVE",
+   "altLabel": {
+    "fr": "Développement et coopération"
+   },
+   "notation_providerTemporalBodyId": "1084",
+   "notation_codictBodyId": "1084",
+   "prefLabel": {
+    "fr": "Commission du développement et de la coopération"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/1097",
+   "type": "Organization",
+   "identifier": "1097",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20020115-20040719",
+    "type": "PeriodOfTime",
+    "endDate": "2004-07-19",
+    "startDate": "2002-01-15"
+   },
+   "label": "D03",
+   "altLabel": {
+    "fr": "Maghreb"
+   },
+   "notation_providerTemporalBodyId": "1097",
+   "notation_codictBodyId": "1097",
+   "prefLabel": {
+    "fr": "Délégation pour les relations avec les pays du Maghreb et l'Union du Maghreb arabe"
+   },
+   "classification": "def/ep-entities/DELEGATION_PARLIAMENTARY"
+  },
+  {
+   "id": "org/1126",
+   "type": "Organization",
+   "identifier": "1126",
+   "isVersionOf": "org/ACP",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20020131-20040719",
+    "type": "PeriodOfTime",
+    "endDate": "2004-07-19",
+    "startDate": "2002-01-31"
+   },
+   "label": "ACP",
+   "altLabel": {
+    "fr": "Assemblée parlementaire paritaire ACP-UE"
+   },
+   "notation_providerTemporalBodyId": "1126",
+   "notation_codictBodyId": "1126",
+   "prefLabel": {
+    "fr": "Membres du Parlement européen à l'Assemblée parlementaire paritaire de l'accord conclu entre les États d'Afrique, des Caraïbes et du Pacifique et l'Union européenne (ACP-UE)"
+   },
+   "classification": "def/ep-entities/DELEGATION_PARLIAMENTARY_ASSEMBLY"
+  },
+  {
+   "id": "org/1232",
+   "type": "Organization",
+   "identifier": "1232",
+   "isVersionOf": "org/AFET",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20040720-20070114",
+    "type": "PeriodOfTime",
+    "endDate": "2007-01-14",
+    "startDate": "2004-07-20"
+   },
+   "label": "AFET",
+   "altLabel": {
+    "fr": "Affaires étrangères"
+   },
+   "notation_codictBodyId": "1232",
+   "notation_providerTemporalBodyId": "1232",
+   "prefLabel": {
+    "fr": "Commission des affaires étrangères"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/1233",
+   "type": "Organization",
+   "identifier": "1233",
+   "isVersionOf": "org/DEVE",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20040720-20070114",
+    "type": "PeriodOfTime",
+    "endDate": "2007-01-14",
+    "startDate": "2004-07-20"
+   },
+   "label": "DEVE",
+   "altLabel": {
+    "fr": "Développement"
+   },
+   "notation_codictBodyId": "1233",
+   "notation_providerTemporalBodyId": "1233",
+   "prefLabel": {
+    "fr": "Commission du développement"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/1271",
+   "type": "Organization",
+   "identifier": "1271",
+   "isVersionOf": "org/DMAG",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20040728-20070313",
+    "type": "PeriodOfTime",
+    "endDate": "2007-03-13",
+    "startDate": "2004-07-28"
+   },
+   "label": "DMAG",
+   "altLabel": {
+    "fr": "Maghreb"
+   },
+   "notation_providerTemporalBodyId": "1271",
+   "notation_codictBodyId": "1271",
+   "prefLabel": {
+    "fr": "Délégation pour les relations avec les pays du Maghreb et l'Union du Maghreb arabe (y compris la Libye)"
+   },
+   "classification": "def/ep-entities/DELEGATION_PARLIAMENTARY"
+  },
+  {
+   "id": "org/1534",
+   "type": "Organization",
+   "identifier": "1534",
+   "isVersionOf": "org/PSE",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20040720-20090713",
+    "type": "PeriodOfTime",
+    "endDate": "2009-07-13",
+    "startDate": "2004-07-20"
+   },
+   "label": "PSE",
+   "altLabel": {
+    "fr": "Socialiste"
+   },
+   "notation_codictBodyId": "1534",
+   "notation_providerTemporalBodyId": "1534",
+   "prefLabel": {
+    "fr": "Groupe socialiste au Parlement européen"
+   },
+   "classification": "def/ep-entities/EU_POLITICAL_GROUP"
+  },
+  {
+   "id": "org/1558",
+   "type": "Organization",
+   "identifier": "1558",
+   "isVersionOf": "org/DACP",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20040728-20090713",
+    "type": "PeriodOfTime",
+    "endDate": "2009-07-13",
+    "startDate": "2004-07-28"
+   },
+   "label": "DACP",
+   "altLabel": {
+    "fr": "Assemblée parlementaire paritaire ACP-UE"
+   },
+   "notation_providerTemporalBodyId": "1558",
+   "notation_codictBodyId": "1558",
+   "prefLabel": {
+    "fr": "Délégation à l'Assemblée parlementaire paritaire ACP-UE"
+   },
+   "classification": "def/ep-entities/DELEGATION_PARLIAMENTARY_ASSEMBLY"
+  },
+  {
+   "id": "org/1559",
+   "type": "Organization",
+   "identifier": "1559",
+   "isVersionOf": "org/DMED",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20040728-20090713",
+    "type": "PeriodOfTime",
+    "endDate": "2009-07-13",
+    "startDate": "2004-07-28"
+   },
+   "label": "DMED",
+   "altLabel": {
+    "fr": "Assemblée parlementaire euroméditerranéenne"
+   },
+   "notation_codictBodyId": "1559",
+   "notation_providerTemporalBodyId": "1559",
+   "prefLabel": {
+    "fr": "Délégation à l'Assemblée parlementaire euroméditerranéenne"
+   },
+   "classification": "def/ep-entities/DELEGATION_PARLIAMENTARY_ASSEMBLY"
+  },
+  {
+   "id": "org/2346",
+   "type": "Organization",
+   "identifier": "2346",
+   "isVersionOf": "org/AFET",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20070131-20090713",
+    "type": "PeriodOfTime",
+    "endDate": "2009-07-13",
+    "startDate": "2007-01-31"
+   },
+   "label": "AFET",
+   "altLabel": {
+    "fr": "Affaires étrangères"
+   },
+   "notation_codictBodyId": "2346",
+   "notation_providerTemporalBodyId": "2346",
+   "prefLabel": {
+    "fr": "Commission des affaires étrangères"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/2347",
+   "type": "Organization",
+   "identifier": "2347",
+   "isVersionOf": "org/DEVE",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20070131-20090713",
+    "type": "PeriodOfTime",
+    "endDate": "2009-07-13",
+    "startDate": "2007-01-31"
+   },
+   "label": "DEVE",
+   "altLabel": {
+    "fr": "Développement"
+   },
+   "notation_codictBodyId": "2347",
+   "notation_providerTemporalBodyId": "2347",
+   "prefLabel": {
+    "fr": "Commission du développement"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/2416",
+   "type": "Organization",
+   "identifier": "2416",
+   "isVersionOf": "org/AFET",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20070115-20070130",
+    "type": "PeriodOfTime",
+    "endDate": "2007-01-30",
+    "startDate": "2007-01-15"
+   },
+   "label": "AFET",
+   "altLabel": {
+    "fr": "Affaires étrangères"
+   },
+   "notation_providerTemporalBodyId": "2416",
+   "notation_codictBodyId": "2416",
+   "prefLabel": {
+    "fr": "Commission des affaires étrangères"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/2417",
+   "type": "Organization",
+   "identifier": "2417",
+   "isVersionOf": "org/DEVE",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20070115-20070130",
+    "type": "PeriodOfTime",
+    "endDate": "2007-01-30",
+    "startDate": "2007-01-15"
+   },
+   "label": "DEVE",
+   "altLabel": {
+    "fr": "Développement"
+   },
+   "notation_providerTemporalBodyId": "2417",
+   "notation_codictBodyId": "2417",
+   "prefLabel": {
+    "fr": "Commission du développement"
+   },
+   "classification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+  },
+  {
+   "id": "org/2453",
+   "type": "Organization",
+   "represents": [
+    "http://publications.europa.eu/resource/authority/country/DZA",
+    "http://publications.europa.eu/resource/authority/country/TUN",
+    "http://publications.europa.eu/resource/authority/country/MRT",
+    "http://publications.europa.eu/resource/authority/country/MAR",
+    "http://publications.europa.eu/resource/authority/country/LBY"
+   ],
+   "identifier": "2453",
+   "isVersionOf": "org/DMAG",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20070314-20090713",
+    "type": "PeriodOfTime",
+    "endDate": "2009-07-13",
+    "startDate": "2007-03-14"
+   },
+   "label": "DMAG",
+   "altLabel": {
+    "fr": "Maghreb"
+   },
+   "notation_codictBodyId": "2453",
+   "notation_providerTemporalBodyId": "2453",
+   "prefLabel": {
+    "fr": "Délégation pour les relations avec les pays du Maghreb et l'Union du Maghreb arabe (y compris la Libye)"
+   },
+   "classification": "def/ep-entities/DELEGATION_PARLIAMENTARY"
+  },
+  {
+   "id": "org/2492",
+   "type": "Organization",
+   "identifier": "2492",
+   "isVersionOf": "org/DLAT",
+   "source": "EU_PARLIAMENT",
+   "temporal": {
+    "id": "time-period/20070522-20090713",
+    "type": "PeriodOfTime",
+    "endDate": "2009-07-13",
+    "startDate": "2007-05-22"
+   },
+   "label": "DLAT",
+   "altLabel": {
+    "fr": "Assemblée parlementaire euro-latino-américaine"
+   },
+   "notation_providerTemporalBodyId": "2492",
+   "notation_codictBodyId": "2492",
+   "prefLabel": {
+    "fr": "Délégation à l'Assemblée parlementaire euro-latino-américaine"
+   },
+   "classification": "def/ep-entities/DELEGATION_PARLIAMENTARY_ASSEMBLY"
+  }
+ ]
+}

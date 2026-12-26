@@ -197,10 +197,10 @@ internal static class Organizations
 
         OrganizationCard Card(List<int> members)
         {
-            // Le nom affiché vient d'un répertoire si possible, dans sa dernière édition, sinon de l'écriture la plus fréquente.
+            // Un numéro n'est pas un nom. Le nom affiché vient d'un répertoire si possible, dans sa dernière édition, sinon du nom daté le plus récent, sinon de l'écriture la plus fréquente.
             var writings = members.GroupBy(i => mentions[i].Label).ToDictionary(g => g.Key, g => g.Count());
-            var shown = members.Where(i => i < cited).Select(i => mentions[i]).OrderByDescending(m => Registries.Contains(m.Identifiers.FirstOrDefault()?.Authority) ? m.LastSeen : default)
-                .ThenByDescending(m => m.Identifiers.Length > 0).ThenByDescending(m => writings[m.Label]).ThenBy(m => m.Label, StringComparer.Ordinal).First();
+            var shown = members.Where(i => i < cited).Select(i => mentions[i]).OrderBy(m => m.Label == m.Identifiers.FirstOrDefault()?.Value).ThenByDescending(m => Registries.Contains(m.Identifiers.FirstOrDefault()?.Authority) ? m.LastSeen : default)
+                .ThenByDescending(m => m.Identifiers.Length > 0).ThenByDescending(m => m.Attributes.GetValueOrDefault("depuis"), StringComparer.Ordinal).ThenByDescending(m => writings[m.Label]).ThenBy(m => m.Label, StringComparer.Ordinal).First();
             var sirens = members.SelectMany(i => mentions[i].Identifiers).Where(i => i.Authority == "siren").Select(i => i.Value).Distinct().Take(2).ToArray();
             return new(shown.Label, shown.Kind, sirens is [var siren] ? siren : null, members.Any(i => mentions[i].Identifiers.Length > 0),
                 [.. members.Order().Select(i => new OrganizationMember(mentions[i], members.Count == 1 || established[i] || mentions[i].Identifiers.Length > 0,

@@ -1,0 +1,679 @@
+{
+ "data": [
+  {
+   "id": "person/1839",
+   "type": "Person",
+   "identifier": "1839",
+   "label": "Dominique VOYNET",
+   "hasHonorificPrefix": "http://publications.europa.eu/resource/authority/honorific/MS",
+   "hasMembership": [
+    {
+     "id": "membership/1839-f-70492",
+     "type": "Membership",
+     "identifier": "1839-f-70492",
+     "notation_codictFunctionId": "70492",
+     "memberDuring": {
+      "id": "time-period/19911121-19911210",
+      "type": "PeriodOfTime",
+      "endDate": "1991-12-10",
+      "startDate": "1991-11-21"
+     },
+     "organization": "org/15",
+     "role": "def/ep-roles/MEMBER_SUBSTITUTE",
+     "membershipClassification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+    },
+    {
+     "id": "membership/1839-f-70491",
+     "type": "Membership",
+     "identifier": "1839-f-70491",
+     "notation_codictFunctionId": "70491",
+     "memberDuring": {
+      "id": "time-period/19911121-19911210",
+      "type": "PeriodOfTime",
+      "endDate": "1991-12-10",
+      "startDate": "1991-11-21"
+     },
+     "organization": "org/5",
+     "role": "def/ep-roles/MEMBER_SUBSTITUTE",
+     "membershipClassification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+    },
+    {
+     "id": "membership/1839-f-91197",
+     "type": "Membership",
+     "identifier": "1839-f-91197",
+     "notation_codictFunctionId": "91197",
+     "memberDuring": {
+      "id": "time-period/19911113-19911210",
+      "type": "PeriodOfTime",
+      "endDate": "1991-12-10",
+      "startDate": "1991-11-13"
+     },
+     "organization": "org/ep-3",
+     "role": "def/ep-roles/MEMBER",
+     "membershipClassification": "def/ep-entities/EU_INSTITUTION"
+    },
+    {
+     "id": "membership/1839-m-10247",
+     "type": "Membership",
+     "represents": [
+      "http://publications.europa.eu/resource/authority/country/FRA"
+     ],
+     "identifier": "1839-m-10247",
+     "notation_codictMandateId": "10247",
+     "memberDuring": {
+      "id": "time-period/19911113-19911210",
+      "type": "PeriodOfTime",
+      "endDate": "1991-12-10",
+      "startDate": "1991-11-13"
+     },
+     "organization": "org/ep-3",
+     "role": "def/ep-roles/MEMBER_PARLIAMENT"
+    },
+    {
+     "id": "membership/1839-f-85437",
+     "type": "Membership",
+     "identifier": "1839-f-85437",
+     "notation_codictFunctionId": "85437",
+     "memberDuring": {
+      "id": "time-period/19911113-19911210",
+      "type": "PeriodOfTime",
+      "endDate": "1991-12-10",
+      "startDate": "1991-11-13"
+     },
+     "organization": "org/493",
+     "role": "def/ep-roles/MEMBER",
+     "membershipClassification": "def/ep-entities/EU_POLITICAL_GROUP"
+    },
+    {
+     "id": "membership/1839-f-70490",
+     "type": "Membership",
+     "identifier": "1839-f-70490",
+     "notation_codictFunctionId": "70490",
+     "memberDuring": {
+      "id": "time-period/19911122-19911210",
+      "type": "PeriodOfTime",
+      "endDate": "1991-12-10",
+      "startDate": "1991-11-22"
+     },
+     "organization": "org/11",
+     "role": "def/ep-roles/MEMBER",
+     "membershipClassification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+    }
+   ],
+   "familyName": "Voynet",
+   "givenName": "Dominique"
+  },
+  {
+   "id": "person/2031",
+   "type": "Person",
+   "identifier": "2031",
+   "label": "Marie-Arlette CARLOTTI",
+   "hasHonorificPrefix": "http://publications.europa.eu/resource/authority/honorific/MS",
+   "hasMembership": [
+    {
+     "id": "membership/2031-f-104572",
+     "type": "Membership",
+     "identifier": "2031-f-104572",
+     "notation_codictFunctionId": "104572",
+     "memberDuring": {
+      "id": "time-period/20020206-20040719",
+      "type": "PeriodOfTime",
+      "endDate": "2004-07-19",
+      "startDate": "2002-02-06"
+     },
+     "organization": "org/1126",
+     "role": "def/ep-roles/PRESIDENT_VICE",
+     "membershipClassification": "def/ep-entities/DELEGATION_PARLIAMENTARY_ASSEMBLY"
+    },
+    {
+     "id": "membership/2031-f-96908",
+     "type": "Membership",
+     "identifier": "2031-f-96908",
+     "notation_codictFunctionId": "96908",
+     "memberDuring": {
+      "id": "time-period/19990720-20040719",
+      "type": "PeriodOfTime",
+      "endDate": "2004-07-19",
+      "startDate": "1999-07-20"
+     },
+     "organization": "org/509",
+     "role": "def/ep-roles/MEMBER",
+     "membershipClassification": "def/ep-entities/EU_POLITICAL_GROUP"
+    },
+    {
+     "id": "membership/2031-f-89310",
+     "type": "Membership",
+     "identifier": "2031-f-89310",
+     "notation_codictFunctionId": "89310",
+     "memberDuring": {
+      "id": "time-period/19960720-19990719",
+      "type": "PeriodOfTime",
+      "endDate": "1999-07-19",
+      "startDate": "1996-07-20"
+     },
+     "organization": "org/509",
+     "role": "def/ep-roles/MEMBER",
+     "membershipClassification": "def/ep-entities/EU_POLITICAL_GROUP"
+    },
+    {
+     "id": "membership/2031-f-112673",
+     "type": "Membership",
+     "identifier": "2031-f-112673",
+     "notation_codictFunctionId": "112673",
+     "memberDuring": {
+      "id": "time-period/20040720-20090713",
+      "type": "PeriodOfTime",
+      "endDate": "2009-07-13",
+      "startDate": "2004-07-20"
+     },
+     "organization": "org/1534",
+     "role": "def/ep-roles/MEMBER",
+     "membershipClassification": "def/ep-entities/EU_POLITICAL_GROUP"
+    },
+    {
+     "id": "membership/2031-f-81726",
+     "type": "Membership",
+     "identifier": "2031-f-81726",
+     "notation_codictFunctionId": "81726",
+     "memberDuring": {
+      "id": "time-period/19960916-19970115",
+      "type": "PeriodOfTime",
+      "endDate": "1997-01-15",
+      "startDate": "1996-09-16"
+     },
+     "organization": "org/370",
+     "role": "def/ep-roles/MEMBER",
+     "membershipClassification": "def/ep-entities/DELEGATION_PARLIAMENTARY"
+    },
+    {
+     "id": "membership/2031-f-114871",
+     "type": "Membership",
+     "identifier": "2031-f-114871",
+     "notation_codictFunctionId": "114871",
+     "memberDuring": {
+      "id": "time-period/20040915-20070313",
+      "type": "PeriodOfTime",
+      "endDate": "2007-03-13",
+      "startDate": "2004-09-15"
+     },
+     "organization": "org/1271",
+     "role": "def/ep-roles/MEMBER_SUBSTITUTE",
+     "membershipClassification": "def/ep-entities/DELEGATION_PARLIAMENTARY"
+    },
+    {
+     "id": "membership/2031-f-124341",
+     "type": "Membership",
+     "identifier": "2031-f-124341",
+     "notation_codictFunctionId": "124341",
+     "memberDuring": {
+      "id": "time-period/20070523-20090713",
+      "type": "PeriodOfTime",
+      "endDate": "2009-07-13",
+      "startDate": "2007-05-23"
+     },
+     "organization": "org/2492",
+     "role": "def/ep-roles/MEMBER",
+     "membershipClassification": "def/ep-entities/DELEGATION_PARLIAMENTARY_ASSEMBLY"
+    },
+    {
+     "id": "membership/2031-f-75694",
+     "type": "Membership",
+     "identifier": "2031-f-75694",
+     "notation_codictFunctionId": "75694",
+     "memberDuring": {
+      "id": "time-period/19960916-19970115",
+      "type": "PeriodOfTime",
+      "endDate": "1997-01-15",
+      "startDate": "1996-09-16"
+     },
+     "organization": "org/99",
+     "role": "def/ep-roles/MEMBER",
+     "membershipClassification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+    },
+    {
+     "id": "membership/2031-f-84583",
+     "type": "Membership",
+     "identifier": "2031-f-84583",
+     "notation_codictFunctionId": "84583",
+     "memberDuring": {
+      "id": "time-period/19971014-19990223",
+      "type": "PeriodOfTime",
+      "endDate": "1999-02-23",
+      "startDate": "1997-10-14"
+     },
+     "organization": "org/419",
+     "role": "def/ep-roles/MEMBER_SUBSTITUTE",
+     "membershipClassification": "def/ep-entities/DELEGATION_PARLIAMENTARY"
+    },
+    {
+     "id": "membership/2031-f-104012",
+     "type": "Membership",
+     "identifier": "2031-f-104012",
+     "notation_codictFunctionId": "104012",
+     "memberDuring": {
+      "id": "time-period/20020207-20040719",
+      "type": "PeriodOfTime",
+      "endDate": "2004-07-19",
+      "startDate": "2002-02-07"
+     },
+     "organization": "org/1097",
+     "role": "def/ep-roles/MEMBER",
+     "membershipClassification": "def/ep-entities/DELEGATION_PARLIAMENTARY"
+    },
+    {
+     "id": "membership/2031-f-95030",
+     "type": "Membership",
+     "identifier": "2031-f-95030",
+     "notation_codictFunctionId": "95030",
+     "memberDuring": {
+      "id": "time-period/19990224-19990719",
+      "type": "PeriodOfTime",
+      "endDate": "1999-07-19",
+      "startDate": "1999-02-24"
+     },
+     "organization": "org/560",
+     "role": "def/ep-roles/MEMBER_SUBSTITUTE",
+     "membershipClassification": "def/ep-entities/DELEGATION_PARLIAMENTARY"
+    },
+    {
+     "id": "membership/2031-f-98020",
+     "type": "Membership",
+     "identifier": "2031-f-98020",
+     "notation_codictFunctionId": "98020",
+     "memberDuring": {
+      "id": "time-period/19990722-20020114",
+      "type": "PeriodOfTime",
+      "endDate": "2002-01-14",
+      "startDate": "1999-07-22"
+     },
+     "organization": "org/975",
+     "role": "def/ep-roles/MEMBER_SUBSTITUTE",
+     "membershipClassification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+    },
+    {
+     "id": "membership/2031-f-102627",
+     "type": "Membership",
+     "identifier": "2031-f-102627",
+     "notation_codictFunctionId": "102627",
+     "memberDuring": {
+      "id": "time-period/20020117-20040719",
+      "type": "PeriodOfTime",
+      "endDate": "2004-07-19",
+      "startDate": "2002-01-17"
+     },
+     "organization": "org/1084",
+     "role": "def/ep-roles/MEMBER",
+     "membershipClassification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+    },
+    {
+     "id": "membership/2031-f-90565",
+     "type": "Membership",
+     "identifier": "2031-f-90565",
+     "notation_codictFunctionId": "90565",
+     "memberDuring": {
+      "id": "time-period/19971002-19990719",
+      "type": "PeriodOfTime",
+      "endDate": "1999-07-19",
+      "startDate": "1997-10-02"
+     },
+     "organization": "org/528",
+     "role": "def/ep-roles/MEMBER",
+     "membershipClassification": "def/ep-entities/DELEGATION_PARLIAMENTARY_ASSEMBLY"
+    },
+    {
+     "id": "membership/2031-f-119428",
+     "type": "Membership",
+     "identifier": "2031-f-119428",
+     "notation_codictFunctionId": "119428",
+     "memberDuring": {
+      "id": "time-period/20070115-20070130",
+      "type": "PeriodOfTime",
+      "endDate": "2007-01-30",
+      "startDate": "2007-01-15"
+     },
+     "organization": "org/2416",
+     "role": "def/ep-roles/MEMBER_SUBSTITUTE",
+     "membershipClassification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+    },
+    {
+     "id": "membership/2031-f-116339",
+     "type": "Membership",
+     "identifier": "2031-f-116339",
+     "notation_codictFunctionId": "116339",
+     "memberDuring": {
+      "id": "time-period/20040915-20090713",
+      "type": "PeriodOfTime",
+      "endDate": "2009-07-13",
+      "startDate": "2004-09-15"
+     },
+     "organization": "org/1558",
+     "role": "def/ep-roles/CHAIR_VICE",
+     "membershipClassification": "def/ep-entities/DELEGATION_PARLIAMENTARY_ASSEMBLY"
+    },
+    {
+     "id": "membership/2031-f-113058",
+     "type": "Membership",
+     "identifier": "2031-f-113058",
+     "notation_codictFunctionId": "113058",
+     "memberDuring": {
+      "id": "time-period/20040721-20070114",
+      "type": "PeriodOfTime",
+      "endDate": "2007-01-14",
+      "startDate": "2004-07-21"
+     },
+     "organization": "org/1232",
+     "role": "def/ep-roles/MEMBER_SUBSTITUTE",
+     "membershipClassification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+    },
+    {
+     "id": "membership/2031-f-111223",
+     "type": "Membership",
+     "identifier": "2031-f-111223",
+     "notation_codictFunctionId": "111223",
+     "memberDuring": {
+      "id": "time-period/20040720-20090713",
+      "type": "PeriodOfTime",
+      "endDate": "2009-07-13",
+      "startDate": "2004-07-20"
+     },
+     "organization": "org/ep-6",
+     "role": "def/ep-roles/MEMBER",
+     "membershipClassification": "def/ep-entities/EU_INSTITUTION"
+    },
+    {
+     "id": "membership/2031-f-96909",
+     "type": "Membership",
+     "identifier": "2031-f-96909",
+     "notation_codictFunctionId": "96909",
+     "memberDuring": {
+      "id": "time-period/19990720-20040719",
+      "type": "PeriodOfTime",
+      "endDate": "2004-07-19",
+      "startDate": "1999-07-20"
+     },
+     "organization": "org/ep-5",
+     "role": "def/ep-roles/MEMBER",
+     "membershipClassification": "def/ep-entities/EU_INSTITUTION"
+    },
+    {
+     "id": "membership/2031-f-121230",
+     "type": "Membership",
+     "identifier": "2031-f-121230",
+     "notation_codictFunctionId": "121230",
+     "memberDuring": {
+      "id": "time-period/20070131-20090713",
+      "type": "PeriodOfTime",
+      "endDate": "2009-07-13",
+      "startDate": "2007-01-31"
+     },
+     "organization": "org/2346",
+     "role": "def/ep-roles/MEMBER_SUBSTITUTE",
+     "membershipClassification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+    },
+    {
+     "id": "membership/2031-f-115379",
+     "type": "Membership",
+     "identifier": "2031-f-115379",
+     "notation_codictFunctionId": "115379",
+     "memberDuring": {
+      "id": "time-period/20040915-20090713",
+      "type": "PeriodOfTime",
+      "endDate": "2009-07-13",
+      "startDate": "2004-09-15"
+     },
+     "organization": "org/1559",
+     "role": "def/ep-roles/MEMBER_SUBSTITUTE",
+     "membershipClassification": "def/ep-entities/DELEGATION_PARLIAMENTARY_ASSEMBLY"
+    },
+    {
+     "id": "membership/2031-f-103287",
+     "type": "Membership",
+     "identifier": "2031-f-103287",
+     "notation_codictFunctionId": "103287",
+     "memberDuring": {
+      "id": "time-period/20020117-20040719",
+      "type": "PeriodOfTime",
+      "endDate": "2004-07-19",
+      "startDate": "2002-01-17"
+     },
+     "organization": "org/1071",
+     "role": "def/ep-roles/MEMBER_SUBSTITUTE",
+     "membershipClassification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+    },
+    {
+     "id": "membership/2031-f-76518",
+     "type": "Membership",
+     "identifier": "2031-f-76518",
+     "notation_codictFunctionId": "76518",
+     "memberDuring": {
+      "id": "time-period/19970116-19990719",
+      "type": "PeriodOfTime",
+      "endDate": "1999-07-19",
+      "startDate": "1997-01-16"
+     },
+     "organization": "org/128",
+     "role": "def/ep-roles/MEMBER",
+     "membershipClassification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+    },
+    {
+     "id": "membership/2031-f-91009",
+     "type": "Membership",
+     "identifier": "2031-f-91009",
+     "notation_codictFunctionId": "91009",
+     "memberDuring": {
+      "id": "time-period/19960720-19990719",
+      "type": "PeriodOfTime",
+      "endDate": "1999-07-19",
+      "startDate": "1996-07-20"
+     },
+     "organization": "org/ep-4",
+     "role": "def/ep-roles/MEMBER",
+     "membershipClassification": "def/ep-entities/EU_INSTITUTION"
+    },
+    {
+     "id": "membership/2031-m-13871",
+     "type": "Membership",
+     "represents": [
+      "http://publications.europa.eu/resource/authority/country/FRA"
+     ],
+     "identifier": "2031-m-13871",
+     "notation_codictMandateId": "13871",
+     "memberDuring": {
+      "id": "time-period/20040720-20090713",
+      "type": "PeriodOfTime",
+      "endDate": "2009-07-13",
+      "startDate": "2004-07-20"
+     },
+     "organization": "org/ep-6",
+     "role": "def/ep-roles/MEMBER_PARLIAMENT"
+    },
+    {
+     "id": "membership/2031-f-77142",
+     "type": "Membership",
+     "identifier": "2031-f-77142",
+     "notation_codictFunctionId": "77142",
+     "memberDuring": {
+      "id": "time-period/19970717-19990719",
+      "type": "PeriodOfTime",
+      "endDate": "1999-07-19",
+      "startDate": "1997-07-17"
+     },
+     "organization": "org/121",
+     "role": "def/ep-roles/MEMBER_SUBSTITUTE",
+     "membershipClassification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+    },
+    {
+     "id": "membership/2031-f-99216",
+     "type": "Membership",
+     "identifier": "2031-f-99216",
+     "notation_codictFunctionId": "99216",
+     "memberDuring": {
+      "id": "time-period/19990914-20020114",
+      "type": "PeriodOfTime",
+      "endDate": "2002-01-14",
+      "startDate": "1999-09-14"
+     },
+     "organization": "org/1029",
+     "role": "def/ep-roles/CHAIR_VICE",
+     "membershipClassification": "def/ep-entities/DELEGATION_PARLIAMENTARY_ASSEMBLY"
+    },
+    {
+     "id": "membership/2031-f-123197",
+     "type": "Membership",
+     "identifier": "2031-f-123197",
+     "notation_codictFunctionId": "123197",
+     "memberDuring": {
+      "id": "time-period/20070314-20090713",
+      "type": "PeriodOfTime",
+      "endDate": "2009-07-13",
+      "startDate": "2007-03-14"
+     },
+     "organization": "org/2453",
+     "role": "def/ep-roles/MEMBER_SUBSTITUTE",
+     "membershipClassification": "def/ep-entities/DELEGATION_PARLIAMENTARY"
+    },
+    {
+     "id": "membership/2031-f-76898",
+     "type": "Membership",
+     "identifier": "2031-f-76898",
+     "notation_codictFunctionId": "76898",
+     "memberDuring": {
+      "id": "time-period/19970116-19970717",
+      "type": "PeriodOfTime",
+      "endDate": "1997-07-17",
+      "startDate": "1997-01-16"
+     },
+     "organization": "org/123",
+     "role": "def/ep-roles/MEMBER_SUBSTITUTE",
+     "membershipClassification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+    },
+    {
+     "id": "membership/2031-f-119572",
+     "type": "Membership",
+     "identifier": "2031-f-119572",
+     "notation_codictFunctionId": "119572",
+     "memberDuring": {
+      "id": "time-period/20070115-20070130",
+      "type": "PeriodOfTime",
+      "endDate": "2007-01-30",
+      "startDate": "2007-01-15"
+     },
+     "organization": "org/2417",
+     "role": "def/ep-roles/MEMBER",
+     "membershipClassification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+    },
+    {
+     "id": "membership/2031-f-75699",
+     "type": "Membership",
+     "identifier": "2031-f-75699",
+     "notation_codictFunctionId": "75699",
+     "memberDuring": {
+      "id": "time-period/19960918-19970115",
+      "type": "PeriodOfTime",
+      "endDate": "1997-01-15",
+      "startDate": "1996-09-18"
+     },
+     "organization": "org/104",
+     "role": "def/ep-roles/MEMBER_SUBSTITUTE",
+     "membershipClassification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+    },
+    {
+     "id": "membership/2031-f-98845",
+     "type": "Membership",
+     "identifier": "2031-f-98845",
+     "notation_codictFunctionId": "98845",
+     "memberDuring": {
+      "id": "time-period/19990721-20020114",
+      "type": "PeriodOfTime",
+      "endDate": "2002-01-14",
+      "startDate": "1999-07-21"
+     },
+     "organization": "org/973",
+     "role": "def/ep-roles/MEMBER",
+     "membershipClassification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+    },
+    {
+     "id": "membership/2031-f-113147",
+     "type": "Membership",
+     "identifier": "2031-f-113147",
+     "notation_codictFunctionId": "113147",
+     "memberDuring": {
+      "id": "time-period/20040721-20070114",
+      "type": "PeriodOfTime",
+      "endDate": "2007-01-14",
+      "startDate": "2004-07-21"
+     },
+     "organization": "org/1233",
+     "role": "def/ep-roles/MEMBER",
+     "membershipClassification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+    },
+    {
+     "id": "membership/2031-f-84424",
+     "type": "Membership",
+     "identifier": "2031-f-84424",
+     "notation_codictFunctionId": "84424",
+     "memberDuring": {
+      "id": "time-period/19970116-19971013",
+      "type": "PeriodOfTime",
+      "endDate": "1997-10-13",
+      "startDate": "1997-01-16"
+     },
+     "organization": "org/404",
+     "role": "def/ep-roles/MEMBER_SUBSTITUTE",
+     "membershipClassification": "def/ep-entities/DELEGATION_PARLIAMENTARY"
+    },
+    {
+     "id": "membership/2031-m-10383",
+     "type": "Membership",
+     "represents": [
+      "http://publications.europa.eu/resource/authority/country/FRA"
+     ],
+     "identifier": "2031-m-10383",
+     "notation_codictMandateId": "10383",
+     "memberDuring": {
+      "id": "time-period/19960720-19990719",
+      "type": "PeriodOfTime",
+      "endDate": "1999-07-19",
+      "startDate": "1996-07-20"
+     },
+     "organization": "org/ep-4",
+     "role": "def/ep-roles/MEMBER_PARLIAMENT"
+    },
+    {
+     "id": "membership/2031-f-121346",
+     "type": "Membership",
+     "identifier": "2031-f-121346",
+     "notation_codictFunctionId": "121346",
+     "memberDuring": {
+      "id": "time-period/20070131-20090713",
+      "type": "PeriodOfTime",
+      "endDate": "2009-07-13",
+      "startDate": "2007-01-31"
+     },
+     "organization": "org/2347",
+     "role": "def/ep-roles/MEMBER",
+     "membershipClassification": "def/ep-entities/COMMITTEE_PARLIAMENTARY_STANDING"
+    },
+    {
+     "id": "membership/2031-m-10930",
+     "type": "Membership",
+     "represents": [
+      "http://publications.europa.eu/resource/authority/country/FRA"
+     ],
+     "identifier": "2031-m-10930",
+     "notation_codictMandateId": "10930",
+     "memberDuring": {
+      "id": "time-period/19990720-20040719",
+      "type": "PeriodOfTime",
+      "endDate": "2004-07-19",
+      "startDate": "1999-07-20"
+     },
+     "organization": "org/ep-5",
+     "role": "def/ep-roles/MEMBER_PARLIAMENT"
+    }
+   ],
+   "familyName": "Carlotti",
+   "givenName": "Marie-Arlette"
+  }
+ ]
+}

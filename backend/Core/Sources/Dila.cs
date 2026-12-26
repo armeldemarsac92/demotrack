@@ -23,6 +23,7 @@ internal sealed partial class Dila : Source
     // Le numéro des deux assemblées dans l'annuaire. Leurs propres fichiers ne se nomment que par leur libellé.
     internal static readonly Identifier Assembly = new("dila", "bffc950d-cc09-4a75-abab-97f7350a05d7");
     internal static readonly Identifier Senate = new("dila", "59003280-8fff-4bc0-b5df-a27299c4d588");
+    internal static readonly Identifier EuropeanParliament = new("dila", "185285");
 
     internal override string Name => "dila";
     internal override string License => "Licence ouverte 2.0 · Service-Public.gouv.fr / DILA";
