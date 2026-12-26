@@ -10,7 +10,7 @@ internal sealed record PassageFilter(string? Way, string? Office, string? Level,
 internal sealed record PassageShown(EpisodeShown Before, EpisodeShown After, int? Months, string Level, string[] Doubts);
 internal sealed record PassagesShown(long Total, long Established, long Probable, PassageShown[] Items);
 
-// Les personnes passées du public au privé ou du privé au public, et celles qui ont exercé dans un cabinet et comme représentant d'intérêts.
+// Les personnes passées du public au privé ou du privé au public, et celles qui ont exercé dans un cabinet ou auprès d'un parlementaire, et comme représentant d'intérêts.
 internal static class Passages
 {
     private const string ToPublic = "prive-public", Lobbying = "cabinet-lobbying";
@@ -63,7 +63,8 @@ internal static class Passages
     // Le répertoire des représentants d'intérêts ne date pas les personnes et garde les anciennes : rien ne dit laquelle des deux fonctions vient d'abord.
     private static readonly string Both = $"""
         SELECT DISTINCT ON (b.id) a.id AS before, b.id AS after, a.since, a.text || ' ' || b.text AS text, {Doubts("NULL")} AS doubts, NULL::int AS months
-        FROM steps b JOIN steps a ON a.person_id = b.person_id AND b.lobbyist AND a.office = 'cabinet' AND a.sector = 'public' AND NOT a.lobbyist
+        FROM steps b JOIN steps a ON a.person_id = b.person_id AND b.lobbyist AND a.office IN ('cabinet', 'parlement') AND a.sector = 'public' AND NOT a.lobbyist
+        WHERE @office::text IS NULL OR a.office = @office
         ORDER BY b.id, a.since DESC, a.id
         """;
 
