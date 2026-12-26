@@ -82,7 +82,7 @@ internal sealed class Assemblee : Source
     internal static string GroupName(string label) => label.StartsWith("Groupe", StringComparison.OrdinalIgnoreCase) || label.Contains("inscrit", StringComparison.OrdinalIgnoreCase) || label.Contains("aucun groupe", StringComparison.OrdinalIgnoreCase) ? label : $"Groupe {label}";
 
     // Chaque législature a sa propre « Assemblée nationale » : une seule fiche les réunit.
-    private static OrgMention Body(string id, string? type, string label, string locator) => type switch
+    internal static OrgMention Body(string id, string? type, string label, string locator) => type switch
     {
         "ASSEMBLEE" => new("assemblee-nationale", locator, "Assemblée nationale", "Assemblée nationale") { Kind = "assemblée", Identifiers = [Dila.Assembly] },
         "SENAT" => new("senat", locator, "Sénat", "Sénat") { Kind = "assemblée", Identifiers = [Dila.Senate] },
