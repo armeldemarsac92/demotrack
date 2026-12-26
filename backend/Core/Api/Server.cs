@@ -32,6 +32,8 @@ internal static class Server
         app.MapGet("/api/personnes/{id:guid}", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => Reads.PersonAsync(db, id, token)));
         app.MapGet("/api/personnes/{id:guid}/amendements", (Guid id, string? role, string? sort, string? q, int? de, int? a, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
             (db, token) => Amendments.ReadAsync(db, id, role == AmendementsAssemblee.Cosigner, sort, Sought(q, de, a), Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
+        app.MapGet("/api/personnes/{id:guid}/presences", (Guid id, string? q, int? de, int? a, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
+            (db, token) => Presences.ReadAsync(db, id, Sought(q, de, a), Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
         app.MapGet("/api/personnes/{id:guid}/questions", (Guid id, bool? attente, string? q, int? de, int? a, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
             (db, token) => Questions.ReadAsync(db, id, attente == true, Sought(q, de, a), Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), DateOnly.FromDateTime(clock.GetLocalNow().DateTime), token)));
         app.MapGet("/api/personnes/{id:guid}/votes", (Guid id, string? q, int? de, int? a, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,

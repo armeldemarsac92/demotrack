@@ -30,6 +30,9 @@ public sealed class JorfActsTests
     [InlineData("DECISION", "Décision du 14 mars 2008 portant délégation de signature", "Délégation est donnée à M. Jean Martin, chargé de la sous-direction.")]
     [InlineData("DECRET", "Décret n° 2008-264 du 17 mars 2008 relatif aux conditions de nomination", "Le directeur est nommé par arrêté du ministre.")]
     [InlineData("ARRETE", "Arrêté du 30 mai 2005 portant nomination au conseil d'administration du Parc national", "Le présent arrêté sera publié au Journal officiel de la République française.")]
+    // Une succession sans héritier, que la source range sous le titre d'un autre arrêté ; un gel d'avoirs.
+    [InlineData("ARRETE", "Arrêtés du 5 janvier 1990 portant nomination (régisseurs d'avances)", "3. M. Martin (Jean), retraité, né à Lyon (Rhône) le 3 mars 1920, fils de Martin (Paul) et de Durand (Anne), décédé à Paris.")]
+    [InlineData("ARRETE", "Arrêté du 5 janvier 2021 portant application des articles L. 562 - 3 et suivants du code monétaire et financier", "M. Jean Martin est désigné.")]
     [InlineData("AVIS", "Avis de vacance d'un emploi", "M. Jean Martin est nommé.")]
     public void AnArticleWithoutAPersonOrOutOfScopeIsNot(string nature, string title, string line) =>
         Assert.False(JorfActs.NamesSomeone(nature, title, [line]));

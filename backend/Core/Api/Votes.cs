@@ -30,7 +30,7 @@ internal static class Votes
 
     // Les votes et les signatures que la version en ligne montre pour cette personne. Une correction ajoute une ligne : la plus récente l'emporte.
     internal static string Taken(string roles) => $"""
-        SELECT DISTINCT ON (t.record_key) t.activity_id, t.role, t.value, t.document_id FROM core.participation t
+        SELECT DISTINCT ON (t.record_key) t.id, t.activity_id, t.role, t.value, t.document_id FROM core.participation t
         WHERE t.person_id = ANY (ARRAY(SELECT mention_id FROM {Database.Live}.person_member WHERE person_id = @id)) AND t.role IN ({roles}) AND t.{Ballots.Published} ORDER BY t.record_key, t.last_seen DESC, t.id
         """;
 
