@@ -14,7 +14,7 @@ internal sealed class SenatTableaux : Source
 
     internal override string Name => "senat-tableaux";
     internal override string License => "Licence ouverte du Sénat (data.senat.fr/licence) · Sénat";
-    internal override int ReaderVersion => 2;
+    internal override int ReaderVersion => 3;
 
     // La licence demande la date de mise à jour : le serveur la donne avec chaque fichier.
     internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
@@ -88,7 +88,7 @@ internal sealed class SenatTableaux : Source
                     continue;
                 }
                 if (!organizations.TryGetValue(code, out var group))
-                    yield return organizations[code] = group = new($"groupe:{code}", place, name, name)
+                    yield return organizations[code] = group = new($"groupe:{code}", place, name, Assemblee.GroupName(name))
                     {
                         Kind = "organe parlementaire", Identifiers = [new("senat:groupe", code)], Attributes = Attributes(("type", Assemblee.Group))
                     };

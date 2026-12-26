@@ -41,7 +41,7 @@ public sealed class SenatTableauxTests
         // Yvon Collin : une appartenance sans date de début, mais « Membre » depuis le 4 octobre 2011.
         Assert.Equal([null, "2008-10-02", "2011-10-04"], rows.OfType<Claim>().Where(c => c.Person!.FamilyName == "Collin").Select(c => c.Starts?.Raw[..10]).Order());
         Assert.Equal(rows.OfType<Claim>().Count(), rows.OfType<Claim>().Select(c => c.Key).Distinct().Count());
-        Assert.All(rows.OfType<OrgMention>(), o => Assert.Equal(Assemblee.Group, o.Attributes["type"]));
+        Assert.All(rows.OfType<OrgMention>(), o => Assert.Equal((Assemblee.Group, Assemblee.GroupName(o.Label)), (o.Attributes["type"], o.Label)));
     }
 
     [Theory]
