@@ -425,3 +425,13 @@ test("voir comment une eurodéputée a voté, le compte de tous les votants, et 
   await page.getByRole("link", { name: "Présences" }).click();
   await expect(page.getByText("1 présent, 0 excusé, 0 absent")).toBeVisible();
 });
+
+test("voir auprès de quel ministre un conseiller a travaillé, d'après sa signature", async ({ page }) => {
+  await search(page, "chartier", /Owen CHARTIER/i);
+  await expect(page.getByText(/^Auprès de/).first()).toBeVisible();
+  await fitsTheScreen(page);
+  await page.getByRole("link", { name: /Elisabeth Moreno/i }).first().click();
+  await expect(page.getByRole("heading", { level: 1, name: /Elisabeth Moreno/i })).toBeVisible();
+  await page.getByRole("link", { name: "Voir les fiches reliées" }).click();
+  await expect(page.getByRole("link", { name: /Owen CHARTIER/i }).first()).toBeVisible();
+});
