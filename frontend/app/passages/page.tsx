@@ -16,6 +16,7 @@ const levels = [["établi", "Établis"], ["probable", "Probables"]] as const;
 
 const doubts: Record<string, string> = {
   "fin non écrite": "la fin de la première fonction n’est pas écrite, les deux ont pu se chevaucher",
+  "même période": "la fin de la première et le début de la seconde tombent le même mois ou la même année, sans que le jour soit écrit",
   personne: "le rapprochement de la personne est probable",
   organisme: "un organisme n’est reconnu que par son nom",
   secteur: "un secteur est déduit du nom de l’organisme",

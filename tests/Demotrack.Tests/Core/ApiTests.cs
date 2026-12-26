@@ -426,6 +426,13 @@ public sealed class ApiTests
                 Assert.Equal(0, (await ListAsync($"passages?{other}")).GetProperty("total").GetInt64());
         }
 
+        // Finie « en juillet 2020 », l'autre commencée le 1er juillet : les deux ont pu se chevaucher.
+        if (level == "établi")
+        {
+            await db.ExecuteAsync("UPDATE live.episode SET ends_on = '2020-07-01', ends_precision = 'month' WHERE title = 'Directrice'");
+            Assert.Equal(["même période"], Doubts(Assert.Single((await ListAsync("passages")).GetProperty("items").EnumerateArray())));
+        }
+
         // Une retraite, une période sans emploi ou une suppléance n'est pas une fonction exercée (#395).
         foreach (var (kind, title) in new[] { ("activité professionnelle", "RETRAITE"), ("activité professionnelle", "Demandeuse d'emploi"), ("activité professionnelle", "Contrat de sécurisation professionnelle"), ("suppléance", "Consultante") })
         {
@@ -442,6 +449,10 @@ public sealed class ApiTests
 
         // Chaque doute est dit.
         await db.ExecuteAsync("UPDATE live.org_member SET level = 'probable'; UPDATE live.org SET sector_level = 'probable'; UPDATE live.episode SET level = 'probable'");
+        both = Assert.Single((await ListAsync("passages?sens=cabinet-lobbying")).GetProperty("items").EnumerateArray());
+        Assert.Equal(["personne", "secteur", "organisme"], Doubts(both));
+        // Une pièce qui ne nomme aucun organisme ne lève pas le doute.
+        await db.ExecuteAsync("UPDATE core.claim SET org_id = NULL");
         both = Assert.Single((await ListAsync("passages?sens=cabinet-lobbying")).GetProperty("items").EnumerateArray());
         Assert.Equal(["personne", "secteur", "organisme"], Doubts(both));
 
