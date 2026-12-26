@@ -65,6 +65,22 @@ public sealed class ParlementEuropeenTests
         Assert.Equal([("deputes-1", api + "meps/20,100?format=application%2Fld%2Bjson"), ("organes-1", api + "corporate-bodies/7?format=application%2Fld%2Bjson&language=fr")], files.Select(f => (f.ExternalId, f.Url)));
     }
 
+    // Le fichier d'un élu ne donne que le numéro de l'organe : la fonction va à l'organe que nomme l'autre fichier.
+    [Fact]
+    public async Task AFunctionReachesTheBodyCitedByItsNumberAlone()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        foreach (var (path, query, more) in new[] { ("meps", "&country-of-representation=FR&offset=0&limit=5000", ""), ("corporate-bodies", "&offset=0&limit=20000", "&language=fr") })
+            foreach (var file in Directory.GetFiles(Path.Combine(Folder, path)).Select(f => Path.GetFileName(f)))
+                fixture.Web.Pages[$"https://data.europarl.europa.eu/api/v2/{(file == "index.html" ? path : $"{path}/{file}")}?format=application%2Fld%2Bjson{(file == "index.html" ? query : more)}"] = File.ReadAllText(Path.Combine(Folder, path, file));
+        Assert.Null(Assert.Single(await fixture.FetchAsync(true, new ParlementEuropeen())).Error);
+        await fixture.ReadAsync(new ParlementEuropeen());
+        await fixture.BuildAsync();
+        Assert.Equal(["Commission de la sécurité et de la défense"], await fixture.ReadAsync<string>("SELECT o.name FROM live.episode e JOIN live.org o ON o.id = e.org_id WHERE e.starts_raw = '2025-01-23' AND e.ends_raw IS NULL"));
+        Assert.Equal(0, Assert.Single(await fixture.ReadAsync<long>("SELECT count(*) FROM live.episode WHERE org_id IS NULL")));
+        Assert.Equal(0, Assert.Single(await fixture.ReadAsync<long>("SELECT count(*) FROM live.search_entry WHERE text ~ '^[0-9]*$'")));
+    }
+
     private static Row[] Read(string file, string json) =>
         [.. new ParlementEuropeen().Read(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json)), new(file, "https://exemple.test", new(2026, 12, 26)))];
 }
