@@ -153,6 +153,49 @@ public sealed class SharedActivitiesTests
     }
 
     [Fact]
+    public async Task ALinkShowsTheLatestProofWhateverItsSource()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        // L'ordre des sources, qui range les pièces d'une fiche, ne dit pas laquelle est la plus récente.
+        await fixture.DeliverAsync("a", new(2026, 11, 1), "1;Alix;Fictive;P1;Directrice;Service A;2020");
+        await fixture.DeliverAsync("b", new(2026, 12, 1), "1;Alix;Fictive;P1;Directrice;Service A;2020");
+        await fixture.BuildAsync();
+        await using var db = await fixture.Database.Source.OpenConnectionAsync();
+        var id = Assert.Single(await fixture.ReadAsync<Guid>("SELECT id FROM live.person"));
+        Assert.Equal(2, Assert.Single(await fixture.ReadAsync<int>("SELECT count(*)::int FROM live.episode_evidence GROUP BY episode_id")));
+
+        var link = Assert.Single(Assert.Single((await Links.ReadAsync(db, id, new(), 1, default))!.Groups).Items).Link;
+        Assert.Equal(["b"], await fixture.ReadAsync<string>($"SELECT source FROM core.claim WHERE id = '{link.Proof}'"));
+    }
+
+    [Fact]
+    public async Task EveryLinkOfACardIsListedWithItsProofAndSoAreTheCardsTwoShare()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await DeliverAsync(fixture, Concerts);
+        await using var db = await fixture.Database.Source.OpenConnectionAsync();
+        var ids = (await fixture.ReadAsync<(string, Guid)>("SELECT name, id FROM live.person UNION ALL SELECT name, id FROM live.org")).ToDictionary(c => c.Item1, c => c.Item2);
+
+        Assert.Equal(["Salle A 2 2019-2021 c2", "Jean Exemple 1 2021-2021 c2"], await LinksAsync(new()));
+        // La pièce montrée est de la période demandée.
+        Assert.Equal(["Salle A 1 2019-2019 c1"], await LinksAsync(new(To: 2020)));
+        Assert.Empty(await LinksAsync(new(Kinds: ["concert"]), page: 2));
+
+        var common = (await Links.CommonAsync(db, ids["Alix Fictive"], ids["Jean Exemple"], new(), 1, default))!;
+        Assert.Equal(1, Assert.Single(common.Direct.Shared).Total);
+        var hall = Assert.Single(common.Items);
+        Assert.Equal(("Salle A", 2, 1), (hall.Card.Name, Assert.Single(hall.From).Total, Assert.Single(hall.To).Total));
+        Assert.Equal(0, (await Links.CommonAsync(db, ids["Alix Fictive"], ids["Jean Exemple"], new(To: 2020), 1, default))!.Total);
+        Assert.Null(await Links.ReadAsync(db, Guid.NewGuid(), new(), 1, default));
+
+        async Task<string[]> LinksAsync(Limits limits, int page = 1)
+        {
+            var keys = (await fixture.ReadAsync<(Guid, string)>("SELECT id, record_key FROM core.activity")).ToDictionary(a => a.Item1, a => a.Item2);
+            return [.. (await Links.ReadAsync(db, ids["Alix Fictive"], limits, page, default))!.Groups.SelectMany(g => g.Items).Select(i => $"{i.Card.Name} {i.Link.Total} {i.Link.First}-{i.Link.Last} {keys[i.Link.Proof]}")];
+        }
+    }
+
+    [Fact]
     public async Task AnOlderActivityWithdrawnIsNoLongerCounted()
     {
         await using var fixture = await Fixture.CreateAsync();
