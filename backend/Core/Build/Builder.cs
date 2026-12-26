@@ -208,7 +208,7 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
                 ANALYZE replaced;
                 {Edges.Shared(Next, "replaced")}
                 {Edges.Crowds(Next)}
-                {Edges.Roles(Next, "replaced")}
+                {Edges.Roles(Next)}
             """, new { id }, transaction, commandTimeout: 0, cancellationToken: token));
 
         Step("recherche");

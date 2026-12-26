@@ -8,15 +8,13 @@ internal sealed record Edge(Guid Id, string Kind, bool FromPerson, Guid From, bo
 internal static class Edges
 {
     // Ce que chaque fiche a fait, par type d'activité et par rôle : toutes les activités comptent, même celles qui réunissent beaucoup de monde.
-    internal static string Roles(string schema, string retired) => $"""
+    // Lit la table « taking » que Shared prépare.
+    internal static string Roles(string schema) => $"""
         INSERT INTO {schema}.role_held (card_kind, card_id, kind, role, years, counts, proofs, level)
         SELECT card_kind, card_id, kind, role, array_agg(year ORDER BY year), array_agg(done ORDER BY year), array_agg(right(latest, 36)::uuid ORDER BY year), CASE WHEN bool_or(sure) THEN 'établi' ELSE 'probable' END
-        FROM (SELECT c.card_kind, c.card_id, a.kind, c.role, coalesce(extract(year FROM a.starts_on)::int, 0) AS year, count(DISTINCT a.id)::int AS done,
-                max((coalesce(to_char(a.starts_on, 'YYYYMMDD'), '') || a.id::text) COLLATE "C") AS latest, bool_or(c.level = 'établi') AS sure
-            FROM (SELECT t.activity_id, 'personne' AS card_kind, m.person_id AS card_id, m.level, t.role FROM core.participation t JOIN {schema}.person_member m ON m.mention_id = t.person_id WHERE t.until_build IS NULL
-                UNION ALL SELECT t.activity_id, 'organisme', m.org_id, m.level, t.role FROM core.participation t JOIN {schema}.org_member m ON m.mention_id = t.org_id WHERE t.until_build IS NULL) c
-                JOIN core.activity a ON a.id = c.activity_id
-            WHERE a.id NOT IN (SELECT id FROM {retired}) GROUP BY c.card_kind, c.card_id, a.kind, c.role, year) y
+        FROM (SELECT c.kind AS card_kind, c.id AS card_id, a.kind, r.role, coalesce(extract(year FROM a.starts_on)::int, 0) AS year, count(*)::int AS done,
+                max((coalesce(to_char(a.starts_on, 'YYYYMMDD'), '') || a.id::text) COLLATE "C") AS latest, bool_or(c.sure) AS sure
+            FROM taking c JOIN core.activity a ON a.id = c.activity_id, unnest(c.roles) r (role) GROUP BY c.kind, c.id, a.kind, r.role, year) y
         GROUP BY card_kind, card_id, kind, role;
         ANALYZE {schema}.role_held;
         """;
@@ -38,15 +36,13 @@ internal static class Edges
     // retired : les versions remplacées, à ne pas compter deux fois. Un lien est établi si une activité au moins l'est des deux côtés. Elle lui sert alors de pièce.
     internal static string Shared(string schema, string retired) => $"""
         SET LOCAL work_mem = '128MB';
-        CREATE TEMP TABLE taking ON COMMIT DROP AS SELECT * FROM (
-            SELECT activity_id, kind, id, bool_or(level = 'établi') AS sure, array_agg(DISTINCT role) AS roles, count(*) OVER (PARTITION BY activity_id) AS cards FROM (
-                SELECT t.activity_id, 'personne' AS kind, m.person_id AS id, m.level, t.role FROM core.participation t JOIN {schema}.person_member m ON m.mention_id = t.person_id WHERE t.until_build IS NULL
-                UNION ALL SELECT t.activity_id, 'organisme', m.org_id, m.level, t.role FROM core.participation t JOIN {schema}.org_member m ON m.mention_id = t.org_id WHERE t.until_build IS NULL) c
-            WHERE activity_id NOT IN (SELECT id FROM {retired}) GROUP BY activity_id, kind, id) v
-            WHERE cards BETWEEN 2 AND {MostSharing};
+        CREATE TEMP TABLE taking ON COMMIT DROP AS SELECT activity_id, kind, id, bool_or(level = 'établi') AS sure, array_agg(DISTINCT role) AS roles, count(*) OVER (PARTITION BY activity_id) AS cards FROM (
+            SELECT t.activity_id, 'personne' AS kind, m.person_id AS id, m.level, t.role FROM core.participation t JOIN {schema}.person_member m ON m.mention_id = t.person_id WHERE t.until_build IS NULL
+            UNION ALL SELECT t.activity_id, 'organisme', m.org_id, m.level, t.role FROM core.participation t JOIN {schema}.org_member m ON m.mention_id = t.org_id WHERE t.until_build IS NULL) c
+            WHERE activity_id NOT IN (SELECT id FROM {retired}) GROUP BY activity_id, kind, id;
         ANALYZE taking;
         CREATE TEMP TABLE pair ON COMMIT DROP AS SELECT a.activity_id, a.kind AS from_kind, a.id AS from_id, b.kind AS to_kind, b.id AS to_id, a.sure AND b.sure AS sure, a.roles AS from_roles, b.roles AS to_roles
-            FROM taking a JOIN taking b ON b.activity_id = a.activity_id AND a.id < b.id;
+            FROM taking a JOIN taking b ON b.activity_id = a.activity_id AND a.id < b.id WHERE a.cards <= {MostSharing} AND b.cards <= {MostSharing};
         ANALYZE pair;
         INSERT INTO {schema}.edge (id, kind, from_kind, from_id, to_kind, to_id, starts_on, ends_on, last_seen, activity_id, years, counts, recent, shared, from_roles, to_roles, level, source, record_key)
         SELECT md5(concat_ws('|', g.kind, g.from_id, g.to_id))::uuid, g.kind, g.from_kind, g.from_id, g.to_kind, g.to_id, g.first, g.last, a.last_seen, a.id, g.years, g.counts, g.recent, g.shared,
