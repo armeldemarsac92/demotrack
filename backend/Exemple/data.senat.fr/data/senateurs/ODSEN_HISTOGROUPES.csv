@@ -1,0 +1,41 @@
+% Requête :select s.senmat "Matricule", mg.memgrppolid "Id appartenance", fmg.fonmemgrppolid "Id fonction occupée", s.sennomuse "Nom", s.senprenomuse "Prénom", g.grppolcod "Code du groupe politique", g.grppollibcou "Nom court du groupe politique", mg.memgrppoldatdeb "Date de début d'appartenance", mg.memgrppoldatfin "Date de fin d'appartenance", f.fongrppollic "Nom court fonction", fmg.fonmemgrppoldatdeb "Date de début de la fonction", fmg.fonmemgrppoldatfin "Date de fin de la fonction"
+% from sen s, grppol g, memgrppol mg, fonmemgrppol fmg, fongrppol f
+% where s.senmat = mg.senmat
+% and mg.memgrppolid = fmg.memgrppolid
+% and g.grppolcod = mg.grppolcod
+% and fmg.fongrppolcod = f.fongrppolcod
+% order by s.sennomtec, mg.memgrppoldatdeb, fmg.fonmemgrppoldatdeb
+% Aucun paramètre
+% 3750 ligne(s) de résultat
+Matricule,Id appartenance,Id fonction occupée,Nom,Prénom,Code du groupe politique,Nom court du groupe politique,Date de début d'appartenance,Date de fin d'appartenance,Nom court fonction,Date de début de la fonction,Date de fin de la fonction
+20022R,3093,3508,Bellurot,Nadine,AUCUN,Sénateurs n'appartenant à aucun groupe,2020-10-01 00:00:00.0,2020-10-04 00:00:00.0,Membre,2020-10-01 00:00:00.0,2020-10-04 00:00:00.0
+20022R,3177,3592,Bellurot,Nadine,UMP,Groupe Les Républicains,2020-10-05 00:00:00.0,2026-09-30 00:00:00.0,Membre,2020-10-05 00:00:00.0,2026-09-30 00:00:00.0
+20022R,3818,4241,Bellurot,Nadine,AUCUN,Sénateurs n'appartenant à aucun groupe,2026-10-01 00:00:00.0,2026-10-04 00:00:00.0,Membre,2026-10-01 00:00:00.0,2026-10-04 00:00:00.0
+20022R,4106,4536,Bellurot,Nadine,UMP,Groupe Les Républicains,2026-10-05 00:00:00.0,,Membre,2026-10-05 00:00:00.0,
+12028B,3145,3560,Carlotti,Marie-Arlette,AUCUN,Sénateurs n'appartenant à aucun groupe,2020-10-01 00:00:00.0,2020-10-04 00:00:00.0,Membre,2020-10-01 00:00:00.0,2020-10-04 00:00:00.0
+12028B,3215,3630,Carlotti,Marie-Arlette,SOC,"Groupe Socialiste, Écologiste et Républicain",2020-10-05 00:00:00.0,2026-09-30 00:00:00.0,Membre,2020-10-05 00:00:00.0,2026-09-30 00:00:00.0
+12028B,3876,4299,Carlotti,Marie-Arlette,AUCUN,Sénateurs n'appartenant à aucun groupe,2026-10-01 00:00:00.0,2026-10-04 00:00:00.0,Membre,2026-10-01 00:00:00.0,2026-10-04 00:00:00.0
+12028B,4069,4499,Carlotti,Marie-Arlette,SOC,"Groupe Socialiste, Écologiste et Républicain",2026-10-05 00:00:00.0,,Membre,2026-10-05 00:00:00.0,
+21090J,3465,3886,Carrère-Gée,Marie-Claire,AUCUN,Sénateurs n'appartenant à aucun groupe,2023-10-02 00:00:00.0,2023-10-02 00:00:00.0,Membre,2023-10-02 00:00:00.0,2023-10-02 00:00:00.0
+21090J,3488,3909,Carrère-Gée,Marie-Claire,UMP,Groupe Les Républicains,2023-10-03 00:00:00.0,2024-10-21 00:00:00.0,Membre,2023-10-03 00:00:00.0,2024-10-21 00:00:00.0
+21090J,3709,4136,Carrère-Gée,Marie-Claire,UMP,Groupe Les Républicains,2025-01-14 00:00:00.0,,Membre,2025-01-14 00:00:00.0,
+14231L,2484,2802,Gatel,Françoise,AUCUN,Sénateurs n'appartenant à aucun groupe,2014-10-01 00:00:00.0,2014-10-06 00:00:00.0,Membre,2014-10-01 00:00:00.0,2014-10-06 00:00:00.0
+14231L,2577,2919,Gatel,Françoise,UC,Groupe Union Centriste et Indépendants,2014-10-07 00:00:00.0,2024-10-21 00:00:00.0,Membre,2014-10-07 00:00:00.0,2024-10-21 00:00:00.0
+14231L,3915,4338,Gatel,Françoise,AUCUN,Sénateurs n'appartenant à aucun groupe,2026-10-01 00:00:00.0,2026-10-04 00:00:00.0,Membre,2026-10-01 00:00:00.0,2026-10-04 00:00:00.0
+14231L,4210,4640,Gatel,Françoise,UC,Groupe Union Centriste et Indépendants,2026-10-05 00:00:00.0,2026-11-01 00:00:00.0,Membre,2026-10-05 00:00:00.0,2026-11-01 00:00:00.0
+86034E,715,711,Larcher,Gérard,UMP,Groupe Les Républicains,2002-12-11 00:00:00.0,2004-04-30 00:00:00.0,Membre,2002-12-11 00:00:00.0,2004-04-30 00:00:00.0
+86034E,1875,2154,Larcher,Gérard,UMP,Groupe Les Républicains,2007-10-01 00:00:00.0,2023-10-01 00:00:00.0,Membre,2007-10-01 00:00:00.0,2023-10-01 00:00:00.0
+86034E,3431,3852,Larcher,Gérard,AUCUN,Sénateurs n'appartenant à aucun groupe,2023-10-02 00:00:00.0,2023-10-02 00:00:00.0,Membre,2023-10-02 00:00:00.0,2023-10-02 00:00:00.0
+86034E,3507,3928,Larcher,Gérard,UMP,Groupe Les Républicains,2023-10-03 00:00:00.0,,Membre,2023-10-03 00:00:00.0,
+86034E,290,290,Larcher,Gérard,RPR,Groupe du RPR,,2002-12-10 00:00:00.0,Membre,,2002-12-10 00:00:00.0
+04033B,1649,1914,Retailleau,Bruno,AUCUN,Sénateurs n'appartenant à aucun groupe,2004-10-01 00:00:00.0,2004-10-04 00:00:00.0,Membre,2004-10-01 00:00:00.0,2004-10-07 00:00:00.0
+04033B,1776,2040,Retailleau,Bruno,NI,Réunion administrative des non-inscrits,2004-10-05 00:00:00.0,2011-09-30 00:00:00.0,Membre,2004-10-05 00:00:00.0,2011-09-30 00:00:00.0
+04033B,2328,2609,Retailleau,Bruno,UMP,Groupe Les Républicains,2011-10-01 00:00:00.0,2012-11-06 00:00:00.0,Membre,2011-10-01 00:00:00.0,2012-11-09 00:00:00.0
+04033B,2386,2709,Retailleau,Bruno,UMP,Groupe Les Républicains,2012-11-07 00:00:00.0,2024-10-21 00:00:00.0,Membre,2012-11-07 00:00:00.0,2014-10-06 00:00:00.0
+04033B,2386,2903,Retailleau,Bruno,UMP,Groupe Les Républicains,2012-11-07 00:00:00.0,2024-10-21 00:00:00.0,Président,2014-10-07 00:00:00.0,2024-09-30 00:00:00.0
+04033B,2386,4104,Retailleau,Bruno,UMP,Groupe Les Républicains,2012-11-07 00:00:00.0,2024-10-21 00:00:00.0,Membre,2024-10-01 00:00:00.0,2024-10-21 00:00:00.0
+04033B,3767,4190,Retailleau,Bruno,UMP,Groupe Les Républicains,2025-11-13 00:00:00.0,2026-09-30 00:00:00.0,Membre,2025-11-13 00:00:00.0,2026-09-30 00:00:00.0
+04033B,3899,4322,Retailleau,Bruno,AUCUN,Sénateurs n'appartenant à aucun groupe,2026-10-01 00:00:00.0,2026-10-04 00:00:00.0,Membre,2026-10-01 00:00:00.0,2026-10-04 00:00:00.0
+04033B,4157,4587,Retailleau,Bruno,UMP,Groupe Les Républicains,2026-10-05 00:00:00.0,,Membre,2026-10-05 00:00:00.0,
+20136B,3159,3574,Tabarot,Philippe,AUCUN,Sénateurs n'appartenant à aucun groupe,2020-10-01 00:00:00.0,2020-10-04 00:00:00.0,Membre,2020-10-01 00:00:00.0,2020-10-04 00:00:00.0
+20136B,3206,3621,Tabarot,Philippe,UMP,Groupe Les Républicains,2020-10-05 00:00:00.0,2025-01-23 00:00:00.0,Membre,2020-10-05 00:00:00.0,2025-01-23 00:00:00.0

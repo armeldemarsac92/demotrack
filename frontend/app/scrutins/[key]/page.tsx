@@ -50,7 +50,7 @@ export default async function BallotPage(props: Props) {
                 {ballot.votes.filter((vote) => vote.position === tally.position).map((vote) => (
                   <li key={vote.official}>
                     {vote.person ? <Link className="text-link" href={`/personnes/${vote.person.id}`} prefetch={false}>{vote.person.name}</Link> : <>Votant n° {vote.official}, sans fiche</>}
-                    {vote.group && <p className="note">Groupe ce jour-là : <Link className="text-link" href={`/organismes/${vote.group.id}`} prefetch={false}>{vote.group.name}</Link></p>}
+                    {vote.group && <p className="note">Groupe ce jour-là : <Link className="text-link" href={`/organisations/${vote.group.id}`} prefetch={false}>{vote.group.name}</Link></p>}
                     {vote.note && <p className="note">{capital(vote.note)}</p>}
                   </li>
                 ))}

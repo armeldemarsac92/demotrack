@@ -40,7 +40,7 @@ export default async function VotesPage(props: Props) {
               <p><span className="tag">{capital(item.position)}</span>{item.note && ` ${item.note}`}</p>
               <Link className="text-link" href={`/scrutins/${item.key}`} prefetch={false}>{capital(item.title)}</Link>
               <p className="note">{[item.date && showDate(item.date), item.outcome && capital(item.outcome)].filter(Boolean).join(" · ")}</p>
-              {item.group && <p className="note">Groupe ce jour-là : <Link className="text-link" href={`/organismes/${item.group.id}`} prefetch={false}>{item.group.name}</Link></p>}
+              {item.group && <p className="note">Groupe ce jour-là : <Link className="text-link" href={`/organisations/${item.group.id}`} prefetch={false}>{item.group.name}</Link></p>}
               <p><a className="text-link" href={item.url} rel="noreferrer">Scrutin officiel n° {item.number}<ArrowUpRight size={15} aria-hidden="true" /></a></p>
             </li>
           ))}
