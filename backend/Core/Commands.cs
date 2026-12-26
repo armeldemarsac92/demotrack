@@ -50,7 +50,7 @@ internal static class Commands
                     if (chosen.Any(s => s.Name == "jorf"))
                         Console.Write(await JorfActs.WorkloadAsync(database, stop.Token));
                     if (asks && OpenAi.Create(client, configuration) is { } llm)
-                        Console.WriteLine((await Dilemma.AskAsync(database, llm, TimeProvider.System, stop.Token)).Report());
+                        Console.WriteLine((await Sectors.AskAsync(database, llm, TimeProvider.System, stop.Token)).Report());
                     else if (args.Length == 2 && asks)
                         Console.WriteLine("LLM : aucune clé, rien n'est envoyé.");
                     return results.Any(r => r.Error is not null) || readings.Any(r => r.Error is not null) ? 1 : 0;

@@ -1,0 +1,73 @@
+{
+ "question": {
+  "@xmlns": "http://schemas.assemblee-nationale.fr/referentiel",
+  "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
+  "@xsi:type": "QuestionOrale_Type",
+  "uid": "QANR5L17QOSD191",
+  "identifiant": {
+   "numero": "191",
+   "regime": "5eme Republique",
+   "legislature": "17"
+  },
+  "type": "QOSD",
+  "indexationAN": {
+   "rubrique": "santé",
+   "teteAnalyse": null,
+   "analyses": {
+    "analyse": "Propositions pour renforcer l'accès aux soins en Vendée face à l'affluence touri"
+   }
+  },
+  "auteur": {
+   "identite": {
+    "acteurRef": "PA309643",
+    "mandatRef": "PM843545"
+   },
+   "groupe": {
+    "organeRef": "PO840056",
+    "abrege": "NI",
+    "developpe": "Non inscrit"
+   }
+  },
+  "minInt": {
+   "organeRef": "PO855064",
+   "abrege": "Santé et accès aux soins",
+   "developpe": "Ministère auprès de la ministre du travail, de la santé, de la solidarité et des familles, chargé de la santé et de l’accès aux soins"
+  },
+  "minAttribs": {
+   "minAttrib": {
+    "infoJO": {
+     "typeJO": "JO_QUESTION",
+     "dateJO": "2025-02-25",
+     "pageJO": null,
+     "numJO": null,
+     "urlLegifrance": null,
+     "referenceNOR": null
+    },
+    "denomination": {
+     "organeRef": "PO855064",
+     "abrege": "Santé et accès aux soins",
+     "developpe": "Ministère auprès de la ministre du travail, de la santé, de la solidarité et des familles, chargé de la santé et de l’accès aux soins"
+    }
+   }
+  },
+  "textesQuestion": {
+   "texteQuestion": {
+    "infoJO": {
+     "typeJO": "JO_QUESTION",
+     "dateJO": "2025-02-25",
+     "pageJO": null,
+     "numJO": "20250008",
+     "urlLegifrance": null,
+     "referenceNOR": null
+    }
+   }
+  },
+  "textesReponse": null,
+  "cloture": {
+   "codeCloture": "AU",
+   "libelleCloture": "Retrait à l'initiative de l'auteur",
+   "dateCloture": "2025-03-03",
+   "infoJO": null
+  }
+ }
+}

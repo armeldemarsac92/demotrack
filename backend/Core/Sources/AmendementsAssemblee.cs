@@ -17,6 +17,10 @@ internal sealed partial class AmendementsAssemblee : Source
     // Sous cette clé, l'amendement garde le numéro officiel du texte qu'il modifie.
     internal const string BillKey = "texte";
     internal const string Signed = "signataires";
+    // Un sous-amendement garde le numéro officiel de l'amendement qu'il modifie.
+    internal const string ParentKey = "amendement";
+    // Le jour où l'assemblée a statué.
+    internal const string Decided = "décidé_le";
 
     private const string Site = "https://www.assemblee-nationale.fr/dyn/";
 
@@ -24,7 +28,7 @@ internal sealed partial class AmendementsAssemblee : Source
     internal override string License => "Licence ouverte · Assemblée nationale";
     // Quatre millions de signatures : une lecture par semaine suffit.
     internal override TimeSpan Every => TimeSpan.FromDays(7);
-    internal override int ReaderVersion => 2;
+    internal override int ReaderVersion => 3;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
     {
@@ -90,7 +94,7 @@ internal sealed partial class AmendementsAssemblee : Source
         var activity = new Activity(id, file, $"Amendement n° {number}{(place is null ? "" : $", {place}")}", Kind, $"Amendement n° {number}")
         {
             Starts = SourceDate.Parse(Text(life, "dateDepot")), Status = status,
-            Details = Attributes((BillKey, bill), ("article", place), ("déposé_par", signer), (Signed, Digest(actors)), ("page", page))
+            Details = Attributes((BillKey, bill), (ParentKey, Text(amendment, "amendementParentRef")), (Decided, Text(life, "dateSort")?.Split('T')[0]), ("article", place), ("déposé_par", signer), (Signed, Digest(actors)), ("page", page))
         };
         yield return activity;
 

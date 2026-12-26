@@ -17,6 +17,16 @@ internal static class Extrait
         [.. Directory.GetFiles(Path.Combine(Folder, folder), "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
             .Select(file => Path.GetRelativePath(Path.Combine(Folder, folder), file).Replace('\\', '/'))]);
 
+    internal static Stream ZipOf(string name, string text)
+    {
+        var output = new MemoryStream();
+        using (var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
+        using (var writer = new StreamWriter(zip.CreateEntry(name).Open()))
+            writer.Write(text);
+        output.Position = 0;
+        return output;
+    }
+
     internal static Stream TarFolder(string folder)
     {
         var output = new MemoryStream();

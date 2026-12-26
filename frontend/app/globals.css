@@ -393,6 +393,16 @@ h3, h4 { line-height: 1.28; }
 .list-filters { margin-top: 18px; }
 .passage { margin-block: 34px; }
 .passage h2 { font-size: 1.5rem; }
+.linked { margin-top: 34px; }
+.linked .count { color: var(--muted); font-size: .95rem; font-weight: 400; }
+.link-line { margin-block: 3px; }
+.graph-filters .role-choice { flex: 1 1 260px; }
+.graph-filters .role-choice select { width: 100%; }
+.kinds { flex-basis: 100%; }
+.kinds summary { width: fit-content; padding-block: 8px; font-weight: 650; cursor: pointer; }
+.graph-filters .kinds fieldset { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0 18px; }
+.graph-filters .kinds label { display: flex; align-items: center; gap: 9px; min-height: 40px; font-weight: 400; }
+.graph-filters .kinds input { width: 18px; min-height: 18px; margin: 0; }
 .narrow .empty { margin-block: 16px; }
 .tabs { display: flex; flex-wrap: wrap; gap: 4px 22px; margin-bottom: 30px; border-bottom: 1px solid var(--line); }
 .tabs a { padding: 10px 0; border-bottom: 3px solid transparent; font-weight: 650; }

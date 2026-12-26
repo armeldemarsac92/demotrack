@@ -65,7 +65,7 @@ internal static class Organizations
     internal const string Partial = "liste_partielle";
     internal const string Closed = "fermé_le";
 
-    internal static OrganizationCard[] Build(IReadOnlyList<Organization> mentions, Overrides overrides, Func<Dilemma, string?>? choose = null)
+    internal static OrganizationCard[] Build(IReadOnlyList<Organization> mentions, Overrides overrides)
     {
         // Une réponse n'est pas une fiche : elle n'entre que dans celle du nom qu'elle identifie.
         mentions = [.. mentions.OrderBy(m => m.Attributes.ContainsKey(Asked)).ThenBy(m => m.Id)];
@@ -170,20 +170,8 @@ internal static class Organizations
                 .Where(i => !(mentions[i].Attributes.GetValueOrDefault(Closed) is { } closed && DateOnly.Parse(closed, CultureInfo.InvariantCulture) < same.Max(s => mentions[s].Held))).ToArray();
             if (Distinct(found) == 1 && !found.Any(i => mentions[i].Attributes.ContainsKey(Partial) || Contradicted(i)))
                 Join([.. found, .. same], name.Place is null ? "seul organisme de ce nom dans le répertoire" : "seul organisme de ce nom dans ce département", false);
-            else if (Ask(same, found) is { } choice && found.Where(i => mentions[i].Identifiers[0].Value == choice).ToArray() is { Length: > 0 } chosen)
-                Join([.. chosen, .. same], Dilemma.Reason, false);
             else if (found.Length > 0)
                 ambiguous[same[0]] = [.. found.Select(i => mentions[i])];
-        }
-
-        // Rien n'est demandé si la liste est incomplète, si l'envoi n'est pas autorisé, ou si un texte contient le nom d'une personne qui a cité cet organisme.
-        string? Ask(int[] same, int[] found)
-        {
-            var candidates = found.Select(i => mentions[i]).DistinctBy(m => m.Identifiers[0]).OrderBy(m => m.Identifiers[0].Value, StringComparer.Ordinal).ToArray();
-            var labels = same.Where(i => mentions[i].Sendable).Select(i => mentions[i].Label).Distinct().Order(StringComparer.Ordinal).ToArray();
-            if (choose is null || labels.Length == 0 || candidates.Length is < 2 or > Dilemma.Most || candidates.Any(c => c.Identifiers[0].Authority != "siren" || c.Attributes.ContainsKey(Partial)))
-                return null;
-            return Organization.Names(same.Select(i => mentions[i]), labels.Concat(candidates.Select(c => c.Label))) ? null : choose(new(labels, candidates));
         }
 
         IEnumerable<(int First, int Second)> Known(IEnumerable<(Guid First, Guid Second)> pairs) =>
