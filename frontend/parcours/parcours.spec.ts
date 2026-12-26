@@ -357,7 +357,7 @@ test("trouver le chemin entre deux personnes, chaque étape avec sa période et 
 test("lister les personnes passées par un cabinet et par le lobbying, avec leurs pièces", async ({ page }) => {
   await page.goto("/passages");
   await expect(page.getByRole("heading", { level: 1, name: "Passages entre public et privé" })).toBeVisible();
-  await page.getByRole("link", { name: "Cabinet et lobbying" }).click();
+  await page.getByRole("link", { name: "Cabinet ou Parlement, et lobbying" }).click();
   const passage = page.getByRole("article").first();
   await expect(passage.getByText("Ordre inconnu")).toBeVisible();
   await expect(passage.locator("li")).toHaveCount(2);
