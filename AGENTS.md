@@ -144,7 +144,7 @@ Ne jamais écrire une règle pour un scénario particulier. Un cas mal traité s
 
 - Rattacher chaque libellé à un référentiel : annuaire DILA pour l'État, SIRENE pour les personnes morales.
 - Deux services qui partagent un SIREN restent deux fiches, rattachées à la même personne morale.
-- Sans identifiant : candidats par similarité de nom, type et commune. Si plusieurs restent possibles, le LLM choisit parmi cinq candidats ou répond « aucun ».
+- Sans identifiant : candidats par similarité de nom, type et commune. Si plusieurs restent possibles, aucun n'est choisi : le nom reste « non identifié ». Le LLM ne sert pas à les départager (choix d'Armel du 26 décembre 2026, #640).
 - Secteur : nature juridique SIRENE. À défaut, classement du libellé par le LLM (public, privé, associatif, international), au niveau « probable ».
 
 ## Lire le Journal officiel
