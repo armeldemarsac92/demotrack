@@ -38,6 +38,9 @@ internal abstract class Source
     // La liste s'allonge chaque nuit, la dernière édition est donc toujours relue.
     internal virtual string? Keeping => null;
 
+    // Une partie de cette source est lue par le LLM : un fichier est relu quand il attend des réponses, ou quand Keeping a changé. Cette relecture remplace la précédente.
+    internal virtual bool Asks => false;
+
     // Une mention est rendue avant les faits qui la citent, une activité avant ses participants.
     internal abstract IEnumerable<Row> Read(Stream content, Edition edition);
 

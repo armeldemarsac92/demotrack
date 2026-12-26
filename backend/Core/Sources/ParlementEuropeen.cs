@@ -11,10 +11,13 @@ internal sealed class ParlementEuropeen : Source
     private const string Api = "https://data.europarl.europa.eu/api/v2/";
     private const string Format = "?format=application%2Fld%2Bjson";
     private const string Bodies = "organes";
-    private static readonly string[] Unofficial = ["NATIONAL_POLITICAL_GROUP", "INTERGROUPS"];
+    // La fiche d'un élu dit « INTERGROUPS », la liste des organes « WORKING_GROUP ».
+    private static readonly string[] Unofficial = ["NATIONAL_POLITICAL_GROUP", "INTERGROUPS", "WORKING_GROUP"];
 
     // Les réunions communes à plusieurs commissions et les parlements nationaux ne sont pas des organes où siège un eurodéputé.
     private static readonly string[] Skipped = [.. Unofficial, "COMMITTEE_PARLIAMENTARY_JOINT", "NATIONAL_CHAMBER"];
+
+    private static readonly (string, string?) International = ("secteur", "international");
 
     // Une adresse demande plusieurs numéros : le Parlement limite le nombre de requêtes, pas leur taille.
     private const int PeopleAtOnce = 50, BodiesAtOnce = 100;
@@ -70,14 +73,14 @@ internal sealed class ParlementEuropeen : Source
         var lasting = body.TryGetProperty("isVersionOf", out var whole) && whole.ValueKind == JsonValueKind.Object ? Last(whole, "id") : Last(body, "isVersionOf");
         return new OrgMention($"organe:{id}", place, $"{name}, organe {id}", name)
         {
-            Kind = "organe parlementaire", Attributes = Attributes(("type", sort), ("depuis", body.TryGetProperty("temporal", out var term) ? Text(term, "startDate") : null)),
+            Kind = "organe parlementaire", Attributes = Attributes(International, ("type", sort), ("depuis", body.TryGetProperty("temporal", out var term) ? Text(term, "startDate") : null)),
             Identifiers = [Organ(id), .. lasting is null ? [] : new[] { Organ(lasting) }, Organ($"{sort}:{name.ToLowerInvariant()}")]
         };
     }
 
     private static IEnumerable<Row> People(IEnumerable<(JsonElement Item, string Place)> people)
     {
-        var parliament = new OrgMention("parlement-europeen", "$.data", "Parlement européen", "Parlement européen") { Kind = "assemblée", Identifiers = [Dila.EuropeanParliament] };
+        var parliament = new OrgMention("parlement-europeen", "$.data", "Parlement européen", "Parlement européen") { Kind = "assemblée", Identifiers = [Dila.EuropeanParliament], Attributes = Attributes(International) };
         yield return parliament;
         var bodies = new Dictionary<string, OrgMention>(StringComparer.Ordinal);
         foreach (var (person, place) in people)
