@@ -64,8 +64,10 @@ internal static class Withdrawals
                 UNION SELECT from_id FROM {schema}.edge t WHERE kind = 'changement de nom' AND {Withdrawn};
             """);
         var removed = await ExecuteAsync($"""
-            DELETE FROM {schema}.edge t WHERE {Withdrawn};
-            -- Un renvoi entre homonymes repose sur toutes les mentions des deux fiches : le prochain calcul le rétablit s'il tient encore.
+            -- Une activité partagée s'efface aussi avec la participation de l'un des deux : sa clé commence par celle de l'activité.
+            DELETE FROM {schema}.edge t WHERE {Withdrawn} OR activity_id IS NOT NULL AND EXISTS (SELECT FROM core.withdrawal w WHERE w.source = t.source AND starts_with(w.record_key, t.record_key || ':'));
+            DELETE FROM {schema}.edge e USING {schema}.org_member t WHERE t.org_id IN (e.from_id, e.to_id) AND e.activity_id IS NOT NULL AND {Withdrawn};
+            -- Un renvoi entre homonymes, ou une activité partagée, repose sur toutes les mentions des deux fiches : le prochain calcul le rétablit s'il tient encore.
             DELETE FROM {schema}.edge e USING {schema}.person_member t WHERE t.person_id IN (e.from_id, e.to_id)
                 AND e.episode_id IS NULL AND e.claim_id IS NULL AND {Withdrawn};
             DELETE FROM {schema}.episode_evidence t WHERE {Withdrawn};
