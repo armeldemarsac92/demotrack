@@ -33,8 +33,8 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     volumes:
       - fichiers:/fichiers
-      # Les réponses vérifiées à la main : sans elles, leurs mesures restent vides.
-      - ./tests/golden:/app/tests/golden:ro
+      # Les réponses vérifiées à la main : sans elles, leurs mesures restent vides. « z » les rend lisibles sous SELinux.
+      - ./tests/golden:/app/tests/golden:ro,z
     ports:
       - "127.0.0.1:${DEMOTRACK_API_PORT:-5080}:8080"
   site:
