@@ -13,7 +13,7 @@ public sealed class ComptesTests
         var rows = Read(new ComptesSocietes(), "comptes-societes.json", "410770457");
         var years = rows.OfType<Activity>().ToArray();
         Assert.Equal(18, years.Length);
-        Assert.Equal(2022, Assert.Single(years, y => y.Status == Deposit.Cancelled).Starts!.Value!.Value.Year);
+        Assert.Equal(2022, Assert.Single(years, y => y.Status == Activity.Cancelled).Starts!.Value!.Value.Year);
         // Le nom de chaque époque est gardé.
         Assert.Equal(["E.M.G. STORES", "EMG STORES"], years.Select(y => y.Title).Distinct().Order());
         Assert.StartsWith("https://www.bodacc.fr/", years[0].Details["page"]);
