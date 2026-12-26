@@ -69,7 +69,7 @@ internal static partial class JorfCited
 
     private static IReadOnlyDictionary<string, string> Attributes(params (string Name, string? Value)[] values) => values.Where(v => v.Value is not null).ToDictionary(v => v.Name, v => v.Value!);
 
-    [GeneratedRegex(@"\A,\s*(?!(?:la )?(?:présente )?délégation\b|la même\b|les? )(?<quality>.+?)(?=,?\s+(?:(?:et|ou|ainsi que)\s+)?(?:à\s+)?(?:M\.|MM\.|Mmes?\b)|,?\s+(?:à l['’]effet|reçoi(?:t|vent)|pour\b|dans la limite|directement placée?)|\s*[;.«»]|\s*\z)", Options)]
+    [GeneratedRegex(@"\A,\s*(?!\s|(?:la )?(?:présente )?délégation\b|la même\b|les? )(?<quality>.+?)(?=,?\s+(?:(?:et|ou|ainsi que)\s+)?(?:à\s+)?(?:M\.|MM\.|Mmes?\b)|,?\s+(?:à l['’]effet|reçoi(?:t|vent)|pour\b|dans la limite|directement placée?)|\s*[;.«»]|\s*\z)", Options)]
     private static partial Regex Quality();
 
     [GeneratedRegex(@"\b(?<civility>M\.|Mme)\s+(?:[^,;.]{0,40}\s)?\z", Options)]
