@@ -167,14 +167,15 @@ public sealed class ApiTests
             await db.ExecuteAsync("""
                 INSERT INTO core.org_mention (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, label)
                     SELECT '00000000-0000-0000-0000-0000000000c1', source, 'citation', content_hash, document_id, 'ligne 9', excerpt, first_seen, last_seen, label FROM core.org_mention WHERE label = 'Service A' LIMIT 1;
-                UPDATE core.org_mention SET identifiers = '[{"authority": "siren", "value": "123456789"}, {"authority": "dila", "value": "d1"}]', first_seen = '2020-01-01', last_seen = '2021-01-01' WHERE label = 'Service A' AND record_key <> 'citation';
+                UPDATE core.org_mention SET identifiers = '[{"authority": "siren", "value": "123456789"}, {"authority": "dila", "value": "d1"}]', attributes = '{"nature_juridique": "7344"}', first_seen = '2020-01-01', last_seen = '2021-01-01' WHERE label = 'Service A' AND record_key <> 'citation';
                 """);
         await site.Fixture.BuildAsync();
         var id = (await site.GetAsync($"recherche?type=organisme&q={Uri.EscapeDataString("Service A")}")).GetProperty("data")[0].GetProperty("id").GetString();
         var organization = (await site.GetAsync($"organismes/{id}")).GetProperty("data");
+        Assert.Equal(("public", "d’après sa forme juridique"), (organization.GetProperty("sector").GetString(), organization.GetProperty("sectorReason").GetString()));
         var listed = organization.GetProperty("listed");
         Assert.Equal(("2020-01-01", "2021-01-01"), (listed.GetProperty("from").GetString(), listed.GetProperty("to").GetString()));
-        foreach (var proof in listed.GetProperty("proofs").EnumerateArray().Append(organization.GetProperty("sirenProof")))
+        foreach (var proof in listed.GetProperty("proofs").EnumerateArray().Append(organization.GetProperty("sirenProof")).Append(organization.GetProperty("sectorProof")))
         {
             var evidence = (await site.GetAsync($"preuves/{proof.GetString()}")).GetProperty("data");
             Assert.Equal(("123456789", id), (evidence.GetProperty("listing").GetProperty("siren").GetString(), evidence.GetProperty("listing").GetProperty("organization").GetProperty("id").GetString()));
@@ -243,11 +244,32 @@ public sealed class ApiTests
         Assert.Empty(await CastAsync($"de={year + 30}"));
         Assert.Empty(await CastAsync("q=introuvable"));
 
+        // Le groupe est celui du jour du scrutin, et seulement si une date l'établit.
+        var day = DateOnly.Parse(ballot.GetProperty("date").GetProperty("on").GetString()!);
+        Assert.Null(await GroupAsync(null, null));
+        Assert.Null(await GroupAsync(day.AddDays(1), null));
+        Assert.Null(await GroupAsync(day.AddYears(-1), day.AddDays(-1)));
+        Assert.Null(await GroupAsync(day.AddYears(-1), null, "commission"));
+        Assert.NotNull(await GroupAsync(day.AddYears(-1), day));
+        Assert.NotNull(await GroupAsync(day, null));
+        var proof = (await site.GetAsync("scrutins/VTANR5L17V10349")).GetProperty("data").GetProperty("votes").EnumerateArray().Single(v => v.GetProperty("group").ValueKind == JsonValueKind.Object).GetProperty("group").GetProperty("proof").GetGuid();
+        Assert.Equal(JsonValueKind.Object, (await site.GetAsync($"preuves/{proof}")).GetProperty("data").ValueKind);
+
         // Un votant sans nom ne fait pas vivre une fiche à lui seul.
         await Withdrawals.WithdrawAsync(site.Fixture.Database.Source, "essai", "1", "Demande reçue.", site.Fixture.Clock.Now, default);
         Assert.Empty(Voters((await site.GetAsync("scrutins/VTANR5L17V10349")).GetProperty("data")));
         Assert.Equal(["Jean Exemple"], await site.Fixture.ReadAsync<string>("SELECT name FROM live.person"));
 
+        async Task<string?> GroupAsync(DateOnly? start, DateOnly? end, string type = Assemblee.Group)
+        {
+            await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+                await db.ExecuteAsync($"UPDATE core.org_mention SET attributes = jsonb_build_object('type', '{type}'); UPDATE live.episode SET kind = 'fonction parlementaire', starts_on = {Sql(start)}, ends_on = {Sql(end)}");
+            var vote = (await site.GetAsync("scrutins/VTANR5L17V10349")).GetProperty("data").GetProperty("votes").EnumerateArray().Single(v => v.GetProperty("person").ValueKind == JsonValueKind.Object);
+            var cast = (await CastAsync("")).Single(v => v.GetProperty("key").GetString() == "VTANR5L17V10349");
+            Assert.Equal(vote.GetProperty("group").ToString(), cast.GetProperty("group").ToString());
+            return vote.GetProperty("group") is { ValueKind: JsonValueKind.Object } group ? group.GetProperty("name").GetString() : null;
+        }
+        static string Sql(DateOnly? on) => on is { } known ? $"'{known:yyyy-MM-dd}'" : "NULL";
         async Task<JsonElement[]> CastAsync(string query) => [.. (await site.GetAsync($"personnes/{person}/votes?{query}")).GetProperty("data").GetProperty("items").EnumerateArray()];
         static string[] Voters(JsonElement ballot) => [.. ballot.GetProperty("votes").EnumerateArray().Select(v => v.GetProperty("person")).Where(p => p.ValueKind == JsonValueKind.Object).Select(p => p.GetProperty("name").GetString()!)];
     }
@@ -264,6 +286,9 @@ public sealed class ApiTests
         await site.Fixture.BuildAsync();
         var id = (await site.GetAsync("recherche?type=personne&q=fictive")).GetProperty("data")[0].GetProperty("id").GetString();
         Assert.Equal(("Amendement n° CE198", "Adopté", 1, 0), await ShowAsync());
+
+        foreach (var (outcome, count) in new[] { ("Adopté", 1), ("Rejeté", 0) })
+            Assert.Equal(count, (await site.GetAsync($"personnes/{id}/amendements?sort={Uri.EscapeDataString(outcome)}")).GetProperty("data").GetProperty("authored").GetInt32());
 
         // L'article visé se cherche aussi : « APRÈS ART. 22 ».
         foreach (var (words, count) in new[] { ("art 22", 1), ("article 7", 0) })
@@ -303,6 +328,9 @@ public sealed class ApiTests
             var shown = (await site.GetAsync($"personnes/{id}/amendements")).GetProperty("data");
             var item = Assert.Single(shown.GetProperty("items").EnumerateArray());
             Assert.NotEqual("", item.GetProperty("bill").GetString());
+            var piece = (await site.GetAsync($"preuves/{item.GetProperty("id").GetString()}")).GetProperty("data");
+            Assert.Equal((url, 64, "Amendement n° CE198"), (piece.GetProperty("file").GetString(), piece.GetProperty("sha256").GetString()!.Length, piece.GetProperty("activity").GetProperty("title").GetString()));
+            Assert.NotEqual("", piece.GetProperty("proof").GetProperty("locator").GetString());
             return (item.GetProperty("title").GetString()!, item.GetProperty("status").GetString()!, shown.GetProperty("authored").GetInt32(), shown.GetProperty("cosigned").GetInt32());
         }
         async Task DeliverAsync(DateOnly date, string status, string author = "PA2940")
@@ -335,6 +363,15 @@ public sealed class ApiTests
         Assert.Equal((2, 0), (shown.GetProperty("awarded").GetInt32(), shown.GetProperty("won").GetInt32()));
         Assert.Equal([2, 2], shown.GetProperty("items").EnumerateArray().Select(c => c.GetProperty("changes").GetArrayLength()));
         Assert.Equal("SIRET 32851809700030", shown.GetProperty("items")[0].GetProperty("holders")[0].GetProperty("number").GetString());
+        // Chaque marché ouvre son propre fichier, et non le dernier de la source.
+        foreach (var item in shown.GetProperty("items").EnumerateArray())
+        {
+            var piece = (await site.GetAsync($"preuves/{item.GetProperty("id").GetString()}")).GetProperty("data");
+            var expected = Assert.Single(await site.Fixture.ReadAsync<string>($"SELECT d.url || ' ' || d.sha256 || ' ' || a.locator || ' ' || a.excerpt FROM core.activity a JOIN core.document d ON d.id = a.document_id WHERE a.id = '{item.GetProperty("id").GetString()}'"));
+            Assert.Equal(expected, $"{piece.GetProperty("file").GetString()} {piece.GetProperty("sha256").GetString()} {piece.GetProperty("proof").GetProperty("locator").GetString()} {piece.GetProperty("proof").GetProperty("excerpt").GetString()}");
+            Assert.Equal(item.GetProperty("subject").GetString(), piece.GetProperty("activity").GetProperty("title").GetString());
+        }
+        Assert.Equal(2, (await site.Fixture.ReadAsync<int>("SELECT count(DISTINCT document_id)::int FROM core.activity WHERE source = 'marches'"))[0]);
         // Chaque marché compte dans une année. Une date impossible, comme l'an 204, a sa propre ligne, en dernier.
         var amounts = shown.GetProperty("items").EnumerateArray().Select(c => c.GetProperty("amount").GetDecimal()).Order().ToArray();
         Assert.Equal(2, shown.GetProperty("years").EnumerateArray().Sum(y => y.GetProperty("count").GetInt32()));
@@ -384,15 +421,6 @@ public sealed class ApiTests
             Assert.Equal((url, 64), (Assert.Single(accounts.GetProperty("files").EnumerateArray()).GetProperty("file").GetString(), accounts.GetProperty("files")[0].GetProperty("sha256").GetString()!.Length));
             return [.. accounts.GetProperty("items").EnumerateArray().Select(a => a.GetProperty("closed").GetProperty("on").GetString())];
         }
-    }
-
-    private sealed class Copy(Source reader, RemoteFile file) : Source
-    {
-        internal override string Name => reader.Name;
-        internal override string License => reader.License;
-        internal override int ReaderVersion => reader.ReaderVersion;
-        internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) => Task.FromResult<IReadOnlyList<RemoteFile>>([file]);
-        internal override IEnumerable<Row> Read(Stream content, Edition edition) => reader.Read(content, edition);
     }
 
     [Fact]

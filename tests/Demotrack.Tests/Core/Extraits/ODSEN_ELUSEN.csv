@@ -1,0 +1,20 @@
+% Requête :select s.senmat as "Matricule", s.quacod as "Qualité", s.sennomuse as "Nom usuel", s.senprenomuse as "Prénom usuel", s.etasencod as "État Sénateur",
+%   es.eluid as "Identifiant mandat", 
+%   es.eludatelu as "Date d'élection", es.eludatdeb as "Date de début de mandat", es.eluanndeb as "Année de début de mandat", edm.ETADEBMANLIC as "Motif début de mandat",
+%   es.eludatfin as "Date de fin de mandat", es.eluannfin as "Année de fin de mandat", efm.ETAFINMANLIC as "Motif fin de mandat",
+%   es.evelil as "Commentaire"
+% from senateurs.sen s
+% inner join senateurs.elusen es ON s.senmat = es.senmat
+% inner join senateurs.etadebman edm on es.ETADEBMANCOD = edm.ETADEBMANCOD
+% inner join senateurs.etafinman efm on es.etafinmancod = efm.etafinmancod
+% where s.etasencod in ('ACTIF', 'ANCIEN') and es.TEMVALCOD <> 'FUTUR'
+% order by s.sennomuse, s.senprenomuse, s.senmat, es.eluid
+% Aucun paramètre
+% 3735 ligne(s) de résultat
+Matricule,Qualité,Nom usuel,Prénom usuel,État Sénateur,Identifiant mandat,Date d'élection,Date de début de mandat,Année de début de mandat,Motif début de mandat,Date de fin de mandat,Année de fin de mandat,Motif fin de mandat,Commentaire
+04033B,M.,Retailleau,Bruno,ACTIF,10759,2004-09-26 00:00:00.0,2004-10-01 00:00:00.0,,Election,2014-09-30 00:00:00.0,,Fin de mandat,
+04033B,M.,Retailleau,Bruno,ACTIF,14085,2014-09-28 00:00:00.0,2014-10-01 00:00:00.0,,Renouvellement,2020-09-30 00:00:00.0,,Fin de mandat,
+04033B,M.,Retailleau,Bruno,ACTIF,51908,2020-09-27 00:00:00.0,2020-10-01 00:00:00.0,,Renouvellement 2,2024-10-21 00:00:00.0,2024,De droit (membre du Gouvernement),
+04033B,M.,Retailleau,Bruno,ACTIF,54842,2025-11-13 00:00:00.0,2025-11-13 00:00:00.0,,Reprise suite à fin fon. membre Gvt,2026-09-30 00:00:00.0,,Fin de mandat,
+04033B,M.,Retailleau,Bruno,ACTIF,55046,2026-09-27 00:00:00.0,2026-10-01 00:00:00.0,,Renouvellement 1,,,En Cours,
+20136B,M.,Tabarot,Philippe,ANCIEN,51966,2020-09-27 00:00:00.0,2020-10-01 00:00:00.0,,Election,2025-01-23 00:00:00.0,2025,De droit (membre du Gouvernement),

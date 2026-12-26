@@ -20,6 +20,19 @@ public sealed class ScrutinsSenatTests
         Assert.Equal((201, 124, 15), (named["pour"], named["contre"], named["abstention"]));
     }
 
+    // « pour 2027 » est le titre de deux lois : l'intitulé complet les distingue.
+    [Fact]
+    public void ABallotIsTiedToTheOnlyLawItsTitleQuotes()
+    {
+        Assert.Equal("plfss2027", Rows.OfType<Activity>().Single(a => a.Key == "senat-2026-118").Details[DossiersLegislatifs.Key]);
+        Assert.Equal("pjlf2025", Rows.OfType<Activity>().Single(a => a.Key == "senat-2024-93").Details[DossiersLegislatifs.Key]);
+        // Deux lois du même intitulé : aucun lien.
+        var text = Encoding.UTF8.GetString(Extrait.Bytes("dosleg.sql"));
+        var twin = text.Split('\n').Single(l => l.Contains("\tpjlf2025", StringComparison.Ordinal));
+        var rows = new ScrutinsSenat().Read(Extrait.ZipOf("dosleg.sql", text.Replace(twin, $"{twin}\n{twin.Replace("pjlf2025", "pjl24-999", StringComparison.Ordinal)}", StringComparison.Ordinal)), new("dosleg", "https://exemple.test", new(2026, 12, 24)));
+        Assert.False(rows.OfType<Activity>().Single(a => a.Key == "senat-2024-93").Details.ContainsKey(DossiersLegislatifs.Key));
+    }
+
     // Le Sénat annonce ici une voix pour de moins que la liste, et une contre de plus : les deux comptes sont gardés.
     [Fact]
     public void AGapBetweenTheResultAndTheNamesIsKept()

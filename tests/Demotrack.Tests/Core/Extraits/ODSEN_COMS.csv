@@ -1,0 +1,57 @@
+% Requête :select s.senmat as "Matricule", s.quacod as "Qualité", s.sennomuse as "Nom usuel", s.senprenomuse as "Prénom usuel", s.etasencod as "État Sénateur",
+% c.COMLIBAMELI as "Nom commission", typ.TYPORGLIB as "Type commission", mc.MEMCOMID as "Id d'appartenance",  mc.MEMCOMDATDEB as "Début d'appartenance", mc.memcomdatfin as "Fin d'appartenance",
+% fmc.FONMEMCOMID as "Id de fonction",
+% fmc.FONMEMCOMDATDEB as "Début de fonction", fmc.FONMEMCOMDATFIN as "Fin de fonction",
+% fc.FONCOMLIB as "Fonction"
+% from senateurs.sen s
+% inner join senateurs.memcom mc ON s.senmat = mc.senmat
+% inner join senateurs.com c on mc.ORGCOD = c.ORGCOD
+% inner join senateurs.fonmemcom fmc on mc.MEMCOMID = fmc.memcomid
+% inner join senateurs.foncom fc on fmc.FONCOMCOD = fc.FONCOMCOD
+% inner join senateurs.typorg typ on c.TYPORGCOD = typ.TYPORGCOD
+% where s.etasencod in ('ACTIF', 'ANCIEN') 
+% order by s.sennomuse, s.senprenomuse, s.senmat, mc.MEMCOMDATDEB, fmc.fonmemcomdatdeb
+% Aucun paramètre
+% 21492 ligne(s) de résultat
+Matricule,Qualité,Nom usuel,Prénom usuel,État Sénateur,Nom commission,Type commission,Id d'appartenance,Début d'appartenance,Fin d'appartenance,Id de fonction,Début de fonction,Fin de fonction,Fonction
+04033B,M.,Retailleau,Bruno,ACTIF,Aucune,Commission permanente,2429,2004-10-01 00:00:00.0,2004-10-06 00:00:00.0,3281,2004-10-01 00:00:00.0,2004-10-06 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,commission de l'économie,Commission permanente,2532,2004-10-06 00:00:00.0,2012-02-20 00:00:00.0,3383,2004-10-06 00:00:00.0,2008-10-07 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,commission de l'économie,Commission permanente,2532,2004-10-06 00:00:00.0,2012-02-20 00:00:00.0,5356,2008-10-08 00:00:00.0,2011-09-30 00:00:00.0,Secrétaire
+04033B,M.,Retailleau,Bruno,ACTIF,commission de l'économie,Commission permanente,2532,2004-10-06 00:00:00.0,2012-02-20 00:00:00.0,9717,2011-10-01 00:00:00.0,2012-02-20 00:00:00.0,Secrétaire
+04033B,M.,Retailleau,Bruno,ACTIF,,Commission mixte paritaire,3542,2007-02-01 00:00:00.0,2007-02-13 00:00:00.0,4460,2007-02-01 00:00:00.0,2007-02-13 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,Commission spéciale,Commission spéciale,3668,2007-07-05 00:00:00.0,2007-08-02 00:00:00.0,4586,2007-07-05 00:00:00.0,2007-08-02 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,,Commission mixte paritaire,3846,2007-12-14 00:00:00.0,2007-12-18 00:00:00.0,4761,2007-12-14 00:00:00.0,2007-12-18 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,Commission spéciale modernisation de l'économie,Commission spéciale,4013,2008-06-18 00:00:00.0,2008-07-23 00:00:00.0,4925,2008-06-18 00:00:00.0,2008-07-23 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,,Commission mixte paritaire,4064,2008-07-10 00:00:00.0,2008-07-17 00:00:00.0,4979,2008-07-10 00:00:00.0,2008-07-17 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,Mission temporaire collectivités territoriales,Mission commune,6455,2008-10-15 00:00:00.0,2009-06-30 00:00:00.0,7884,2008-10-15 00:00:00.0,2009-06-30 00:00:00.0,Secrétaire
+04033B,M.,Retailleau,Bruno,ACTIF,,Commission mixte paritaire,6550,2009-01-21 00:00:00.0,2009-01-28 00:00:00.0,7982,2009-01-21 00:00:00.0,2009-01-28 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,,Commission mixte paritaire,6712,2009-04-02 00:00:00.0,2009-04-07 00:00:00.0,8138,2009-04-02 00:00:00.0,2009-04-07 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,,Commission mixte paritaire,7127,2009-12-22 00:00:00.0,,8575,2009-12-22 00:00:00.0,, 
+04033B,M.,Retailleau,Bruno,ACTIF,Mission commune d'information sur les conséquences de la tempête Xynthia,Mission commune d'information ,7234,2010-03-30 00:00:00.0,2010-07-09 00:00:00.0,8706,2010-03-30 00:00:00.0,2010-03-30 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,Mission commune d'information sur les conséquences de la tempête Xynthia,Mission commune d'information ,7234,2010-03-30 00:00:00.0,2010-07-09 00:00:00.0,8724,2010-03-31 00:00:00.0,2010-07-09 00:00:00.0,Président
+04033B,M.,Retailleau,Bruno,ACTIF,,Commission mixte paritaire,7708,2011-02-10 00:00:00.0,,9210,2011-02-10 00:00:00.0,, 
+04033B,M.,Retailleau,Bruno,ACTIF,commission des affaires économiques,Commission permanente,8742,2012-02-21 00:00:00.0,2014-10-07 00:00:00.0,10390,2012-02-21 00:00:00.0,2014-10-07 00:00:00.0,Secrétaire
+04033B,M.,Retailleau,Bruno,ACTIF,Mission commune d'information sur le nouveau rôle et la nouvelle stratégie pour l'UE dans la gouvernance de l'internet,Mission commune d'information ,9716,2013-11-19 00:00:00.0,2014-09-30 00:00:00.0,11490,2013-11-19 00:00:00.0,2014-09-30 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,"Commission spéciale Délimitation des régions, élections régionales et départementales et calendrier électoral",Commission spéciale,9953,2014-06-18 00:00:00.0,2015-01-17 00:00:00.0,11770,2014-06-18 00:00:00.0,2015-01-17 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,commission de la culture,Commission permanente,10193,2014-10-08 00:00:00.0,2023-10-01 00:00:00.0,12025,2014-10-08 00:00:00.0,2017-10-03 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,commission de la culture,Commission permanente,10193,2014-10-08 00:00:00.0,2023-10-01 00:00:00.0,15835,2017-10-04 00:00:00.0,2023-10-01 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,,Commission mixte paritaire,11630,2015-09-08 00:00:00.0,,13774,2015-09-08 00:00:00.0,, 
+04033B,M.,Retailleau,Bruno,ACTIF,Aucune,Commission permanente,18281,2023-10-02 00:00:00.0,2023-10-03 00:00:00.0,21961,2023-10-02 00:00:00.0,2023-10-03 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,commission de la culture,Commission permanente,18565,2023-10-04 00:00:00.0,2024-10-21 00:00:00.0,22245,2023-10-04 00:00:00.0,2024-10-21 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,IMMI,Commission mixte paritaire,19124,2023-12-18 00:00:00.0,2023-12-19 00:00:00.0,23012,2023-12-18 00:00:00.0,2023-12-19 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,Aucune,Commission permanente,21375,2025-11-13 00:00:00.0,2025-11-13 00:00:00.0,25588,2025-11-13 00:00:00.0,2025-11-13 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,commission de la culture,Commission permanente,21379,2025-11-14 00:00:00.0,2026-09-30 00:00:00.0,25594,2025-11-14 00:00:00.0,2026-09-30 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,Aucune,Commission permanente,22050,2026-10-01 00:00:00.0,2026-10-05 00:00:00.0,26420,2026-10-01 00:00:00.0,2026-10-05 00:00:00.0, 
+04033B,M.,Retailleau,Bruno,ACTIF,commission des affaires étrangères,Commission permanente,22630,2026-10-06 00:00:00.0,,27000,2026-10-06 00:00:00.0,, 
+20136B,M.,Tabarot,Philippe,ANCIEN,Aucune,Commission permanente,15947,2020-10-01 00:00:00.0,2020-10-05 00:00:00.0,18922,2020-10-01 00:00:00.0,2020-10-05 00:00:00.0, 
+20136B,M.,Tabarot,Philippe,ANCIEN,commission de l'aménagement du territoire et du développement durable,Commission permanente,16064,2020-10-06 00:00:00.0,2023-10-01 00:00:00.0,19127,2020-10-06 00:00:00.0,2023-10-01 00:00:00.0, 
+20136B,M.,Tabarot,Philippe,ANCIEN,CLIM,Commission mixte paritaire,18908,2021-07-12 00:00:00.0,2021-07-13 00:00:00.0,22752,2021-07-12 00:00:00.0,2021-07-13 00:00:00.0,Rapporteur
+20136B,M.,Tabarot,Philippe,ANCIEN,PENR,Commission mixte paritaire,17863,2023-01-24 00:00:00.0,2023-01-25 00:00:00.0,21541,2023-01-24 00:00:00.0,2023-01-25 00:00:00.0, 
+20136B,M.,Tabarot,Philippe,ANCIEN,Aucune,Commission permanente,18166,2023-10-02 00:00:00.0,2023-10-03 00:00:00.0,21846,2023-10-02 00:00:00.0,2023-10-03 00:00:00.0, 
+20136B,M.,Tabarot,Philippe,ANCIEN,commission de l'aménagement du territoire et du développement durable,Commission permanente,18484,2023-10-04 00:00:00.0,2025-01-23 00:00:00.0,22164,2023-10-04 00:00:00.0,2024-11-12 00:00:00.0, 
+20136B,M.,Tabarot,Philippe,ANCIEN,commission de l'aménagement du territoire et du développement durable,Commission permanente,18484,2023-10-04 00:00:00.0,2025-01-23 00:00:00.0,23953,2024-11-13 00:00:00.0,2025-01-23 00:00:00.0,Premier Vice-Président
+20136B,M.,Tabarot,Philippe,ANCIEN,SER,Commission mixte paritaire,18984,2023-11-07 00:00:00.0,2023-11-09 00:00:00.0,22830,2023-11-07 00:00:00.0,2023-11-08 00:00:00.0, 
+20136B,M.,Tabarot,Philippe,ANCIEN,SER,Commission mixte paritaire,18984,2023-11-07 00:00:00.0,2023-11-09 00:00:00.0,22868,2023-11-09 00:00:00.0,2023-11-09 00:00:00.0,Rapporteur
+20136B,M.,Tabarot,Philippe,ANCIEN,RATP,Commission mixte paritaire,19158,2023-12-06 00:00:00.0,2023-12-07 00:00:00.0,23046,2023-12-06 00:00:00.0,2023-12-07 00:00:00.0, 
+20136B,M.,Tabarot,Philippe,ANCIEN,ARTI,Commission mixte paritaire,19685,2024-03-07 00:00:00.0,2024-04-04 00:00:00.0,23668,2024-03-07 00:00:00.0,2024-04-04 00:00:00.0, 
+20136B,M.,Tabarot,Philippe,ANCIEN,NUCL,Commission mixte paritaire,19671,2024-03-07 00:00:00.0,2024-04-04 00:00:00.0,23651,2024-03-07 00:00:00.0,2024-04-04 00:00:00.0, 

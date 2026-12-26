@@ -29,6 +29,7 @@ export default async function BallotPage(props: Props) {
         <div className="overline"><Vote size={18} aria-hidden="true" /> {capital(ballot.type ?? "scrutin")}</div>
         <h1>Scrutin n° {ballot.number}{ballot.date && ` du ${showDate(ballot.date)}`}</h1>
         <p>{capital(ballot.title)}</p>
+        {ballot.bill && <p>Texte : <Link className="text-link" href={`/textes/${ballot.bill.key}`}>{capital(ballot.bill.title)}</Link></p>}
         {ballot.outcome && <p><strong>{capital(ballot.outcome)}</strong></p>}
       </header>
       {!ballot.everyVoteNamed && <p className="explain">Pour ce scrutin, la source ne nomme que les députés en désaccord avec leur groupe. Les autres votes n’apparaissent pas ici.</p>}
@@ -49,6 +50,7 @@ export default async function BallotPage(props: Props) {
                 {ballot.votes.filter((vote) => vote.position === tally.position).map((vote) => (
                   <li key={vote.official}>
                     {vote.person ? <Link className="text-link" href={`/personnes/${vote.person.id}`} prefetch={false}>{vote.person.name}</Link> : <>Votant n° {vote.official}, sans fiche</>}
+                    {vote.group && <p className="note">Groupe ce jour-là : <Link className="text-link" href={`/organisations/${vote.group.id}`} prefetch={false}>{vote.group.name}</Link> <Link className="text-link" href={`/preuves/${vote.group.proof}`} prefetch={false}>Pièce<span className="visually-hidden"> : groupe {vote.group.name}</span></Link></p>}
                     {vote.note && <p className="note">{capital(vote.note)}</p>}
                   </li>
                 ))}
