@@ -44,7 +44,7 @@ internal static class Database
                 AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = c.oid AND attname = 'years')
             """, transaction: transaction, cancellationToken: token)))
             await connection.ExecuteAsync(new CommandDefinition(
-                $"ALTER TABLE {schema}.edge ADD COLUMN IF NOT EXISTS activity_id uuid, ADD COLUMN IF NOT EXISTS recent uuid[], ADD COLUMN IF NOT EXISTS shared integer, ADD COLUMN IF NOT EXISTS from_roles text[], ADD COLUMN IF NOT EXISTS to_roles text[], ADD COLUMN IF NOT EXISTS level text, ADD COLUMN IF NOT EXISTS from_crowded boolean NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS to_crowded boolean NOT NULL DEFAULT false, ADD COLUMN counts integer[], ADD COLUMN years integer[] NOT NULL DEFAULT '{{}}'; {Edges.Crowds(schema)}; DROP TABLE crowd", transaction: transaction, cancellationToken: token));
+                $"ALTER TABLE {schema}.edge ADD COLUMN IF NOT EXISTS activity_id uuid, ADD COLUMN IF NOT EXISTS recent uuid[], ADD COLUMN IF NOT EXISTS shared integer, ADD COLUMN IF NOT EXISTS from_roles text[], ADD COLUMN IF NOT EXISTS to_roles text[], ADD COLUMN IF NOT EXISTS level text, ADD COLUMN IF NOT EXISTS from_crowded boolean NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS to_crowded boolean NOT NULL DEFAULT false, ADD COLUMN counts integer[], ADD COLUMN years integer[] NOT NULL DEFAULT '{{}}'; UPDATE {schema}.edge SET recent = coalesce(recent, ARRAY[activity_id]), counts = ARRAY[shared], years = ARRAY[0] WHERE activity_id IS NOT NULL; {Edges.Crowds(schema)}; DROP TABLE crowd", transaction: transaction, cancellationToken: token));
         await transaction.CommitAsync(token);
     }
 
