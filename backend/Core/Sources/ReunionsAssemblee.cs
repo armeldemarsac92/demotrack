@@ -4,7 +4,8 @@ using Demotrack.Core.Reading;
 
 namespace Demotrack.Core.Sources;
 
-// Les réunions de commission et les séances de l'Assemblée depuis la XIVe législature, avec leur ordre du jour.
+// Les réunions de commission et les séances de l'Assemblée depuis juin 2017, avec leur ordre du jour.
+// Le fichier de la XIVe législature n'est pas lu : il ne contient que des groupes d'études et des réunions déjà présentes dans celui de la XVe.
 // La liste des présents, excusés et absents n'est gardée que si l'Assemblée la publie. Ne pas voter n'est pas être absent : les scrutins ne servent jamais ici.
 internal sealed class ReunionsAssemblee : Source
 {
@@ -21,7 +22,7 @@ internal sealed class ReunionsAssemblee : Source
         const string folder = "https://data.assemblee-nationale.fr/static/openData/repository/";
         return Task.FromResult<IReadOnlyList<RemoteFile>>(
         [
-            new("14", folder + "14/vp/reunions/Agenda_XIV.json.zip", Archived: true), new("15", folder + "15/vp/reunions/Agenda_XV.json.zip", Archived: true),
+            new("15", folder + "15/vp/reunions/Agenda_XV.json.zip", Archived: true),
             new("16", folder + "16/vp/reunions/Agenda.json.zip", Archived: true), new("17", folder + "17/vp/reunions/Agenda.json.zip")
         ]);
     }
@@ -40,11 +41,8 @@ internal sealed class ReunionsAssemblee : Source
         foreach (var entry in zip.Entries.Where(e => e.Name.EndsWith(".json", StringComparison.Ordinal)))
         {
             using var json = Parse(entry);
-            // La XIVe législature tient dans un seul fichier, les suivantes ont un fichier par réunion.
-            var meetings = Assemblee.Child(json.RootElement, "reunions", "reunion") ?? Assemblee.Child(json.RootElement, "reunion");
-            foreach (var (meeting, _) in Assemblee.Each(meetings, ""))
-                foreach (var row in ReadMeeting(meeting, entry.FullName, members, bodies))
-                    yield return row;
+            foreach (var row in ReadMeeting(Assemblee.Child(json.RootElement, "reunion") ?? default, entry.FullName, members, bodies))
+                yield return row;
         }
     }
 
@@ -55,35 +53,35 @@ internal sealed class ReunionsAssemblee : Source
             yield return new Rejection(file, file, "réunion sans date ou sans état");
             yield break;
         }
-        // « IDS » : une séance. Les groupes d'études et les réunions sans organe ne sont pas des réunions de commission.
-        var sitting = id.Contains("IDS", StringComparison.Ordinal);
-        if (Text(meeting, "organeReuniRef") is not { } body && !sitting || Text(meeting, "@xsi:type") == "reunionInitParlementaire_type")
+        // Une réunion à l'initiative d'un parlementaire n'est pas celle d'un organe de l'Assemblée.
+        if (Text(meeting, "@xsi:type") is not ("seance_type" or "reunionCommission_type") || Text(meeting, "organeReuniRef") is not { } body)
             yield break;
-        body = Text(meeting, "organeReuniRef");
+        var sitting = Text(meeting, "@xsi:type") == "seance_type";
         var agenda = Assemblee.Each(Assemblee.Child(meeting, "ODJ", "convocationODJ", "item"), "").Select(i => i.Item.ToString().Trim())
             .Concat(Assemblee.Each(Assemblee.Child(meeting, "ODJ", "pointsODJ", "pointODJ"), "").Select(p => Text(p.Item, "objet"))).OfType<string>().Where(t => t.Length > 0).Distinct().ToArray();
-        // Une réunion annulée n'a ni présents ni absents.
-        var attendance = status != Held ? [] : Assemblee.Each(Assemblee.Child(meeting, "participants", "participantsInternes", "participantInterne"), "").Select(p => p.Item).ToArray();
+        // Une réunion annulée n'a ni présents ni absents. Une liste où personne n'est présent n'a pas été remplie : elle ne dit rien.
+        var listed = Assemblee.Each(Assemblee.Child(meeting, "participants", "participantsInternes", "participantInterne"), "").Select(p => (Actor: Text(p.Item, "acteurRef"), Presence: Text(p.Item, "presence"))).ToArray();
+        var published = status == Held && listed.Any(p => p.Presence == Present);
+        // Un député de deux commissions réunies ensemble y figure deux fois. Présent pour l'une, il l'est.
+        var attendance = published ? listed.GroupBy(p => p.Actor).Select(g => (Actor: g.Key, Presence: new[] { Present, Excused, Absent }.FirstOrDefault(s => g.Any(p => p.Presence == s)))) : [];
         var locator = $"{file}, {id}";
         var title = agenda.FirstOrDefault() ?? (sitting ? "Séance publique" : "Réunion sans ordre du jour publié");
         var activity = new Activity(id, locator, $"{(sitting ? "Séance" : "Réunion")} du {start[..10]} ({status}) : {string.Join(" ; ", agenda)}", Kind, title)
         {
             Starts = SourceDate.Parse(start), Status = status,
-            Details = Attributes((Type, sitting ? Sitting : Committee), (List, attendance.Length > 0 ? Published : null), (Agenda, string.Join('\n', agenda)), ("compte_rendu", Text(meeting, "compteRenduRef")))
+            Details = Attributes((Type, sitting ? Sitting : Committee), (List, published ? Published : null), (Agenda, string.Join('\n', agenda)), ("compte_rendu", Text(meeting, "compteRenduRef")))
         };
         yield return activity;
-        if (body is not null)
+        // Le fichier ne nomme ni l'organe ni les députés : ils sont reliés par leur identifiant officiel.
+        if (!bodies.TryGetValue(body, out var organ))
         {
-            if (!bodies.TryGetValue(body, out var organ))
-            {
-                bodies.Add(body, organ = new($"organe:{body}", locator, body, "") { Identifiers = [new("assemblee:organe", body)] });
-                yield return organ;
-            }
-            yield return new Participation($"{id}:{body}", locator, Body, activity, Body) { Org = organ };
+            bodies.Add(body, organ = new($"organe:{body}", locator, body, "") { Identifiers = [new("assemblee:organe", body)] });
+            yield return organ;
         }
-        foreach (var listed in attendance)
+        yield return new Participation($"{id}:{body}", locator, Body, activity, Body) { Org = organ };
+        foreach (var (actor, presence) in attendance)
         {
-            if (Text(listed, "acteurRef") is not { } actor || Text(listed, "presence") is not (Present or Excused or Absent) || Text(listed, "presence") is not { } presence)
+            if (actor is null || presence is null)
             {
                 yield return new Rejection(id, file, "présence sans identifiant ou sans valeur");
                 continue;

@@ -29,12 +29,12 @@ export default async function PresencesPage(props: Props) {
 
   return (
     <section className="narrow" aria-labelledby="presences">
-      <h2 id="presences">Présences en commission</h2>
+      <h2 id="presences">Présences aux réunions</h2>
       <p>D’après les listes que l’Assemblée publie. Un député absent peut être retenu par une autre réunion ou par la séance.</p>
       <ListFilters action={base} label="Sujet de la réunion" {...filters} />
       <p role="status"><strong>{count(presences.present)} présent, {count(presences.excused)} excusé, {count(presences.absent)} absent</strong> sur {count(presences.total)} réunion{presences.total > 1 && "s"}</p>
       {presences.held > 0 && (
-        <p className="note">Sur la même période, ces commissions ont tenu {count(presences.held)} réunion{presences.held > 1 && "s"}. La liste est publiée pour {count(presences.listed)}, soit {Math.round((100 * presences.listed) / presences.held)} %.</p>
+        <p className="note">Sur la même période, ces commissions et groupes ont tenu {count(presences.held)} réunion{presences.held > 1 && "s"}. La liste est publiée pour {count(presences.listed)}, soit {Math.round((100 * presences.listed) / presences.held)} %.</p>
       )}
       {presences.items.length > 0 ? (
         <ul className="hierarchy">
