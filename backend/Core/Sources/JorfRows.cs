@@ -44,9 +44,11 @@ internal static partial class JorfRows
                 Civility = measure.Civility, Attributes = Attributes([("qualité", measure.Quality), ("fonction_précédente", measure.Previous), .. context])
             };
             yield return person;
-            var organization = measure.Organization is null ? null : new OrgMention(key, locator, excerpt, measure.Organization)
+            // Un membre du Gouvernement : son ministère a le nom de sa fonction.
+            var portfolio = measure.Organization is null || measure.Deduced ? JorfPowers.Portfolio(measure.Title) : null;
+            var organization = (portfolio ?? measure.Organization) is not { } label ? null : new OrgMention(key, locator, excerpt, label)
             {
-                Attributes = Attributes(("lieu", measure.Place), ("ministère", article.Nor?[..3]), (Organizations.Guessed, measure.Deduced ? "fonction" : null))
+                Attributes = Attributes(("lieu", measure.Place), ("ministère", article.Nor?[..3]), (Organizations.Guessed, measure.Deduced || portfolio is not null ? "fonction" : null))
             };
             if (organization is not null)
                 yield return organization;

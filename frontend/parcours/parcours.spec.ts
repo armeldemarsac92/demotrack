@@ -354,6 +354,18 @@ test("trouver le chemin entre deux personnes, chaque étape avec sa période et 
   await expect(page.getByRole("link", { name: /officiel/ }).first()).toBeVisible();
 });
 
+test("voir les administrations placées sous l’autorité d’un ministre, avec le décret", async ({ page }) => {
+  await search(page, "retailleau", /Bruno Retailleau/i);
+  await page.getByRole("link", { name: /^Ministère de l.Intérieur$/i }).first().click();
+  await expect(page.getByRole("heading", { name: /Administrations sous son autorité/ })).toBeVisible();
+  await page.getByRole("link", { name: "Direction des Français à l'étranger et de l'administration consulaire", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Sous l’autorité de" })).toBeVisible();
+  await page.getByRole("link", { name: /^Décret publié le 11 octobre 2024/ }).click();
+  await expect(page.getByText("est placé sous l’autorité de")).toBeVisible();
+  await expect(page.getByRole("link", { name: /officiel/ }).first()).toHaveAttribute("href", /JORFARTI000050330230/);
+  await fitsTheScreen(page);
+});
+
 test("lister les personnes passées par un cabinet et par le lobbying, avec leurs pièces", async ({ page }) => {
   await page.goto("/passages");
   await expect(page.getByRole("heading", { level: 1, name: "Passages entre public et privé" })).toBeVisible();

@@ -37,7 +37,7 @@ const uses: Record<string, string> = {
   "assemblee-reunions": "Les réunions de commission et les séances de l’Assemblée depuis 2012. Les présents, excusés et absents ne sont montrés que si l’Assemblée publie la liste. Un vote manqué n’est jamais compté comme une absence.",
   "assemblee-questions": "Les questions des députés au Gouvernement depuis juin 2017, avec le ministre interrogé, le sujet et la date de la réponse. Leur texte se lit sur le site officiel.",
   "senat-questions": "Les questions des sénateurs au Gouvernement depuis 1978, avec le ministre interrogé, le sujet et la date de la réponse. Leur texte se lit sur le site officiel.",
-  jorf: "Les nominations publiées, avec leur date et le texte exact.",
+  jorf: "Les nominations publiées, avec leur date et le texte exact. Les décrets d’attributions, qui placent des administrations sous l’autorité d’un ministre.",
   rne: "Sert seulement à mesurer notre précision et à savoir quels noms sont courants. Aucune fiche n’en vient.",
 };
 

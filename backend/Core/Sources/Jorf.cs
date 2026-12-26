@@ -21,7 +21,7 @@ internal sealed partial class Jorf : Source
 
     internal override string Name => "jorf";
     internal override string License => "Licence ouverte 2.0 · Journal officiel, Légifrance / DILA";
-    internal override int ReaderVersion => 4;
+    internal override int ReaderVersion => 6;
     internal override bool Sendable => true;
     internal override bool Asks => true;
     internal override string? Keeping => $"SELECT ((details->>'correction')::jsonb || jsonb_build_object('Document', document_id))::text FROM core.activity WHERE source = 'jorf' AND kind = '{JorfCorrection.Kind}'";
@@ -66,7 +66,11 @@ internal sealed partial class Jorf : Source
         var textId = act?.Attribute("cid")?.Value;
         var title = Clean(act?.Elements("TITRE_TXT").FirstOrDefault(t => t.Attribute("id_txt")?.Value == textId)?.Value ?? "");
         var lines = Lines(element.Element("BLOC_TEXTUEL")?.Element("CONTENU"));
-        if (id is null || textId is null || Known(act!.Attribute("date_publi")?.Value) is not { Length: >= 4 } published || !JorfActs.NamesSomeone(act.Attribute("nature")?.Value, title, lines))
+        if (id is null || textId is null || Known(act!.Attribute("date_publi")?.Value) is not { Length: >= 4 } published)
+            yield break;
+        foreach (var row in JorfPowers.Read(new(id, textId, title, null, null, published, lines)))
+            yield return row;
+        if (!JorfActs.NamesSomeone(act.Attribute("nature")?.Value, title, lines))
             yield break;
 
         (title, var kept) = JorfReading.WithoutBirth(title, lines, int.Parse(published[..4], CultureInfo.InvariantCulture));
