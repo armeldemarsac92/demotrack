@@ -21,7 +21,7 @@ internal sealed partial class Jorf : Source
 
     internal override string Name => "jorf";
     internal override string License => "Licence ouverte 2.0 · Journal officiel, Légifrance / DILA";
-    internal override int ReaderVersion => 3;
+    internal override int ReaderVersion => 4;
     internal override bool Sendable => true;
     internal override bool Asks => true;
     internal override string? Keeping => $"SELECT ((details->>'correction')::jsonb || jsonb_build_object('Document', document_id))::text FROM core.activity WHERE source = 'jorf' AND kind = '{JorfCorrection.Kind}'";
