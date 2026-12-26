@@ -1,3 +1,4 @@
+using Demotrack.Core.Build;
 using System.Reflection;
 using Dapper;
 using Npgsql;
@@ -37,6 +38,13 @@ internal static class Database
         if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
             "SELECT to_regnamespace(@Live) IS NOT NULL", new { Live }, transaction, cancellationToken: token)))
             await CreateRebuiltAsync(connection, transaction, Live, token);
+        // Un chemin et un retrait lisent ces colonnes avant le prochain calcul, dans la version en ligne comme dans la précédente.
+        foreach (var schema in await connection.QueryAsync<string>(new CommandDefinition("""
+            SELECT n.nspname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 'edge' AND n.nspname IN ('live', 'previous')
+                AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = c.oid AND attname = 'years')
+            """, transaction: transaction, cancellationToken: token)))
+            await connection.ExecuteAsync(new CommandDefinition(
+                $"ALTER TABLE {schema}.edge ADD COLUMN IF NOT EXISTS activity_id uuid, ADD COLUMN IF NOT EXISTS recent uuid[], ADD COLUMN IF NOT EXISTS shared integer, ADD COLUMN IF NOT EXISTS from_roles text[], ADD COLUMN IF NOT EXISTS to_roles text[], ADD COLUMN IF NOT EXISTS level text, ADD COLUMN IF NOT EXISTS from_crowded boolean NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS to_crowded boolean NOT NULL DEFAULT false, ADD COLUMN counts integer[], ADD COLUMN years integer[] NOT NULL DEFAULT '{{}}'; UPDATE {schema}.edge SET recent = coalesce(recent, ARRAY[activity_id]), counts = ARRAY[shared], years = ARRAY[0] WHERE activity_id IS NOT NULL; {Edges.Crowds(schema)}; DROP TABLE crowd", transaction: transaction, cancellationToken: token));
         await transaction.CommitAsync(token);
     }
 
@@ -65,6 +73,7 @@ internal static class Database
                     // PostgreSQL refuse le caractère nul.
                     string text => writer.WriteAsync(text.Replace("\0", ""), NpgsqlDbType.Text, token),
                     string[] texts => writer.WriteAsync(texts, NpgsqlDbType.Array | NpgsqlDbType.Text, token),
+                    int[] numbers => writer.WriteAsync(numbers, NpgsqlDbType.Array | NpgsqlDbType.Integer, token),
                     Guid id => writer.WriteAsync(id, NpgsqlDbType.Uuid, token),
                     DateOnly date => writer.WriteAsync(date, NpgsqlDbType.Date, token),
                     decimal number => writer.WriteAsync(number, NpgsqlDbType.Numeric, token),

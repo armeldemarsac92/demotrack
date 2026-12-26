@@ -94,6 +94,25 @@ test("Un scrutin montre qui a voté, et la fiche de chacun", async ({ page }) =>
   await expect(page.getByRole("heading", { level: 1 })).toContainText(/Carlotti/i);
 });
 
+test("une loi se suit de son dépôt à sa promulgation, avec ceux qui l'ont portée", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Textes de loi" }).click();
+  await page.getByRole("searchbox", { name: "Sujet ou numéro de loi" }).fill("2025-379");
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await page.getByRole("link", { name: /sûreté dans les transports/ }).click();
+  await expect(page.getByText("Loi n° 2025-379 du 28 avril 2025")).toBeVisible();
+  const path = page.getByRole("region", { name: "Le parcours du texte" });
+  await expect(path.getByRole("heading", { level: 3 })).toHaveText(["1ère lecture · Sénat", "1ère lecture · Assemblée nationale", "Commission Mixte Paritaire", "Conseil constitutionnel", "Promulgation de la loi"]);
+  await expect(path.getByText("Partiellement conforme")).toBeVisible();
+  // En commission mixte paritaire, chaque vote dit sa chambre.
+  await expect(path.getByText("18 mars 2025 · Assemblée nationale")).toBeVisible();
+  await fitsTheScreen(page);
+  await expect(page.getByText("Présenté par")).toContainText("Philippe Tabarot");
+  await path.getByRole("link", { name: "Nadine Bellurot" }).first().click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Nadine Bellurot");
+  expect((await page.goto("/textes/inconnu"))?.status()).toBe(404);
+});
+
 test("Un scrutin du Sénat dit quand le résultat et les noms diffèrent", async ({ page }) => {
   await page.goto("/scrutins/senat-2024-93");
   await expect(page.getByText("Pour : 114 dans le résultat, 115 dans la liste des noms.")).toBeVisible();
@@ -121,8 +140,19 @@ test("les votes d'une élue des deux assemblées, filtrés, avec leur pièce off
 test("les amendements d'une députée, filtrés, avec leur page officielle", async ({ page }) => {
   await search(page, "voynet", /Dominique Voynet/);
   await page.getByRole("navigation", { name: "Rubriques de la fiche" }).getByRole("link", { name: "Amendements" }).click();
-  await expect(page.getByRole("link", { name: "Amendement n° CE198" })).toHaveAttribute("href", "https://www.assemblee-nationale.fr/dyn/17/amendements/0772/CION-ECO/CE198");
+  await expect(page.getByRole("link", { name: "Amendement n° CE198", exact: true })).toHaveAttribute("href", "https://www.assemblee-nationale.fr/dyn/17/amendements/0772/CION-ECO/CE198");
   await expect(page.getByRole("link", { name: "Déposés (1)" })).toHaveAttribute("aria-current", "page");
+  await page.getByRole("link", { name: "Pièce : Amendement n° CE198" }).click();
+  await expect(page.getByText(/^Amendement n° CE198 \(/)).toBeVisible();
+  await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
+  await page.goBack();
+  await page.getByRole("combobox", { name: "Sort" }).selectOption("Rejeté");
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await expect(page.getByRole("link", { name: "Déposés (0)" })).toBeVisible();
+  await page.getByRole("combobox", { name: "Sort" }).selectOption("Adopté");
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await expect(page.getByRole("link", { name: "Déposés (1)" })).toBeVisible();
+  await expect(page.getByText(/Adopté le \d/)).toBeVisible();
   await page.getByLabel("De", { exact: true }).fill("2026");
   await page.getByRole("button", { name: "Filtrer" }).click();
   await expect(page.getByRole("link", { name: "Déposés (0)" })).toBeVisible();
@@ -137,7 +167,7 @@ test("un sénateur a les mêmes onglets qu'un député", async ({ page }) => {
   await expect(page.getByRole("link", { name: /Scrutin officiel/ }).first()).toHaveAttribute("href", /^https:\/\/www\.senat\.fr\/scrutin-public\//);
   await tabs.getByRole("link", { name: "Amendements" }).click();
   await expect(page.getByText("Au Sénat, depuis 2001.")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Amendement n° 194" })).toHaveAttribute("href", "https://www.senat.fr/amendements/2008-2009/145/Amdt_194.html");
+  await expect(page.getByRole("link", { name: "Amendement n° 194", exact: true })).toHaveAttribute("href", "https://www.senat.fr/amendements/2008-2009/145/Amdt_194.html");
 });
 
 test("les intérêts déclarés d'une personne ont leur onglet et leur pièce", async ({ page }) => {
@@ -183,6 +213,11 @@ test("voir les marchés passés et obtenus par un organisme", async ({ page }) =
   await expect(page.getByRole("link", { name: "Obtenus (2)" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByText("1 000 000 €")).toBeVisible();
   await fitsTheScreen(page);
+  await page.getByRole("link", { name: /^Pièce : / }).first().click();
+  await expect(page.locator("blockquote")).toContainText("Marché n°");
+  await expect(page.getByRole("link", { name: /decp-20\d\d\.json$/ })).toBeVisible();
+  await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
+  await fitsTheScreen(page);
 });
 
 test("voir le mandat et la fonction exécutive d’une conseillère régionale", async ({ page }) => {
@@ -199,6 +234,37 @@ test("un dépôt de comptes confirme le nom d’un organisme à une date", async
   await expect(section.getByRole("link", { name: /exercice clos le 31 décembre 2011/ })).toHaveAttribute("href", "https://www.journal-officiel.gouv.fr/pages/associations-detail-annonce/?q.id=id:542051180_31122011");
 });
 
+test("les fiches reliées à une personne, puis ce qu'elle partage avec une autre", async ({ page }) => {
+  await search(page, "voynet", /Dominique Voynet/);
+  await page.getByRole("link", { name: "Voir les fiches reliées" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Dominique Voynet" })).toBeVisible();
+  const functions = page.getByRole("region", { name: "Mandat", exact: true });
+  await expect(functions.getByRole("link", { name: /^Pièce : Assemblée nationale/ })).toHaveAttribute("href", /^\/preuves\//);
+  await fitsTheScreen(page);
+  // Un type choisi reste choisi d'une page à l'autre.
+  await page.goto(`${page.url().split("?")[0]}?type=mandat&filtre=1`);
+  await expect(functions.getByRole("link", { name: "En commun avec Assemblée nationale" })).toHaveAttribute("href", /type=mandat/);
+  await functions.getByRole("link", { name: "En commun avec Assemblée nationale" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Dominique Voynet et Assemblée nationale" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Liens directs" }).getByRole("link", { name: /^Pièce/ }).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Fiches reliées aux deux/ })).toBeVisible();
+  await fitsTheScreen(page);
+});
+
+test("partir d'une activité pour rejoindre une personne", async ({ page }) => {
+  await search(page, "voynet", /Dominique Voynet/);
+  await page.getByRole("navigation", { name: "Rubriques de la fiche" }).getByRole("link", { name: "Amendements" }).click();
+  await page.getByRole("link", { name: "Pièce : Amendement n° CE198" }).click();
+  await page.getByRole("link", { name: "Trouver le chemin vers une fiche" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Depuis Amendement n° CE198" })).toBeVisible();
+  await page.getByRole("searchbox", { name: "Chercher l’autre fiche" }).fill("voynet");
+  await page.getByRole("button", { name: "Chercher" }).click();
+  await page.getByRole("region", { name: "Résultats" }).getByRole("link", { name: /Dominique Voynet/ }).click();
+  await expect(page.locator("ol.path > li")).toHaveCount(1);
+  await expect(page.getByText("Dominique Voynet : auteur")).toBeVisible();
+  await fitsTheScreen(page);
+});
+
 test("trouver le chemin entre deux personnes, chaque étape avec sa période et sa pièce", async ({ page }) => {
   await search(page, "larcher", /G.rard Larcher/i);
   await page.getByRole("link", { name: "Trouver le chemin vers une autre fiche" }).click();
@@ -207,9 +273,26 @@ test("trouver le chemin entre deux personnes, chaque étape avec sa période et 
   await page.getByRole("region", { name: "Résultats" }).getByRole("link", { name: /Dominique Voynet/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "De Gérard Larcher à Dominique Voynet" })).toBeVisible();
   const steps = page.locator("ol.path > li");
-  await expect(steps).toHaveCount(4);
+  await expect(steps).toHaveCount(3);
   for (const step of await steps.all()) await expect(step.getByRole("link", { name: /^Pièce/ }).first()).toHaveAttribute("href", /^\/preuves\//);
   await fitsTheScreen(page);
+  // Sans les activités partagées, le chemin est plus long. Avant leurs fonctions, il n'y en a pas.
+  await page.getByText("Types de lien").first().click();
+  await page.getByRole("checkbox", { name: "Scrutin", exact: true }).uncheck();
+  await expect(page.getByRole("checkbox", { name: "Participation financière" })).not.toBeChecked();
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await expect(steps).toHaveCount(4);
+  await page.getByText("Types de lien").first().click();
+  for (const box of await page.getByRole("checkbox", { checked: true }).all().then((all) => all.reverse())) await box.uncheck();
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await expect(page.getByText(/^Aucun chemin en quatre liens au plus/)).toBeVisible();
+  await page.goBack();
+  await expect(steps).toHaveCount(4);
+  await page.getByRole("spinbutton", { name: "À" }).fill("1960");
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await expect(page.getByText(/^Aucun chemin en quatre liens au plus/)).toBeVisible();
+  await expect(page.getByText("Un lien sans date est écarté.")).toBeVisible();
+  await page.goBack();
   await steps.first().getByRole("link", { name: /^Pièce/ }).first().click();
   await expect(page.getByRole("link", { name: /officiel/ }).first()).toBeVisible();
 });

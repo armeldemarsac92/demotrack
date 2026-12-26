@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Demotrack.Core.Llm;
+using Npgsql;
 
 namespace Demotrack.Core.Build;
 
@@ -45,6 +46,14 @@ internal static class Sectors
         var labels = mentions.Where(m => m.Sendable).Select(m => m.Label).Distinct().Order(StringComparer.Ordinal).Take(MostLabels).ToArray();
         return labels.Length == 0 || Organization.Names(mentions, labels) ? null
             : new(Version, Instructions, string.Join('\n', labels), Schema, 600) { Effort = "low" };
+    }
+
+    // Une question par nom sans secteur connu. Le calcul n'en pose aucune : il se sert des réponses déjà là.
+    internal static async Task<Asked> AskAsync(NpgsqlDataSource database, IBatchProvider provider, TimeProvider clock, CancellationToken token)
+    {
+        await using var db = await database.OpenConnectionAsync(token);
+        var cards = Organizations.Build((await Inputs.LoadAsync(db, token)).Organizations, await Overrides.LoadAsync(db, token));
+        return await new Batches(database, provider, clock).AskAsync([.. cards.Where(c => Read(c) is null).Select(Ask).OfType<Question>()], token);
     }
 
     internal static string? Valid(string? answer) => All.Contains(answer) ? answer : null;

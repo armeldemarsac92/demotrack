@@ -29,6 +29,7 @@ export default async function BallotPage(props: Props) {
         <div className="overline"><Vote size={18} aria-hidden="true" /> {capital(ballot.type ?? "scrutin")}</div>
         <h1>Scrutin n° {ballot.number}{ballot.date && ` du ${showDate(ballot.date)}`}</h1>
         <p>{capital(ballot.title)}</p>
+        {ballot.bill && <p>Texte : <Link className="text-link" href={`/textes/${ballot.bill.key}`}>{capital(ballot.bill.title)}</Link></p>}
         {ballot.outcome && <p><strong>{capital(ballot.outcome)}</strong></p>}
       </header>
       {!ballot.everyVoteNamed && <p className="explain">Pour ce scrutin, la source ne nomme que les députés en désaccord avec leur groupe. Les autres votes n’apparaissent pas ici.</p>}

@@ -38,7 +38,7 @@ internal sealed record MatchShown(string Source, string Name, string Level, stri
 internal sealed record HomonymShown(Guid Id, string Name, EpisodeShown? Latest);
 internal sealed record PersonShown(Guid Id, string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden,
     MatchShown[] Matches, HomonymShown[] Homonyms, bool Votes, bool Amendments, EpisodeShown[] Episodes);
-internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? SectorLevel, string? SectorReason, Guid? SectorProof, string? Siren, string? SirenLevel, bool Chosen, Guid? SirenProof, Reference[] SameLegalUnit, bool Identified, bool Overridden, string[] Names,
+internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? SectorLevel, string? SectorReason, Guid? SectorProof, string? Siren, string? SirenLevel, Guid? SirenProof, Reference[] SameLegalUnit, bool Identified, bool Overridden, string[] Names,
     LinkShown[] Parents, LinkShown[] Children, FormerLink[] FormerParents, FormerLink[] FormerChildren, Registered? Association, FormerName[] FormerNames, Succession[] Replaces, Succession[] ReplacedBy, Presence? Listed, long Total, EpisodeShown[] Episodes);
 // File et Sha256 : le fichier lu, que le repère situe. Son empreinte prouve qu'il n'a pas changé.
 // Elle atteste une fonction, un lien entre deux organismes, un changement de nom ou l'inscription d'une association.
@@ -47,7 +47,10 @@ internal sealed record EvidenceShown(ProofShown Proof, string File, string Sha25
     public RenamingShown? Renaming { get; init; }
     public RegistrationShown? Registration { get; init; }
     public ListingShown? Listing { get; init; }
+    public ActivityShown? Activity { get; init; }
 }
+// Une activité, telle que sa ligne la montre.
+internal sealed record ActivityShown(string Kind, string Title, DateShown? Date);
 // Un organisme inscrit dans un référentiel. First : la première édition lue où cette inscription figure, si ce n'est pas la pièce elle-même.
 internal sealed record ListingShown(Reference Organization, string Label, string? Siren, DateOnly From, DateOnly To, EditionShown? First, bool Namesake);
 internal sealed record EditionShown(DateOnly On, string File, string Sha256);
@@ -105,10 +108,12 @@ internal static class Reads
     }
     private sealed record LinkRow(string File, string Sha256, string Source, string? Page, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string Excerpt,
         string Kind, Guid FromId, string From, Guid ToId, string To, DateOnly? StartsOn, DateOnly? EndsOn, string? Label, string? Next);
+    private sealed record ActivityRow(string File, string Sha256, string Source, string? Page, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string Excerpt, string Kind, string Title,
+        string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision);
     private sealed record ListingRow(string File, string Sha256, string Source, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string Excerpt, string Level, bool Namesake, Guid OrgId, string Org,
         string Label, string? Siren, DateOnly From, DateOnly To, string? FirstFile, string? FirstSha256);
     private sealed record PersonRow(string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden);
-    private sealed record OrgRow(string Name, string? Kind, string? Sector, string? SectorLevel, string? SectorReason, Guid? SectorProof, string? Siren, bool Identified, bool Overridden, bool Deduced, bool Chosen, long Total, Array? Names);
+    private sealed record OrgRow(string Name, string? Kind, string? Sector, string? SectorLevel, string? SectorReason, Guid? SectorProof, string? Siren, bool Identified, bool Overridden, bool Deduced, long Total, Array? Names);
 
     // La fiche actuelle, même quand l'adresse demandée est une ancienne.
     internal static Task<Guid?> CurrentAsync(NpgsqlConnection db, string kind, Guid id, CancellationToken token) => db.ExecuteScalarAsync<Guid?>(new CommandDefinition($"""
@@ -155,8 +160,7 @@ internal static class Reads
         var org = await db.QuerySingleAsync<OrgRow>(new CommandDefinition($"""
             SELECT name, kind, sector, sector_level AS SectorLevel, sector_reason AS SectorReason, sector_proof AS SectorProof, siren, identified, overridden,
                 NOT EXISTS (SELECT FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id
-                    WHERE k.org_id = @id AND m.label <> '' AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "siren" || @.authority == "insee:COMM")') AND NOT m.attributes ? '{Organizations.Asked}') AS deduced,
-                EXISTS (SELECT FROM {Live}.org_member WHERE org_id = @id AND '{Dilemma.Reason}' = ANY (reasons)) AS chosen, (SELECT count(*) FROM {Live}.episode WHERE org_id = @id) AS total,
+                    WHERE k.org_id = @id AND m.label <> '' AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "siren" || @.authority == "insee:COMM")') AND NOT m.attributes ? '{Organizations.Asked}') AS deduced, (SELECT count(*) FROM {Live}.episode WHERE org_id = @id) AS total,
                 (SELECT array_agg(DISTINCT m.label) FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id WHERE k.org_id = @id AND m.label <> '') AS names
             FROM {Live}.org WHERE id = @id
             """, new { id }, cancellationToken: token));
@@ -193,7 +197,7 @@ internal static class Reads
             """, new { id, org.Siren }, cancellationToken: token));
         var same = org.Siren is null ? [] : await db.QueryAsync<(Guid Id, string Name)>(new CommandDefinition(
             $"SELECT id, name FROM {Live}.org WHERE siren = @Siren AND id <> @id ORDER BY name, id LIMIT {PageSize}", new { org.Siren, id }, cancellationToken: token));
-        return new(id, org.Name, org.Kind, org.Sector, org.SectorLevel, org.SectorReason, org.SectorProof, org.Siren, org.Siren is null ? null : org.Deduced ? "probable" : "établi", org.Chosen, sirenProof, [.. same.Select(s => new Reference(s.Id, s.Name))], org.Identified, org.Overridden, (string[]?)org.Names ?? [],
+        return new(id, org.Name, org.Kind, org.Sector, org.SectorLevel, org.SectorReason, org.SectorProof, org.Siren, org.Siren is null ? null : org.Deduced ? "probable" : "établi", sirenProof, [.. same.Select(s => new Reference(s.Id, s.Name))], org.Identified, org.Overridden, (string[]?)org.Names ?? [],
             Links(true), Links(false),
             Former(true), Former(false), association, [.. renamings], Successors(true), Successors(false), listed is ({ } from, { } to, var current, { } first, { } last) ? new(from, to, current, [.. new[] { first, last }.Distinct()]) : null, org.Total,
             await EpisodesAsync(db, $"""
@@ -222,7 +226,7 @@ internal static class Reads
             LEFT JOIN core.claim c ON c.id = e.claim_id WHERE e.claim_id = @id ORDER BY e.id LIMIT 1
             """, new { id }, cancellationToken: token));
         if (link is null)
-            return await RegistrationAsync(db, id, token) ?? await ListingAsync(db, id, token);
+            return await RegistrationAsync(db, id, token) ?? await ListingAsync(db, id, token) ?? await ActivityAsync(db, id, token);
         // Un ancien nom relie une fiche à elle-même.
         return link.Next is { } next && link.FromId == link.ToId ? new(Proof(link, "ancien nom"), link.File, link.Sha256, null, null) { Renaming = new(link.Label!, next, link.EndsOn!.Value) }
             : new(Proof(link, "lien"), link.File, link.Sha256, null, new(link.Kind, new(link.FromId, link.From), new(link.ToId, link.To), link.StartsOn));
@@ -259,6 +263,20 @@ internal static class Reads
         return row is null ? null : new(new(id, row.Source, row.File, false, row.License, row.EditionOn, row.CheckedOn, row.Locator, row.Excerpt, ["inscription"], row.Level), row.File, row.Sha256, null, null)
         {
             Listing = new(new(row.OrgId, row.Org), row.Label, row.Siren, row.From, row.To, row.FirstFile is null ? null : new(row.From, row.FirstFile, row.FirstSha256!), row.Namesake)
+        };
+    }
+
+    // Une activité, de n'importe quel type : le fichier qui la porte, et non le dernier de sa source.
+    private static async Task<EvidenceShown?> ActivityAsync(NpgsqlConnection db, Guid id, CancellationToken token)
+    {
+        var row = await db.QueryFirstOrDefaultAsync<ActivityRow>(new CommandDefinition($"""
+            SELECT d.url AS file, d.sha256, a.source, a.details->>'page' AS page, d.license, d.published_on AS editionOn, (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn, a.locator, a.excerpt,
+                a.kind, a.title, a.starts_raw AS startsRaw, a.starts_on AS startsOn, a.starts_precision AS startsPrecision
+            FROM core.activity a JOIN core.document d ON d.id = a.document_id WHERE a.id = @id AND a.{Ballots.Published}
+            """, new { id }, cancellationToken: token));
+        return row is null ? null : new(new(id, row.Source, row.Page ?? row.File, row.Page is not null, row.License, row.EditionOn, row.CheckedOn, row.Locator, row.Excerpt, [row.Kind], "établi"), row.File, row.Sha256, null, null)
+        {
+            Activity = new(row.Kind, row.Title, Date(row.StartsRaw, row.StartsOn, row.StartsPrecision))
         };
     }
 

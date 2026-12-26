@@ -22,7 +22,7 @@ internal sealed class ScrutinsAssemblee : Source
 
     internal override string Name => "assemblee-scrutins";
     internal override string License => "Licence ouverte · Assemblée nationale";
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 2;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
     {
@@ -68,6 +68,7 @@ internal sealed class ScrutinsAssemblee : Source
             Starts = SourceDate.Parse(day), Status = Assemblee.Child(ballot, "sort") is { } outcome ? Text(outcome, "code") : null,
             Details = Attributes([("numéro", number), ("législature", legislature), ("page", $"https://www.assemblee-nationale.fr/dyn/{legislature}/scrutins/{number}"),
                 ("type", Assemblee.Child(ballot, "typeVote") is { } type ? Text(type, "libelleTypeVote") : null), ("publication", Text(ballot, "modePublicationDesVotes")),
+                (DossiersLegislatifs.Key, Assemblee.Child(ballot, "objet", "dossierLegislatif") is { } folder ? Text(folder, "dossierRef") : null),
                 .. Positions.Select(p => (p.Position, published is { } count ? Text(count, p.Published) : null))])
         };
         yield return activity;

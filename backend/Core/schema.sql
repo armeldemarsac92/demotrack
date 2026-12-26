@@ -145,6 +145,10 @@ CREATE INDEX IF NOT EXISTS claim_org ON core.claim (org_id);
 CREATE INDEX IF NOT EXISTS claim_other_person ON core.claim (other_person_id) WHERE other_person_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS claim_other_org ON core.claim (other_org_id) WHERE other_org_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS activity_parent ON core.activity (parent_id) WHERE parent_id IS NOT NULL;
+-- Les scrutins d'un dossier, les amendements d'un texte, les textes d'un dossier du Sénat.
+CREATE INDEX IF NOT EXISTS activity_dossier ON core.activity ((details->>'dossier')) WHERE details->>'dossier' IS NOT NULL;
+CREATE INDEX IF NOT EXISTS activity_text ON core.activity ((details->>'texte')) WHERE kind = 'amendement';
+CREATE INDEX IF NOT EXISTS activity_page ON core.activity ((details->>'page')) WHERE kind = 'texte';
 CREATE INDEX IF NOT EXISTS participation_activity ON core.participation (activity_id);
 CREATE INDEX IF NOT EXISTS participation_person ON core.participation (person_id) WHERE person_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS participation_org ON core.participation (org_id) WHERE org_id IS NOT NULL;
@@ -282,7 +286,7 @@ CREATE TABLE episode_evidence (
 );
 CREATE INDEX ON episode_evidence (claim_id);
 
--- Un lien entre deux fiches. Il repose sur un épisode et ses preuves, sur un fait entre organismes ou, pour un homonyme, sur un score.
+-- Un lien entre deux fiches. Il repose sur un épisode et ses preuves, sur un fait entre organismes, sur une activité partagée ou, pour un homonyme, sur un score.
 CREATE TABLE edge (
     id          uuid PRIMARY KEY,
     kind        text NOT NULL,
@@ -294,6 +298,7 @@ CREATE TABLE edge (
     starts_on   date,
     ends_on     date,
     last_seen   date,                           -- lien entre organismes : dernière édition qui le donne
+    years       integer[] NOT NULL DEFAULT '{}', -- les années où le lien est certain. 0 : des activités sans date
     episode_id  uuid REFERENCES episode,
     claim_id    uuid,                           -- le fait, avec sa clé et sa pièce
     source      text,
@@ -303,7 +308,17 @@ CREATE TABLE edge (
     excerpt     text,
     score       double precision,
     reasons     text[] NOT NULL DEFAULT '{}',
-    CHECK (num_nonnulls(episode_id, claim_id, score) = 1),
+    activity_id uuid,                           -- la plus récente des activités partagées. Les dates vont de la première à la dernière.
+    recent      uuid[],                         -- les trois plus récentes de chaque année
+    counts      integer[],                      -- combien d'activités, dans l'ordre de years
+    shared      integer,                        -- combien d'activités de ce type
+    from_roles  text[],
+    to_roles    text[],
+    level       text CHECK (level IN ('établi', 'probable')),
+    from_crowded boolean NOT NULL DEFAULT false, -- la fiche de départ a trop de liens de ce type pour servir d'étape
+    to_crowded  boolean NOT NULL DEFAULT false,
+    CHECK (num_nonnulls(episode_id, claim_id, activity_id, score) = 1),
+    CHECK (activity_id IS NULL OR num_nonnulls(recent, counts, shared, from_roles, to_roles, level, source, record_key) = 8),
     CHECK (claim_id IS NULL OR num_nonnulls(source, record_key, document_id, locator, excerpt) = 5)
 );
 CREATE INDEX ON edge (from_id);

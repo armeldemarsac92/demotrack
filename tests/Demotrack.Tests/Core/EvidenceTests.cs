@@ -69,7 +69,7 @@ internal static class Passage
             return $"{locator} : « {date} » absent du passage";
         string[] added = ["depuis", "jusqu", "le", "a", "au", "activite", "professionnelle", "conseil", "direction", "mandat", "electif", "participation", "financiere",
             // Un mandat de député dit l'assemblée par son type ou par sa table, pas toujours en toutes lettres.
-            "depute", "assemblee", "nationale", "senat", "parlement", "europeen"];
+            "depute", "assemblee", "nationale", "senat", "parlement", "europeen", "suppleant"];
         var known = Flat(whole).Split(' ').ToHashSet();
         return Flat(excerpt).Split(' ').FirstOrDefault(word => !known.Contains(word) && !added.Contains(word)) is { } missing ? $"{locator} : « {missing} » absent du fichier" : null;
     }
@@ -105,7 +105,9 @@ internal static class Passage
                 : here.ValueKind == JsonValueKind.Array ? here.EnumerateArray().Skip(int.Parse(step)).Cast<JsonElement?>().FirstOrDefault()
                 // Une liste d'un seul élément est écrite sans crochets.
                 : here.TryGetProperty(step, out var next) ? next : step == "0" ? here : null;
-        return (at?.ToString(), parts.Length == 1 ? at?.ToString() + body : body + string.Join(' ', zip.Entries.Where(e => e.FullName.Contains("organe", StringComparison.Ordinal)).Select(Text)));
+        return (at?.ToString(), parts.Length == 1 ? at?.ToString() + body : body + string.Join(' ', zip.Entries.Where(e => e.FullName.Contains("organe", StringComparison.Ordinal)
+            // Un suppléant est cité par son numéro : son nom est dans sa propre fiche.
+            || e.FullName.StartsWith("json/acteur/", StringComparison.Ordinal) && at?.ToString().Contains(Path.GetFileNameWithoutExtension(e.Name), StringComparison.Ordinal) == true).Select(Text)));
     }
 
     // Le texte d'un article, sans ses balises : « 1<sup>er</sup> » se lit « 1er ».

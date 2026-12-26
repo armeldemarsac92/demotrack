@@ -70,7 +70,7 @@ internal sealed class Night(NpgsqlDataSource database, FileStore files, HttpClie
         if (Llm is not null)
             try
             {
-                logger.LogInformation("{Report}", (await Dilemma.AskAsync(database, Llm, clock, token)).Report());
+                logger.LogInformation("{Report}", (await Sectors.AskAsync(database, Llm, clock, token)).Report());
             }
             catch (Exception failure) when (!token.IsCancellationRequested)
             {

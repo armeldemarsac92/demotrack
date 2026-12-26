@@ -69,7 +69,7 @@ export default async function OrganizationPage(props: Props) {
         {siren && (
           <p>
             <a className="text-link" href={`https://annuaire-entreprises.data.gouv.fr/entreprise/${siren}`} rel="noreferrer">SIREN {siren}</a>
-            {organization.sirenLevel === "probable" && (organization.chosen ? ", probable : choisi par un modèle de langage entre des organismes du même nom" : ", probable : seul organisme de ce nom au répertoire officiel")}
+            {organization.sirenLevel === "probable" && ", probable : seul organisme de ce nom au répertoire officiel"}
             {organization.sirenProof && <>{" · "}<Proofs ids={[organization.sirenProof]} about={`SIREN ${siren}`} /></>}
           </p>
         )}
@@ -153,7 +153,8 @@ export default async function OrganizationPage(props: Props) {
               <details className="more"><summary>Fichiers lus</summary><FilesRead files={accounts.files} /></details>
             </section>
           )}
-          <p><Link className="text-link" href={`/chemin?de=${id}`} prefetch={false}>Trouver le chemin vers une autre fiche</Link></p>
+          <p><Link className="text-link" href={`/liens/${id}`} prefetch={false}>Voir les fiches reliées</Link></p>
+        <p><Link className="text-link" href={`/chemin?de=${id}`} prefetch={false}>Trouver le chemin vers une autre fiche</Link></p>
           <ReportError path={`/organisations/${id}`} />
         </div>
         {(parents.length + children.length + formerParents.length + formerChildren.length + formerNames.length + replaces.length + replacedBy.length > 0 || names.length > 0 || organization.sameLegalUnit.length > 0) && (

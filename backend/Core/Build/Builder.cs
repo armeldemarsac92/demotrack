@@ -41,7 +41,7 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
             """, new { now = started }, cancellationToken: token));
         try
         {
-            var (precision, lookup, confirmed) = await ComputeAsync(db, token);
+            var (precision, lookup, confirmed) = await ComputeAsync(db, id, token);
             Step("mesurer");
             var previous = Measures.FromJson(await db.ExecuteScalarAsync<string?>(new CommandDefinition(
                 "SELECT measures::text FROM core.build WHERE state = 'publié'", cancellationToken: token)));
@@ -65,15 +65,8 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
             await Withdrawals.LockAsync(db, transaction, token);
             await Withdrawals.PurgeBuiltAsync(db, transaction, Next, token);
             // Une activité corrigée remplace la précédente et tout ce qui s'y rattache. L'ancienne part quand la version en ligne, bientôt la précédente, ne la montre plus.
-            // La plus récente est celle que montre la dernière édition. Entre deux fichiers encore en vigueur, l'emporte le dernier dans l'ordre des noms : l'année 2026 après 2024.
             // Ce travail passe avant les renommages : le site n'attend pas pendant qu'il dure.
             await db.ExecuteAsync(new CommandDefinition("""
-                CREATE TEMP TABLE replaced ON COMMIT DROP AS SELECT id FROM (SELECT a.id, row_number() OVER (PARTITION BY a.source, a.record_key
-                    ORDER BY CASE WHEN d.latest THEN 'infinity' ELSE a.last_seen END DESC, d.external_id DESC, a.since_build DESC, a.id) AS rank
-                    FROM (SELECT source, record_key FROM core.activity GROUP BY 1, 2 HAVING count(*) > 1) twice JOIN core.activity a USING (source, record_key)
-                    JOIN (SELECT id, external_id, published_on IS NOT DISTINCT FROM max(published_on) OVER (PARTITION BY source, external_id) AS latest FROM core.document) d
-                    ON d.id = a.document_id WHERE a.since_build <= @id AND a.until_build IS NULL) v WHERE rank > 1;
-                ANALYZE replaced;
                 UPDATE core.participation SET until_build = @id WHERE activity_id IN (SELECT id FROM replaced);
                 UPDATE core.activity SET until_build = @id WHERE id IN (SELECT id FROM replaced);
                 CREATE TEMP TABLE gone ON COMMIT DROP AS SELECT id FROM core.activity WHERE until_build <= (SELECT id FROM core.build WHERE state = 'publié');
@@ -129,7 +122,7 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
             "SELECT pg_try_advisory_lock(@Lock) AND pg_advisory_unlock(@Lock)", new { Lock }, cancellationToken: token));
 
     // Rend la précision mesurée du rapprochement, quand le répertoire est là, et la part de noms d'organismes identifiés.
-    private async Task<(Precision?, Lookup, long)> ComputeAsync(NpgsqlConnection db, CancellationToken token)
+    private async Task<(Precision?, Lookup, long)> ComputeAsync(NpgsqlConnection db, long id, CancellationToken token)
     {
         Step("lire");
         var inputs = await Inputs.LoadAsync(db, token);
@@ -161,7 +154,7 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
                 "personne", personIds[h.First], "personne", personIds[h.Second], h.Score, new[] { h.Reason } }));
 
         Step("organismes");
-        var organizations = Organizations.Build(inputs.Organizations, overrides, await Dilemma.LoadAsync(db, token));
+        var organizations = Organizations.Build(inputs.Organizations, overrides);
         var classified = await Batches.ChoicesAsync(db, Sectors.Version, token);
         var sectors = organizations.Select(card => Sectors.Read(card, classified)).ToArray();
         var orgIds = await AddressAsync("org", [.. organizations.Select(card => card.Members.Select(m => m.Mention.Id).ToArray())]);
@@ -200,9 +193,25 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
         var renamings = inputs.Facts.Where(f => f.Kind == SireneHistorique.Renaming).GroupBy(f => f.Attributes["siren"]).SelectMany(past => bySiren[past.Key]
             .Where(card => OrgNames.Shares(writings[card], past.SelectMany(f => new[] { f.Title!, f.Attributes[SireneHistorique.Next] }))).SelectMany(card => past.Select(f => (Fact: f, Card: card)))).ToArray();
         await WriteAsync("edge", ["id", "kind", "from_kind", "from_id", "to_kind", "to_id", "label", "starts_on", "ends_on", "last_seen", "episode_id",
-                "claim_id", "source", "record_key", "document_id", "locator", "excerpt"],
+                "claim_id", "source", "record_key", "document_id", "locator", "excerpt", "years"],
             Edges.Build(renamings, episodes, inputs.Facts.Where(f => (f.OrgId is not { } a || orgs.ContainsKey(a)) && (f.OtherOrgId is not { } b || orgs.ContainsKey(b))), id => orgs[id].Card, number => bySiren[number].Take(2).ToArray() is [var only] ? only : null).Select(e => new object?[] { e.Id, e.Kind, e.FromPerson ? "personne" : "organisme", e.From,
-                e.ToPerson ? "personne" : "organisme", e.To, e.Label, e.Start, e.End, e.Fact?.LastSeen, e.Episode, e.Fact?.Id, e.Fact?.Source, e.Fact?.Key, e.Fact?.Document, e.Fact?.Locator, e.Fact?.Excerpt }));
+                e.ToPerson ? "personne" : "organisme", e.To, e.Label, e.Start, e.End, e.Fact?.LastSeen, e.Episode, e.Fact?.Id, e.Fact?.Source, e.Fact?.Key, e.Fact?.Document, e.Fact?.Locator, e.Fact?.Excerpt, e.Years }));
+
+        Step("activités partagées");
+        // Sans statistiques sur les rattachements, PostgreSQL met des minutes au lieu de secondes.
+        await db.ExecuteAsync(new CommandDefinition($"ANALYZE {Next}.person_member, {Next}.org_member", transaction: transaction, commandTimeout: 0, cancellationToken: token));
+        // La version la plus récente d'une activité est celle que montre la dernière édition. Entre deux fichiers encore en vigueur, l'emporte le dernier dans l'ordre des noms : l'année 2026 après 2024.
+        await db.ExecuteAsync(new CommandDefinition($"""
+                DROP TABLE IF EXISTS pg_temp.replaced;
+                CREATE TEMP TABLE replaced AS SELECT id FROM (SELECT a.id, row_number() OVER (PARTITION BY a.source, a.record_key
+                    ORDER BY CASE WHEN d.latest THEN 'infinity' ELSE a.last_seen END DESC, d.external_id DESC, a.since_build DESC, a.id) AS rank
+                    FROM (SELECT source, record_key FROM core.activity GROUP BY 1, 2 HAVING count(*) > 1) twice JOIN core.activity a USING (source, record_key)
+                    JOIN (SELECT id, external_id, published_on IS NOT DISTINCT FROM max(published_on) OVER (PARTITION BY source, external_id) AS latest FROM core.document) d
+                    ON d.id = a.document_id WHERE a.since_build <= @id AND a.until_build IS NULL) v WHERE rank > 1;
+                ANALYZE replaced;
+                {Edges.Shared(Next, "replaced")}
+                {Edges.Crowds(Next)}
+            """, new { id }, transaction, commandTimeout: 0, cancellationToken: token));
 
         Step("recherche");
         // Une fiche se trouve par chacune de ses écritures, une personne aussi par ses fonctions.

@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { FileText } from "lucide-react";
 import { OfficialLink, OrganizationDoubt } from "@/components/episodes";
 import { ReportError } from "@/components/report";
-import { capital, explain, isId, readCore, showDay, showPeriod, sourceNames, type Evidence } from "@/lib/core";
+import { capital, explain, isId, readCore, showDate, showDay, showPeriod, sourceNames, type Evidence } from "@/lib/core";
 
 export const metadata = { title: "Pièce", robots: { index: false } };
 
@@ -14,7 +14,7 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
   const { id } = await params;
   const evidence = isId(id) ? await readCore<Evidence>(`preuves/${id}`) : null;
   if (!evidence) notFound();
-  const { proof, episode, statement, renaming, registration, listing } = evidence;
+  const { proof, episode, statement, renaming, registration, listing, activity } = evidence;
 
   return (
     <div className="frame standard-page narrow">
@@ -59,6 +59,12 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
               {listing.namesake ? " Plusieurs organismes portent ce nom, tous du même secteur. Fiche : " : proof.level === "probable" ? " Rapprochement probable avec " : " Fiche : "}<Link className="text-link" href={`/organisations/${listing.organization.id}`} prefetch={false}>{listing.organization.name}</Link>.
             </p>
             <p className="note">{listing.from === listing.to ? `Lu dans l’édition du ${showDay(listing.to)}.` : `Lu sans changement du ${showDay(listing.from)} au ${showDay(listing.to)}.`}</p>
+          </>
+        )}
+        {activity && (
+          <>
+            <p>{!activity.title.toLowerCase().startsWith(activity.kind) && `${capital(activity.kind)} : `}<strong>{activity.title}</strong>{activity.date && ` (${showDate(activity.date)})`}.</p>
+            <p><Link className="text-link" href={`/chemin?de=${id}`} prefetch={false}>Trouver le chemin vers une fiche</Link></p>
           </>
         )}
         <h2>Le document</h2>
