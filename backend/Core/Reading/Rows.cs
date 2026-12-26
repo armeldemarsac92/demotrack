@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Demotrack.Core.Llm;
 
 namespace Demotrack.Core.Reading;
 
@@ -8,6 +9,9 @@ namespace Demotrack.Core.Reading;
 // Le contenu, sans le repère ni l'extrait, donne l'empreinte de la ligne et son identifiant.
 internal abstract record Row(string Key, string Locator, string Excerpt)
 {
+    // Le fichier qui contient cette pièce, quand ce n'est pas celui qui est lu.
+    internal Guid Document { get; init; }
+
     internal static readonly JsonSerializerOptions JsonOptions = new()
     {
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
@@ -133,10 +137,13 @@ internal sealed record Participation(string Key, string Locator, string Excerpt,
         [Activity.Id(source).ToString(), Role, Person?.Id(source).ToString(), Org?.Id(source).ToString(), Value];
 }
 
-// Un texte que le LLM devra lire. Seul le nombre par année est gardé.
-internal sealed record ToRead(string Key, string Locator, int Year) : Row(Key, Locator, "")
+// Un texte que lit le LLM : ses questions, puis les lignes à tirer des réponses. Meanwhile : celles à garder d'ici là.
+internal sealed record ToRead(string Key, string Locator, int Year, string Title, IReadOnlyList<string> Lines) : Row(Key, Locator, "")
 {
-    internal const string Label = "à lire : ";
+    internal const string Label = "à lire : ", Read = "lus : ", Unreadable = "illisibles : ", Waiting = "en attente";
+    internal IReadOnlyList<Question> Questions { get; init; } = [];
+    internal Func<IEnumerable<JsonElement>, IEnumerable<Row>> Rows { get; init; } = _ => [];
+    internal IReadOnlyList<Row> Meanwhile { get; init; } = [];
     internal override string?[] Content(string source) => [Year.ToString()];
 }
 

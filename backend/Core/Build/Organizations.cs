@@ -30,17 +30,18 @@ internal sealed record OrganizationCard(string Name, string? Kind, string? Siren
         return new(linked, ambiguous, unknown);
     }
 
-    // Les mentions sans nom, qui ne donnent qu'un SIRET. L'établissement va à la fiche qui porte ce SIRET.
+    // Les mentions sans nom, qui ne donnent qu'un numéro. L'établissement d'un SIRET va à la fiche qui porte ce SIRET.
     // Sinon à la seule fiche de la personne morale, sauf si elle désigne un autre établissement.
     internal static IEnumerable<(Organization Mention, int Card, string Reason)> Follow(IReadOnlyList<OrganizationCard> cards, IEnumerable<Organization> nameless)
     {
         var sites = cards.SelectMany((card, i) => card.Members.SelectMany(m => m.Mention.Identifiers).Where(n => n.Authority == "siret").Distinct().Select(n => (n.Value, i))).ToLookup(s => s.Value, s => s.i);
         var located = sites.SelectMany(s => s).ToHashSet();
         var units = cards.Select((card, i) => (card.Siren, i)).Where(c => c.Siren is not null).ToLookup(c => c.Siren!, c => c.i);
+        var numbered = cards.SelectMany((card, i) => card.Members.SelectMany(m => m.Mention.Identifiers).Distinct().Select(n => (Number: n, i))).ToLookup(n => n.Number, n => n.i);
         foreach (var mention in nameless)
             foreach (var number in mention.Identifiers)
             {
-                var found = number.Authority == "siret" ? sites[number.Value] : units[number.Value];
+                var found = number.Authority switch { "siret" => sites[number.Value], "siren" => units[number.Value], _ => numbered[number] };
                 if (found.Take(2).ToArray() is [var card] && (number.Authority == "siret" || !located.Contains(card)))
                 {
                     yield return (mention, card, $"même identifiant officiel ({number.Authority} {number.Value})");
@@ -64,6 +65,8 @@ internal static class Organizations
     internal const string Asked = "nom_demande";
     internal const string Partial = "liste_partielle";
     internal const string Closed = "fermé_le";
+    // Un organisme que la pièce n'écrit pas : « Préfecture du Lot » pour un préfet du Lot. La valeur dit d'où il est déduit.
+    internal const string Guessed = "déduit_de";
 
     internal static OrganizationCard[] Build(IReadOnlyList<Organization> mentions, Overrides overrides)
     {
@@ -114,7 +117,7 @@ internal static class Organizations
         {
             var reason = same.Select(i => Names.Label(mentions[i].Label)).Distinct().Count() == 1 ? "même libellé" : "même nom, écrit autrement";
             var labels = same.ToLookup(i => mentions[i].Identifiers.FirstOrDefault()?.Authority);
-            var groups = labels.Where(g => !Registries.Contains(g.Key)).Select(g => g.ToArray())
+            var groups = labels.Where(g => !Registries.Contains(g.Key)).SelectMany(g => ByMinistry([.. g]))
                 .Concat(labels.Where(g => Registries.Contains(g.Key)).SelectMany(g => g.GroupBy(i => of[i]).Select(v => v.ToArray()))).ToArray();
             foreach (var group in groups)
                 Join(group, reason, false);
@@ -126,7 +129,7 @@ internal static class Organizations
             // Plusieurs organismes portent ce libellé : rien ne dit lequel est cité.
             var identified = groups.Where(g => mentions[g[0]].Identifiers.Length > 0).ToArray();
             var registered = identified.Where(g => Registries.Contains(mentions[g[0]].Identifiers[0].Authority)).ToArray();
-            if ((registered.Length < 2 || SameLegalUnit(registered))
+            if (identified.Length > 0 && (registered.Length < 2 || SameLegalUnit(registered))
                 && identified.GroupBy(g => mentions[g[0]].Kind).All(kind => kind.Count() == 1))
                 Join([.. groups.OrderByDescending(g => mentions[g[0]].Identifiers.Length > 0).SelectMany(g => g)], reason, false);
             // Un numéro absent du répertoire des communes n'en est pas un : « 75000 » n'est pas Paris.
@@ -144,6 +147,11 @@ internal static class Organizations
         // Un service de l'annuaire et une personne morale du même nom, que leurs SIREN ne contredisent pas.
         bool SameLegalUnit(int[][] pair) => pair.Length == 2 && pair.Count(g => mentions[g[0]].Identifiers[0].Authority == "siren") == 1
             && pair.SelectMany(g => g).SelectMany(i => mentions[i].Identifiers).Where(n => n.Authority == "siren").Distinct().Count() == 1;
+
+        // « Cabinet du ministre » : un nom qu'aucun répertoire ne connaît, dans les actes de plusieurs ministères, désigne plusieurs organismes.
+        IEnumerable<int[]> ByMinistry(int[] same) => mentions[same[0]].Identifiers.Length == 0 && !answers[names[same[0]].Key].Concat(answers[names[same[0]].Asked]).Any()
+            && same.GroupBy(i => mentions[i].Attributes.GetValueOrDefault("ministère")).Where(m => m.Key is not null).Skip(1).Any()
+                ? same.GroupBy(i => mentions[i].Attributes.GetValueOrDefault("ministère")).Select(m => m.ToArray()) : [same];
 
         static string Reason(MentionIdentifier number) => $"même identifiant officiel ({number.Authority} {number.Value})";
 
@@ -197,14 +205,14 @@ internal static class Organizations
 
         OrganizationCard Card(List<int> members)
         {
-            // Le nom affiché vient d'un répertoire si possible, dans sa dernière édition, sinon de l'écriture la plus fréquente.
+            // Le nom affiché vient d'un répertoire si possible, dans sa dernière édition, sinon du nom daté le plus récent, sinon de l'écriture la plus fréquente.
             var writings = members.GroupBy(i => mentions[i].Label).ToDictionary(g => g.Key, g => g.Count());
             var shown = members.Where(i => i < cited).Select(i => mentions[i]).OrderByDescending(m => Registries.Contains(m.Identifiers.FirstOrDefault()?.Authority) ? m.LastSeen : default)
-                .ThenByDescending(m => m.Identifiers.Length > 0).ThenByDescending(m => writings[m.Label]).ThenBy(m => m.Label, StringComparer.Ordinal).First();
+                .ThenByDescending(m => m.Identifiers.Length > 0).ThenByDescending(m => m.Attributes.GetValueOrDefault("depuis"), StringComparer.Ordinal).ThenByDescending(m => writings[m.Label]).ThenBy(m => m.Label, StringComparer.Ordinal).First();
             var sirens = members.SelectMany(i => mentions[i].Identifiers).Where(i => i.Authority == "siren").Select(i => i.Value).Distinct().Take(2).ToArray();
             return new(shown.Label, shown.Kind, sirens is [var siren] ? siren : null, members.Any(i => mentions[i].Identifiers.Length > 0),
-                [.. members.Order().Select(i => new OrganizationMember(mentions[i], members.Count == 1 || established[i] || mentions[i].Identifiers.Length > 0,
-                    reasons[i] is { } reason ? [reason] : []))]) { Ambiguous = members.Any(ambiguous.ContainsKey), Candidates = [.. members.SelectMany(i => ambiguous.GetValueOrDefault(i, []))] };
+                [.. members.Order().Select(i => new OrganizationMember(mentions[i], !mentions[i].Attributes.ContainsKey(Guessed) && (members.Count == 1 || established[i] || mentions[i].Identifiers.Length > 0),
+                    [.. new[] { reasons[i], mentions[i].Attributes.TryGetValue(Guessed, out var origin) ? $"déduit de la {origin}" : null }.OfType<string>()]))]) { Ambiguous = members.Any(ambiguous.ContainsKey), Candidates = [.. members.SelectMany(i => ambiguous.GetValueOrDefault(i, []))] };
         }
     }
 }

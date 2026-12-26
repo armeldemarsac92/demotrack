@@ -9,8 +9,8 @@ internal sealed class Sample(string folder) : HttpMessageHandler
     {
         var url = request.RequestUri!;
         var path = Path.Combine(folder, url.Host, Uri.UnescapeDataString(url.AbsolutePath).TrimStart('/'));
-        if (path.EndsWith('/'))
-            path += "index.html";
+        if (path.EndsWith('/') || Directory.Exists(path))
+            path = Path.Combine(path, "index.html");
         return Task.FromResult(File.Exists(path)
             ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(File.OpenRead(path)) }
             : new HttpResponseMessage(HttpStatusCode.NotFound));
