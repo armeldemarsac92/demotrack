@@ -1,0 +1,70 @@
+{
+ "question": {
+  "@xmlns": "http://schemas.assemblee-nationale.fr/referentiel",
+  "@xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
+  "@xsi:type": "QuestionEcrite_Type",
+  "uid": "QANR5L17QE17324",
+  "identifiant": {
+   "numero": "17324",
+   "regime": "5eme Republique",
+   "legislature": "17"
+  },
+  "type": "QE",
+  "indexationAN": {
+   "rubrique": "industrie",
+   "teteAnalyse": null,
+   "analyses": {
+    "analyse": "Risques des partenariats entre constructeurs automibiles européens et chinois"
+   }
+  },
+  "auteur": {
+   "identite": {
+    "acteurRef": "PA2940",
+    "mandatRef": "PM842531"
+   },
+   "groupe": {
+    "organeRef": "PO845439",
+    "abrege": "ECOS",
+    "developpe": "Écologiste et Social"
+   }
+  },
+  "minInt": {
+   "organeRef": "PO873703",
+   "abrege": "Industrie",
+   "developpe": "Ministère délégué auprès du ministre de l’économie, des finances et de la souveraineté industrielle, énergétique et numérique, chargé de l'industrie"
+  },
+  "minAttribs": {
+   "minAttrib": {
+    "infoJO": {
+     "typeJO": "JO_QUESTION",
+     "dateJO": "2026-07-28",
+     "pageJO": null,
+     "numJO": null,
+     "urlLegifrance": null,
+     "referenceNOR": null
+    },
+    "denomination": {
+     "organeRef": "PO873703",
+     "abrege": "Industrie",
+     "developpe": "Ministère délégué auprès du ministre de l’économie, des finances et de la souveraineté industrielle, énergétique et numérique, chargé de l'industrie"
+    }
+   }
+  },
+  "textesQuestion": {
+   "texteQuestion": {
+    "infoJO": {
+     "typeJO": "JO_QUESTION",
+     "dateJO": "2026-07-28",
+     "pageJO": "7019",
+     "numJO": "20260030",
+     "urlLegifrance": null,
+     "referenceNOR": null
+    }
+   }
+  },
+  "textesReponse": null,
+  "cloture": null,
+  "signalement": null,
+  "renouvellements": null
+ }
+}

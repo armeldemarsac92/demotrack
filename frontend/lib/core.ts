@@ -21,7 +21,7 @@ export type Person = {
   id: string; name: string; givenNames: string; familyName: string; usageName: string | null; level: Level; overridden: boolean;
   matches: { source: string; name: string; level: Level; reasons: string[] }[];
   homonyms: { id: string; name: string; latest: Episode | null }[];
-  votes: boolean; amendments: boolean;
+  votes: boolean; amendments: boolean; questions: boolean;
   episodes: Episode[];
 };
 export type Organization = {
@@ -66,6 +66,12 @@ export type Votes = {
 export type Amendments = {
   name: string; authored: number; cosigned: number;
   items: { id: string; key: string; title: string; place: string | null; date: PartialDate | null; status: string | null; url: string; bill: string | null; billUrl: string | null; decided: string | null; under: boolean; parent: string | null; parentUrl: string | null }[];
+  files: FileRead[];
+};
+// days : le délai de la réponse, ou le temps écoulé sans réponse.
+export type Questions = {
+  name: string; total: number; unanswered: number;
+  items: { id: string; key: string; number: string; title: string; type: string | null; theme: string | null; minister: string | null; asked: PartialDate | null; closed: PartialDate | null; status: string | null; waiting: boolean; days: number | null; source: string; url: string }[];
   files: FileRead[];
 };
 // year : null quand la date publiée est impossible. median : le montant du milieu, pour les marchés.
@@ -139,6 +145,8 @@ export const sourceNames: Record<string, string> = {
   "conseillers-regionaux": "Conseillers régionaux (Répertoire national des élus et région Île-de-France)",
   lobbying: "Répertoire du lobbying (HATVP)",
   "senat-amendements": "Amendements du Sénat",
+  "assemblee-questions": "Questions des députés",
+  "senat-questions": "Questions des sénateurs",
   jorf: "Journal officiel",
   rne: "Répertoire national des élus",
 };
