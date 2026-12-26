@@ -65,7 +65,7 @@ export type Votes = {
 // authored et cosigned : les totaux. items : une page de la liste demandée.
 export type Amendments = {
   name: string; authored: number; cosigned: number;
-  items: { id: string; key: string; title: string; place: string | null; date: PartialDate | null; status: string | null; url: string; bill: string | null; billUrl: string | null }[];
+  items: { id: string; key: string; title: string; place: string | null; date: PartialDate | null; status: string | null; url: string; bill: string | null; billUrl: string | null; decided: string | null; under: boolean; parent: string | null; parentUrl: string | null }[];
   files: FileRead[];
 };
 // year : null quand la date publiée est impossible. median : le montant du milieu, pour les marchés.
