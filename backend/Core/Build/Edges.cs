@@ -33,11 +33,12 @@ internal static class Edges
         """;
 
     // Relie deux fiches qui ont pris part à une même activité : un lien par paire et par type, quelle que soit la source.
+    // Un élu que la source nomme sans qu'il ait voté, comme un ministre, n'est pas un votant.
     // retired : les versions remplacées, à ne pas compter deux fois. Un lien est établi si une activité au moins l'est des deux côtés. Elle lui sert alors de pièce.
     internal static string Shared(string schema, string retired) => $"""
         SET LOCAL work_mem = '128MB';
         CREATE TEMP TABLE taking ON COMMIT DROP AS SELECT activity_id, kind, id, bool_or(level = 'établi') AS sure, array_agg(DISTINCT role) AS roles, count(*) OVER (PARTITION BY activity_id) AS cards FROM (
-            SELECT t.activity_id, 'personne' AS kind, m.person_id AS id, m.level, t.role FROM core.participation t JOIN {schema}.person_member m ON m.mention_id = t.person_id WHERE t.until_build IS NULL
+            SELECT t.activity_id, 'personne' AS kind, m.person_id AS id, m.level, CASE WHEN split_part(t.value, ', ', 1) = '{ScrutinsAssemblee.NonVoter}' THEN '{ScrutinsAssemblee.NonVoter}' ELSE t.role END AS role FROM core.participation t JOIN {schema}.person_member m ON m.mention_id = t.person_id WHERE t.until_build IS NULL
             UNION ALL SELECT t.activity_id, 'organisme', m.org_id, m.level, t.role FROM core.participation t JOIN {schema}.org_member m ON m.mention_id = t.org_id WHERE t.until_build IS NULL) c
             WHERE activity_id NOT IN (SELECT id FROM {retired}) GROUP BY activity_id, kind, id;
         ANALYZE taking;

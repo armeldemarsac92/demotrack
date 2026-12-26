@@ -33,11 +33,11 @@ internal static class Crossings
             SELECT b.card_kind AS kind, b.card_id AS id, coalesce(p.name, o.name) AS name, t1 AS firstTotal, f1 AS firstFrom, l1 AS firstTo, v1 AS firstLevel, p1 AS firstProof, t2 AS secondTotal, f2 AS secondFrom, l2 AS secondTo, v2 AS secondLevel, p2 AS secondProof, b.total
             FROM both_held b LEFT JOIN {Database.Live}.person p ON p.id = b.card_id LEFT JOIN {Database.Live}.org o ON o.id = b.card_id ORDER BY least(t1, t2) DESC, greatest(t1, t2) DESC, b.card_id
             """, new { kindOne = one.Kind, roleOne = one.Role, kindTwo = two.Kind, roleTwo = two.Role, years = Paths.Years(from, to), skip = (page - 1) * PageSize }, cancellationToken: token))).ToArray();
-        // Une fonction se prouve par le fait le plus récent qui l'atteste.
+        // Une fonction se prouve par la pièce la plus récente, de la période s'il y en a une.
         var episodes = (await db.QueryAsync<(Guid Episode, Guid Claim)>(new CommandDefinition($"""
             SELECT DISTINCT ON (v.episode_id) v.episode_id, v.claim_id FROM {Database.Live}.episode_evidence v JOIN core.document d ON d.id = v.document_id
-            WHERE v.episode_id = ANY (@ids) ORDER BY v.episode_id, d.published_on DESC NULLS LAST, v.claim_id
-            """, new { ids = rows.SelectMany(r => new[] { r.FirstProof, r.SecondProof }).ToArray() }, cancellationToken: token))).ToDictionary(e => e.Episode, e => e.Claim);
+            WHERE v.episode_id = ANY (@ids) ORDER BY v.episode_id, coalesce(@years::int[] IS NULL OR extract(year FROM d.published_on)::int = ANY (@years), false) DESC, d.published_on DESC NULLS LAST, v.claim_id
+            """, new { ids = rows.SelectMany(r => new[] { r.FirstProof, r.SecondProof }).ToArray(), years = Paths.Years(from, to) }, cancellationToken: token))).ToDictionary(e => e.Episode, e => e.Claim);
         return new(roles, rows.FirstOrDefault()?.Total ?? 0, [.. rows.Select(r => new CrossingShown(new(r.Kind, r.Id, r.Name),
             new((int)r.FirstTotal, r.FirstFrom, r.FirstTo, r.FirstLevel, episodes.GetValueOrDefault(r.FirstProof, r.FirstProof)), new((int)r.SecondTotal, r.SecondFrom, r.SecondTo, r.SecondLevel, episodes.GetValueOrDefault(r.SecondProof, r.SecondProof))))]);
     }
