@@ -16,31 +16,32 @@ internal static partial class JorfActs
     internal static bool NamesSomeone(string? nature, string title, IReadOnlyList<string> lines)
     {
         if (nature is not ("ARRETE" or "DECRET" or "DECISION") || ExcludedTitle().IsMatch(title)
-            || OfficeTitle().IsMatch(title) && !BodyTitle().IsMatch(title))
+            || OfficeTitle().IsMatch(title) && !BodyTitle().IsMatch(title) || lines.Any(l => Honour().IsMatch(l) || Kin().IsMatch(l)))
             return false;
-        // Le titre suffit à dire la mesure : l'article peut ne contenir que des noms, ou corriger un acte précédent.
-        if (MeasureTitle().IsMatch(title))
-            return lines.Any(l => Someone().IsMatch(l) || FullName().IsMatch(l) || Correction().IsMatch(l));
         // « Le directeur est nommé par arrêté » : une règle, sans personne.
-        return lines.Any(l => Someone().IsMatch(l)) && lines.Any(l => Measure().IsMatch(l));
+        return CitesSomeone(title, lines) && (MeasureTitle().IsMatch(title) || lines.Any(l => Measure().IsMatch(l)));
     }
 
-    // Estimation : l'ancien moteur a payé 0,099 $ pour 312 articles nominatifs lus en lot.
-    // Le coût réel de chaque réponse est dans core.llm_answer.
-    private const decimal Price = 0.0989843m / 312;
+    // Vaut pour un article ou pour un morceau : le milieu d'une longue décision ne nomme souvent personne.
+    // Quand le titre dit la mesure, les lignes peuvent ne contenir que des noms, ou corriger un acte précédent.
+    internal static bool CitesSomeone(string title, IEnumerable<string> lines) => MeasureTitle().IsMatch(title)
+        ? lines.Any(l => Someone().IsMatch(l) || FullName().IsMatch(l) || Correction().IsMatch(l)) : lines.Any(l => Someone().IsMatch(l));
 
-    // Les articles à lire par année de publication, et ce que leur lecture coûterait.
+    // Où en est la lecture, par année de publication, et ce qu'elle a coûté.
     internal static async Task<string> WorkloadAsync(NpgsqlDataSource database, CancellationToken token)
     {
         await using var db = await database.OpenConnectionAsync(token);
-        var years = (await db.QueryAsync<(string Year, long Articles)>(new CommandDefinition("""
-            SELECT replace(key, @Label, ''), sum(value::bigint)::bigint FROM core.document, jsonb_each_text(reading)
-            WHERE source = 'jorf' AND starts_with(key, @Label) GROUP BY 1 ORDER BY 1
-            """, new { ToRead.Label }, cancellationToken: token))).ToArray();
-        var text = new StringBuilder("Articles à lire par le LLM\n");
-        foreach (var (year, articles) in years.Append(("total", years.Sum(y => y.Articles))))
-            text.AppendLine(CultureInfo.GetCultureInfo("fr-FR"), $"  {year,-6}{articles,10:N0}   environ {articles * Price:N2} $");
-        return text.ToString();
+        var years = (await db.QueryAsync<(string Year, long Articles, long Read, long Unreadable)>(new CommandDefinition("""
+            SELECT right(key, 4), (sum(value::bigint) FILTER (WHERE starts_with(key, @Label)))::bigint, coalesce(sum(value::bigint) FILTER (WHERE starts_with(key, @Read)), 0)::bigint,
+                coalesce(sum(value::bigint) FILTER (WHERE starts_with(key, @Unreadable)), 0)::bigint
+            FROM core.document, jsonb_each_text(reading) WHERE source = 'jorf' AND key ~ ' : \d{4}$' GROUP BY 1 ORDER BY 1
+            """, new { ToRead.Label, ToRead.Read, ToRead.Unreadable }, cancellationToken: token))).ToArray();
+        var (cost, waiting) = await db.QuerySingleAsync<(decimal, long)>(new CommandDefinition(
+            "SELECT coalesce(sum(cost_usd), 0), count(*) FILTER (WHERE state = 'envoyé') FROM core.llm_answer WHERE prompt_version = @Version", new { JorfReading.Version }, cancellationToken: token));
+        var text = new StringBuilder($"Journal officiel : articles\n  {"année",-6}{"à lire",10}{"lus",10}{"illisibles",12}{"restants",10}\n");
+        foreach (var (year, articles, read, unreadable) in years.Append(("total", years.Sum(y => y.Articles), years.Sum(y => y.Read), years.Sum(y => y.Unreadable))))
+            text.AppendLine(CultureInfo.GetCultureInfo("fr-FR"), $"  {year,-6}{articles,10:N0}{read,10:N0}{unreadable,12:N0}{articles - read - unreadable,10:N0}");
+        return text.AppendLine(CultureInfo.GetCultureInfo("fr-FR"), $"Dépense : {cost:N2} $, réservations comprises. {waiting:N0} question(s) en attente de réponse.").ToString();
     }
 
     // « Mme Anne MARTIN », « M. de La Tour », « M. le général d'armée Christian MARTIN », « MARTIN (Anne) ».
@@ -63,11 +64,19 @@ internal static partial class JorfActs
 
     // Naturalisations, décorations et offices ; puis ce qui cite des gens sans mesure sur leur poste.
     // « Nomination du grand chancelier de la Légion d'honneur » est un poste ; « dans l'ordre de la Légion d'honneur », non.
-    [GeneratedRegex(@"\b(?:naturalis|réintégration dans la nationalité|libération des liens d['’]allégeance|francisation|changements? de noms?\b|dans (?:l['’]ordre|la Légion)|dans les Palmes|dignité de|citation à l['’]ordre|honorariat|officiers? publics?|délégations? de signature|autorisées? à exercer|L\. 562-|Natura 2000)", Options | RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(?:naturalis|réintégration dans la nationalité|libération des liens d['’]allégeance|francisation|changements? de noms?\b|dans (?:l['’]ordre|la Légion)|dans les Palmes|dignité de|citation à l['’]ordre|honorariat|officiers? publics?|délégations? de signature|autorisées? à exercer|L\.\s*562\s*-|Natura 2000)", Options | RegexOptions.IgnoreCase)]
     private static partial Regex ExcludedTitle();
 
     [GeneratedRegex(@"\b(?:médailles?|décorations?|notaires?|offices? (?:notari|d['’]huissier|de commissaire)|huissiers?|commissaires?-priseurs?|commissaires? de justice)", Options | RegexOptions.IgnoreCase)]
     private static partial Regex OfficeTitle();
+
+    // Une succession sans héritier donne les parents du défunt : des proches, et aucun poste.
+    [GeneratedRegex(@",\s*(?:fils|fille) (?:de |d['’])|\bfiliation inconnue\b|\bde père et (?:de )?mère", Options | RegexOptions.IgnoreCase)]
+    private static partial Regex Kin();
+
+    // Un « décret portant promotion » peut ne dire qu'à ses intertitres qu'il s'agit de décorations.
+    [GeneratedRegex(@"\A\W*(?:au grade (?:de |d['’]\s?)(?:chevalier|officier|commandeur)|à la dignité de grand)[\w\s'’-]{0,20}\W*\z", Options | RegexOptions.IgnoreCase)]
+    private static partial Regex Honour();
 
     // Siéger à la commission des notaires est une fonction, tenir un office n'en est pas une ici.
     [GeneratedRegex(@"\b(?:commissions?|conseils?|comités?|jurys?|caisses?|instituts?|écoles?|cours?|chambres?)\b", Options | RegexOptions.IgnoreCase)]

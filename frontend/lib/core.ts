@@ -17,11 +17,18 @@ export type Episode = {
   start: PartialDate | null; end: PartialDate | null; state: "en cours" | "terminée" | "à venir" | "fin inconnue";
   firstSeen: string; seenOn: string; level: Level; proofs: Proof[]; organizationReasons: string[] | null;
 };
+export type Passage = { before: Episode; after: Episode; months: number | null; level: Level; doubts: string[] };
+export type Passages = { total: number; established: number; probable: number; items: Passage[] };
+// present, excused, absent : d'après les listes publiées. held : réunions tenues par les mêmes organes, listed : celles dont la liste est publiée.
+export type Presences = {
+  name: string; total: number; present: number; excused: number; absent: number; held: number; listed: number;
+  items: { id: string; title: string; date: PartialDate | null; presence: string; body: Reference | null; source: string }[]; files: FileRead[];
+};
 export type Person = {
   id: string; name: string; givenNames: string; familyName: string; usageName: string | null; level: Level; overridden: boolean;
   matches: { source: string; name: string; level: Level; reasons: string[] }[];
   homonyms: { id: string; name: string; latest: Episode | null }[];
-  votes: boolean; amendments: boolean; questions: boolean; colleagues: boolean;
+  votes: boolean; amendments: boolean; questions: boolean; presences: boolean; colleagues: boolean;
   episodes: Episode[];
 };
 export type Organization = {
@@ -35,13 +42,14 @@ export type Evidence = {
   renaming: { name: string; next: string; until: string } | null;
   registration: { organization: { id: string; name: string }; association: { number: string; created: string | null; closed: string | null } } | null;
   listing: { organization: Reference; label: string; siren: string | null; from: string; to: string; first: { on: string; file: string; sha256: string } | null; namesake: boolean } | null;
-  activity: { kind: string; title: string; date: PartialDate | null } | null;
+  activity: { id: string; kind: string; title: string; date: PartialDate | null; person: Reference | null; role: string | null } | null;
 };
 // Un scrutin. published : le compte annoncé. named : le nombre de votants nommés.
 export type Ballot = {
   key: string; number: string; title: string; date: PartialDate | null; outcome: string | null; type: string | null; everyVoteNamed: boolean;
   tallies: { position: string; published: number | null; named: number }[];
-  votes: { official: string; person: Reference | null; position: string; note: string | null }[];
+  // group : le groupe politique le jour du scrutin.
+  votes: { official: string; person: Reference | null; position: string; note: string | null; group: (Reference & { proof: string }) | null }[];
   source: string; url: string; license: string; editionOn: string | null; checkedOn: string; locator: string; file: string; sha256: string; bill: BillListed | null;
 };
 export type FileRead = { source: string; license: string; editionOn: string | null; checkedOn: string; file: string; sha256: string };
@@ -59,7 +67,7 @@ export type Bill = {
 // total : les votes retenus par la recherche. items : une page de la liste.
 export type Votes = {
   name: string; total: number;
-  items: { key: string; number: string; title: string; date: PartialDate | null; position: string; note: string | null; outcome: string | null; source: string; url: string }[];
+  items: { key: string; number: string; title: string; date: PartialDate | null; position: string; note: string | null; outcome: string | null; source: string; url: string; group: (Reference & { proof: string }) | null }[];
   files: FileRead[];
 };
 // authored et cosigned : les totaux. items : une page de la liste demandée.
@@ -80,7 +88,9 @@ export type Colleagues = { workplaces: { organization: Reference; mine: Episode[
 export type Year = { year: number | null; count: number; median: number | null };
 // declared et served : les totaux. targets : des catégories de responsables, jamais des personnes.
 export type Lobbies = {
-  name: string; declared: number; served: number; years: Year[]; clients: { id: string; name: string; actions: number; doubt: string[] | null }[];
+  name: string; declared: number; served: number; years: Year[];
+  means: { id: string; from: PartialDate; to: PartialDate; spending: string; staff: string | null; url: string; subjects: { name: string; actions: number }[] }[];
+  clients: { id: string; name: string; actions: number; doubt: string[] | null }[];
   items: { id: string; key: string; subject: string; from: PartialDate | null; to: PartialDate | null; declarants: Reference[]; clients: Reference[]; own: boolean; targets: string[]; decisions: string[]; actions: string[]; url: string; doubts: Doubt[] }[];
   files: FileRead[];
 };
@@ -139,6 +149,7 @@ export const sourceNames: Record<string, string> = {
   communes: "Répertoire des communes (INSEE et DGCL)",
   operateurs: "Opérateurs de l’État (Direction du budget)",
   bodacc: "Annonces commerciales (BODACC)",
+  "parlement-europeen": "Parlement européen (portail de données)",
   dila: "Annuaire de l’administration",
   hatvp: "Déclaration à la HATVP",
   assemblee: "Assemblée nationale",
@@ -154,6 +165,7 @@ export const sourceNames: Record<string, string> = {
   "conseillers-regionaux": "Conseillers régionaux (Répertoire national des élus et région Île-de-France)",
   lobbying: "Répertoire du lobbying (HATVP)",
   "senat-amendements": "Amendements du Sénat",
+  "assemblee-reunions": "Réunions de l’Assemblée",
   "assemblee-questions": "Questions des députés",
   "senat-questions": "Questions des sénateurs",
   jorf: "Journal officiel",

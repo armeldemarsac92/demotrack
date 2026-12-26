@@ -10,9 +10,12 @@ internal sealed class Assemblee : Source
 {
     private const string Folder = "https://data.assemblee-nationale.fr/static/openData/repository/17/amo/";
 
+    // Le type d'un groupe politique, dans les attributs de l'organisme.
+    internal const string Group = "GP";
+
     internal override string Name => "assemblee";
     internal override string License => "Licence ouverte · Assemblée nationale";
-    internal override int ReaderVersion => 5;
+    internal override int ReaderVersion => 6;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) =>
         Task.FromResult<IReadOnlyList<RemoteFile>>(
@@ -75,12 +78,15 @@ internal sealed class Assemblee : Source
                         yield return (id, $"{holder}:{Text(mandate, "uid")}", at, $"{Text(civil, "prenom")} {Text(civil, "nom")}", assembly, Text(substitute, "dateDebut"), Text(substitute, "dateFin"));
     }
 
+    // « Les Républicains » est aussi le nom d'un parti : la fiche du groupe dit qu'elle est un groupe (#659). Les élus sans groupe n'en forment pas un.
+    internal static string GroupName(string label) => label.StartsWith("Groupe", StringComparison.OrdinalIgnoreCase) || label.Contains("inscrit", StringComparison.OrdinalIgnoreCase) || label.Contains("aucun groupe", StringComparison.OrdinalIgnoreCase) ? label : $"Groupe {label}";
+
     // Chaque législature a sa propre « Assemblée nationale » : une seule fiche les réunit.
-    private static OrgMention Body(string id, string? type, string label, string locator) => type switch
+    internal static OrgMention Body(string id, string? type, string label, string locator) => type switch
     {
         "ASSEMBLEE" => new("assemblee-nationale", locator, "Assemblée nationale", "Assemblée nationale") { Kind = "assemblée", Identifiers = [Dila.Assembly] },
         "SENAT" => new("senat", locator, "Sénat", "Sénat") { Kind = "assemblée", Identifiers = [Dila.Senate] },
-        _ => new(id, locator, label, label)
+        _ => new(id, locator, label, type == Group ? GroupName(label) : label)
         {
             Kind = type == "MINISTERE" ? "ministère" : "organe parlementaire", Identifiers = [new("assemblee:organe", id)],
             Attributes = Attributes(("type", type))

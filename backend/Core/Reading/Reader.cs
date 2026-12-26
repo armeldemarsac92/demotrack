@@ -2,6 +2,7 @@ using System.Text.Json;
 using Dapper;
 using Demotrack.Core.Build;
 using Demotrack.Core.Collect;
+using Demotrack.Core.Llm;
 using Npgsql;
 
 namespace Demotrack.Core.Reading;
@@ -12,6 +13,14 @@ internal sealed record ReadResult(string Source, int Documents, IReadOnlyDiction
 // avec la dernière date où elle a été vue. Le résultat ne dépend pas de l'ordre de lecture des fichiers.
 internal sealed class Reader(NpgsqlDataSource database, FileStore files)
 {
+    // Relire les fichiers qui attendent des réponses du LLM.
+    internal bool Again { get; init; }
+
+    // Les questions encore jamais posées, les textes les plus récents d'abord.
+    internal IReadOnlyList<Question> Missing => [.. missing.UnorderedItems.OrderByDescending(q => q.Priority).Select(q => q.Element)];
+    private readonly PriorityQueue<Question, int> missing = new();
+    private const string Known = "corrections connues";
+
     private static readonly string[] SharedColumns =
         ["id", "source", "record_key", "content_hash", "document_id", "locator", "excerpt", "first_seen", "last_seen"];
 
@@ -84,9 +93,10 @@ internal sealed class Reader(NpgsqlDataSource database, FileStore files)
         return [.. (await db.QueryAsync<(Guid, string, string, string, DateOnly)>(new CommandDefinition("""
             SELECT id, sha256, external_id, url, coalesce(published_on, (fetched_at AT TIME ZONE 'UTC')::date)
             FROM core.document d WHERE source = @Name AND (reader_version IS NULL
-                OR @again AND NOT EXISTS (SELECT FROM core.document n WHERE n.source = d.source AND n.external_id = d.external_id AND n.published_on > d.published_on))
+                OR @asks AND (@Again AND (reading->>@Waiting)::int > 0 OR coalesce((reading->>@Known)::int, 0) <> @kept)
+                OR @latest AND NOT EXISTS (SELECT FROM core.document n WHERE n.source = d.source AND n.external_id = d.external_id AND n.published_on > d.published_on))
             ORDER BY 5, external_id, sha256
-            """, new { source.Name, again = source.Keeping is not null }, cancellationToken: token)))
+            """, new { source.Name, latest = source.Keeping is not null && !source.Asks, asks = source.Asks, Again, ToRead.Waiting, Known, kept = kept.Count }, cancellationToken: token)))
             .Select(row => (row.Item1, row.Item2, new Edition(row.Item3, row.Item4, row.Item5) { Kept = kept }))];
     }
 
@@ -101,12 +111,11 @@ internal sealed class Reader(NpgsqlDataSource database, FileStore files)
 
         var counts = new SortedDictionary<string, int>(StringComparer.Ordinal);
         await using (var content = files.Read(source.Name, sha256))
-            foreach (var batch in source.Read(content, edition).Chunk(20_000))
+            foreach (var read in source.Read(content, edition).Chunk(20_000))
             {
+                var batch = await AnsweredAsync(db, read, Count, token);
                 foreach (var rejection in batch.OfType<Rejection>())
                     Count("rejet : " + rejection.Reason, 1);
-                foreach (var text in batch.OfType<ToRead>())
-                    Count(ToRead.Label + text.Year, 1);
                 foreach (var table in Tables)
                 {
                     var rows = batch.Where(row => row.GetType() == table.Row).DistinctBy(row => row.Id(source.Name)).ToArray();
@@ -115,7 +124,7 @@ internal sealed class Reader(NpgsqlDataSource database, FileStore files)
                     Count(table.Name, rows.Length);
                     await Database.CopyAsync(db, $"pg_temp.{table.Name}", [.. SharedColumns, .. table.Columns], rows.Select(row => (object?[])
                     [
-                        row.Id(source.Name), source.Name, row.Key, row.Hash(source.Name), document, row.Locator, row.Excerpt, edition.Date, edition.Date,
+                        row.Id(source.Name), source.Name, row.Key, row.Hash(source.Name), row.Document == default ? document : row.Document, row.Locator, row.Excerpt, edition.Date, edition.Date,
                         .. Values(row, source.Name)
                     ]), token);
                 }
@@ -142,6 +151,14 @@ internal sealed class Reader(NpgsqlDataSource database, FileStore files)
                         ORDER BY v.seen DESC, v.document_id LIMIT 1){again}
                 """, transaction: transaction, commandTimeout: 0, cancellationToken: token));
         }
+        if (source.Asks)
+        {
+            // Un fait suit la personne qu'il nomme : sa pièce peut être un rectificatif, dans un autre fichier.
+            foreach (var table in Tables.Reverse())
+                await db.ExecuteAsync(new CommandDefinition($"DELETE FROM core.{table.Name} kept WHERE {(table.Name == "claim" ? "person_id IN (SELECT id FROM core.person_mention WHERE document_id = @document)" : "document_id = @document")} AND NOT EXISTS (SELECT FROM pg_temp.{table.Name} n WHERE n.id = kept.id)",
+                    new { document }, transaction, commandTimeout: 0, cancellationToken: token));
+            Count(Known, edition.Kept.Count);
+        }
         await db.ExecuteAsync(new CommandDefinition(
             "UPDATE core.document SET reader_version = @ReaderVersion, reading = @reading::jsonb WHERE id = @document",
             new { source.ReaderVersion, reading = JsonSerializer.Serialize(counts, Row.JsonOptions), document }, transaction, cancellationToken: token));
@@ -149,6 +166,38 @@ internal sealed class Reader(NpgsqlDataSource database, FileStore files)
         return counts;
 
         void Count(string kind, int count) => counts[kind] = counts.GetValueOrDefault(kind) + count;
+    }
+
+    // Remplace chaque texte par les lignes que donnent ses réponses. S'il en manque une, il garde sa lecture provisoire.
+    private async Task<Row[]> AnsweredAsync(NpgsqlConnection db, Row[] batch, Action<string, int> count, CancellationToken token)
+    {
+        var questions = batch.OfType<ToRead>().SelectMany(t => t.Questions).ToArray();
+        if (!batch.OfType<ToRead>().Any())
+            return batch;
+        var known = (await db.QueryAsync<(string Sha, string State, string? Answer)>(new CommandDefinition("""
+            SELECT DISTINCT ON (input_sha256) input_sha256, state, answer::text FROM core.llm_answer
+            WHERE input_sha256 = ANY (@shas) AND prompt_version = ANY (@versions) ORDER BY input_sha256, answered_at DESC NULLS LAST, model
+            """, new { shas = questions.Select(q => q.Sha256).ToArray(), versions = questions.Select(q => q.PromptVersion).Distinct().ToArray() },
+            commandTimeout: 0, cancellationToken: token))).ToDictionary(a => a.Sha);
+        return [.. batch.SelectMany(row => row is ToRead text ? Take(text) : [row])];
+
+        IEnumerable<Row> Take(ToRead text)
+        {
+            count(ToRead.Label + text.Year, 1);
+            var answers = text.Questions.Select(q => known.GetValueOrDefault(q.Sha256)).ToArray();
+            foreach (var question in text.Questions.Where(q => !known.ContainsKey(q.Sha256)))
+                missing.Enqueue(question, text.Year);
+            if (answers.Any(a => a.State is null or "envoyé"))
+            {
+                count(ToRead.Waiting, 1);
+                return text.Meanwhile;
+            }
+            count((answers.Any(a => a.Answer is null) ? ToRead.Unreadable : ToRead.Read) + text.Year, 1);
+            // Sans aucune réponse lisible, la lecture provisoire reste. Avec une partie des réponses, elles valent mieux qu'elle.
+            if (answers.All(a => a.Answer is null))
+                return text.Meanwhile;
+            return text.Rows(answers.Where(a => a.Answer is not null).Select(a => JsonElement.Parse(a.Answer!)));
+        }
     }
 
     // Même ordre que les colonnes de Tables.

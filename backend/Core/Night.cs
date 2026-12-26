@@ -70,7 +70,8 @@ internal sealed class Night(NpgsqlDataSource database, FileStore files, HttpClie
         if (Llm is not null)
             try
             {
-                logger.LogInformation("{Report}", (await Sectors.AskAsync(database, Llm, clock, token)).Report());
+                foreach (var asked in await AskAsync(database, files, sources, Llm, clock, token))
+                    logger.LogInformation("{Report}", asked.Report());
             }
             catch (Exception failure) when (!token.IsCancellationRequested)
             {
@@ -78,5 +79,17 @@ internal sealed class Night(NpgsqlDataSource database, FileStore files, HttpClie
             }
         await new Builder(database, files, clock) { Report = report => logger.LogInformation("{Report}", report), Pairs = Pairs, Expected = Expected }.RunAsync(token);
         logger.LogInformation("Nuit terminée en {Duration}.", watch.Elapsed);
+    }
+
+    // Relève les réponses, relit les textes qui les attendaient, puis demande ce qui manque : les organismes, puis les textes.
+    internal static async Task<Asked[]> AskAsync(NpgsqlDataSource database, FileStore files, IEnumerable<Source> sources, IBatchProvider llm, TimeProvider clock, CancellationToken token)
+    {
+        var batches = new Batches(database, llm, clock);
+        await batches.CollectAsync(token);
+        var reader = new Reader(database, files) { Again = true };
+        var failures = (await reader.RunAsync(sources.Where(s => s.Asks), token)).Where(r => r.Error is not null).Select(r => $"{r.Source} : {r.Error}").ToArray();
+        Asked[] asked = [await Sectors.AskAsync(database, llm, clock, token), await batches.AskAsync(reader.Missing, token)];
+        // Une source illisible n'empêche pas de poser les questions des autres.
+        return failures.Length == 0 ? asked : throw new InvalidOperationException(string.Join(" ; ", failures));
     }
 }

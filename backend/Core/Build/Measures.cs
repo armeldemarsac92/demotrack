@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Dapper;
+using Demotrack.Core.Sources;
 using Npgsql;
 
 namespace Demotrack.Core.Build;
@@ -20,7 +21,7 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
 
     public Lookup? Names { get; init; }
 
-    // Les employeurs déclarés et ceux dont le secteur est connu.
+    // Les employeurs que cite une déclaration d'intérêts, et ceux dont le secteur est connu.
     public long? Employers { get; init; }
     public long? Classified { get; init; }
 
@@ -37,7 +38,7 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
         var volumes = (await db.QueryAsync<(string Source, long Rows)>(new CommandDefinition("""
             SELECT source, coalesce(sum(rows), 0)::bigint FROM (
                 SELECT DISTINCT ON (source, external_id) source,
-                    (SELECT sum(value::bigint) FROM jsonb_each_text(reading) WHERE key NOT LIKE '% : %') AS rows
+                    (SELECT sum(value::bigint) FROM jsonb_each_text(reading) WHERE key IN ('person_mention', 'org_mention', 'claim', 'activity', 'participation')) AS rows
                 FROM core.document WHERE reader_version IS NOT NULL
                 ORDER BY source, external_id, published_on DESC NULLS LAST, checked_at DESC, id) latest
             GROUP BY source ORDER BY source
@@ -48,6 +49,7 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
                 (SELECT count(*) FROM {schema}.org), (SELECT count(*) FROM {schema}.org WHERE NOT identified), (SELECT count(*) FROM {schema}.episode), (SELECT count(*) FROM {schema}.edge),
                 count(DISTINCT o.id), count(DISTINCT o.id) FILTER (WHERE o.sector IS NOT NULL)
                 FROM {schema}.episode e JOIN {schema}.org o ON o.id = e.org_id WHERE e.kind IN ('activité professionnelle', 'conseil', 'direction')
+                    AND EXISTS (SELECT FROM {schema}.episode_evidence v WHERE v.episode_id = e.id AND v.source = '{Hatvp.Declarations}')
             """, commandTimeout: 0, cancellationToken: token));
         return new(volumes, people, organizations, episodes, names == 0 ? 0 : Math.Round((double)people / names, 3), precision) { Unidentified = unidentified, Links = links, Employers = employers, Classified = classified };
     }

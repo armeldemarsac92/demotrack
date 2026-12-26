@@ -160,17 +160,18 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
         var orgIds = await AddressAsync("org", [.. organizations.Select(card => card.Members.Select(m => m.Mention.Id).ToArray())]);
         await WriteAsync("org", ["id", "name", "kind", "sector", "sector_level", "sector_reason", "sector_proof", "siren", "identified", "overridden"],
             organizations.Select((card, i) => new object?[] { orgIds[i], card.Name, card.Kind, sectors[i]?.Name, sectors[i] is { } sector ? Level(sector.Established) : null, sectors[i]?.Reason, sectors[i]?.Proof, card.Siren, card.Identified, card.Members.Any(m => touched.Contains(m.Mention.Id)) }));
+        var followers = OrganizationCard.Follow(organizations, inputs.NamelessOrganizations).ToArray();
         await WriteAsync("org_member", ["mention_id", "source", "record_key", "org_id", "level", "reasons"],
             organizations.SelectMany((card, i) => card.Members.Select(m => new object?[] { m.Mention.Id, m.Mention.Source, m.Mention.Key, orgIds[i], Level(m.Established), m.Reasons }))
-                .Concat(OrganizationCard.Follow(organizations, inputs.NamelessOrganizations).Select(f => new object?[] { f.Mention.Id, f.Mention.Source, f.Mention.Key, orgIds[f.Card], Level(true), new[] { f.Reason } })));
+                .Concat(followers.Select(f => new object?[] { f.Mention.Id, f.Mention.Source, f.Mention.Key, orgIds[f.Card], Level(true), new[] { f.Reason } })));
 
         Step("épisodes");
         var people = matching.Cards.SelectMany((card, i) => card.Select(m => (m, i))).ToDictionary(x => x.m.Mention, x => (Card: personIds[x.i], x.m.Established));
-        var orgs = organizations.SelectMany((card, i) => card.Members.Select(m => (m.Mention, i))).ToDictionary(x => x.Mention.Id, x => (Card: orgIds[x.i], x.Mention.Label));
+        var orgs = organizations.SelectMany((card, i) => card.Members.Select(m => (m.Mention, i))).Concat(followers.Select(f => (f.Mention, i: f.Card))).ToDictionary(x => x.Mention.Id, x => (Card: orgIds[x.i], x.Mention.Label));
         var shownOrgs = organizations.Select((card, i) => (card.Name, i)).ToDictionary(x => orgIds[x.i], x => x.Name);
         var prepared = candidates.ToDictionary(c => c.Id);
         var episodes = Episodes.Build(inputs.Facts.Where(f => f.PersonId is not null).Select(f => new Placed(f, people[f.PersonId!.Value].Card, people[f.PersonId.Value].Established,
-            f.OrgId is { } org ? orgs[org].Card : null, f.OrgId is { } o ? orgs[o].Label : null, f.OtherPersonId is { } other ? people[other].Card : null,
+            f.OrgId is { } org && orgs.TryGetValue(org, out var held) ? held.Card : null, f.OrgId is { } o ? orgs.GetValueOrDefault(o).Label : null, f.OtherPersonId is { } other ? people[other].Card : null,
             prepared[f.PersonId.Value].Acts, prepared[f.PersonId.Value].Ministry)));
         var sirens = organizations.Select((card, i) => (card.Siren, i)).ToDictionary(x => orgIds[x.i], x => x.Siren);
         var writings = organizations.SelectMany((card, i) => card.Members.Select(m => (m.Mention.Label, i))).Distinct().ToLookup(x => orgIds[x.i], x => x.Label);
@@ -216,15 +217,18 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
 
         Step("recherche");
         // Une fiche se trouve par chacune de ses écritures, une personne aussi par ses fonctions.
-        var names = matching.Cards.SelectMany((card, i) => card.Select(m => mentions[m.Mention]).SelectMany(p => Texts("personne", personIds[i], 1f,
-                p.RawName, $"{p.GivenNames} {p.FamilyName}", p.UsageName is null ? null : $"{p.GivenNames} {p.UsageName}")))
-            .Concat(organizations.SelectMany((card, i) => card.Members.SelectMany(m => Texts("organisme", orgIds[i], 1f,
-                m.Mention.Label, m.Mention.Attributes.GetValueOrDefault("sigle"), m.Mention.Attributes.GetValueOrDefault("anciens_noms")))))
-            .Concat(renamings.SelectMany(past => Texts("organisme", past.Card, 0.9f, past.Fact.Title)));
-        var offices = episodes.SelectMany(e => Texts("personne", e.Person, 0.5f, e.Org is { } org ? $"{e.Title}, {shownOrgs[org]}" : e.Title));
+        // Fiche par fiche : garder toutes les écritures en mémoire demandait plusieurs gigaoctets.
+        var offices = episodes.ToLookup(e => e.Person);
+        var former = renamings.ToLookup(past => past.Card, past => past.Fact.Title);
+        var entries = matching.Cards.Select((card, i) => card.Select(m => mentions[m.Mention]).SelectMany(p => Texts("personne", personIds[i], 1f,
+                p.RawName, $"{p.GivenNames} {p.FamilyName}", p.UsageName is null ? null : $"{p.GivenNames} {p.UsageName}"))
+                .Concat(offices[personIds[i]].SelectMany(e => Texts("personne", e.Person, 0.5f, e.Org is { } org ? $"{e.Title}, {shownOrgs[org]}" : e.Title))))
+            .Concat(organizations.Select((card, i) => card.Members.SelectMany(m => Texts("organisme", orgIds[i], 1f,
+                m.Mention.Label, m.Mention.Attributes.GetValueOrDefault("sigle"), m.Mention.Attributes.GetValueOrDefault("anciens_noms")))
+                .Concat(former[orgIds[i]].SelectMany(title => Texts("organisme", orgIds[i], 0.9f, title)))));
         await WriteAsync("search_entry", ["kind", "entity_id", "text", "normalized", "weight"],
-            names.Concat(offices).Where(e => e.Normalized != "").GroupBy(e => (e.Kind, e.Id, e.Normalized))
-                .Select(g => g.OrderByDescending(e => e.Weight).ThenBy(e => e.Text, StringComparer.Ordinal).First())
+            entries.SelectMany(card => card.Where(e => e.Normalized != "").GroupBy(e => e.Normalized)
+                .Select(g => g.OrderByDescending(e => e.Weight).ThenBy(e => e.Text, StringComparer.Ordinal).First()))
                 .Select(e => new object?[] { e.Kind, e.Id, e.Text, e.Normalized, e.Weight }));
 
         await WriteAsync("person_redirect", ["old_id", "person_id"], redirects["person"].Select(r => new object?[] { r.Old, r.Card }));

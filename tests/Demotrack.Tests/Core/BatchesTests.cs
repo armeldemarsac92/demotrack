@@ -51,20 +51,24 @@ public sealed partial class BatchesTests
         Assert.Single(provider.Lots);
     }
 
-    [Fact]
-    public async Task ALotThatCouldExceedTheDailyLimitIsRefused()
+    // PostgreSQL refuse ces caractères : une seule réponse arrêtait la relève de toutes les autres.
+    [Theory]
+    [InlineData(@"Andr\u0000e", "Andr\ufffde")]
+    [InlineData(@"Andr\ud83d", "Andr\ufffd")]
+    [InlineData(@"\udE00 fin", "\ufffd fin")]
+    [InlineData(@"\ud83d\ude00", "\ud83d\ude00")]
+    [InlineData(@"C:\\u0000", @"C:\u0000")]
+    public async Task ACharacterPostgresRefusesDoesNotStopTheOthers(string written, string kept)
     {
         await using var fixture = await Fixture.CreateAsync();
-        var provider = new FakeProvider { Cost = 6m };
+        var provider = new FakeProvider();
         var batches = new Batches(fixture.Database.Source, provider, fixture.Clock);
-        Assert.Equal((1, 0), ((await batches.AskAsync([Ask("a")], default)) is var first ? (first.Sent, first.Refused) : default));
-        Assert.Equal((0, 1), ((await batches.AskAsync([Ask("b")], default)) is var second ? (second.Sent, second.Refused) : default));
-        // Le coût réel remplace le coût maximal.
-        provider.Answer("a", cost: 1m);
-        Assert.Equal(1, (await batches.AskAsync([Ask("b")], default)).Sent);
-        Assert.Equal(1, (await batches.AskAsync([Ask("c")], default)).Refused);
-        fixture.Clock.Now = fixture.Clock.Now.AddDays(1);
-        Assert.Equal(1, (await batches.AskAsync([Ask("c")], default)).Sent);
+        await batches.AskAsync([Ask("a"), Ask("b")], default);
+        provider.Answer("a", $$"""{"nom":"{{written}}","fonction":"préfet"}""");
+        provider.Answer("b");
+        var answers = (await batches.AskAsync([Ask("a"), Ask("b")], default)).Answers;
+        Assert.Equal(2, answers.Count);
+        Assert.Equal((kept, "préfet"), (answers[Ask("a")].GetProperty("nom").GetString(), answers[Ask("a")].GetProperty("fonction").GetString()));
     }
 
     // Du nom cité au secteur : la question part, la réponse sert au calcul suivant.
@@ -83,6 +87,21 @@ public sealed partial class BatchesTests
         await Sectors.AskAsync(fixture.Database.Source, provider, fixture.Clock, default);
         await fixture.BuildAsync();
         Assert.Equal(["associatif probable"], await fixture.ReadAsync<string>("SELECT sector || ' ' || sector_level FROM live.org"));
+    }
+
+    [Fact]
+    public async Task AfterEnoughAnswersTwiceTheirMeanCostIsReserved()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var provider = new FakeProvider { Cost = 0.01m };
+        var batches = new Batches(fixture.Database.Source, provider, fixture.Clock);
+        var first = Enumerable.Range(0, 500).Select(i => Ask($"a{i}")).ToArray();
+        Assert.Equal(500, (await batches.AskAsync(first, default)).Sent);
+        foreach (var question in first)
+            provider.Answer(question.Input, cost: 0.001m);
+        // Toutes les questions partent, quel que soit leur nombre.
+        Assert.Equal(6_000, (await batches.AskAsync([.. Enumerable.Range(0, 6_000).Select(i => Ask($"b{i}"))], default)).Sent);
+        Assert.Equal(0.002m, Assert.Single(await fixture.ReadAsync<decimal>("SELECT DISTINCT cost_usd FROM core.llm_answer WHERE state = 'envoyé'")));
     }
 
     // Le contrat d'OpenAI, rejoué : envoi du fichier, création du lot, relève du résultat.

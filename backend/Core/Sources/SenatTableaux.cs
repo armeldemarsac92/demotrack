@@ -10,16 +10,17 @@ internal sealed class SenatTableaux : Source
     private const string People = "ODSEN_GENERAL";
     private const string Mandates = "ODSEN_ELUSEN";
     private const string Committees = "ODSEN_COMS";
+    private const string Groups = "ODSEN_HISTOGROUPES";
 
     internal override string Name => "senat-tableaux";
     internal override string License => "Licence ouverte du Sénat (data.senat.fr/licence) · Sénat";
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 3;
 
     // La licence demande la date de mise à jour : le serveur la donne avec chaque fichier.
     internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
     {
         var files = new List<RemoteFile>();
-        foreach (var name in new[] { People, Mandates, Committees })
+        foreach (var name in new[] { People, Mandates, Committees, Groups })
         {
             var url = $"https://data.senat.fr/data/senateurs/{name}.csv";
             using var head = await client.SendAsync(new HttpRequestMessage(HttpMethod.Head, url), token);
@@ -32,23 +33,25 @@ internal sealed class SenatTableaux : Source
     internal override IEnumerable<Row> Read(Stream content, Edition edition)
     {
         var people = new Dictionary<string, PersonMention>(StringComparer.Ordinal);
-        var committees = new Dictionary<string, OrgMention>(StringComparer.Ordinal);
+        var organizations = new Dictionary<string, OrgMention>(StringComparer.Ordinal);
         var senate = new OrgMention("senat", "en-tête", "Sénat", "Sénat") { Kind = "assemblée", Identifiers = [Dila.Senate] };
         if (edition.ExternalId == Mandates)
             yield return senate;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (place, row) in Lines(content))
         {
-            if (row("Matricule") is not { } id || row("Prénom usuel") is not { } given || row("Nom usuel") is not { } family)
+            // Le tableau des groupes ne donne pas la civilité, et nomme autrement ces colonnes.
+            var (usual, civility) = edition.ExternalId == Groups ? ("", null) : (" usuel", row("Qualité"));
+            if (row("Matricule") is not { } id || row($"Prénom{usual}") is not { } given || row($"Nom{usual}") is not { } family)
             {
                 yield return new Rejection(place, place, "sénateur sans matricule ou sans nom");
                 continue;
             }
             if (!people.TryGetValue(id, out var person))
             {
-                people.Add(id, person = new($"{edition.ExternalId}:{id}", place, $"{row("Qualité")} {given} {family}, matricule {id}".Trim(), $"{given} {family}", given, family)
+                people.Add(id, person = new($"{edition.ExternalId}:{id}", place, $"{civility} {given} {family}, matricule {id}".Trim(), $"{given} {family}", given, family)
                 {
-                    Civility = row("Qualité"), Identifiers = [new("senat", id)],
+                    Civility = civility, Identifiers = [new("senat", id)],
                     Birth = edition.ExternalId == People ? Day("Date naissance") : null,
                     Attributes = Attributes(("profession", edition.ExternalId == People ? row("Description de la profession") : null), ("page", Senat.Page(family, given, id)))
                 });
@@ -64,8 +67,8 @@ internal sealed class SenatTableaux : Source
                     yield return new Rejection(place, place, "commission sans nom");
                     continue;
                 }
-                if (!committees.TryGetValue(name, out var committee))
-                    yield return committees[name] = committee = new($"commission:{name}", place, name, Whole(name))
+                if (!organizations.TryGetValue(name, out var committee))
+                    yield return organizations[name] = committee = new($"commission:{name}", place, name, Whole(name))
                     {
                         Kind = "organe parlementaire", Identifiers = [new("senat:organe", name)], Attributes = Attributes(("type", type))
                     };
@@ -74,6 +77,27 @@ internal sealed class SenatTableaux : Source
                     yield return Fact("memcom", "Id d'appartenance", "fonction parlementaire", committee, "Membre", "Début d'appartenance", "Fin d'appartenance");
                 if (row("Fonction") is { } title)
                     yield return Fact("fonmemcom", "Id de fonction", "fonction parlementaire", committee, title, "Début de fonction", "Fin de fonction");
+            }
+
+            else if (edition.ExternalId == Groups)
+            {
+                // Le code suit le groupe quand il change de nom. Le Sénat ne donne que son nom actuel, ou le dernier.
+                if (row("Code du groupe politique") is not { } code || row("Nom court du groupe politique") is not { } name)
+                {
+                    yield return new Rejection(place, place, "groupe sans nom");
+                    continue;
+                }
+                if (!organizations.TryGetValue(code, out var group))
+                    yield return organizations[code] = group = new($"groupe:{code}", place, name, Assemblee.GroupName(name))
+                    {
+                        Kind = "organe parlementaire", Identifiers = [new("senat:groupe", code)], Attributes = Attributes(("type", Assemblee.Group))
+                    };
+                // Une appartenance ancienne n'a parfois pas de date de début : les périodes « Membre », datées, la remplacent.
+                var dated = row("Date de début d'appartenance") is not null;
+                if (dated && seen.Add($"{id}:{row("Id appartenance")}"))
+                    yield return Fact("memgrppol", "Id appartenance", "fonction parlementaire", group, "Membre", "Date de début d'appartenance", "Date de fin d'appartenance");
+                if (row("Nom court fonction") is { } title && (!dated || title != "Membre"))
+                    yield return Fact("fonmemgrppol", "Id fonction occupée", "fonction parlementaire", group, title, "Date de début de la fonction", "Date de fin de la fonction");
             }
 
             string? Day(string column) => row(column)?.Split(' ')[0];

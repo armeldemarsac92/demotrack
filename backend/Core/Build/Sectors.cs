@@ -25,19 +25,28 @@ internal static class Sectors
         """;
     private static readonly string Schema = $$"""{"type":"object","properties":{"choix":{"type":"string","enum":{{JsonSerializer.Serialize(All.Append(Unknown))}} } },"required":["choix"],"additionalProperties":false}""";
 
-    // La nature juridique d'abord, puis l'annuaire officiel qui décrit l'organisme. Plusieurs candidats du même secteur le donnent aussi.
+    // La nature juridique d'abord, puis l'annuaire officiel qui décrit l'organisme.
     internal static Sector? Read(OrganizationCard card)
     {
         foreach (var established in new[] { true, false })
             if (Common(card.Members.Where(m => m.Established == established).Select(m => m.Mention), established, "d’après sa forme juridique") is { } sector)
                 return sector;
+        if (card.Members.FirstOrDefault(m => m.Mention.Attributes.ContainsKey("secteur")) is { } told)
+            return new(told.Mention.Attributes["secteur"], told.Established, "dit par la source qui décrit l’organisme", told.Mention.Id);
         if (card.Members.FirstOrDefault(m => m.Mention.Kind is not null && m.Mention.Identifiers is [{ Authority: not "siren" }, ..] || m.Mention.Identifiers.Any(n => n.Authority.StartsWith("insee:", StringComparison.Ordinal))) is { } listed)
             return new("public", listed.Established, "service de l’État ou collectivité", listed.Mention.Id);
-        return Common(card.Candidates, false, "tous les organismes de ce nom au répertoire sont de ce secteur");
+        return null;
     }
 
-    internal static Sector? Read(OrganizationCard card, IReadOnlyDictionary<string, string?> answers) => Read(card)
-        ?? (Ask(card) is { } question && Valid(answers.GetValueOrDefault(question.Sha256)) is { } name ? new(name, false, "déduit du nom par un modèle de langage", null) : null);
+    // Sinon ce que dit le nom. Ses homonymes au répertoire ne décident jamais seuls : des entreprises s'appellent « Ministère » ou « Retraite » (#656).
+    internal static Sector? Read(OrganizationCard card, IReadOnlyDictionary<string, string?> answers)
+    {
+        if (Read(card) is { } sector)
+            return sector;
+        if (Ask(card) is not { } question || Valid(answers.GetValueOrDefault(question.Sha256)) is not { } name)
+            return null;
+        return Common(card.Candidates, false, "déduit du nom, comme tous les organismes de ce nom au répertoire") is { } same && same.Name == name ? same : new(name, false, "déduit du nom par un modèle de langage", null);
+    }
 
     // Le nom à classer, si son envoi est permis.
     internal static Question? Ask(OrganizationCard card)
