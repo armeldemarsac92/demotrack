@@ -50,8 +50,8 @@ internal sealed partial record Candidate(Guid Id)
                 Corps = ReadCorps(person.Attributes.GetValueOrDefault("grade")) ?? (ReadCorps(quality) is { } read && corps.Contains(read) ? read : null),
                 Ministry = person.Attributes.GetValueOrDefault("ministère"),
                 Organizations = [.. facts[person.Id].Where(f => f.OrgId is not null).Select(f => organizations[f.OrgId!.Value]).Distinct()],
-                Offices = [.. facts[person.Id].Select(f => f.Title).OfType<string>().Select(Comparable).Distinct()],
-                PreviousOffice = previous is null ? null : Comparable(previous),
+                Offices = [.. facts[person.Id].Select(f => f.Title).OfType<string>().Select(Office).Distinct()],
+                PreviousOffice = previous is null ? null : Office(previous),
                 FirstYear = years.Length == 0 ? null : years.Min(), LastYear = years.Length == 0 ? null : years.Max()
             };
         })];
@@ -61,6 +61,9 @@ internal sealed partial record Candidate(Guid Id)
 
     // Deux écritures d'un même libellé : sans casse, accents, ponctuation, mots de liaison ni marque du féminin.
     internal static string Comparable(string text) => string.Join(' ', Words(text));
+
+    // Un arrêté qui nomme plusieurs personnes écrit la fonction au pluriel.
+    internal static string Office(string title) => string.Join(' ', Words(title).Select(w => w.Length > 3 && w[^1] == 's' ? w[..^1] : w));
 
     private static IEnumerable<string> Words(string text) => Names.Label(text).Split(' ').Where(w => w.Length > 0 && !Small.Contains(w)).Select(word =>
         Feminine.FirstOrDefault(f => word.Length > f.Ending.Length + 1 && word.EndsWith(f.Ending, StringComparison.Ordinal)) is { Ending: { } ending, Neutral: var neutral }
