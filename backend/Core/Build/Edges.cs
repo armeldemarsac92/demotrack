@@ -72,7 +72,7 @@ internal static class Edges
             // Un ancien nom relie une fiche à elle-même : il se publie, se prouve et se retire comme les autres liens.
             .. renamings.Select(r => new Edge(Ids.From("lien", r.Fact.Id.ToString(), r.Card.ToString()), r.Fact.Kind, false, r.Card, false, r.Card, r.Fact.Title, r.Fact.StartsOn, r.Fact.EndsOn, null, r.Fact, [])),
             // Une création et une suppression ne touchent qu'un service : le lien le relie à lui-même. Une fois par texte.
-            .. facts.Where(f => f.Kind is JorfMoves.Creation or JorfMoves.Closing && f.OrgId is not null).GroupBy(f => (f.Kind, Card: org(f.OrgId!.Value), Act: f.Attributes["texte"])).Select(g => (g.Key, Fact: g.OrderBy(f => f.StartsOn).ThenBy(f => f.Id).First()))
+            .. facts.Where(f => f.Kind is Claim.Created or Claim.Abolished && f.OrgId is not null).GroupBy(f => (f.Kind, Card: org(f.OrgId!.Value), Act: f.Attributes["texte"])).Select(g => (g.Key, Fact: g.OrderBy(f => f.StartsOn).ThenBy(f => f.Id).First()))
                 .Select(g => new Edge(Ids.From("lien", g.Key.Kind, g.Key.Card.ToString(), g.Key.Act), g.Key.Kind, false, g.Key.Card, false, g.Key.Card, g.Fact.Title, g.Fact.StartsOn, null, null, g.Fact, [])),
             // Du service vers celui dont il dépend. Le même lien lu plusieurs fois garde, pour chaque année, sa pièce la plus récente. Chaque décret d'attributions reste.
             .. facts.Where(f => f.PersonId is null && (f.Attributes.GetValueOrDefault("siret") is not { } seat || closed[seat].Any(on => Math.Abs(on!.Value.DayNumber - f.StartsOn?.DayNumber ?? int.MaxValue) <= 31))).Select(f => (Fact: f, From: Card(f.OrgId, f, "siren"), To: Card(f.OtherOrgId, f, "siren_remplacé")))

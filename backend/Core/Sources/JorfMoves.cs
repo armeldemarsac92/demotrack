@@ -13,10 +13,10 @@ internal static partial class JorfMoves
 {
     // À changer avec la consigne, le format ou le découpage : les articles sont alors relus.
     internal const string Version = "organisation-1";
-    internal const string Creation = "création", Closing = "suppression", Replacement = "remplacement", Attachment = "rattachement par texte";
+    internal const string Replacement = "remplacement", Attachment = "rattachement par texte";
     // Written : la date d'effet est écrite dans le texte. Sinon la date du fait est celle de la publication.
     internal const string Written = "effet";
-    internal static readonly string[] Kinds = [Creation, Closing, Replacement, Attachment];
+    internal static readonly string[] Kinds = [Claim.Created, Claim.Abolished, Replacement, Attachment];
     private const int MostLines = 60;
     private const int MostCharacters = 8_000;
     private const RegexOptions Options = RegexOptions.CultureInvariant | RegexOptions.IgnoreCase;
@@ -82,7 +82,7 @@ internal static partial class JorfMoves
         foreach (var item in answer.GetProperty("changements").EnumerateArray())
         {
             var line = item.GetProperty("ligne").GetInt32() - 1;
-            var kind = item.GetProperty("relation").GetString() switch { "créé" => Creation, "supprimé" => Closing, "remplace" => Replacement, _ => Attachment };
+            var kind = item.GetProperty("relation").GetString() switch { "créé" => Claim.Created, "supprimé" => Claim.Abolished, "remplace" => Replacement, _ => Attachment };
             if (line < 0 || line >= lines.Count || Name("service") is not { } body || !Service().IsMatch(body))
                 continue;
             var other = kind is Replacement or Attachment ? Name("autre") : null;
