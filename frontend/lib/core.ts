@@ -101,6 +101,11 @@ export type Path = {
   // Les types de lien présents dans les données. chosen : le chemin peut passer par eux.
   kinds: { kind: string; chosen: boolean }[];
 };
+// Les liens d'un même type entre deux fiches. first et last : leurs années. proof : la pièce la plus récente.
+export type LinkBy = { kind: string; total: number; first: number | null; last: number | null; level: string; proof: string };
+// total : les fiches reliées par ce type. items : les plus reliées, ou une page quand un seul type est demandé.
+export type Links = { card: Node; groups: { kind: string; total: number; items: { card: Node; link: LinkBy }[] }[]; kinds: Path["kinds"] };
+export type Common = { from: Node; to: Node; direct: Path["steps"][number]; total: number; items: { card: Node; from: LinkBy[]; to: LinkBy[] }[]; kinds: Path["kinds"] };
 export type Found = {
   kind: "personne" | "organisme"; id: string; name: string; match: string;
   type: string | null; parent: string | null; people: number | null; latest: Episode | null;

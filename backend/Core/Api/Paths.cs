@@ -25,16 +25,20 @@ internal sealed record Limits(int? From = null, int? To = null, string[]? Kinds 
 internal static class Paths
 {
     private const int Longest = 4;
-    private const string Activity = "activité";
+    internal const string Activity = "activité";
     private const int MostEpisodes = 3;
     private const int MostActivities = 3;
     // Un homonyme et un ancien nom ne sont pas des liens.
     private static readonly string Link = $"kind NOT IN ('homonyme possible', '{SireneHistorique.Renaming}')";
     // Écartés tant qu'on ne les demande pas. Un classement range des services dans une catégorie. Détenir des parts d'une même banque ne rapproche pas deux personnes.
     private static readonly string[] Loose = ["classement", "participation financière"];
-    private const string Chosen = "kind = ANY (@kinds) AND (@years::int[] IS NULL OR years && @years)";
+    internal const string Chosen = "kind = ANY (@kinds) AND (@years::int[] IS NULL OR years && @years)";
 
-    private sealed record Wanted(string[] Kinds, int[]? Years);
+    // Years : vide quand aucune période n'est demandée.
+    internal sealed record Wanted(string[] Kinds, int[]? Years)
+    {
+        internal bool Fits(int? year) => Years is null || year is { } known && Years.Contains(known);
+    }
     private sealed record TieRow(string Kind, bool Upward, DateOnly? On, DateOnly? Until, DateOnly? SeenOn, Guid? Proof, Guid? Episode, Array? Recent, Array Years, Array? Counts, string? Level);
     private sealed record TakenRow(Guid Id, string Kind, string Title, string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision, Array FromRoles, Array ToRoles, bool Sure);
 
@@ -60,29 +64,40 @@ internal static class Paths
     {
         if (await NodeAsync(db, askedFrom, token) is not { } from || await NodeAsync(db, askedTo, token) is not { } to)
             return null;
+        var (kinds, wanted) = await WantedAsync(db, limits, token);
+        var nodes = from.Id == to.Id ? [] : await FindAsync(db, from, to, wanted, token);
+        var shown = (await CardsAsync(db, nodes, token)).Concat([from, to]).DistinctBy(n => n.Id).ToDictionary(n => n.Id);
+        var steps = new List<StepShown>();
+        foreach (var (a, b) in nodes.Zip(nodes.Skip(1)))
+            steps.Add(await StepAsync(db, shown[a], shown[b], wanted, token));
+        return new(from, to, [.. steps], kinds);
+    }
+
+    internal static Task<IEnumerable<NodeShown>> CardsAsync(NpgsqlConnection db, Guid[] ids, CancellationToken token) => db.QueryAsync<NodeShown>(new CommandDefinition($"""
+        SELECT 'personne' AS kind, id, name FROM {Database.Live}.person WHERE id = ANY (@ids) UNION ALL SELECT 'organisme', id, name FROM {Database.Live}.org WHERE id = ANY (@ids)
+        """, new { ids }, cancellationToken: token));
+
+    internal static async Task<(KindShown[], Wanted)> WantedAsync(NpgsqlConnection db, Limits limits, CancellationToken token)
+    {
         var kinds = (await db.QueryAsync<string>(new CommandDefinition($"SELECT DISTINCT kind FROM {Database.Live}.edge WHERE {Link}", cancellationToken: token))).Order(StringComparer.Ordinal)
             .Select(kind => new KindShown(kind, limits.Kinds is { Length: > 0 } asked ? asked.Contains(kind) : !Loose.Contains(kind))).ToArray();
         // Un lien sans année certaine disparaît dès qu'une période est choisie.
         var (first, last) = (Math.Clamp(limits.From ?? 1700, 1700, 2200), Math.Clamp(limits.To ?? 2200, 1700, 2200));
-        var wanted = new Wanted([.. kinds.Where(k => k.Chosen).Select(k => k.Kind)], limits is { From: null, To: null } ? null : [.. Enumerable.Range(first, Math.Max(0, last - first + 1))]);
-        var nodes = from.Id == to.Id ? [] : await FindAsync(db, from, to, wanted, token);
-        var shown = (await db.QueryAsync<NodeShown>(new CommandDefinition($"""
-            SELECT 'personne' AS kind, id, name FROM {Database.Live}.person WHERE id = ANY (@nodes) UNION ALL SELECT 'organisme', id, name FROM {Database.Live}.org WHERE id = ANY (@nodes)
-            """, new { nodes }, cancellationToken: token))).Concat([from, to]).DistinctBy(n => n.Id).ToDictionary(n => n.Id);
-        var steps = new List<StepShown>();
-        foreach (var (a, b) in nodes.Zip(nodes.Skip(1)))
-        {
-            var ties = (await db.QueryAsync<TieRow>(new CommandDefinition($"""
-                SELECT kind, from_id = @a AS upward, starts_on AS "on", ends_on AS until, last_seen AS seenOn, claim_id AS proof, episode_id AS episode, recent, years, counts, level FROM {Database.Live}.edge
-                WHERE (from_id = @a AND to_id = @b OR from_id = @b AND to_id = @a) AND {Chosen} ORDER BY last_seen DESC NULLS LAST, kind, id
-                """, new { a, b, wanted.Kinds, wanted.Years }, cancellationToken: token))).ToArray();
-            var episodes = ties.Select(t => t.Episode).OfType<Guid>().Distinct().ToArray();
-            steps.Add(new(shown[a], shown[b], episodes.Length,
-                await Reads.EpisodesAsync(db, "WHERE e.id = ANY (@episodes) ORDER BY coalesce(e.starts_on, e.last_seen) DESC, e.title, e.id LIMIT @most", new { episodes, most = MostEpisodes }, token),
-                [.. ties.Where(t => t.Proof is not null).DistinctBy(t => (t.Kind, t.Upward)).Select(t => new TieShown(t.Kind, t.Upward, t.On, t.SeenOn, t.Proof!.Value))],
-                await SharedAsync(db, a, b, [.. ties.Where(t => t.Recent is not null)], wanted, token)));
-        }
-        return new(from, to, [.. steps], kinds);
+        return (kinds, new Wanted([.. kinds.Where(k => k.Chosen).Select(k => k.Kind)], limits is { From: null, To: null } ? null : [.. Enumerable.Range(first, Math.Max(0, last - first + 1))]));
+    }
+
+    // Tout ce qui relie directement deux fiches, dans les limites demandées.
+    internal static async Task<StepShown> StepAsync(NpgsqlConnection db, NodeShown from, NodeShown to, Wanted wanted, CancellationToken token)
+    {
+        var ties = (await db.QueryAsync<TieRow>(new CommandDefinition($"""
+            SELECT kind, from_id = @a AS upward, starts_on AS "on", ends_on AS until, last_seen AS seenOn, claim_id AS proof, episode_id AS episode, recent, years, counts, level FROM {Database.Live}.edge
+            WHERE (from_id = @a AND to_id = @b OR from_id = @b AND to_id = @a) AND {Chosen} ORDER BY last_seen DESC NULLS LAST, kind, id
+            """, new { a = from.Id, b = to.Id, wanted.Kinds, wanted.Years }, cancellationToken: token))).ToArray();
+        var episodes = ties.Select(t => t.Episode).OfType<Guid>().Distinct().ToArray();
+        return new(from, to, episodes.Length,
+            await Reads.EpisodesAsync(db, "WHERE e.id = ANY (@episodes) ORDER BY coalesce(e.starts_on, e.last_seen) DESC, e.title, e.id LIMIT @most", new { episodes, most = MostEpisodes }, token),
+            [.. ties.Where(t => t.Proof is not null).DistinctBy(t => (t.Kind, t.Upward)).Select(t => new TieShown(t.Kind, t.Upward, t.On, t.SeenOn, t.Proof!.Value))],
+            await SharedAsync(db, from.Id, to.Id, [.. ties.Where(t => t.Recent is not null)], wanted, token));
     }
 
     // Les activités que deux fiches partagent, ou la participation d'une fiche à l'activité choisie.
@@ -102,16 +117,15 @@ internal static class Paths
 
         SharedShown Within(TieRow tie)
         {
-            var years = ((int[])tie.Years).Zip((int[])tie.Counts!).Where(y => Fits(y.First)).ToArray();
+            var years = ((int[])tie.Years).Zip((int[])tie.Counts!).Where(y => wanted.Fits(y.First)).ToArray();
             var dated = years.Where(y => y.First > 0).Select(y => (int?)y.First).ToArray();
             return new(tie.Kind, years.Sum(y => y.Second), dated.Min(), dated.Max(), tie.Level!,
-                [.. taken.Where(t => ((Guid[])tie.Recent!).Contains(t.Id) && Fits(t.StartsOn?.Year)).Take(MostActivities).Select(Shown)]);
+                [.. taken.Where(t => ((Guid[])tie.Recent!).Contains(t.Id) && wanted.Fits(t.StartsOn?.Year)).Take(MostActivities).Select(Shown)]);
         }
-        bool Fits(int? year) => wanted.Years is null || year is { } known && wanted.Years.Contains(known);
         static TakenShown Shown(TakenRow t) => new(t.Id, t.Title, t.StartsOn is { } on ? new(t.StartsRaw, on, t.StartsPrecision!) : null, (string[])t.FromRoles, (string[])t.ToRoles);
     }
 
-    private static async Task<NodeShown?> NodeAsync(NpgsqlConnection db, Guid asked, CancellationToken token)
+    internal static async Task<NodeShown?> NodeAsync(NpgsqlConnection db, Guid asked, CancellationToken token)
     {
         foreach (var (kind, table) in new[] { ("personne", "person"), ("organisme", "org") })
             if (await Reads.CurrentAsync(db, table, asked, token) is { } id)

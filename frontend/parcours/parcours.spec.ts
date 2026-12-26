@@ -227,6 +227,20 @@ test("un dépôt de comptes confirme le nom d’un organisme à une date", async
   await expect(section.getByRole("link", { name: /exercice clos le 31 décembre 2011/ })).toHaveAttribute("href", "https://www.journal-officiel.gouv.fr/pages/associations-detail-annonce/?q.id=id:542051180_31122011");
 });
 
+test("les fiches reliées à une personne, puis ce qu'elle partage avec une autre", async ({ page }) => {
+  await search(page, "voynet", /Dominique Voynet/);
+  await page.getByRole("link", { name: "Voir les fiches reliées" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Dominique Voynet" })).toBeVisible();
+  const functions = page.getByRole("region", { name: "Mandat", exact: true });
+  await expect(functions.getByRole("link", { name: /^Pièce : Assemblée nationale/ })).toHaveAttribute("href", /^\/preuves\//);
+  await fitsTheScreen(page);
+  await functions.getByRole("link", { name: "En commun avec Assemblée nationale" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Dominique Voynet et Assemblée nationale" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Liens directs" }).getByRole("link", { name: /^Pièce/ }).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Fiches reliées aux deux/ })).toBeVisible();
+  await fitsTheScreen(page);
+});
+
 test("partir d'une activité pour rejoindre une personne", async ({ page }) => {
   await search(page, "voynet", /Dominique Voynet/);
   await page.getByRole("navigation", { name: "Rubriques de la fiche" }).getByRole("link", { name: "Amendements" }).click();
