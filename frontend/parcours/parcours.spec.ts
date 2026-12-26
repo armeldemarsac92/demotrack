@@ -254,7 +254,7 @@ test("trouver le chemin entre deux personnes, chaque étape avec sa période et 
   await fitsTheScreen(page);
   // Sans les activités partagées, le chemin est plus long. Avant leurs fonctions, il n'y en a pas.
   await page.getByText("Types de lien").first().click();
-  for (const kind of ["Amendement", "Scrutin", "Dossier législatif", "Étape"]) await page.getByRole("checkbox", { name: kind, exact: true }).uncheck();
+  await page.getByRole("checkbox", { name: "Scrutin", exact: true }).uncheck();
   await expect(page.getByRole("checkbox", { name: "Participation financière" })).not.toBeChecked();
   await page.getByRole("button", { name: "Filtrer" }).click();
   await expect(steps).toHaveCount(4);
