@@ -39,7 +39,7 @@ internal sealed record EpisodeShown(Guid Id, string Kind, string Title, Referenc
 internal sealed record MatchShown(string Source, string Name, string Level, string[] Reasons);
 internal sealed record HomonymShown(Guid Id, string Name, EpisodeShown? Latest);
 internal sealed record PersonShown(Guid Id, string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden,
-    MatchShown[] Matches, HomonymShown[] Homonyms, bool Votes, bool Amendments, bool Questions, bool Presences, RecusalShown[] Recusals, EpisodeShown[] Episodes);
+    MatchShown[] Matches, HomonymShown[] Homonyms, bool Votes, bool Amendments, bool Questions, bool Presences, bool Colleagues, RecusalShown[] Recusals, EpisodeShown[] Episodes);
 // Un sujet dont un ministre s'est écarté par décret. Ended : le décret qui y a mis fin.
 internal sealed record RecusalShown(Guid Id, string Title, string Office, string Text, DateShown? Signed, DateShown? End, string? Ended, string Url, string? Missing);
 // Une administration placée sous l'autorité d'un ministre, et chaque décret qui le dit.
@@ -143,11 +143,11 @@ internal static class Reads
             WHERE e.kind = 'homonyme possible' AND (e.from_id = @id OR e.to_id = @id) ORDER BY e.score DESC, p.id
             """, new { id }, cancellationToken: token))).ToArray();
         var latest = await LatestAsync(db, [.. homonyms.Select(h => h.Id)], token);
-        var (votes, amendments, questions, presences) = await db.QuerySingleAsync<(bool, bool, bool, bool)>(new CommandDefinition($"""
-            SELECT {Any($"'{ScrutinsAssemblee.Voter}'")}, {Any($"'{AmendementsAssemblee.Author}', '{AmendementsAssemblee.Cosigner}'")}, {Any($"'{QuestionsAssemblee.Asker}'")}, {Any($"'{Participation.Present}', '{Participation.Excused}', '{Participation.Absent}'")}
+        var (votes, amendments, questions, presences, colleagues) = await db.QuerySingleAsync<(bool, bool, bool, bool, bool)>(new CommandDefinition($"""
+            SELECT {Any($"'{ScrutinsAssemblee.Voter}'")}, {Any($"'{AmendementsAssemblee.Author}', '{AmendementsAssemblee.Cosigner}'")}, {Any($"'{QuestionsAssemblee.Asker}'")}, {Any($"'{Participation.Present}', '{Participation.Excused}', '{Participation.Absent}'")}, {Colleagues.Any}
             """, new { id }, cancellationToken: token));
         return new(id, person.Name, person.GivenNames, person.FamilyName, person.UsageName, person.Level, person.Overridden,
-            [.. matches.Select(m => new MatchShown(m.Item1, m.Item2, m.Item3, m.Item4))], [.. homonyms.Select(h => new HomonymShown(h.Id, h.Name, latest.GetValueOrDefault(h.Id)))], votes, amendments, questions, presences,
+            [.. matches.Select(m => new MatchShown(m.Item1, m.Item2, m.Item3, m.Item4))], [.. homonyms.Select(h => new HomonymShown(h.Id, h.Name, latest.GetValueOrDefault(h.Id)))], votes, amendments, questions, presences, colleagues,
             [.. (await db.QueryAsync<RecusalRow>(new CommandDefinition($"""
                 SELECT a.id, a.title, t.value AS office, a.excerpt AS text, a.starts_raw AS startsRaw, a.starts_on AS startsOn, a.starts_precision AS startsPrecision, a.ends_raw AS endsRaw, a.ends_on AS endsOn, a.ends_precision AS endsPrecision,
                     a.details->>'fin' AS ended, a.details->>'page' AS url, a.details->>'sans_article' AS missing
