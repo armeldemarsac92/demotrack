@@ -36,7 +36,7 @@ internal static partial class JorfDelegations
     // Un poste a un intitulé de responsable. « Chef d'escadron », « directeur pénitentiaire » ou « adjoint administratif » sont des grades.
     private const string Charged = @"(?:chargée?\ (?:des\ fonctions\ |de\ l['’]intérim\ )?(?:de\ |du\ |d['’])(?:la\ )?)?";
     private const string Chief = """
-        (?:sous-)?chef(?:fe)?\b(?!\ d['’]esc|\ de\ bataillon|\ des\ services\ (?:techniques|pénitentiaires|fiscaux|du\ Trésor)
+        (?:sous-)?chef(?:fe)?\b(?!-|\ d['’]esc|\ de\ bataillon|\ des\ services\ (?:techniques|pénitentiaires|fiscaux|du\ Trésor)
           |\ de\ service(?:\ (?:administratif|pénitentiaire)|,|\z)|\ de\ mission\ (?:de\ l|des|du)|\ d['’]établissement)
         """;
     private const string Director = """
