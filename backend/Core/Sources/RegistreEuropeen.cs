@@ -116,7 +116,9 @@ internal class RegistreEuropeen : Source
 internal sealed class AccreditationsEuropeennes : RegistreEuropeen
 {
     internal override string Name => "registre-europeen-personnes";
-    internal override string Keeping => $"SELECT DISTINCT n->>'value' FROM core.org_mention, jsonb_array_elements(identifiers) n WHERE n->>'authority' = '{Organizations.Registration}' AND source = '{Id}'";
+    // Les numéros des inscrits français.
+    internal static readonly string Registrants = $"SELECT DISTINCT n->>'value' FROM core.org_mention, jsonb_array_elements(identifiers) n WHERE n->>'authority' = '{Organizations.Registration}' AND source = '{Id}'";
+    internal override string Keeping => Registrants;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) =>
         Task.FromResult<IReadOnlyList<RemoteFile>>([new("personnes", "https://transparency-register.europa.eu/odplastaccreditedxml_en")]);

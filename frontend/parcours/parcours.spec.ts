@@ -435,3 +435,13 @@ test("voir ce qu'un organisme déclare à Bruxelles, et avec quelle pièce", asy
   await section.getByRole("link", { name: /^Pièce/ }).click();
   await expect(page.getByText(/inscrit sous le numéro 90947457424-20|inscrit sous le numéro 88317675703-01/).first()).toBeVisible();
 });
+
+test("voir qui un organisme a rencontré à la Commission européenne, et sur quel sujet", async ({ page }) => {
+  await search(page, "engie", /^ENGIE/i);
+  const section = page.getByRole("region", { name: "Rencontres à la Commission européenne" });
+  await expect(section.getByRole("heading", { name: "State of play of Energy sector" })).toBeVisible();
+  await fitsTheScreen(page);
+  await section.getByRole("link", { name: "Stéphane Séjourné" }).first().click();
+  await expect(page.getByRole("heading", { level: 1, name: "Stéphane Séjourné" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Rencontres à la Commission européenne" }).getByRole("link", { name: /^ENGIE/i }).first()).toBeVisible();
+});

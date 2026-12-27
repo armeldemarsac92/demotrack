@@ -30,3 +30,4 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Questions au Gouvernement : des députés de trois législatures, dont Dominique Voynet, et de deux sénateurs, sans leur texte.
 - Parlement européen : Nathalie Loiseau, sans date de naissance, coordonnées, parti national ni intergroupe, avec les organes où elle a siégé. La séance du 28 novembre 2019, deux votes par appel nominal et les titres des textes votés.
 - Registre de transparence de l’Union européenne : Engie, un cabinet de conseil avec ses clients et une association belge, avec leurs personnes accréditées, sans adresse, téléphone ni texte libre.
+- Rencontres de la Commission européenne : trois rencontres d’Engie, dont celles avec Stéphane Séjourné et Thierry Breton, et une sans organisme français.
