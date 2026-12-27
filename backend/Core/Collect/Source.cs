@@ -92,7 +92,7 @@ internal abstract class LookupSource : Source
     internal sealed override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) => Task.FromResult<IReadOnlyList<RemoteFile>>([]);
 
     // Ce qu'il faut demander, lu en base.
-    internal virtual string Asking => "SELECT DISTINCT label FROM core.org_mention WHERE identifiers = '[]' AND label <> ''";
+    internal virtual string Asking => $"SELECT DISTINCT label || coalesce(' (' || (attributes->>'{Build.Organizations.Seat}') || ')', '') FROM core.org_mention WHERE {Build.Organizations.Unidentified} AND label <> ''";
 
     // Au bout de combien de temps reposer la question. Vide : jamais.
     internal virtual TimeSpan? Renew => null;
@@ -102,5 +102,5 @@ internal abstract class LookupSource : Source
 
 internal static class Registry
 {
-    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp(), new Deports(), new Assemblee(), new ScrutinsAssemblee(), new ReunionsAssemblee(), new DossiersLegislatifs(), new AmendementsAssemblee(), new AmendementsSenat(), new QuestionsAssemblee(), new QuestionsSenat(), new Lobbying(), new Marches(), new Senat(), new SenatTableaux(), new ConseillersRegionaux(), new ScrutinsSenat(), new ParlementEuropeen(), new TextesEuropeens(), new VotesEuropeens(), new Jorf(), new BiographiesElysee(), new BiographiesEcologie(), new BiographiesBercy(), new Rne(), new Communes(), new Operateurs(), new Entreprises(), new Bodacc(), new Associations(), new ComptesAssociations(), new ComptesSocietes(), new SireneHistorique()];
+    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp(), new Deports(), new Assemblee(), new ScrutinsAssemblee(), new ReunionsAssemblee(), new DossiersLegislatifs(), new AmendementsAssemblee(), new AmendementsSenat(), new QuestionsAssemblee(), new QuestionsSenat(), new Lobbying(), new Marches(), new Senat(), new SenatTableaux(), new ConseillersRegionaux(), new ScrutinsSenat(), new ParlementEuropeen(), new TextesEuropeens(), new VotesEuropeens(), new Jorf(), new BiographiesElysee(), new BiographiesEcologie(), new BiographiesBercy(), new Rne(), new Communes(), new Operateurs(), new Entreprises(), new Bodacc(), new Associations(), new ComptesAssociations(), new ComptesSocietes(), new SireneHistorique(), new RegistreEuropeen(), new AccreditationsEuropeennes(), new RencontresCommission()];
 }

@@ -57,7 +57,7 @@ internal static class Episodes
     {
         var episodes = new List<List<Placed>>();
         var older = new List<(Placed Old, Placed Current)>();
-        foreach (var group in facts.GroupBy(f => (f.Org, f.Function, f.Other, f.Deduced)))
+        foreach (var group in facts.GroupBy(f => (f.Org, f.Function, f.Deduced)))
         {
             // Un enregistrement corrigé par sa source : seule la dernière version donne ses dates.
             var versions = group.GroupBy(f => (f.Fact.Source, f.Fact.Key))
@@ -97,7 +97,7 @@ internal static class Episodes
 
     private static bool Contradicts(Placed a, Placed b) =>
         a.Start is { } start && b.Start is { } other && !start.Meets(other) || a.End is { } end && b.End is { } last && !end.Meets(last)
-        || Outside(a, b) || Outside(b, a);
+        || Outside(a, b) || Outside(b, a) || a.Other is { } employer && b.Other is { } another && employer != another;
 
     private static bool Outside(Placed a, Placed b) =>
         a.End is { } end && (((b.Start ?? b.Held)?.IsAfter(end) ?? false) || (b.Ongoing?.IsAfter(end) ?? false)) || a.Start is { } start && b.Held is { } held && start.IsAfter(held);
@@ -158,7 +158,7 @@ internal static class Episodes
     {
         var ordered = facts.OrderBy(f => f.Org is null).ThenBy(f => f.Deduced).ThenBy(f => f.Start?.Rank ?? 3).ThenBy(f => f.Fact.Id).ToArray();
         var shown = ordered[0];
-        return new(Ids.From("épisode", facts.Min(f => f.Fact.Id).ToString()), shown.Person, shown.Org, shown.Other, shown.Fact.Kind, shown.Fact.Title ?? shown.Fact.Kind,
+        return new(Ids.From("épisode", facts.Min(f => f.Fact.Id).ToString()), shown.Person, shown.Org, ordered.Select(f => f.Other).OfType<Guid>().Select(o => (Guid?)o).FirstOrDefault(), shown.Fact.Kind, shown.Fact.Title ?? shown.Fact.Kind,
             Best(f => f.Start), Best(f => f.End), facts.Min(f => f.FirstSeen), facts.Max(f => f.LastSeen), facts.Any(f => f.Established),
             [.. ordered.Select(f => new Proof(f.Fact, [.. Proves(f)], f.Established))]);
 
