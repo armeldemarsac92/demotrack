@@ -45,7 +45,7 @@ public sealed class TravauxEuropeensTests
     [Fact]
     public void ASpeechOpensItsPageInTheOfficialRecord()
     {
-        var rows = Read(new InterventionsEuropeennes(), "interventions-2025-1", """
+        var rows = Read(new InterventionsEuropeennes(), "interventions-2025-10-08", """
             {"data":[{"activity_id":"MTG-PL-2025-10-08-OTH-20","activity_date":"2025-10-08","activity_label":{"fr":"Automobile (débat)"},"had_activity_type":"def/ep-activities/PLENARY_DEBATE_SPEECH","had_participation":{"had_participant_person":["person/1"]},
               "recorded_in_a_realization_of":[{"number":"3-0236-0000","identifier":"CRE-10-2025-10-08-OTH-20"}]},
              {"activity_id":"MTG-PL-2025-10-08-OTH-21","activity_date":"2025-10-08","activity_label":{"fr":"Présidence"},"had_activity_type":"def/ep-activities/MEETING_NAME_CHAIR","had_participation":{"had_participant_person":["person/1"]}}]}
@@ -54,6 +54,13 @@ public sealed class TravauxEuropeensTests
         Assert.Equal("https://www.europarl.europa.eu/doceo/document/CRE-10-2025-10-08-INT-3-0236-0000_FR.html", speech.Details["page"]);
         Assert.Equal([(speech.Key, "1", InterventionsEuropeennes.Speaker)], Taken(rows));
     }
+
+    // Le Parlement rend mille interventions au plus : ce qui dépasse est signalé, jamais perdu en silence.
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(2, 1)]
+    public void ADayThatDoesNotFitIsReported(int total, int rejected) =>
+        Assert.Equal(rejected, Read(new InterventionsEuropeennes(), "interventions-2025-10-08", $$"""{"meta":{"total":{{total}}},"data":[{"activity_id":"a"}]}""", "1").OfType<Rejection>().Count());
 
     // Le premier signataire est l'auteur : un élu de France qui signe après un autre cosigne. Le nom du rapporteur n'est pas celui d'un signataire.
     [Fact]

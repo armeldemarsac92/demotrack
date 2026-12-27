@@ -426,7 +426,7 @@ test("voir comment une eurodéputée a voté, le compte de tous les votants, et 
   await fitsTheScreen(page);
   await page.goBack();
   await page.getByRole("link", { name: "Présences" }).click();
-  await expect(page.getByText("1 présent, 0 excusé, 0 absent")).toBeVisible();
+  await expect(page.getByText("2 présent, 0 excusé, 0 absent")).toBeVisible();
 });
 
 test("ce qu'une eurodéputée a porté : rapports, interventions et question", async ({ page }) => {

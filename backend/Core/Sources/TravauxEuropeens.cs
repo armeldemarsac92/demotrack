@@ -88,7 +88,8 @@ internal sealed class InterventionsEuropeennes : Source
 {
     internal const string Kind = "intervention";
     internal const string Speaker = "orateur";
-    private const int First = 2021, AtOnce = 1000;
+    // Le compte rendu d'une séance récente se complète encore.
+    private const int First = 2021, AtOnce = 1000, Recent = 30;
 
     // La présidence de séance et les actes de procédure ne sont pas des prises de position.
     private static readonly Dictionary<string, string> Types = new() { ["PLENARY_DEBATE_SPEECH"] = "intervention en séance", ["PLENARY_DEBATE_WRITTEN_STATEMENT"] = "déclaration écrite" };
@@ -101,28 +102,24 @@ internal sealed class InterventionsEuropeennes : Source
     internal override bool Asks => true;
     internal override int ReaderVersion => 1;
 
-    // Le Parlement rend mille interventions au plus par demande, et leur nombre.
+    // Une demande par jour de séance. D'une page à l'autre, le Parlement change l'ordre et en répète : des interventions se perdraient.
     internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
     {
-        var files = new List<RemoteFile>();
-        for (var year = First; year <= DateTime.UtcNow.Year; year++)
-        {
-            var url = $"{VotesEuropeens.Api}speeches{VotesEuropeens.Format}&sitting-date={year}-01-01&sitting-date-end={year}-12-31&language=fr";
-            // Une année sans séance n'a pas de réponse.
-            if (await client.GetStringAsync($"{url}&offset=0&limit=1", token) is not { Length: > 0 } text)
-                continue;
-            using var json = JsonDocument.Parse(text);
-            var total = int.Parse(Text(json.RootElement.GetProperty("meta"), "total")!, CultureInfo.InvariantCulture);
-            for (var skip = 0; skip < total; skip += AtOnce)
-                files.Add(new($"interventions-{year}-{skip / AtOnce + 1}", $"{url}&offset={skip}&limit={AtOnce}", Archived: year < DateTime.UtcNow.Year));
-        }
-        return files;
+        var days = new List<string>();
+        await foreach (var (year, sittings) in VotesEuropeens.YearsAsync(client, "meetings", "activity_id", token))
+            if (year >= First)
+                days.AddRange(sittings.Select(s => Text(s, "activity_id")![^10..]));
+        days.Sort(StringComparer.Ordinal);
+        return [.. days.Distinct().Select((day, i) => new RemoteFile($"interventions-{day}",
+            $"{VotesEuropeens.Api}speeches{VotesEuropeens.Format}&sitting-date={day}&sitting-date-end={day}&language=fr&offset=0&limit={AtOnce}", Archived: i < days.Count - Recent))];
     }
 
     internal override IEnumerable<Row> Read(Stream content, Edition edition)
     {
         using var json = JsonDocument.Parse(content);
         var members = new VotesEuropeens.Mentions(edition.Kept);
+        if (json.RootElement.TryGetProperty("meta", out var meta) && int.Parse(Text(meta, "total")!, CultureInfo.InvariantCulture) > Items(json.RootElement, "data").Count())
+            yield return new Rejection("$.meta", "$.meta", "journée incomplète : plus d'interventions que le Parlement n'en rend");
         foreach (var (speech, i) in Items(json.RootElement, "data"))
         {
             var place = $"$.data[{i}]";

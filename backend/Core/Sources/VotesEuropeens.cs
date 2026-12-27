@@ -130,8 +130,13 @@ internal sealed partial class VotesEuropeens : Source
     {
         for (var year = First; year <= DateTime.UtcNow.Year; year++)
         {
-            if (await client.GetStringAsync($"{Api}{path}{Format}&year={year}&offset=0&limit=20000", token) is not { Length: > 0 } text)
-                continue;
+            var text = await client.GetStringAsync($"{Api}{path}{Format}&year={year}&offset=0&limit=20000", token);
+            // Rien encore en début d'année. Pour une année passée, c'est une panne : la passer sous silence perdrait l'année.
+            if (text.Length == 0)
+                if (year == DateTime.UtcNow.Year)
+                    continue;
+                else
+                    throw new InvalidDataException($"{path} : réponse vide pour {year}.");
             using var json = JsonDocument.Parse(text);
             if (Items(json.RootElement, "data").Select(i => i.Item).Where(i => Text(i, id)?.Contains($"-{year}-", StringComparison.Ordinal) is true).ToArray() is { Length: > 0 } items)
                 yield return (year, items);
