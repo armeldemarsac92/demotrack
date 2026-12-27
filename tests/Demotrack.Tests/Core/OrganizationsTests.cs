@@ -99,6 +99,14 @@ public sealed class OrganizationsTests
         Assert.Equal([(bare[0], 0)], OrganizationCard.Follow([card], bare).Select(f => (f.Mention, f.Card)));
     }
 
+    [Theory]
+    [InlineData("AIRBUS SE", "Airbus", 1)]
+    [InlineData("GETLINK S.E.", "Getlink SE", 1)]
+    [InlineData("Decathlon (SE)", "Decathlon", 1)]
+    [InlineData("EXEMPLE SE", "EXEMPLE SAS", 2)]
+    [InlineData("SE LOGER", "Loger", 2)]
+    public void AEuropeanCompanyKeepsItsName(string first, string second, int cards) => Assert.Equal(cards, Build(Mention(first), Mention(second)).Length);
+
     [Fact]
     public void ANameWithTwoLegalFormsIsNotJoined() => Assert.Equal(3, Build(Mention("GIP DU CAMPUS"), Mention("SPL Le Campus"), Mention("Campus")).Length);
 

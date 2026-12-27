@@ -30,6 +30,13 @@ public sealed class AssembleeTests
     }
 
     [Fact]
+    public void AMinisterCitesTheDecreeOfTheirAppointment()
+    {
+        Assert.Contains("Gouvernement_du_2024-09-06", Rows.OfType<PersonMention>().Single(p => p.Key == "PA368").Attributes["textes_cités"].Split(' '));
+        Assert.False(Rows.OfType<PersonMention>().Single(p => p.Key == "PA841605").Attributes.ContainsKey("textes_cités"));
+    }
+
+    [Fact]
     public void ADeputyHasDatedMandatesAndNamedStaff()
     {
         var deputy = Rows.OfType<PersonMention>().Single(p => p.Key == "PA841605");

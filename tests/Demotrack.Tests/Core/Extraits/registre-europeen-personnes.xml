@@ -1,0 +1,73 @@
+<?xml version='1.1' encoding='UTF-8'?>
+<ListOfAccreditedPerson xmlns="http://intragate.ec.europa.eu/transparencyregister/odp">
+  <metaData xmlns="">
+    <exportDate>2026-12-26T21:01:56.157+00:00</exportDate>
+    <numberOfIR>9135</numberOfIR>
+  </metaData>
+  <resultList xmlns="">
+    <accreditedPerson>
+      <firstName>ARETI</firstName>
+      <lastName>KOSTARAKI</lastName>
+      <orgIdentificationCode>90947457424-20</orgIdentificationCode>
+      <orgName>ENGIE</orgName>
+      <accreditationStartDate>12/01/2026</accreditationStartDate>
+      <accreditationEndDate>11/01/2027</accreditationEndDate>
+    </accreditedPerson>
+    <accreditedPerson>
+      <firstName>Carola</firstName>
+      <lastName>Cuccurullo</lastName>
+      <orgIdentificationCode>90947457424-20</orgIdentificationCode>
+      <orgName>ENGIE</orgName>
+      <accreditationStartDate>12/01/2026</accreditationStartDate>
+      <accreditationEndDate>11/01/2027</accreditationEndDate>
+    </accreditedPerson>
+    <accreditedPerson>
+      <firstName>Corinna</firstName>
+      <lastName>Grajetzky</lastName>
+      <orgIdentificationCode>90947457424-20</orgIdentificationCode>
+      <orgName>ENGIE</orgName>
+      <accreditationStartDate>02/09/2025</accreditationStartDate>
+      <accreditationEndDate>31/08/2027</accreditationEndDate>
+    </accreditedPerson>
+    <accreditedPerson>
+      <firstName>Olivier</firstName>
+      <lastName>De Wulf</lastName>
+      <orgIdentificationCode>90947457424-20</orgIdentificationCode>
+      <orgName>ENGIE</orgName>
+      <accreditationStartDate>02/09/2025</accreditationStartDate>
+      <accreditationEndDate>31/08/2027</accreditationEndDate>
+    </accreditedPerson>
+    <accreditedPerson>
+      <firstName>Tine</firstName>
+      <lastName>Bax</lastName>
+      <orgIdentificationCode>90947457424-20</orgIdentificationCode>
+      <orgName>ENGIE</orgName>
+      <accreditationStartDate>14/10/2025</accreditationStartDate>
+      <accreditationEndDate>12/10/2027</accreditationEndDate>
+    </accreditedPerson>
+    <accreditedPerson>
+      <firstName>Dan</firstName>
+      <lastName>Wolff</lastName>
+      <orgIdentificationCode>88317675703-01</orgIdentificationCode>
+      <orgName>EUROTRAN Conseil</orgName>
+      <accreditationStartDate>27/08/2025</accreditationStartDate>
+      <accreditationEndDate>25/08/2027</accreditationEndDate>
+    </accreditedPerson>
+    <accreditedPerson>
+      <firstName>Bastien</firstName>
+      <lastName>Farges</lastName>
+      <orgIdentificationCode>88317675703-01</orgIdentificationCode>
+      <orgName>EUROTRAN Conseil</orgName>
+      <accreditationStartDate>26/01/2026</accreditationStartDate>
+      <accreditationEndDate>25/01/2027</accreditationEndDate>
+    </accreditedPerson>
+    <accreditedPerson>
+      <firstName>Nicolas</firstName>
+      <lastName>Jeanne</lastName>
+      <orgIdentificationCode>88317675703-01</orgIdentificationCode>
+      <orgName>EUROTRAN Conseil</orgName>
+      <accreditationStartDate>04/05/2026</accreditationStartDate>
+      <accreditationEndDate>30/04/2027</accreditationEndDate>
+    </accreditedPerson>
+  </resultList>
+</ListOfAccreditedPerson>
