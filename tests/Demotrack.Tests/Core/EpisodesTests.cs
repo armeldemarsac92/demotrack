@@ -55,6 +55,18 @@ public sealed class EpisodesTests
         Assert.Equal(episodes.Select(e => e.Id), Episodes.Build(facts.Reverse()).OrderBy(e => e.Start!.On).Select(e => e.Id));
     }
 
+    // La fin de fonctions, comme l'annuaire, ne dit pas auprès de quel ministre. Le même poste auprès d'un autre ministre est une autre fonction.
+    [Fact]
+    public void AnAdviserLeavesTheMinisterTheyWorkedFor()
+    {
+        var (first, second) = (Guid.NewGuid(), Guid.NewGuid());
+        Placed[] facts = [Act("conseillère presse", "ACTE1", "2020-07-07", "2020-07-07") with { Org = Archives, Other = first }, Act("conseillère presse", "ACTE2", "2021-03-01", ends: "2021-03-01", ending: true) with { Org = Archives }];
+        var episode = Assert.Single(Episodes.Build(facts));
+        Assert.Equal((first, new DateOnly(2020, 7, 7), new DateOnly(2021, 3, 1)), (episode.Other!.Value, episode.Start!.On, episode.End!.On));
+        Assert.Equal([first, second], Episodes.Build([facts[0] with { Fact = facts[0].Fact with { StartsOn = null } }, facts[0] with { Other = second, Fact = facts[0].Fact with { Id = Guid.NewGuid(), Key = "ACTE3", StartsOn = null } }])
+            .Select(e => e.Other!.Value).OrderBy(o => o == second));
+    }
+
     [Fact]
     public void AnOfficeHeldAfterItsEndIsAnotherEpisode() =>
         Assert.Equal(2, Episodes.Build([At("Directeur", "2010-01-01", "2012-01-01"), Directory("Directeur", "Direction des archives", "ACTE1")]).Length);

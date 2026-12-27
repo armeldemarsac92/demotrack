@@ -15,7 +15,7 @@ export type Proof = {
 export type Episode = {
   id: string; kind: string; title: string; person: Reference; organization: Reference | null; employer: Reference | null;
   start: PartialDate | null; end: PartialDate | null; state: "en cours" | "terminée" | "à venir" | "fin inconnue";
-  firstSeen: string; seenOn: string; level: Level; proofs: Proof[]; organizationReasons: string[] | null;
+  firstSeen: string; seenOn: string; level: Level; proofs: Proof[]; organizationReasons: string[] | null; situations: string[];
 };
 // Un sujet dont un ministre s'est écarté par décret. ended : le décret qui y a mis fin. missing : pourquoi l'article officiel manque.
 export type Recusal = { id: string; title: string; office: string; text: string; signed: PartialDate | null; end: PartialDate | null; ended: string | null; repeal: string | null; url: string; missing: string | null; doubts: Doubt[] };

@@ -41,7 +41,7 @@ internal static class Reads
     internal const string Proofs = $"""
         SELECT v.episode_id AS episodeId, d.url AS file, d.sha256, v.claim_id AS id, v.source, coalesce(v.page, d.url) AS url,
             v.page IS NOT NULL AS exact, d.license, d.published_on AS editionOn, (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn,
-            v.locator, v.excerpt, v.proves, v.level, m.reasons, n.level AS orgLevel, n.reasons AS orgReasons
+            v.locator, v.excerpt, v.proves, v.level, m.reasons, n.level AS orgLevel, n.reasons AS orgReasons, c.attributes->>'{Sources.JorfSituations.Name}' AS situation
         FROM {Live}.episode_evidence v JOIN core.document d ON d.id = v.document_id
         LEFT JOIN core.claim c ON c.id = v.claim_id LEFT JOIN {Live}.person_member m ON v.level = 'probable' AND m.mention_id = c.person_id
         LEFT JOIN {Live}.org_member n ON n.mention_id = c.org_id
@@ -52,7 +52,7 @@ internal static class Reads
         Guid? EmployerId, string? Employer, string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision,
         string? EndsRaw, DateOnly? EndsOn, string? EndsPrecision, string State, DateOnly FirstSeen, DateOnly SeenOn, string Level);
     internal sealed record ProofRow(Guid EpisodeId, string File, string Sha256, Guid Id, string Source, string Url, bool Exact, string License, DateOnly? EditionOn,
-        DateOnly CheckedOn, string Locator, string Excerpt, Array Proves, string Level, Array? Reasons, string? OrgLevel, Array? OrgReasons)
+        DateOnly CheckedOn, string Locator, string Excerpt, Array Proves, string Level, Array? Reasons, string? OrgLevel, Array? OrgReasons, string? Situation)
     {
         internal ProofShown Shown => new(Id, Source, Url, Exact, License, EditionOn, CheckedOn, Locator, Excerpt, (string[])Proves, Level)
         {
@@ -82,7 +82,8 @@ internal static class Reads
             r.FirstSeen, r.SeenOn, r.Level, [.. proofs[r.Id].Select(p => p.Shown)])
             {
                 // Une seule pièce qui l'identifie suffit à l'établir.
-                OrganizationReasons = proofs[r.Id].Any(p => p.OrgLevel == "établi") ? null : (string[]?)proofs[r.Id].FirstOrDefault(p => p.OrgLevel is not null)?.OrgReasons
+                OrganizationReasons = proofs[r.Id].Any(p => p.OrgLevel == "établi") ? null : (string[]?)proofs[r.Id].FirstOrDefault(p => p.OrgLevel is not null)?.OrgReasons,
+                Situations = [.. proofs[r.Id].Select(p => p.Situation).OfType<string>().Distinct()]
             })];
     }
 
