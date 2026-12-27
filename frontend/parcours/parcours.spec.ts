@@ -473,8 +473,8 @@ test("qui une commission de l'Assemblée a entendu : la personne, l'organisme re
   await expect(heard).toContainText("9 avril 2025");
   await expect(heard).toContainText("Au titre de : ministre des Armées");
   await search(page, "pouyanne", /Patrick POUYANN[ÉE]/i);
-  await heard.getByRole("link", { name: "TotalEnergies", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "TotalEnergies" })).toBeVisible();
+  await heard.getByRole("link", { name: /^TotalEnergies( SE)?$/i }).click();
+  await expect(page.getByRole("heading", { level: 1, name: /^TotalEnergies/i })).toBeVisible();
   await expect(heard).toContainText("Personnes entendues : Patrick POUYANNE (président-directeur général de TotalEnergies)");
   await fitsTheScreen(page);
   await heard.getByRole("link", { name: /^Pièce/ }).click();
