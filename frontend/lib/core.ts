@@ -100,6 +100,7 @@ export type Registration = {
   measure: string | null; amount: string | null; year: string | null; staff: string | null; fullTime: string | null; url: string; doubts: Doubt[];
 };
 export type Brussels = { registered: Registration[]; served: Registration[]; files: FileRead[] };
+// Les rencontres de la Commission européenne, et les auditions de l’Assemblée : guests sont alors les organismes représentés, hosts les personnes entendues.
 export type Meetings = {
   name: string; total: number; files: FileRead[];
   items: {

@@ -15,23 +15,29 @@ internal static class Meetings
 {
     private sealed record Row(Guid Id, string Subject, string? Raw, DateOnly? On, string? Precision, string Service, string? Place, string? Others, Guid Document, long Total);
 
+    // La nature des faits lus. Body : le rôle de l'organe qui a tenu la réunion, quand l'activité ne nomme pas son service.
+    internal sealed record Nature(string Kind, string Person, string Organization, string? Body = null);
+    internal static readonly Nature Commission = new(RencontresCommission.Kind, RencontresCommission.Host, RencontresCommission.Received);
+    internal static readonly Nature Hearings = new(AuditionsAssemblee.Kind, AuditionsAssemblee.Witness, AuditionsAssemblee.Represented, ReunionsAssemblee.Body);
+
     // table : person ou org.
-    internal static async Task<MeetingsShown?> ReadAsync(NpgsqlConnection db, Guid asked, string table, int page, int size, CancellationToken token)
+    internal static async Task<MeetingsShown?> ReadAsync(NpgsqlConnection db, Guid asked, string table, Nature nature, int page, int size, CancellationToken token)
     {
         if (await Reads.CurrentAsync(db, table, asked, token) is not { } id)
             return null;
         var rows = (await db.QueryAsync<Row>(new CommandDefinition($"""
             SELECT a.id, a.title AS subject, a.starts_raw AS raw, a.starts_on AS "on", a.starts_precision AS precision,
-                a.details->>'{RencontresCommission.Service}' AS service, a.details->>'{RencontresCommission.Place}' AS place, a.details->>'{RencontresCommission.Others}' AS others,
+                coalesce(a.details->>'{RencontresCommission.Service}', (SELECT min(o.name) FROM core.participation b JOIN {Database.Live}.org_member k ON k.mention_id = b.org_id
+                    JOIN {Database.Live}.org o ON o.id = k.org_id WHERE b.activity_id = a.parent_id AND b.role = @body), '') AS service, a.details->>'{RencontresCommission.Place}' AS place, a.details->>'{RencontresCommission.Others}' AS others,
                 a.document_id AS document, count(*) OVER () AS total
             FROM core.activity a
-            WHERE a.kind = '{RencontresCommission.Kind}' AND a.id IN (
+            WHERE a.kind = @kind AND a.id IN (
                 SELECT activity_id FROM core.participation
                 WHERE {table}_id = ANY (ARRAY(SELECT mention_id FROM {Database.Live}.{table}_member WHERE {table}_id = @id))
-                    AND role IN ('{RencontresCommission.Received}', '{RencontresCommission.Host}') AND {Ballots.Published})
+                    AND role IN (@person, @organization) AND {Ballots.Published})
             ORDER BY a.starts_on DESC, a.record_key
             LIMIT @size OFFSET @skip
-            """, new { id, size, skip = (long)(page - 1) * size }, cancellationToken: token))).ToArray();
+            """, new { id, size, skip = (long)(page - 1) * size, kind = nature.Kind, person = nature.Person, organization = nature.Organization, body = nature.Body }, cancellationToken: token))).ToArray();
         var activities = rows.Select(r => r.Id).ToArray();
         var guests = (await db.QueryAsync<(Guid Activity, Guid Id, string Name)>(new CommandDefinition($"""
             SELECT DISTINCT t.activity_id, o.id, o.name
