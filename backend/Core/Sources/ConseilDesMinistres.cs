@@ -19,7 +19,11 @@ internal sealed partial class ConseilDesMinistres : Source
     // La page des actualités ne montre que les dernières semaines. Les comptes rendus plus anciens, par année : mois et jour.
     private static readonly IReadOnlyDictionary<int, string> Past = new Dictionary<int, string>
     {
-        [2026] = "1217"
+        [2022] = "1102 1110 1129 1207 1222",
+        [2023] = "0104 0111 0118 0123 0208 0215 0222 0308 0315 0322 0328 0404 0413 0419 0426 0503 0510 0516 0524 0530 0607 0614 0621 0628 0705 0713 0721 0726 0830 0906 0913 0920 0927 1004 1011 1018 1031 1108 1115 1122 1206 1212 1220",
+        [2024] = "0112 0117 0124 0129 0207 0214 0228 0306 0313 0320 0403 0410 0417 0424 0503 0515 0521 0531 0612 0619 0626 0703 0716 0923",
+        [2025] = "0103 0108 0115 0122 0129 0205 0213 0219 0305 0312 0319 0326 0402 0409 0416 0421 0428 0507 0515 0523 0612 0619 0702 0711 0716 0723 0730 0827 0903 1014 1022 1029 1110 1119 1126 1202 1210 1217 1222",
+        [2026] = "0105 0114 0119 0128 0204 0211 0225 0304 0311 0318 0325 0408 0415 0422 0429 0506 0520 0527 0603 0610 0624 0824 0831 0910 0916 1014 1022 1028 1104 1110 1125 1202 1209 1217"
     };
 
     internal override string Name => "conseil-des-ministres";
@@ -54,8 +58,9 @@ internal sealed partial class ConseilDesMinistres : Source
         var page = WebUtility.HtmlDecode(Tag().Replace(Break().Replace(Hidden().Replace(reader.ReadToEnd(), ""), "\n"), ""));
         // La page donne le texte deux fois : dans l'article, puis à côté du PDF.
         var lines = page.Split('\n').Select(l => Spaces().Replace(l, " ").Trim(' ', '-', '–', '•', ';', '.', '‐')).Where(l => l.Length > 0).Distinct().ToArray();
-        if (!lines.Any(l => Heading().IsMatch(l)))
-            throw new InvalidDataException("Le compte rendu du Conseil des ministres a changé de forme : aucune partie sur les mesures individuelles.");
+        // Un Conseil peut ne prendre aucune mesure individuelle.
+        if (!lines.Any(l => Title().IsMatch(l)))
+            throw new InvalidDataException("Cette page n'est pas un compte rendu du Conseil des ministres.");
         foreach (var line in lines.Where(l => Named().IsMatch(l) && Measure().IsMatch(l)))
         {
             var key = $"{edition.ExternalId}:{Ids.From(line):N}";
@@ -84,7 +89,7 @@ internal sealed partial class ConseilDesMinistres : Source
     }
 
     // « M. l'ingénieur général de l'armement Alexandre BAROUH » : le prénom est écrit juste avant le nom en capitales.
-    private const string Who = @"(?<civility>M\.|Mme) (?:[^A-Z].*? )??(?<given>\p{Lu}[\p{L}’'-]*\p{Ll}(?:[ -]\p{Lu}[\p{L}’'-]*\p{Ll}\.?)*) (?<family>(?:(?:de|du|des|d[’']|la|le|von|van) ?)*\p{Lu}{2}[\p{Lu}’' -]*|(?:(?:de|du|des|la|le) )*(?:d[’'])?\p{Lu}[’']\p{Lu}[\p{Lu}’' -]+)(?=[, ]|\z)";
+    private const string Who = @"(?<civility>M\.|Mme) (?:(?:[^\p{Lu}]|Le ).*? )??(?<given>\p{Lu}[\p{L}’'-]*\p{Ll}(?:[ -]\p{Lu}[\p{L}’'-]*\p{Ll}\.?)*) (?<family>(?:(?:(?:de|du|des|la|le|von|van) |d[’'])*\p{Lu}[\p{Lu}’'-]+(?:\s+(?!\p{Ll}{4})|(?=[,. ]|\z)))+)(?=[,. ]|\z|\p{Ll})";
 
     [GeneratedRegex(@"https://www\.elysee\.fr/[a-z-]+/(?<on>\d{4}/\d{2}/\d{2})/compte-rendu-du-conseil-des-ministres-du-[a-z0-9-]+", Options)]
     private static partial Regex Reports();
@@ -101,25 +106,25 @@ internal sealed partial class ConseilDesMinistres : Source
     [GeneratedRegex(@"[\s\u00A0\u202F]+", Options)]
     private static partial Regex Spaces();
 
-    [GeneratedRegex(@"\Amesures? (?:d['’]ordre )?individuel", Options | RegexOptions.IgnoreCase)]
-    private static partial Regex Heading();
+    [GeneratedRegex(@"\ACompte rendu du Conseil des ministres", Options | RegexOptions.IgnoreCase)]
+    private static partial Regex Title();
 
     [GeneratedRegex(@"(?:\A|\bpar )(?:M\.|Mme) ", Options)]
     private static partial Regex Named();
 
-    [GeneratedRegex(@"\best (?:re)?(?:nommé|conduit|nouvelé|maintenu)|\Ail est mis fin aux fonctions", Options | RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(?:nommé|reconduit|renouvelé|maintenu)e?\b|\Ail (?:est )?mis fin aux fonctions", Options | RegexOptions.IgnoreCase)]
     private static partial Regex Measure();
 
-    [GeneratedRegex(@"\A" + Who + @"(?<quality>,.*?)?,? est (?:nommée?|(?:reconduite?|renouvelée?|maintenue?) dans (?:ses|les) fonctions (?:de |d['’]|en qualité de )) ?(?<office>\p{L}.+)\z", Options)]
+    [GeneratedRegex(@"\A" + Who + @"(?<quality>,.*?)?,? (?:est )?(?:également )?(?:nommée?|maintenue?|reconduite?|renouvelée?)(?:, pour un nouveau mandat,| en qualité de| dans (?:ses|les) fonctions (?:de|d['’]|en qualité de)| dans l['’]emploi (?:de|d['’]))? ?(?!dans )(?<office>[\p{L}«].+)\z", Options)]
     private static partial Regex Appointed();
 
-    [GeneratedRegex(@"\A(?<ended>[Ii]l est mis fin aux fonctions) (?:de |d['’])(?<office>.+?),? exercées par " + Who, Options)]
+    [GeneratedRegex(@"\A(?<ended>[Ii]l (?:est )?mis fin aux fonctions)(?:, sur sa demande,)? (?:de |d['’])(?<office>.+?),? exerc[ée]es par " + Who, Options)]
     private static partial Regex Ended();
 
-    [GeneratedRegex(@",? (?:à compter du|à partir du|à la date du|jusqu['’]au|pour une (?:durée|période)|en remplacement de|en sus de) .*\z", Options)]
+    [GeneratedRegex(@",? (?:[àa] compter du|à partir du|à la date du|jusqu['’]au|pour une (?:durée|période)|au-delà de|en remplacement de|en sus de) .*\z|,? et (?:est élevée?|prend les?) .*\z", Options)]
     private static partial Regex Cut();
 
-    [GeneratedRegex(@"\bà (?:compter|partir) du (?<date>\d{1,2}(?:er)? \p{L}+ \d{4})", Options)]
+    [GeneratedRegex(@"\b[àa] (?:compter|partir) du (?<date>\d{1,2}(?:er)? \p{L}+ \d{4})", Options)]
     private static partial Regex From();
 
     // « FrançoisXavier » : le site a perdu le trait d'union.

@@ -22,7 +22,7 @@ Le stock officiel couvre les textes depuis 1990. Les fichiers quotidiens le comp
 
 L'Élysée publie le compte rendu de chaque Conseil des ministres. Le connecteur n'en lit que les mesures individuelles : nominations, renouvellements et fins de fonctions. Une annonce rejoint la nomination du Journal officiel quand les deux disent la même fonction au même moment. Sinon, elle reste marquée « annoncée ».
 
-La page des actualités ne montre que les dernières semaines. Les comptes rendus plus anciens sont lus à leur adresse, depuis mai 2022 : avant, l'adresse avait une autre forme. Les mesures écrites sans nom, comme « diverses mesures d'ordre individuel concernant des officiers généraux », ne donnent rien.
+La page des actualités ne montre que les dernières semaines. Les comptes rendus plus anciens sont lus à leur adresse, depuis novembre 2022 : avant, le site ne les donne plus à cette adresse. Les mesures écrites sans nom, comme « diverses mesures d'ordre individuel concernant des officiers généraux », ne donnent rien.
 
 ## Sources étudiées
 
