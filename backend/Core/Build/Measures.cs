@@ -33,6 +33,9 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
     // Les fonctions qu'une annonce légale confirme.
     public long? Confirmed { get; init; }
 
+    // Les fonctions que seules des délégations de signature attestent.
+    public long? Delegated { get; init; }
+
     private const double VolumeKept = 0.90;
     private const double PrecisionFloor = 0.98;
 
@@ -61,7 +64,11 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
                 WHERE c.mention_id = m.id AND p.attributes->>'texte' = t))
             FROM core.person_mention m, regexp_split_to_table(m.attributes->>'textes_cités', ' ') t WHERE m.source = '{Dila.Directory}' AND m.last_seen = (SELECT max(last_seen) FROM core.person_mention WHERE source = '{Dila.Directory}')
             """, commandTimeout: 0, cancellationToken: token));
-        return new(volumes, people, organizations, episodes, names == 0 ? 0 : Math.Round((double)people / names, 3), precision) { Unidentified = unidentified, Links = links, Employers = employers, Classified = classified, Cited = cited, Joined = joined };
+        var delegated = await db.ExecuteScalarAsync<long>(new CommandDefinition($"""
+            SELECT count(*) FROM (SELECT v.episode_id FROM {schema}.episode_evidence v LEFT JOIN core.claim c ON c.id = v.claim_id
+                GROUP BY v.episode_id HAVING bool_and(coalesce(c.attributes->>'mesure' = '{JorfCited.Kind}', false))) e
+            """, commandTimeout: 0, cancellationToken: token));
+        return new(volumes, people, organizations, episodes, names == 0 ? 0 : Math.Round((double)people / names, 3), precision) { Unidentified = unidentified, Delegated = delegated, Links = links, Employers = employers, Classified = classified, Cited = cited, Joined = joined };
     }
 
     internal string[] Problems(Measures? previous)
@@ -91,6 +98,7 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
             Line($"Textes cités ({(double)(Joined ?? 0) / references:P1})", Joined ?? 0, previous?.Joined);
         Line("Épisodes", Episodes, previous?.Episodes);
         Line("  confirmés au BODACC", Confirmed ?? 0, previous?.Confirmed);
+        Line("  par une délégation seule", Delegated ?? 0, previous?.Delegated);
         Line("Liens", Links ?? 0, previous?.Links);
         text.AppendLine($"{"Fiches par nom distinct",-28}{CardsPerName,12:0.00}   avant : {previous?.CardsPerName.ToString("0.00") ?? "—"}");
         text.AppendLine($"{"Précision",-28}{Matching?.Value.ToString("P2") ?? "non mesurée",12}   avant : {previous?.Matching?.Value.ToString("P2") ?? "—"}");

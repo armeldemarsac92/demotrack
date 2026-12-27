@@ -26,6 +26,8 @@ Le stock officiel couvre les textes depuis 1990. Les fichiers quotidiens le comp
 - Un ordre du jour qui dit seulement « des représentants de la CFDT » ne nomme personne : l'organisme n'est pas relevé.
 - Le lien mène au compte rendu officiel quand l'Assemblée en publie un, soit pour moins d'une audition sur deux.
 
+Les délégations de signature sont lues sans LLM. Elles prouvent qu'une personne occupait un poste le jour de la signature, jamais qu'elle l'a pris ce jour-là. Un agent dont le texte ne dit que le grade n'est pas retenu. Une ligne qui modifie un texte antérieur ne l'est pas non plus : elle cite aussi les personnes retirées.
+
 ## Sources étudiées
 
 Les lignes suivantes documentent l’accès et les limites observées. Les volumes publiés et les dates de vérification sont sur la page Méthode du site et dans `/api/etat`.
