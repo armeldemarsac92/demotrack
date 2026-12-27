@@ -49,6 +49,16 @@ Les élus, les textes, les votes, les questions, les interventions et les amende
 - Un ordre du jour qui dit seulement « des représentants de la CFDT » ne nomme personne : l'organisme n'est pas relevé.
 - Le lien mène au compte rendu officiel quand l'Assemblée en publie un, soit pour moins d'une audition sur deux.
 
+## Agendas publics
+
+- L'Élysée publie une page par mois depuis mai 2017. Le mois en cours, le suivant et les deux précédents sont relevés chaque jour. Les ministères de l'Éducation nationale et de la Recherche publient un fichier.
+- Un rendez-vous de l'Élysée n'a pas de numéro : son jour, son heure et son rang le désignent. Un objet corrigé garde ses deux écritures. Une heure corrigée donne deux rendez-vous, et le premier est signalé absent de la nouvelle édition.
+- Les personnes sont lues par des motifs, sans LLM, et seulement si leur fonction est écrite. Le titulaire de l'agenda de l'Élysée n'est pas nommé par la page : il n'est pas ajouté.
+- Dans le fichier de la Recherche, 1 390 lignes de l'agenda de Sylvie Retailleau sont vides. Elles sont comptées comme rejets.
+- Le fichier de la Recherche mélange heure de Paris et heure UTC : aucune heure n'en est reprise. 312 journées entières y sont datées de la veille au soir, elles sont remises à leur jour.
+- Matignon, l'Intérieur, l'Éducation et Bercy refusent la lecture automatique de leur page d'agenda (réponse 403, 28 décembre 2026). Elle n'est pas contournée.
+- L'archive d'AgendaDeMinistre.fr (2020 à 2022, CC BY) n'est pas lue : elle vient d'un tiers et ses fichiers ont une forme par ministre.
+
 ## Sources étudiées
 
 Les lignes suivantes documentent l’accès et les limites observées. Les volumes publiés et les dates de vérification sont sur la page Méthode du site et dans `/api/etat`.

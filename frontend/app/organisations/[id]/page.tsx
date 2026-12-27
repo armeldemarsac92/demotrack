@@ -91,10 +91,10 @@ function Authorities({ items, own }: { items: Authority[]; own: string }) {
 export default async function OrganizationPage(props: Props) {
   const { organization, page } = await read(props);
   const { id, name, kind, siren, association, parents, children, formerParents, formerChildren, formerNames, replaces, replacedBy, under, over, listed, episodes, total } = organization;
-  const [declared, served, awarded, won, accounts, brussels, meetings, hearings, group] = page === 1 ? await Promise.all([
+  const [declared, served, awarded, won, accounts, brussels, meetings, hearings, diaries, group] = page === 1 ? await Promise.all([
     readCore<Lobbies>(`organismes/${id}/lobbying?limite=3`), readCore<Lobbies>(`organismes/${id}/lobbying?role=client&limite=3`),
     readCore<Contracts>(`organismes/${id}/marches?limite=3`), readCore<Contracts>(`organismes/${id}/marches?role=titulaire&limite=3`),
-    readCore<Accounts>(`organismes/${id}/comptes`), readCore<Brussels>(`organismes/${id}/registre-europeen`), readCore<Meetings>(`organismes/${id}/rencontres?limite=3`), readCore<Meetings>(`organismes/${id}/auditions?limite=3`),
+    readCore<Accounts>(`organismes/${id}/comptes`), readCore<Brussels>(`organismes/${id}/registre-europeen`), readCore<Meetings>(`organismes/${id}/rencontres?limite=3`), readCore<Meetings>(`organismes/${id}/auditions?limite=3`), readCore<Meetings>(`organismes/${id}/agendas?limite=3`),
     readCore<Group>(`organismes/${id}/groupe`),
   ]) : [];
   const current = episodes.filter(isActive);
@@ -174,6 +174,7 @@ export default async function OrganizationPage(props: Props) {
           {brussels && <BrusselsSection brussels={brussels} />}
           {hearings && <MeetingsSection meetings={hearings} kind="organismes" id={id} nature="auditions" />}
           {meetings && <MeetingsSection meetings={meetings} kind="organismes" id={id} nature="rencontres" />}
+          {diaries && <MeetingsSection meetings={diaries} kind="organismes" id={id} nature="agendas" />}
           {awarded && won && awarded.awarded + won.won > 0 && (
             <section className="profile-section" aria-labelledby="marches">
               <h2 id="marches">Marchés publics</h2>

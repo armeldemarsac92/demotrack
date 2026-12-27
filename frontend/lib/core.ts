@@ -109,6 +109,7 @@ export type Meetings = {
   items: {
     id: string; subject: string; date: PartialDate | null; service: string; place: string | null; guests: Reference[]; others: string[];
     hosts: { id: string; name: string; office: string | null }[]; doubts: Doubt[];
+    hour: string | null; before: { id: string; subject: string; seen: string }[]; left: string | null;
   }[];
 };
 export type Lobbies = {
@@ -202,6 +203,7 @@ export const sourceNames: Record<string, string> = {
   "comptes-societes": "Comptes déposés (BODACC)",
   "conseillers-regionaux": "Conseillers régionaux (Répertoire national des élus et région Île-de-France)",
   lobbying: "Répertoire du lobbying (HATVP)",
+  agendas: "Agendas publics (Élysée et ministères)",
   "rencontres-commission": "Rencontres publiées par la Commission européenne",
   "registre-europeen": "Registre de transparence de l’Union européenne",
   "registre-europeen-personnes": "Personnes accréditées au Parlement européen (registre de transparence)",
