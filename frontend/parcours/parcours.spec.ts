@@ -456,3 +456,16 @@ test("ce qu'un élu a dit en séance : un extrait, et le lien vers le passage du
   await expect(page.getByRole("heading", { level: 2, name: "Interventions en séance (1)" })).toBeVisible();
   await fitsTheScreen(page);
 });
+
+test("passer d'une filiale à sa société mère, avec la date et la pièce", async ({ page }) => {
+  await search(page, "totalenergies petrochemicals", /PETROCHEMICALS/i);
+  const links = page.getByRole("complementary", { name: "Organisation" });
+  await expect(links.getByRole("heading", { name: "Société mère" })).toBeVisible();
+  await links.getByRole("link", { name: "Pièce : TotalEnergies SE" }).click();
+  await expect(page.getByText("a ses comptes consolidés par")).toBeVisible();
+  await expect(page.locator('a[href="https://search.gleif.org/#/record/529900V5RP61YY24YV05"]').first()).toBeVisible();
+  await page.goBack();
+  await links.getByRole("link", { name: "TotalEnergies SE", exact: true }).click();
+  await expect(links.getByRole("heading", { name: "Filiales connues ici (1)" })).toBeVisible();
+  await fitsTheScreen(page);
+});

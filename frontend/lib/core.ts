@@ -117,6 +117,9 @@ export type Contracts = {
 };
 // name : le nom écrit dans le dépôt. closed : la clôture de l'exercice.
 export type Account = { id: string; name: string; closed: PartialDate; source: string; url: string; locator: string };
+// Head : la tête du groupe, quand la mère directe n'est pas déclarée.
+export type Company = { id: string; name: string; since: string | null; declared: string | null; head: boolean; proof: string };
+export type Group = { parents: Company[]; children: Company[] };
 export type Accounts = { items: Account[]; files: FileRead[] };
 // steps : vide quand aucun chemin n'est trouvé. total : les fonctions qui relient les deux fiches, episodes : les plus récentes.
 export type Node = { kind: "personne" | "organisme" | "activité"; id: string; name: string };
@@ -157,6 +160,7 @@ export const sourceNames: Record<string, string> = {
   entreprises: "Répertoire SIRENE des entreprises",
   associations: "Répertoire national des associations",
   "sirene-historique": "Historique SIRENE (Insee)",
+  groupes: "Registre mondial des entités juridiques (GLEIF)",
   communes: "Répertoire des communes (INSEE et DGCL)",
   operateurs: "Opérateurs de l’État (Direction du budget)",
   bodacc: "Annonces commerciales (BODACC)",
