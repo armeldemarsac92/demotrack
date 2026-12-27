@@ -20,6 +20,14 @@ Le stock officiel couvre les textes depuis 1990. Les fichiers quotidiens le comp
 
 Les délégations de signature sont lues sans LLM. Elles prouvent qu'une personne occupait un poste le jour de la signature, jamais qu'elle l'a pris ce jour-là. Un agent dont le texte ne dit que le grade n'est pas retenu. Une ligne qui modifie un texte antérieur ne l'est pas non plus : elle cite aussi les personnes retirées.
 
+## Parlement européen
+
+Les élus, les textes, les votes, les questions, les interventions et les amendements viennent du portail de données du Parlement. Seuls les élus de France sont nommés.
+
+- Les textes et les questions sont lus depuis juillet 2019, les interventions depuis juillet 2021 : le portail ne donne rien d'exploitable avant.
+- Un amendement est lu dans le document Word de sa liste, qui marque le numéro, les signataires et l'article visé. Son sort n'y figure pas.
+- Le site qui affiche les documents refuse les robots. Nos liens vers ses pages ne sont donc pas vérifiés automatiquement.
+
 ## Auditions à l'Assemblée
 
 - Les personnes entendues viennent de l'ordre du jour des réunions de commission, depuis juin 2017. Il est lu par des motifs, sans LLM.
