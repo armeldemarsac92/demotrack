@@ -23,7 +23,7 @@ internal class RegistreEuropeen : Source
     internal override string License => "CC BY 4.0 · Commission européenne";
     // Le fichier est refait chaque jour, une inscription change une fois par an.
     internal override TimeSpan Every => TimeSpan.FromDays(7);
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 3;
 
     // L'édition du jour, et celles de janvier et de juin : un organisme sorti du registre n'est plus que dans celles-là.
     internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
@@ -68,8 +68,8 @@ internal class RegistreEuropeen : Source
             var activity = new Activity(code, code, $"{name}, inscrit sous le numéro {code} depuis le {registered?.Raw}." + (amount is null ? "" : $" {char.ToUpperInvariant(label[0])}{label[1..]} : {amount} euros."),
                 Kind, "Inscription au registre de transparence de l'Union européenne")
             {
-                Starts = registered,
-                Details = Attributes(("catégorie", Text(item, "registrationCategory")), ("représente", Text(item, "interestRepresented")),
+                // La date de l'inscription n'est pas celle de ses clients, déclarés pour un exercice récent.
+                Details = Attributes(("inscrit_le", registered?.Raw), ("catégorie", Text(item, "registrationCategory")), ("représente", Text(item, "interestRepresented")),
                     ("domaines", Join(item.Descendants("interest").Select(i => Text(i, "name")))), (label ?? "", amount), ("exercice_début", Text(year, "startDate")), ("exercice_fin", Text(year, "endDate")),
                     ("effectif", Text(item.Element("members"), "members")), ("équivalent_temps_plein", Round(Text(item.Element("members"), "membersFTE"))), ("page", Page(code)))
             };
