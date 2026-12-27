@@ -287,6 +287,8 @@ CREATE TABLE episode_evidence (
     PRIMARY KEY (episode_id, claim_id)
 );
 CREATE INDEX ON episode_evidence (claim_id);
+-- L'état des 26 000 fonctions d'une grande école se calcule sans ouvrir leurs pièces.
+CREATE INDEX ON episode_evidence (episode_id) WHERE 'fin' = ANY (proves);
 
 -- Un lien entre deux fiches. Il repose sur un épisode et ses preuves, sur un fait entre organismes, sur une activité partagée ou, pour un homonyme, sur un score.
 CREATE TABLE edge (
@@ -323,8 +325,10 @@ CREATE TABLE edge (
     CHECK (activity_id IS NULL OR num_nonnulls(recent, counts, shared, from_roles, to_roles, level, source, record_key) = 8),
     CHECK (claim_id IS NULL OR num_nonnulls(source, record_key, document_id, locator, excerpt) = 5)
 );
-CREATE INDEX ON edge (from_id);
-CREATE INDEX ON edge (to_id);
+-- Avec le type : les quelques rattachements d'une école se trouvent sans lire ses 26 000 fonctions.
+CREATE INDEX ON edge (from_id, kind);
+CREATE INDEX ON edge (to_id, kind);
+CREATE INDEX ON edge (episode_id) WHERE kind = 'travaille pour';
 
 -- Ce qu'une fiche a fait, résumé par type d'activité et par rôle. Les fonctions se lisent dans episode.
 CREATE TABLE role_held (

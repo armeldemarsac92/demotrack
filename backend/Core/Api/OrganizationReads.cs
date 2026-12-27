@@ -52,7 +52,7 @@ internal static class OrganizationReads
             FROM {Live}.edge e JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
             WHERE (e.kind IN ('rattachement', 'classement')
                     OR e.kind = 'ministère' AND NOT EXISTS (SELECT FROM {Live}.edge d WHERE d.from_id = e.from_id AND d.kind IN ('rattachement', 'classement')))
-                AND (e.from_id = @id OR e.to_id = @id) AND {Last("e")}
+                AND e.kind IN ('rattachement', 'classement', 'ministère') AND (e.from_id = @id OR e.to_id = @id) AND {Last("e")}
             -- Un programme budgétaire ou une catégorie n'est pas une tutelle : le ministère qui les porte l'est.
             UNION SELECT true, o.id, o.name, least(e.last_seen, f.last_seen), least(e.last_seen, f.last_seen) >= {Recent}, ARRAY[e.claim_id, f.claim_id]
             FROM {Live}.edge e JOIN {Live}.org p ON p.id = e.to_id AND p.kind IN ('{Operateurs.Kind}', '{Operateurs.Category.Replace("'", "''")}')
@@ -75,7 +75,7 @@ internal static class OrganizationReads
             links.Select(l => l.Id).Concat(authorities.Select(a => a.Id)).Append(id), token);
         // Le répertoire des associations, quand un seul numéro est rattaché.
         var associations = (await db.QueryAsync<Registered>(new CommandDefinition(
-            $"{Registrations} WHERE k.org_id = @id AND m.source = 'associations' {LatestEdition} LIMIT 2", new { id }, cancellationToken: token))).ToArray();
+            $"{Registrations} WHERE k.org_id = @id AND k.source = 'associations' {LatestEdition} LIMIT 2", new { id }, cancellationToken: token))).ToArray();
         var association = associations is [var one] ? one : null;
         var renamings = await db.QueryAsync<FormerName>(new CommandDefinition($"""
             SELECT claim_id AS id, label AS name, starts_on AS "from", ends_on AS until FROM {Live}.edge WHERE kind = '{Claim.Renaming}' AND from_id = @id ORDER BY ends_on DESC, id
