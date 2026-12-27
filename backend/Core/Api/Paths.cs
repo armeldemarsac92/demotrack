@@ -1,5 +1,6 @@
 using Dapper;
 using Demotrack.Core.Build;
+using Demotrack.Core.Reading;
 using Demotrack.Core.Sources;
 using Npgsql;
 
@@ -29,7 +30,7 @@ internal static class Paths
     private const int MostEpisodes = 3;
     private const int MostActivities = 3;
     // Un homonyme et un ancien nom ne sont pas des liens.
-    private static readonly string Link = $"kind NOT IN ('homonyme possible', '{SireneHistorique.Renaming}')";
+    private static readonly string Link = $"kind NOT IN ('homonyme possible', '{Claim.Renaming}')";
     // Écartés tant qu'on ne les demande pas. Un classement range des services dans une catégorie. Détenir des parts d'une même banque ne rapproche pas deux personnes.
     private static readonly string[] Loose = ["classement", "participation financière"];
     internal const string Chosen = "kind = ANY (@kinds) AND (@years::int[] IS NULL OR years && @years)";
