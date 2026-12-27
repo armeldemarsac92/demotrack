@@ -15,6 +15,9 @@ internal static class OrganizationReads
     // Une ligne vue il y a moins d'un mois est encore d'actualité.
     private const string Recent = "(SELECT (started_at AT TIME ZONE 'Europe/Paris')::date - 31 FROM core.build WHERE state = 'publié')";
 
+    // Presque toutes les mentions n'ont qu'un nom : les ouvrir ne dirait rien d'un numéro.
+    private const string Numbered = "m.identifiers <> '[]'";
+
     internal const string Registrations = $"""
         SELECT DISTINCT ON (m.identifiers->0->>'value') m.id, m.identifiers->0->>'value' AS number,
             (m.attributes->>'{Associations.Created}')::date AS created, (m.attributes->>'{Organizations.Closed}')::date AS closed
@@ -35,10 +38,10 @@ internal static class OrganizationReads
             SELECT name, kind, sector, sector_level AS SectorLevel, sector_reason AS SectorReason, sector_proof AS SectorProof,
                 siren, identified, overridden,
                 NOT EXISTS (SELECT FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id
-                    WHERE k.org_id = @id AND m.label <> '' AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "siren" || @.authority == "insee:COMM")')
+                    WHERE k.org_id = @id AND k.label <> '' AND {Numbered} AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "siren" || @.authority == "insee:COMM")')
                         AND NOT m.attributes ? '{Organizations.Asked}') AS deduced,
                 (SELECT count(*) FROM {Live}.episode WHERE org_id = @id) AS total,
-                (SELECT array_agg(DISTINCT m.label) FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id WHERE k.org_id = @id AND m.label <> '') AS names
+                (SELECT array_agg(DISTINCT label) FROM {Live}.org_member WHERE org_id = @id AND label <> '') AS names
             FROM {Live}.org WHERE id = @id
             """, new { id }, cancellationToken: token));
         // Un lien lu dans plusieurs pièces en a une par période : la fiche montre la dernière.
@@ -52,7 +55,7 @@ internal static class OrganizationReads
             FROM {Live}.edge e JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
             WHERE (e.kind IN ('rattachement', 'classement')
                     OR e.kind = 'ministère' AND NOT EXISTS (SELECT FROM {Live}.edge d WHERE d.from_id = e.from_id AND d.kind IN ('rattachement', 'classement')))
-                AND (e.from_id = @id OR e.to_id = @id) AND {Last("e")}
+                AND e.kind IN ('rattachement', 'classement', 'ministère') AND (e.from_id = @id OR e.to_id = @id) AND {Last("e")}
             -- Un programme budgétaire ou une catégorie n'est pas une tutelle : le ministère qui les porte l'est.
             UNION SELECT true, o.id, o.name, least(e.last_seen, f.last_seen), least(e.last_seen, f.last_seen) >= {Recent}, ARRAY[e.claim_id, f.claim_id]
             FROM {Live}.edge e JOIN {Live}.org p ON p.id = e.to_id AND p.kind IN ('{Operateurs.Kind}', '{Operateurs.Category.Replace("'", "''")}')
@@ -75,7 +78,7 @@ internal static class OrganizationReads
             links.Select(l => l.Id).Concat(authorities.Select(a => a.Id)).Append(id), token);
         // Le répertoire des associations, quand un seul numéro est rattaché.
         var associations = (await db.QueryAsync<Registered>(new CommandDefinition(
-            $"{Registrations} WHERE k.org_id = @id AND m.source = 'associations' {LatestEdition} LIMIT 2", new { id }, cancellationToken: token))).ToArray();
+            $"{Registrations} WHERE k.org_id = @id AND k.source = 'associations' {LatestEdition} LIMIT 2", new { id }, cancellationToken: token))).ToArray();
         var association = associations is [var one] ? one : null;
         var renamings = await db.QueryAsync<FormerName>(new CommandDefinition($"""
             SELECT claim_id AS id, label AS name, starts_on AS "from", ends_on AS until FROM {Live}.edge WHERE kind = '{Claim.Renaming}' AND from_id = @id ORDER BY ends_on DESC, id
@@ -85,11 +88,11 @@ internal static class OrganizationReads
             SELECT min(m.first_seen), max(m.last_seen), coalesce(max(m.last_seen) >= {Recent}, false),
                 (array_agg(m.id ORDER BY m.first_seen, m.last_seen DESC, m.id))[1], (array_agg(m.id ORDER BY m.last_seen DESC, m.first_seen, m.id))[1]
             FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id
-            WHERE k.org_id = @id AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "dila")')
+            WHERE k.org_id = @id AND {Numbered} AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "dila")')
             """, new { id }, cancellationToken: token));
         var sirenProof = org.Siren is null ? null : await db.ExecuteScalarAsync<Guid?>(new CommandDefinition($"""
             SELECT m.id FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id
-            WHERE k.org_id = @id AND m.label <> '' AND m.identifiers @> jsonb_build_array(jsonb_build_object('authority', 'siren', 'value', @Siren::text))
+            WHERE k.org_id = @id AND k.label <> '' AND {Numbered} AND m.identifiers @> jsonb_build_array(jsonb_build_object('authority', 'siren', 'value', @Siren::text))
             ORDER BY m.last_seen DESC, m.id LIMIT 1
             """, new { id, org.Siren }, cancellationToken: token));
         var same = org.Siren is null ? [] : await db.QueryAsync<(Guid Id, string Name)>(new CommandDefinition(
