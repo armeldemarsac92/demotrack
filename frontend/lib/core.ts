@@ -160,7 +160,7 @@ export type Found = {
 };
 export type State = {
   online: { id: number; startedAt: string } | null;
-  figures: { people: number; organizations: number; unidentified: number; episodes: number; precision: number | null; recall: number | null; manualPrecision: number | null; manualPairs: number | null } | null;
+  figures: { people: number; organizations: number; unidentified: number; episodes: number; precision: number | null; recall: number | null; manualPrecision: number | null; manualPairs: number | null; associations: number | null; numbered: number | null } | null;
   sources: { source: string; license: string; checkedAt: string; since: string | null; publishedOn: string | null; rows: number | null }[];
 };
 
