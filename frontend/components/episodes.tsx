@@ -84,6 +84,7 @@ export function CareerStep({ episode }: { episode: Episode }) {
       <div className="position-tags">
         <span className="tag">{natures[episode.kind] ?? capital(episode.kind)}</span>
         {episode.level === "probable" && <span className="tag tag-doubt">Probable</span>}
+        {episode.situations.map((situation) => <span className="tag" key={situation}>{capital(situation)}</span>)}
         {states[episode.state] && <span className="tag tag-current">{states[episode.state]}</span>}
       </div>
       <h3>{capital(episode.title)}</h3>
@@ -107,7 +108,7 @@ export function EpisodeRows({ episodes, people = false, note }: { episodes: Epis
           <strong>{capital(episode.title)}</strong>
           {!people && episode.organization && <>, <Link className="text-link" href={`/organisations/${episode.organization.id}`} prefetch={false}>{episode.organization.name}</Link></>}
           {episode.employer && <>, auprès de <Link className="text-link" href={`/personnes/${episode.employer.id}`} prefetch={false}>{episode.employer.name}</Link></>}
-          <p className="note">{showPeriod(episode)}</p>
+          <p className="note">{[showPeriod(episode), ...episode.situations.map(capital)].filter(Boolean).join(" · ")}</p>
           {note && <p>{note(episode)}</p>}
           <OrganizationDoubt episode={episode} />
           <Doubt episode={episode} />
