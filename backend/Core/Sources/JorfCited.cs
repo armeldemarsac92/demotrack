@@ -11,7 +11,7 @@ internal sealed record Cited(string Given, string Family);
 // Seule la personne citée y est cherchée. Le texte dit la qualité qu'elle avait ce jour-là.
 internal static partial class JorfCited
 {
-    private const string Kind = "délégation de signature";
+    internal const string Kind = "délégation de signature";
     private const int LongestExcerpt = 600, LongestQuality = 250;
     private const RegexOptions Options = RegexOptions.CultureInvariant;
 
@@ -28,24 +28,46 @@ internal static partial class JorfCited
             for (var i = 0; i < lines.Length; i++)
                 if (Find(lines[i], person) is var (at, given, family, end))
                 {
-                    var key = $"{article.Id}:{Ids.From(Kind, Build.Names.Label($"{person.Given} {person.Family}")):N}";
-                    var locator = $"{article.Id}, alinéa {i + 1}";
-                    var start = Math.Clamp(at - LongestExcerpt / 3, 0, Math.Max(0, lines[i].Length - LongestExcerpt));
-                    var excerpt = (start > 0 ? "… " : "") + lines[i][start..Math.Min(lines[i].Length, start + LongestExcerpt)] + (start + LongestExcerpt < lines[i].Length ? " …" : "");
                     var quality = Quality().Match(lines[i][end..]) is { Success: true } said && said.Groups["quality"].Value.Trim(' ', ',') is { Length: > 2 and <= LongestQuality } text ? text : null;
-                    var mention = new PersonMention(key, locator, excerpt, $"{given} {family}", given, family)
-                    {
-                        Civility = Before().Match(lines[i][..at]) is { Success: true } civility ? civility.Groups["civility"].Value : null,
-                        Attributes = Attributes(("qualité", quality), ("texte", article.TextId), ("nor", article.Nor), ("ministère", article.Nor?[..3]))
-                    };
-                    yield return mention;
-                    yield return new Claim(key, locator, excerpt, quality is null ? Kind : "fonction")
-                    {
-                        Person = mention, Title = quality,
-                        Attributes = Attributes(("mesure", Kind), ("acte", article.Title), ("texte", article.TextId), ("signé_le", article.Signed), ("publié_le", article.Published), ("page", article.Page))
-                    };
+                    foreach (var row in Write(article, lines, new(i, at, Before().Match(lines[i][..at]) is { Success: true } civility ? civility.Groups["civility"].Value : null, given, family, quality), quality, null))
+                        yield return row;
                     break;
                 }
+    }
+
+    // Une délégation dit aussi le poste de chaque délégataire, cité ailleurs ou non. Une personne n'est écrite qu'une fois par article.
+    internal static IEnumerable<Row> ReadDelegations(JorfArticle article, string[] lines, IEnumerable<Cited> cited)
+    {
+        var seen = new HashSet<string>();
+        var service = JorfDelegations.Service(article.Title);
+        foreach (var held in JorfDelegations.Read(lines))
+            if (held.Post is { } post && seen.Add(Build.Names.Label($"{held.Given} {held.Family}")))
+                foreach (var row in Write(article, lines, held, post, service))
+                    yield return row;
+        foreach (var row in Read(article, lines, cited.Where(c => !seen.Contains(Build.Names.Label($"{c.Given} {c.Family}")))))
+            yield return row;
+    }
+
+    private static IEnumerable<Row> Write(JorfArticle article, string[] lines, Delegate held, string? title, string? service)
+    {
+        var line = lines[held.Line];
+        var key = $"{article.Id}:{Ids.From(Kind, Build.Names.Label($"{held.Given} {held.Family}")):N}";
+        var locator = $"{article.Id}, alinéa {held.Line + 1}";
+        var start = Math.Clamp(held.At - LongestExcerpt / 3, 0, Math.Max(0, line.Length - LongestExcerpt));
+        var excerpt = (start > 0 ? "… " : "") + line[start..Math.Min(line.Length, start + LongestExcerpt)] + (start + LongestExcerpt < line.Length ? " …" : "");
+        var mention = new PersonMention(key, locator, excerpt, $"{held.Given} {held.Family}", held.Given, held.Family)
+        {
+            Civility = held.Civility, Attributes = Attributes(("qualité", held.Quality), ("texte", article.TextId), ("nor", article.Nor), ("ministère", article.Nor?[..3]))
+        };
+        yield return mention;
+        var organization = service is null ? null : new OrgMention(key, article.Id, article.Title, service) { Attributes = Attributes(("ministère", article.Nor?[..3])) };
+        if (organization is not null)
+            yield return organization;
+        yield return new Claim(key, locator, excerpt, title is null ? Kind : "fonction")
+        {
+            Person = mention, Org = organization, Title = title,
+            Attributes = Attributes(("mesure", Kind), ("acte", article.Title), ("texte", article.TextId), ("signé_le", article.Signed), ("publié_le", article.Published), ("page", article.Page))
+        };
     }
 
     // « Mme Anne-Laure ETAIX » pour « Anne-Laure Étaix » : sans casse, accents, tirets ni espaces.

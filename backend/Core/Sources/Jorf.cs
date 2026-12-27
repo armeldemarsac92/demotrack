@@ -21,7 +21,7 @@ internal sealed partial class Jorf : Source
 
     internal override string Name => "jorf";
     internal override string License => "Licence ouverte 2.0 · Journal officiel, Légifrance / DILA";
-    internal override int ReaderVersion => 13;
+    internal override int ReaderVersion => 14;
     internal override bool Sendable => true;
     internal override bool Asks => true;
     internal override string? Keeping => $"SELECT ((details->>'correction')::jsonb || jsonb_build_object('Document', document_id))::text FROM core.activity WHERE source = 'jorf' AND kind = '{JorfCorrection.Kind}' UNION ALL {JorfCited.Asking}";
@@ -89,7 +89,8 @@ internal sealed partial class Jorf : Source
             };
         if (!JorfActs.NamesSomeone(act.Attribute("nature")?.Value, title, lines))
         {
-            foreach (var row in JorfCited.Read(new(id, textId, title, Nor(), Known(act.Attribute("date_signature")?.Value), published, lines), lines, cited[textId]))
+            var other = new JorfArticle(id, textId, title, Nor(), Known(act.Attribute("date_signature")?.Value), published, lines);
+            foreach (var row in JorfDelegations.Is(title) ? JorfCited.ReadDelegations(other, lines, cited[textId]) : JorfCited.Read(other, lines, cited[textId]))
                 yield return row;
             yield break;
         }

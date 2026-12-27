@@ -439,6 +439,14 @@ test("voir auprès de quel ministre un conseiller a travaillé, d'après sa sign
   await expect(page.getByRole("link", { name: /Owen CHARTIER/i }).first()).toBeVisible();
 });
 
+test("un poste connu par une seule délégation de signature est signalé, sans date de début", async ({ page }) => {
+  await search(page, "camille tubiana", /Camille Tubiana/i);
+  const post = page.locator("li").filter({ has: page.getByRole("heading", { name: "Directrice du cabinet", exact: true }) });
+  await expect(post.getByText("Connu par une délégation de signature")).toBeVisible();
+  await expect(post.getByText(/^Attestée le 25 juillet 2022/)).toBeVisible();
+  await fitsTheScreen(page);
+});
+
 test("voir ce qu'un organisme déclare à Bruxelles, et avec quelle pièce", async ({ page }) => {
   await search(page, "engie", /^ENGIE/i);
   const section = page.getByRole("region", { name: "Lobbying à Bruxelles" });
