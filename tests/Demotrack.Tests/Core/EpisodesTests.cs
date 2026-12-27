@@ -155,6 +155,22 @@ public sealed class EpisodesTests
         Assert.Equal(Archives, Assert.Single(Episodes.Build([Deduced(acts[0], Archives)])).Org);
     }
 
+    // L'annonce d'une nomination ne nomme pas l'organisme à part. Le décret qui suit n'a souvent pas de date d'effet.
+    [Theory]
+    [InlineData("directeur des archives", "2024-04-02", 1)]
+    [InlineData("directeur des archives", "2024-04-12", 2)]
+    [InlineData("directeur des archives et du livre", "2024-04-02", 2)]
+    public void AnAnnouncementJoinsTheDecreeSignedSoonAfter(string announced, string signed, int expected)
+    {
+        var decree = Act("directeur des archives", "ACTE1", signed) with { Org = Archives, OrgLabel = "Direction des archives" };
+        foreach (var deduced in new[] { false, true })
+            Assert.Equal(expected, Episodes.Build([Act(announced, "ANNONCE", "2024-03-05"), decree with { Deduced = deduced }]).Length);
+    }
+
+    [Fact]
+    public void AnAnnouncementNeverJoinsTheActThatEndsTheOffice() =>
+        Assert.Equal(2, Episodes.Build([Act("directeur des archives", "ANNONCE", "2024-03-05"), Act("directeur des archives", "ACTE1", "2024-03-02", ending: true) with { Org = Archives, OrgLabel = "Direction des archives" }]).Length);
+
     private Placed Office(string title, string starts, string ends) => Place(title, "Ministère de l'intérieur", [], [], starts, ends);
 
     private Placed Directory(string title, string org, string cites) => Place(title, org, [cites], new Dictionary<string, string>());
