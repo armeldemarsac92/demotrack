@@ -149,8 +149,12 @@ CREATE INDEX IF NOT EXISTS activity_parent ON core.activity (parent_id) WHERE pa
 CREATE INDEX IF NOT EXISTS activity_dossier ON core.activity ((details->>'dossier')) WHERE details->>'dossier' IS NOT NULL;
 CREATE INDEX IF NOT EXISTS activity_text ON core.activity ((details->>'texte')) WHERE kind = 'amendement';
 CREATE INDEX IF NOT EXISTS activity_page ON core.activity ((details->>'page')) WHERE kind = 'texte';
+-- Les mentions qui portent un numéro officiel : une sur quatre.
+CREATE INDEX IF NOT EXISTS org_mention_numbered ON core.org_mention (id) WHERE identifiers <> '[]';
 CREATE INDEX IF NOT EXISTS participation_activity ON core.participation (activity_id);
-CREATE INDEX IF NOT EXISTS participation_person ON core.participation (person_id) WHERE person_id IS NOT NULL;
+-- Avec le rôle : savoir si un élu a posé une question ne relit pas ses 25 000 votes.
+CREATE INDEX IF NOT EXISTS participation_person_role ON core.participation (person_id, role) WHERE person_id IS NOT NULL;
+DROP INDEX IF EXISTS core.participation_person;
 CREATE INDEX IF NOT EXISTS participation_org ON core.participation (org_id) WHERE org_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS core.llm_answer (
@@ -240,6 +244,7 @@ CREATE TABLE org_member (
     source     text NOT NULL,                   -- clé de la mention, pour un retrait immédiat
     record_key text NOT NULL,
     org_id     uuid NOT NULL REFERENCES org,
+    label      text NOT NULL,                   -- le nom lu, à côté des autres noms de la fiche : une école en a 26 000
     level      text NOT NULL CHECK (level IN ('établi', 'probable')),
     score      double precision,
     reasons    text[] NOT NULL
@@ -287,6 +292,8 @@ CREATE TABLE episode_evidence (
     PRIMARY KEY (episode_id, claim_id)
 );
 CREATE INDEX ON episode_evidence (claim_id);
+-- L'état des 26 000 fonctions d'une grande école se calcule sans ouvrir leurs pièces.
+CREATE INDEX ON episode_evidence (episode_id) WHERE 'fin' = ANY (proves);
 
 -- Un lien entre deux fiches. Il repose sur un épisode et ses preuves, sur un fait entre organismes, sur une activité partagée ou, pour un homonyme, sur un score.
 CREATE TABLE edge (
@@ -323,8 +330,10 @@ CREATE TABLE edge (
     CHECK (activity_id IS NULL OR num_nonnulls(recent, counts, shared, from_roles, to_roles, level, source, record_key) = 8),
     CHECK (claim_id IS NULL OR num_nonnulls(source, record_key, document_id, locator, excerpt) = 5)
 );
-CREATE INDEX ON edge (from_id);
-CREATE INDEX ON edge (to_id);
+-- Avec le type : les quelques rattachements d'une école se trouvent sans lire ses 26 000 fonctions.
+CREATE INDEX ON edge (from_id, kind);
+CREATE INDEX ON edge (to_id, kind);
+CREATE INDEX ON edge (episode_id) WHERE kind = 'travaille pour';
 
 -- Ce qu'une fiche a fait, résumé par type d'activité et par rôle. Les fonctions se lisent dans episode.
 CREATE TABLE role_held (

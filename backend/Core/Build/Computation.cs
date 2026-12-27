@@ -67,9 +67,9 @@ internal sealed class Computation(NpgsqlConnection db, NpgsqlTransaction transac
                 card.Siren, card.Identified, card.Members.Any(m => touched.Contains(m.Mention.Id)) };
         }));
         await WriteAsync("org_redirect", ["old_id", "org_id"], redirects.Select(r => new object?[] { r.Old, r.Card }));
-        await WriteAsync("org_member", ["mention_id", "source", "record_key", "org_id", "level", "reasons"],
-            cards.SelectMany((card, i) => card.Members.Select(m => new object?[] { m.Mention.Id, m.Mention.Source, m.Mention.Key, ids[i], Level(m.Established), m.Reasons }))
-                .Concat(built.Followers.Select(f => new object?[] { f.Mention.Id, f.Mention.Source, f.Mention.Key, ids[f.Card], Level(true), new[] { f.Reason } })));
+        await WriteAsync("org_member", ["mention_id", "source", "record_key", "org_id", "label", "level", "reasons"],
+            cards.SelectMany((card, i) => card.Members.Select(m => new object?[] { m.Mention.Id, m.Mention.Source, m.Mention.Key, ids[i], m.Mention.Label, Level(m.Established), m.Reasons }))
+                .Concat(built.Followers.Select(f => new object?[] { f.Mention.Id, f.Mention.Source, f.Mention.Key, ids[f.Card], f.Mention.Label, Level(true), new[] { f.Reason } })));
         return built;
     }
 
@@ -81,7 +81,9 @@ internal sealed class Computation(NpgsqlConnection db, NpgsqlTransaction transac
         var sirens = organizations.Cards.Select((card, i) => (card.Siren, i)).ToDictionary(x => organizations.Ids[x.i], x => x.Siren);
         var written = people.Cards.SelectMany((card, i) => card.SelectMany(m => Notices.Names(mentions[m.Mention])).Select(name => (Card: people.Ids[i], name)))
             .Distinct().ToLookup(x => x.Card, x => x.name);
-        var episodes = Notices.Confirm(Episodes.Build(inputs.Facts.Where(f => f.PersonId is not null).Select(Place)), inputs.Facts, id => sirens[id], id => written[id]);
+        // Rangés par organisme : la page d'un organisme lit des lignes voisines sur le disque, au lieu d'une par bloc.
+        Episode[] episodes = [.. Notices.Confirm(Episodes.Build(inputs.Facts.Where(f => f.PersonId is not null).Select(Place)), inputs.Facts, id => sirens[id], id => written[id])
+            .OrderBy(e => e.Org)];
 
         await WriteAsync("episode", ["id", "person_id", "org_id", "kind", "title", "starts_raw", "starts_on", "starts_precision", "ends_raw", "ends_on", "ends_precision",
                 "first_seen", "last_seen", "level", "years"],
