@@ -426,5 +426,33 @@ test("voir comment une eurodéputée a voté, le compte de tous les votants, et 
   await fitsTheScreen(page);
   await page.goBack();
   await page.getByRole("link", { name: "Présences" }).click();
-  await expect(page.getByText("1 présent, 0 excusé, 0 absent")).toBeVisible();
+  await expect(page.getByText("2 présent, 0 excusé, 0 absent")).toBeVisible();
+});
+
+test("ce qu'une eurodéputée a porté : rapports, interventions et question", async ({ page }) => {
+  await search(page, "loiseau", /Nathalie LOISEAU/i);
+  const tabs = page.getByRole("navigation", { name: "Rubriques de la fiche" });
+  await tabs.getByRole("link", { name: "Travaux au Parlement européen" }).click();
+  await expect(page.getByRole("link", { name: "Rapports (1)" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("link", { name: /relations politiques entre l’Union européenne et la Syrie/ }).first()).toHaveAttribute("href", "https://www.europarl.europa.eu/doceo/document/A-10-2026-0278_FR.html");
+  await fitsTheScreen(page);
+  await page.getByRole("link", { name: "Interventions (3)" }).click();
+  await expect(page.getByRole("link", { name: /Escalade des frappes russes/ }).first()).toHaveAttribute("href", /CRE-10-2026-10-20-INT-2-00\d\d-0000_FR\.html$/);
+  await tabs.getByRole("link", { name: "Questions" }).click();
+  await expect(page.getByRole("heading", { name: "Questions aux institutions européennes" })).toBeVisible();
+  await expect(page.getByText(/^Réponse le/)).toBeVisible();
+  await fitsTheScreen(page);
+});
+
+test("ce qu'un élu a dit en séance : un extrait, et le lien vers le passage du compte rendu", async ({ page }) => {
+  await search(page, "retailleau", /Bruno Retailleau/i);
+  await page.getByRole("link", { name: "Interventions" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "Interventions en séance (3)" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Situation à Mayotte/ })).toHaveAttribute("href", "https://www.assemblee-nationale.fr/dyn/17/comptes-rendus/seance/CRSANR5L17S2025O1N002#3513161");
+  await expect(page.getByRole("link", { name: /^Expression des groupes sur la situation politique/ })).toHaveAttribute("href", "https://www.senat.fr/seances/s202407/s20240718/s20240718_mono.html#int31");
+  await expect(page.getByText(/^…de mal-développement et aussi sur le plan sanitaire/)).toBeVisible();
+  await page.getByLabel("Sujet").fill("mayotte");
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "Interventions en séance (1)" })).toBeVisible();
+  await fitsTheScreen(page);
 });

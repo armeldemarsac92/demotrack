@@ -39,6 +39,10 @@ internal static class Server
             (db, token) => Presences.ReadAsync(db, id, Sought(q, de, a), Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
         app.MapGet("/api/personnes/{id:guid}/questions", (Guid id, bool? attente, string? q, int? de, int? a, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
             (db, token) => Questions.ReadAsync(db, id, attente == true, Sought(q, de, a), Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), DateOnly.FromDateTime(clock.GetLocalNow().DateTime), token)));
+        app.MapGet("/api/personnes/{id:guid}/interventions", (Guid id, string? q, int? de, int? a, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
+            (db, token) => EuropeanWorks.ReadAsync(db, id, [Speeches.Speaker], null, Sought(q, de, a), Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
+        app.MapGet("/api/personnes/{id:guid}/travaux-europeens", (Guid id, string? role, string? q, int? de, int? a, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
+            (db, token) => EuropeanWorks.ReadAsync(db, id, EuropeanWorks.Roles, role, Sought(q, de, a), Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
         app.MapGet("/api/personnes/{id:guid}/votes", (Guid id, string? q, int? de, int? a, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
             (db, token) => Votes.ReadAsync(db, id, Sought(q, de, a), Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
         app.MapGet("/api/organismes/{id:guid}/comptes", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => Accounts.ReadAsync(db, id, token)));

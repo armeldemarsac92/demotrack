@@ -18,6 +18,20 @@ Une déclaration retirée du fichier ne termine pas les fonctions qu'elle attest
 
 Le stock officiel couvre les textes depuis 1990. Les fichiers quotidiens le complètent et corrigent parfois d'anciens actes. Les dates de signature, de publication et d'effet restent distinctes. [Notice JORF](https://echanges.dila.gouv.fr/OPENDATA/JORF/DILA_JORF_Presentation_20170824.pdf)
 
+## Parlement européen
+
+Les élus, les textes, les votes, les questions, les interventions et les amendements viennent du portail de données du Parlement. Seuls les élus de France sont nommés.
+
+- Les textes et les questions sont lus depuis juillet 2019, les interventions depuis juillet 2021 : le portail ne donne rien d'exploitable avant.
+- Un amendement est lu dans le document Word de sa liste, qui marque le numéro, les signataires et l'article visé. Son sort n'y figure pas.
+- Le site qui affiche les documents refuse les robots. Nos liens vers ses pages ne sont donc pas vérifiés automatiquement.
+
+## Comptes rendus des séances
+
+- Les interventions en séance publique sont lues depuis juin 2017, à l'Assemblée et au Sénat. Aucune des deux chambres ne publie les comptes rendus de ses commissions en données ouvertes.
+- Une personne a une intervention par sujet et par séance : sa plus longue prise de parole, avec un extrait et le lien vers le passage. Une réponse à une question a son propre sujet. En dessous de 200 caractères, rien n'est gardé.
+- Le Sénat publie une seule archive de 550 Mo, refaite chaque nuit. Seule la partie de chaque séance est téléchargée. Les trente dernières séances sont relues chaque semaine.
+
 ## Sources étudiées
 
 Les lignes suivantes documentent l’accès et les limites observées. Les volumes publiés et les dates de vérification sont sur la page Méthode du site et dans `/api/etat`.

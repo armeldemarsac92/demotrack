@@ -92,6 +92,23 @@ internal sealed class Fetcher(NpgsqlDataSource database, FileStore files, HttpCl
         }
     }
 
+    // L'empreinte, la taille, et la taille annoncée quand le producteur la donne.
+    private async Task<(string Sha256, long Bytes, long? Announced)> SaveAsync(Source source, RemoteFile file, CancellationToken token)
+    {
+        if (source.OpenAsync(client, file, token) is { } opening)
+        {
+            await Task.Delay(source.Pause, clock, token);
+            await using var part = await opening;
+            var (hash, size) = await files.SaveAsync(source.Name, part, token);
+            return (hash, size, null);
+        }
+        using var response = await GetAsync(source, file.Url, token);
+        response.EnsureSuccessStatusCode();
+        await using var content = new Resumed(client, file.Url, response, TimeSpan.FromSeconds(2));
+        var (sha256, bytes) = await files.SaveAsync(source.Name, content, token);
+        return (sha256, bytes, response.Content.Headers.ContentLength);
+    }
+
     private async Task<bool> FetchAsync(Source source, RemoteFile file, CancellationToken token)
     {
         await using var db = await database.OpenConnectionAsync(token);
@@ -100,11 +117,8 @@ internal sealed class Fetcher(NpgsqlDataSource database, FileStore files, HttpCl
             """, new { source.Name, file.ExternalId, file.Url, now = clock.GetUtcNow() }, cancellationToken: token)) > 0)
             return false;
 
-        using var response = await GetAsync(source, file.Url, token);
-        response.EnsureSuccessStatusCode();
-        await using var content = new Resumed(client, file.Url, response, TimeSpan.FromSeconds(2));
-        var (sha256, bytes) = await files.SaveAsync(source.Name, content, token);
-        if (bytes == 0 || response.Content.Headers.ContentLength is { } announced && announced != bytes)
+        var (sha256, bytes, announced) = await SaveAsync(source, file, token);
+        if (bytes == 0 || announced is not null && announced != bytes)
             throw new InvalidDataException($"{file.ExternalId} : fichier vide ou incomplet.");
 
         var publishedOn = file.PublishedOn;
