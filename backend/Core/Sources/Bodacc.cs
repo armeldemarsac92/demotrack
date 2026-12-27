@@ -6,7 +6,7 @@ using Demotrack.Core.Reading;
 
 namespace Demotrack.Core.Sources;
 
-// Le bulletin des annonces commerciales, société par société : seulement celles déjà rattachées où quelqu'un déclare un mandat.
+// Le bulletin des annonces commerciales, société par société : celles où quelqu'un déclare un mandat, et les sociétés privées liées à une personne.
 // Une annonce confirme une fonction déjà connue. Elle n'ajoute un mandat qu'à une personne déjà liée à cette société.
 internal sealed partial class Bodacc : LookupSource
 {
@@ -21,7 +21,7 @@ internal sealed partial class Bodacc : LookupSource
 
     internal override string Asking => $"""
         SELECT DISTINCT o.siren FROM {Database.Live}.org o JOIN {Database.Live}.episode e ON e.org_id = o.id
-        WHERE o.siren IS NOT NULL AND e.kind = ANY ('{"{"}{string.Join(',', Notices.Kinds)}{"}"}')
+        WHERE o.siren IS NOT NULL AND (o.sector = 'privé' OR e.kind = ANY ('{"{"}{string.Join(',', Notices.Kinds)}{"}"}'))
         """;
 
     internal override IEnumerable<RemoteFile> Lookups(IEnumerable<string> sirens) =>
