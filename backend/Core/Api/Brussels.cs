@@ -14,7 +14,7 @@ internal sealed record BrusselsShown(RegisteredShown[] Registered, RegisteredSho
 // Ce qu'un organisme déclare au registre de transparence de l'Union européenne.
 internal static class Brussels
 {
-    private sealed record Row(Guid Id, string Number, string? Raw, DateOnly? On, string? Precision, string? Category, string? Represents, string? Subjects,
+    private sealed record Row(Guid Id, string Number, string? Raw, string? Category, string? Represents, string? Subjects,
         string? Costs, string? Revenue, string? Budget, string? Year, string? Staff, string? FullTime, string Url, Guid Document, bool Own);
 
     internal static async Task<BrusselsShown?> ReadAsync(NpgsqlConnection db, Guid asked, CancellationToken token)
@@ -22,7 +22,7 @@ internal static class Brussels
         if (await Reads.CurrentAsync(db, "org", asked, token) is not { } id)
             return null;
         var rows = (await db.QueryAsync<Row>(new CommandDefinition($"""
-            SELECT a.id, a.record_key AS number, a.starts_raw AS raw, a.starts_on AS "on", a.starts_precision AS precision,
+            SELECT a.id, a.record_key AS number, a.details->>'inscrit_le' AS raw,
                 a.details->>'catégorie' AS category, a.details->>'représente' AS represents, a.details->>'domaines' AS subjects,
                 a.details->>'dépenses' AS costs, a.details->>'recettes' AS revenue, a.details->>'budget' AS budget,
                 left(a.details->>'exercice_fin', 4) AS year, a.details->>'effectif' AS staff, a.details->>'équivalent_temps_plein' AS fulltime,
@@ -32,7 +32,7 @@ internal static class Brussels
                     AND role IN ('{RegistreEuropeen.Registrant}', '{RegistreEuropeen.Client}') AND {Ballots.Published}
                   GROUP BY activity_id) t
             JOIN core.activity a ON a.id = t.activity_id
-            ORDER BY a.starts_on, a.record_key
+            ORDER BY a.details->>'inscrit_le', a.record_key
             """, new { id }, cancellationToken: token))).ToArray();
         var activities = rows.Select(r => r.Id).ToArray();
         var parties = (await db.QueryAsync<(Guid Activity, string Role, Guid Id, string Name)>(new CommandDefinition($"""
@@ -44,7 +44,7 @@ internal static class Brussels
             ORDER BY o.name, o.id
             """, new { activities }, cancellationToken: token))).ToLookup(p => (p.Activity, p.Role), p => new Reference(p.Id, p.Name));
         var doubts = await Doubts.ReadAsync(db, activities, parties.SelectMany(p => p).Select(p => p.Id), token);
-        var shown = rows.ToLookup(r => r.Own, r => new RegisteredShown(r.Id, r.Number, r.On is { } day ? new(r.Raw, day, r.Precision!) : null,
+        var shown = rows.ToLookup(r => r.Own, r => new RegisteredShown(r.Id, r.Number, SourceDate.Parse(r.Raw) is { Value: { } day, Precision: { } precision } ? new(r.Raw, day, precision) : null,
             [.. parties[(r.Id, RegistreEuropeen.Registrant)]], [.. parties[(r.Id, RegistreEuropeen.Client)]], r.Category, r.Represents, r.Subjects?.Split(Lobbying.Separator) ?? [],
             r.Costs is not null ? "dépenses" : r.Revenue is not null ? "recettes" : r.Budget is not null ? "budget" : null, r.Costs ?? r.Revenue ?? r.Budget,
             r.Year, r.Staff, r.FullTime, r.Url, [.. doubts[r.Id]]));
