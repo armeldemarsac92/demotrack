@@ -23,6 +23,21 @@ public sealed class EntreprisesTests
         Assert.Empty(Read("citivia amenagement"));
     }
 
+    // Plus de vingt-cinq réponses : un organisme public ouvert, seul de ce nom, suffit. Une société, non.
+    [Theory]
+    [InlineData("7383", "C", false)]
+    [InlineData("7383", "A", true)]
+    [InlineData("5710", "C", true)]
+    public void APublicBodyAloneWithItsNameIsNotAPartialAnswer(string nature, string other, bool partial)
+    {
+        var json = $$"""
+            {"total_results":90,"results":[{"siren":"111111118","nom_complet":"UNIVERSITE DE L'ESSAI","nature_juridique":"{{nature}}","statut_diffusion":"O","etat_administratif":"A","siege":{} },
+            {"siren":"222222226","nom_complet":"UNIVERSITE DE L'ESSAI","nature_juridique":"9220","statut_diffusion":"O","etat_administratif":"{{other}}","siege":{} }]}
+            """;
+        var found = Source.Read(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json)), new("universite essai", "", default)).Cast<OrgMention>().ToArray();
+        Assert.Equal([partial, partial], found.Select(m => m.Attributes.ContainsKey(Organizations.Partial)));
+    }
+
     [Fact]
     public async Task AKnownNameIsNeverAskedAgain()
     {
