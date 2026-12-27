@@ -30,7 +30,7 @@ export type Person = {
   id: string; name: string; givenNames: string; familyName: string; usageName: string | null; level: Level; overridden: boolean;
   matches: { source: string; name: string; level: Level; reasons: string[] }[];
   homonyms: { id: string; name: string; latest: Episode | null }[];
-  votes: boolean; amendments: boolean; questions: boolean; works: boolean; presences: boolean; colleagues: boolean;
+  votes: boolean; amendments: boolean; questions: boolean; speeches: boolean; works: boolean; presences: boolean; colleagues: boolean;
   recusals: Recusal[];
   episodes: Episode[];
 };
@@ -91,7 +91,7 @@ export type Questions = {
 // roles : les rôles tenus au Parlement européen, avec ce que la recherche retient pour chacun. role : celui des items.
 export type EuropeanWorks = {
   name: string; role: string | null; roles: { role: string; count: number }[];
-  items: { id: string; title: string; number: string | null; type: string | null; on: PartialDate | null; url: string | null }[]; files: FileRead[];
+  items: { id: string; title: string; number: string | null; type: string | null; on: PartialDate | null; url: string | null; excerpt: string }[]; files: FileRead[];
 };
 // from et to : la période où les deux fonctions sont sûrement exercées ensemble. total : les collègues possibles, dont les premiers seulement sont donnés.
 export type Colleagues = { workplaces: { organization: Reference; mine: Episode[]; total: number; colleagues: { theirs: Episode; from: string; to: string }[] }[] };
@@ -200,6 +200,8 @@ export const sourceNames: Record<string, string> = {
   deports: "Registre des déports",
   "assemblee-reunions": "Réunions de l’Assemblée",
   "assemblee-questions": "Questions des députés",
+  "assemblee-interventions": "Comptes rendus de l’Assemblée",
+  "senat-interventions": "Comptes rendus du Sénat",
   "senat-questions": "Questions des sénateurs",
   jorf: "Journal officiel",
   rne: "Répertoire national des élus",

@@ -12,6 +12,7 @@ export default async function PersonLayout(props: PersonProps & { children: Reac
   if (person.votes) tabs.push(["votes", "Votes"]);
   if (person.amendments) tabs.push(["amendements", "Amendements"]);
   if (person.questions) tabs.push(["questions", "Questions"]);
+  if (person.speeches) tabs.push(["interventions", "Interventions"]);
   if (person.works) tabs.push(["travaux-europeens", "Travaux au Parlement européen"]);
   if (person.presences) tabs.push(["presences", "Présences"]);
   return (

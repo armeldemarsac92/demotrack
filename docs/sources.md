@@ -28,6 +28,12 @@ Les élus, les textes, les votes, les questions, les interventions et les amende
 - Un amendement est lu dans le document Word de sa liste, qui marque le numéro, les signataires et l'article visé. Son sort n'y figure pas.
 - Le site qui affiche les documents refuse les robots. Nos liens vers ses pages ne sont donc pas vérifiés automatiquement.
 
+## Comptes rendus des séances
+
+- Les interventions en séance publique sont lues depuis juin 2017 au Sénat et depuis juin 2022 à l'Assemblée, dont le serveur coupe le fichier de la législature précédente. Aucune des deux chambres ne publie les comptes rendus de ses commissions en données ouvertes.
+- Une personne a une intervention par sujet et par séance : sa plus longue prise de parole, avec un extrait et le lien vers le passage. Une réponse à une question a son propre sujet. En dessous de 200 caractères, rien n'est gardé.
+- Le Sénat publie une seule archive de 550 Mo, refaite chaque nuit. Seule la partie de chaque séance est téléchargée. Les trente dernières séances sont relues chaque semaine.
+
 ## Auditions à l'Assemblée
 
 - Les personnes entendues viennent de l'ordre du jour des réunions de commission, depuis juin 2017. Il est lu par des motifs, sans LLM.
