@@ -55,7 +55,7 @@ export default async function QuestionsPage(props: Props) {
               <a className="text-link" href={item.url} rel="noreferrer">{capital(item.title)}<ArrowUpRight size={15} aria-hidden="true" /></a>
               <p className="note">{[item.type && `${capital(item.type)} n° ${item.number}`, item.asked && showDate(item.asked), item.theme && capital(item.theme)].filter(Boolean).join(" · ")}</p>
               {item.minister && <p>À : {item.minister}</p>}
-              <p>{outcome(item) && <strong>{outcome(item)} </strong>}<Link className="text-link" href={`/preuves/${item.id}`} prefetch={false}>Pièce<span className="visually-hidden"> : {item.title}</span></Link></p>
+              <p>{outcome(item) && <><strong>{outcome(item)}</strong>{" "}</>}<Link className="text-link" href={`/preuves/${item.id}`} prefetch={false}>Pièce<span className="visually-hidden"> : {item.title}</span></Link></p>
             </li>
           ))}
         </ul>

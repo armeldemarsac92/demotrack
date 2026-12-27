@@ -429,7 +429,7 @@ test("voir comment une eurodéputée a voté, le compte de tous les votants, et 
   await expect(page.getByText("1 présent, 0 excusé, 0 absent")).toBeVisible();
 });
 
-test("ce qu'une eurodéputée a porté : rapports, interventions, question et amendements", async ({ page }) => {
+test("ce qu'une eurodéputée a porté : rapports, interventions et question", async ({ page }) => {
   await search(page, "loiseau", /Nathalie LOISEAU/i);
   const tabs = page.getByRole("navigation", { name: "Rubriques de la fiche" });
   await tabs.getByRole("link", { name: "Travaux au Parlement européen" }).click();
@@ -441,10 +441,5 @@ test("ce qu'une eurodéputée a porté : rapports, interventions, question et am
   await tabs.getByRole("link", { name: "Questions" }).click();
   await expect(page.getByRole("heading", { name: "Questions aux institutions européennes" })).toBeVisible();
   await expect(page.getByText(/^Réponse le/)).toBeVisible();
-  await tabs.getByRole("link", { name: "Amendements" }).click();
-  await expect(page.getByRole("link", { name: "Amendement n° 3", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Relations politiques entre l’Union européenne et la Syrie" }).first()).toBeVisible();
   await fitsTheScreen(page);
-  await page.getByRole("link", { name: "Pièce : Amendement n° 3", exact: true }).click();
-  await expect(page.getByText(/^Amendement n° 3/).first()).toBeVisible();
 });

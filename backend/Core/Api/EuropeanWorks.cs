@@ -34,7 +34,7 @@ internal static class EuropeanWorks
             {taken} SELECT id, title, details->>'numéro' AS number, details->>'type' AS type, starts_raw AS startsRaw, starts_on AS startsOn, starts_precision AS startsPrecision, details->>'page' AS url
             FROM matched WHERE role = @chosen ORDER BY starts_on DESC NULLS LAST, record_key DESC LIMIT @size OFFSET @skip
             """, new { id, words = wanted.Words, from = wanted.From, to = wanted.To, chosen, size, skip = (long)(page - 1) * size }, cancellationToken: token));
-        var documents = await db.QuerySingleAsync<Array?>(new CommandDefinition($"{taken} SELECT array_agg(DISTINCT document_id) FROM taken", asking, cancellationToken: token));
+        var documents = await db.ExecuteScalarAsync<Array?>(new CommandDefinition($"{taken} SELECT array_agg(DISTINCT document_id) FROM taken", asking, cancellationToken: token));
         var name = await db.QuerySingleAsync<string>(new CommandDefinition($"SELECT name FROM {Database.Live}.person WHERE id = @id", new { id }, cancellationToken: token));
         return new(name, chosen, [.. held.Select(r => new WorkCount(r, counts[r].Matched))],
             [.. rows.Select(r => new WorkShown(r.Id, r.Title, r.Number, r.Type, Reads.Date(r.StartsRaw, r.StartsOn, r.StartsPrecision), r.Url))], await Amendments.FilesAsync(db, documents, token));
