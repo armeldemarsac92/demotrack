@@ -20,15 +20,22 @@ internal static class Reads
             WHEN e.ends_on IS NOT NULL OR e.last_seen >= b.day - 31 THEN 'en cours' ELSE 'fin inconnue' END
         """;
 
-    private const string Episodes = $"""
+    private const string Held = $"""
+        {Live}.episode e JOIN {Live}.person p ON p.id = e.person_id
+        CROSS JOIN (SELECT (started_at AT TIME ZONE 'Europe/Paris')::date AS day FROM core.build WHERE state = 'publié') b
+        CROSS JOIN LATERAL (SELECT {State} AS state OFFSET 0) s
+        """;
+
+    // filter choisit et range les épisodes. Le reste n'est lu que pour ceux qui sont montrés.
+    private static string Episodes(string filter) => $"""
         SELECT e.id, e.kind, e.title, e.person_id AS personId, p.name AS person, e.org_id AS orgId, o.name AS org, w.to_id AS employerId, q.name AS employer,
             e.starts_raw AS startsRaw, e.starts_on AS startsOn, e.starts_precision AS startsPrecision,
             e.ends_raw AS endsRaw, e.ends_on AS endsOn, e.ends_precision AS endsPrecision,
             s.state, e.first_seen AS firstSeen, e.last_seen AS seenOn, e.level
-        FROM {Live}.episode e JOIN {Live}.person p ON p.id = e.person_id LEFT JOIN {Live}.org o ON o.id = e.org_id
+        FROM unnest(ARRAY(SELECT e.id FROM {Held} {filter})) WITH ORDINALITY c (id, rank) JOIN ({Held}) ON e.id = c.id
+        LEFT JOIN {Live}.org o ON o.id = e.org_id
         LEFT JOIN {Live}.edge w ON w.episode_id = e.id AND w.kind = 'travaille pour' LEFT JOIN {Live}.person q ON q.id = w.to_id
-        CROSS JOIN (SELECT (started_at AT TIME ZONE 'Europe/Paris')::date AS day FROM core.build WHERE state = 'publié') b
-        CROSS JOIN LATERAL (SELECT {State} AS state OFFSET 0) s
+        ORDER BY c.rank
         """;
 
     internal const string Proofs = $"""
@@ -67,7 +74,7 @@ internal static class Reads
 
     internal static async Task<EpisodeShown[]> EpisodesAsync(NpgsqlConnection db, string filter, object parameters, CancellationToken token)
     {
-        var rows = (await db.QueryAsync<EpisodeRow>(new CommandDefinition($"{Episodes} {filter}", parameters, cancellationToken: token))).ToArray();
+        var rows = (await db.QueryAsync<EpisodeRow>(new CommandDefinition(Episodes(filter), parameters, cancellationToken: token))).ToArray();
         var proofs = (await db.QueryAsync<ProofRow>(new CommandDefinition($"{Proofs} WHERE v.episode_id = ANY (@ids) ORDER BY v.source, d.published_on DESC NULLS LAST, v.claim_id",
             new { ids = rows.Select(r => r.Id).ToArray() }, cancellationToken: token))).ToLookup(p => p.EpisodeId);
         return [.. rows.Select(r => new EpisodeShown(r.Id, r.Kind, r.Title, new(r.PersonId, r.Person), Refer(r.OrgId, r.Org), Refer(r.EmployerId, r.Employer),
