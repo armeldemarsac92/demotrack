@@ -91,7 +91,7 @@ public sealed class VotesEuropeensTests
         Assert.Equal($"{Api}meetings/MTG-PL-2020-01-14/decisions{VotesEuropeens.Format}&offset=0&limit=5000", files[1].Url);
 
         // Les interventions sont demandées jour par jour, et une année passée sans réponse est une panne.
-        web.Pages[$"{Api}meetings{VotesEuropeens.Format}&year=2022&offset=0&limit=20000"] = """{"data":[{"activity_id":"MTG-PL-2022-01-18"},{"activity_id":"MTG-PL-2022-01-17"}]}""";
+        web.Pages[$"{Api}meetings{VotesEuropeens.Format}&year=2022&offset=0&limit=20000"] = """{"data":[{"activity_id":"MTG-PL-2022-01-18","recorded_in_a_realization_of":["eli/dl/doc/CRE-9-2022-01-18"]},{"activity_id":"MTG-PL-2022-01-17","recorded_in_a_realization_of":["eli/dl/doc/CRE-9-2022-01-17"]},{"activity_id":"MTG-PL-2022-01-19","recorded_in_a_realization_of":["eli/dl/doc/PV-9-2022-01-19"]}]}""";
         Assert.Equal(["interventions-2022-01-17", "interventions-2022-01-18"], (await new InterventionsEuropeennes().ListAsync(new HttpClient(web), default)).Select(f => f.ExternalId));
         web.Pages[$"{Api}meetings{VotesEuropeens.Format}&year=2021&offset=0&limit=20000"] = "";
         await Assert.ThrowsAsync<InvalidDataException>(() => new InterventionsEuropeennes().ListAsync(new HttpClient(web), default));

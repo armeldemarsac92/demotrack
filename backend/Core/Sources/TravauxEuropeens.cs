@@ -89,7 +89,9 @@ internal sealed class InterventionsEuropeennes : Source
     internal const string Kind = "intervention";
     internal const string Speaker = "orateur";
     // Le compte rendu d'une séance récente se complète encore.
-    private const int First = 2021, AtOnce = 1000, Recent = 30;
+    private const int AtOnce = 1000, Recent = 30;
+    // Avant juillet 2021, le Parlement ne publie aucune intervention sous cette forme.
+    private const string First = "2021-07-01";
 
     // La présidence de séance et les actes de procédure ne sont pas des prises de position.
     private static readonly Dictionary<string, string> Types = new() { ["PLENARY_DEBATE_SPEECH"] = "intervention en séance", ["PLENARY_DEBATE_WRITTEN_STATEMENT"] = "déclaration écrite" };
@@ -102,13 +104,13 @@ internal sealed class InterventionsEuropeennes : Source
     internal override bool Asks => true;
     internal override int ReaderVersion => 1;
 
-    // Une demande par jour de séance. D'une page à l'autre, le Parlement change l'ordre et en répète : des interventions se perdraient.
+    // Une demande par jour de séance dont le compte rendu est paru. D'une page à l'autre, le Parlement change l'ordre et en répète : des interventions se perdraient.
     internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
     {
         var days = new List<string>();
-        await foreach (var (year, sittings) in VotesEuropeens.YearsAsync(client, "meetings", "activity_id", token))
-            if (year >= First)
-                days.AddRange(sittings.Select(s => Text(s, "activity_id")![^10..]));
+        await foreach (var (_, sittings) in VotesEuropeens.YearsAsync(client, "meetings", "activity_id", token))
+            days.AddRange(sittings.Where(s => Strings(s, "recorded_in_a_realization_of").Any(r => VotesEuropeens.Last(r)!.StartsWith("CRE-", StringComparison.Ordinal))).Select(s => Text(s, "activity_id")![^10..]));
+        days.RemoveAll(day => string.CompareOrdinal(day, First) < 0);
         days.Sort(StringComparer.Ordinal);
         return [.. days.Distinct().Select((day, i) => new RemoteFile($"interventions-{day}",
             $"{VotesEuropeens.Api}speeches{VotesEuropeens.Format}&sitting-date={day}&sitting-date-end={day}&language=fr&offset=0&limit={AtOnce}", Archived: i < days.Count - Recent))];
