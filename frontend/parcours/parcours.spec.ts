@@ -426,7 +426,22 @@ test("voir comment une eurodéputée a voté, le compte de tous les votants, et 
   await fitsTheScreen(page);
   await page.goBack();
   await page.getByRole("link", { name: "Présences" }).click();
-  await expect(page.getByText("1 présent, 0 excusé, 0 absent")).toBeVisible();
+  await expect(page.getByText("2 présent, 0 excusé, 0 absent")).toBeVisible();
+});
+
+test("ce qu'une eurodéputée a porté : rapports, interventions et question", async ({ page }) => {
+  await search(page, "loiseau", /Nathalie LOISEAU/i);
+  const tabs = page.getByRole("navigation", { name: "Rubriques de la fiche" });
+  await tabs.getByRole("link", { name: "Travaux au Parlement européen" }).click();
+  await expect(page.getByRole("link", { name: "Rapports (1)" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("link", { name: /relations politiques entre l’Union européenne et la Syrie/ }).first()).toHaveAttribute("href", "https://www.europarl.europa.eu/doceo/document/A-10-2026-0278_FR.html");
+  await fitsTheScreen(page);
+  await page.getByRole("link", { name: "Interventions (3)" }).click();
+  await expect(page.getByRole("link", { name: /Escalade des frappes russes/ }).first()).toHaveAttribute("href", /CRE-10-2026-10-20-INT-2-00\d\d-0000_FR\.html$/);
+  await tabs.getByRole("link", { name: "Questions" }).click();
+  await expect(page.getByRole("heading", { name: "Questions aux institutions européennes" })).toBeVisible();
+  await expect(page.getByText(/^Réponse le/)).toBeVisible();
+  await fitsTheScreen(page);
 });
 
 test("voir auprès de quel ministre un conseiller a travaillé, d'après sa signature", async ({ page }) => {

@@ -46,6 +46,15 @@ public sealed class FetcherTests
         Assert.Equal(new("essai", 1, 0, null), results[1]);
     }
 
+    [Fact]
+    public async Task AnAnnouncedFileThatDoesNotExistLeavesTheOthersToCome()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        fixture.Web.Pages[Url] = "édition 1";
+        var result = Assert.Single(await fixture.FetchAsync(true, new FakeSource("essai", new("absent", "https://exemple.test/introuvable"), new("annuaire", Url))));
+        Assert.Equal(new("essai", 1, 0, "1 fichier(s) annoncé(s) par la source mais introuvable(s)"), result);
+    }
+
     [Theory]
     [InlineData(1, 2, null)]
     [InlineData(5, 5, "TimeoutException : https://exemple.test/annuaire.json : aucune réponse après 5 essais.")]

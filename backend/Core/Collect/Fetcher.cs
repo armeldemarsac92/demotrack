@@ -23,15 +23,25 @@ internal sealed class Fetcher(NpgsqlDataSource database, FileStore files, HttpCl
         {
             if (!force && !await IsDueAsync(source, token))
                 continue;
-            var (added, unchanged) = (0, 0);
+            var (added, unchanged, missing) = (0, 0, 0);
             string? error = null;
             try
             {
                 foreach (var file in source is LookupSource lookup ? await UnknownAsync(lookup, token) : await source.ListAsync(client, token))
-                    if (await FetchAsync(source, file, token))
-                        added++;
-                    else
-                        unchanged++;
+                    try
+                    {
+                        if (await FetchAsync(source, file, token))
+                            added++;
+                        else
+                            unchanged++;
+                    }
+                    // Un fichier annoncé par la source mais absent n'arrête pas les suivants.
+                    catch (HttpRequestException failure) when (failure.StatusCode == HttpStatusCode.NotFound)
+                    {
+                        missing++;
+                    }
+                if (missing > 0)
+                    error = $"{missing} fichier(s) annoncé(s) par la source mais introuvable(s)";
             }
             catch (Exception failure) when (!token.IsCancellationRequested)
             {

@@ -31,8 +31,8 @@ internal static class PersonReads
             WHERE e.kind = 'homonyme possible' AND (e.from_id = @id OR e.to_id = @id) ORDER BY e.score DESC, p.id
             """, new { id }, cancellationToken: token))).ToArray();
         var latest = await Reads.LatestAsync(db, [.. homonyms.Select(h => h.Id)], token);
-        var (votes, amendments, questions, presences, colleagues) = await db.QuerySingleAsync<(bool, bool, bool, bool, bool)>(new CommandDefinition($"""
-            SELECT {Any(ScrutinsAssemblee.Voter)}, {Any(AmendementsAssemblee.Author, AmendementsAssemblee.Cosigner)}, {Any(QuestionsAssemblee.Asker)},
+        var (votes, amendments, questions, works, presences, colleagues) = await db.QuerySingleAsync<(bool, bool, bool, bool, bool, bool)>(new CommandDefinition($"""
+            SELECT {Any(ScrutinsAssemblee.Voter)}, {Any(AmendementsAssemblee.Author, AmendementsAssemblee.Cosigner)}, {Any(QuestionsAssemblee.Asker)}, {Any(EuropeanWorks.Roles)},
                 {Any(Participation.Present, Participation.Excused, Participation.Absent)}, {Colleagues.Any}
             """, new { id }, cancellationToken: token));
         var recusals = (await db.QueryAsync<RecusalRow>(new CommandDefinition($"""
@@ -47,7 +47,7 @@ internal static class PersonReads
         var doubts = await Doubts.ReadAsync(db, recusals.Select(r => r.Id), [id], token);
         return new(id, person.Name, person.GivenNames, person.FamilyName, person.UsageName, person.Level, person.Overridden,
             [.. matches.Select(m => new MatchShown(m.Item1, m.Item2, m.Item3, m.Item4))],
-            [.. homonyms.Select(h => new HomonymShown(h.Id, h.Name, latest.GetValueOrDefault(h.Id)))], votes, amendments, questions, presences, colleagues,
+            [.. homonyms.Select(h => new HomonymShown(h.Id, h.Name, latest.GetValueOrDefault(h.Id)))], votes, amendments, questions, works, presences, colleagues,
             [.. recusals.Select(r => new RecusalShown(r.Id, r.Title, r.Office, r.Text, Reads.Date(r.StartsRaw, r.StartsOn, r.StartsPrecision),
                 Reads.Date(r.EndsRaw, r.EndsOn, r.EndsPrecision), r.Ended, r.Repeal, r.Url, r.Missing, [.. doubts[r.Id]]))],
             await Reads.EpisodesAsync(db, "WHERE e.person_id = @id ORDER BY coalesce(e.starts_on, e.last_seen) DESC, e.title, e.id", new { id }, token));
