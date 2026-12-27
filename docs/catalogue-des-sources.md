@@ -134,6 +134,7 @@ Décisions d’Armel du 26 décembre 2026, dans #477 à #485. Pages consultées 
 | Contrôles publics (#485) | CNIL, contrôles | LO : [fiche](https://www.data.gouv.fr/datasets/controles-realises-par-la-cnil) | À vérifier : la page ne dit pas si les organismes sont nommés |
 | Contrôles publics (#485) | Vie publique, notices de rapports | LO 2.0 pour la notice, pas pour le rapport : [conditions](https://www.vie-publique.fr/utiliser-nos-contenus) | Retenue, 26 décembre 2026 : titre, auteur, date et lien |
 | Contrôles publics (#485) | Rapports des chambres régionales des comptes | ODbL pour [2017](https://www.data.gouv.fr/datasets/594c27c888ee386e92759c49), non précisée pour [2020](https://www.data.gouv.fr/organizations/cour-des-comptes/datasets) | Écartée, 26 décembre 2026 |
+| Parlement européen (#463) | Assistants et rencontres des eurodéputés | Absents du portail de données. La licence du site n'a pas pu être vérifiée : il refuse les robots | Écartée, 27 décembre 2026 |
 
 ### Règles qui valent pour toutes les sources
 

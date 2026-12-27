@@ -262,16 +262,17 @@ internal sealed partial class VotesEuropeens : Source
         private readonly HashSet<string> _kept = [.. kept];
         private readonly Dictionary<string, PersonMention> _seen = new(StringComparer.Ordinal);
 
-        internal IEnumerable<Row> Taking(IEnumerable<string> numbers, Activity activity, string place, string role)
+        // Written : le nom que porte la pièce, quand elle ne donne pas le numéro de l'élu.
+        internal IEnumerable<Row> Taking(IEnumerable<string> numbers, Activity activity, string place, string role, string? written = null)
         {
             foreach (var number in numbers.Where(_kept.Contains))
             {
                 if (!_seen.TryGetValue(number, out var member))
                 {
-                    _seen.Add(number, member = new(number, place, number, "", "", "") { Identifiers = [new("europarl", number)] });
+                    _seen.Add(number, member = new(number, place, written ?? number, "", "", "") { Identifiers = [new("europarl", number)] });
                     yield return member;
                 }
-                yield return new Participation($"{activity.Key}:{number}", place, $"Eurodéputé n° {number} : {role}", activity, role) { Person = member };
+                yield return new Participation($"{activity.Key}:{number}", place, $"{written ?? $"Eurodéputé n° {number}"} : {role}", activity, role) { Person = member };
             }
         }
     }
