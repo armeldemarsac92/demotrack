@@ -26,6 +26,9 @@ internal abstract class Source
     // L'accord d'Armel pour envoyer cette source au LLM, daté dans docs/catalogue-des-sources.md.
     internal virtual bool Sendable => false;
 
+    // Ses organismes sont des employeurs déclarés : leur secteur compte, et le LLM le lit dans leur nom quand aucun répertoire ne le donne.
+    internal virtual bool Employers => false;
+
     // Le temps laissé au producteur avant chaque requête.
     internal virtual TimeSpan Pause => TimeSpan.Zero;
 
@@ -99,5 +102,5 @@ internal abstract class LookupSource : Source
 
 internal static class Registry
 {
-    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp(), new Deports(), new Assemblee(), new ScrutinsAssemblee(), new ReunionsAssemblee(), new DossiersLegislatifs(), new AmendementsAssemblee(), new AmendementsSenat(), new QuestionsAssemblee(), new QuestionsSenat(), new Lobbying(), new Marches(), new Senat(), new SenatTableaux(), new ConseillersRegionaux(), new ScrutinsSenat(), new ParlementEuropeen(), new Jorf(), new Rne(), new Communes(), new Operateurs(), new Entreprises(), new Bodacc(), new Associations(), new ComptesAssociations(), new ComptesSocietes(), new SireneHistorique()];
+    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp(), new Deports(), new Assemblee(), new ScrutinsAssemblee(), new ReunionsAssemblee(), new DossiersLegislatifs(), new AmendementsAssemblee(), new AmendementsSenat(), new QuestionsAssemblee(), new QuestionsSenat(), new Lobbying(), new Marches(), new Senat(), new SenatTableaux(), new ConseillersRegionaux(), new ScrutinsSenat(), new ParlementEuropeen(), new TextesEuropeens(), new VotesEuropeens(), new Jorf(), new Rne(), new Communes(), new Operateurs(), new Entreprises(), new Bodacc(), new Associations(), new ComptesAssociations(), new ComptesSocietes(), new SireneHistorique()];
 }

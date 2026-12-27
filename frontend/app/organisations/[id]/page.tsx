@@ -4,11 +4,12 @@ import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, ArrowRight, Building2, FileText } from "lucide-react";
 import { EpisodeRows, Overridden } from "@/components/episodes";
 import { AccountRows } from "@/components/accounts";
+import { Doubts } from "@/components/doubts";
 import { FilesRead } from "@/components/files";
 import { ContractRows, ContractYears } from "@/components/contracts";
 import { Clients, LobbyMeans, LobbyRows, LobbyYears } from "@/components/lobbying";
 import { ReportError } from "@/components/report";
-import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Link as ProvenLink, type Contracts, type Lobbies, type Authority, type Organization, type Reference, type Succession, type Accounts } from "@/lib/core";
+import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Doubt, type Link as ProvenLink, type Contracts, type Lobbies, type Authority, type Organization, type Reference, type Succession, type Accounts } from "@/lib/core";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string | string[] }> };
 
@@ -31,36 +32,43 @@ const Proofs = ({ ids, about }: { ids: string[]; about: string }) => ids.map((id
   <Fragment key={id}>{i > 0 && " "}<Link className="text-link" href={`/preuves/${id}`} prefetch={false}>Pièce{ids.length > 1 && ` ${i + 1}`}<span className="visually-hidden"> : {about}</span></Link></Fragment>
 ));
 
+// Ce qui rend cette fiche incertaine vaut pour toute la liste : une seule phrase, en tête.
+const OwnDoubt = ({ items, own }: { items: (Reference & { doubts?: Doubt[] })[]; own: string }) => <Doubts doubts={items.flatMap((item) => item.doubts ?? []).filter((doubt) => doubt.id === own).slice(0, 1)} />;
+
 // Chaque lien ouvre la pièce qui l'atteste. Une même personne morale se déduit du numéro SIREN affiché.
-function Links({ items }: { items: (Reference | ProvenLink | FormerLink | Succession)[] }) {
-  return (
+function Links({ items, own }: { items: (Reference | ProvenLink | FormerLink | Succession)[]; own: string }) {
+  return (<>
+    <OwnDoubt items={items} own={own} />
     <ul className="hierarchy">
       {items.map((item) => (
         <li key={item.id}>
           <Link className="text-link" href={`/organisations/${item.id}`} prefetch={false}>{item.name}</Link>
           {"seenOn" in item && <p className="note">Jusqu’au {showDay(item.seenOn)} au moins</p>}
+          {"doubts" in item && <Doubts doubts={item.doubts.filter((doubt) => doubt.id !== own)} />}
           {"on" in item && <p className="note">Le {showDay(item.on)}</p>}
           {"proofs" in item && <p className="proof-links"><FileText size={15} aria-hidden="true" /><Proofs ids={item.proofs} about={item.name} /></p>}
         </li>
       ))}
     </ul>
-  );
+  </>);
 }
 
 // Ce que disent les décrets d’attributions, du plus récent au plus ancien.
-function Authorities({ items }: { items: Authority[] }) {
-  return (
+function Authorities({ items, own }: { items: Authority[]; own: string }) {
+  return (<>
+    <OwnDoubt items={items} own={own} />
     <ul className="hierarchy">
-      {items.map(({ id, name, acts }) => (
+      {items.map(({ id, name, acts, doubts }) => (
         <li key={id}>
           <Link className="text-link" href={`/organisations/${id}`} prefetch={false}>{name}</Link>
+          <Doubts doubts={doubts.filter((doubt) => doubt.id !== own)} />
           <p className="proof-links"><FileText size={15} aria-hidden="true" />{acts.map((act, i) => (
             <Fragment key={act.proofs[0]}>{i > 0 && " "}<Link className="text-link" href={`/preuves/${act.proofs[0]}`} prefetch={false}>Décret publié le {showDay(act.on)}<span className="visually-hidden"> : {name}</span></Link></Fragment>
           ))}</p>
         </li>
       ))}
     </ul>
-  );
+  </>);
 }
 
 export default async function OrganizationPage(props: Props) {
@@ -178,15 +186,15 @@ export default async function OrganizationPage(props: Props) {
         {(parents.length + children.length + formerParents.length + formerChildren.length + formerNames.length + replaces.length + replacedBy.length + under.length + over.length > 0 || names.length > 0 || organization.sameLegalUnit.length > 0) && (
           <aside className="profile-sidebar" aria-label="Organisation">
             {formerNames.length > 0 && <><h2>Anciens noms</h2><ul className="hierarchy">{formerNames.map((former) => <li key={former.until}>{former.name}<p className="note">{former.from ? `Du ${showDay(former.from)} au ${showDay(former.until)}` : `Jusqu’au ${showDay(former.until)}`}</p><p className="proof-links"><FileText size={15} aria-hidden="true" /><Link className="text-link" href={`/preuves/${former.id}`} prefetch={false}>Pièce<span className="visually-hidden"> : {former.name}</span></Link></p></li>)}</ul><p className="note"><a className="text-link" href={`https://annuaire-entreprises.data.gouv.fr/entreprise/${siren}`} rel="noreferrer">Base SIRENE, Insee</a></p></>}
-            {replacedBy.length > 0 && <><h2>Remplacée par</h2><Links items={replacedBy} /></>}
-            {replaces.length > 0 && <><h2>Remplace</h2><Links items={replaces} /></>}
-            {parents.length > 0 && <><h2>Rattaché à</h2><Links items={parents} /></>}
-            {children.length > 0 && <><h2>Services rattachés ({children.length})</h2><Links items={children} /></>}
-            {under.length > 0 && <><h2>Sous l’autorité de</h2><Authorities items={under} /></>}
-            {over.length > 0 && <><h2>Administrations sous son autorité ({over.length})</h2><Authorities items={over} /></>}
-            {formerParents.length > 0 && <><h2>Auparavant rattaché à</h2><Links items={formerParents} /></>}
-            {formerChildren.length > 0 && <><h2>Anciens services ({formerChildren.length})</h2><Links items={formerChildren} /></>}
-            {organization.sameLegalUnit.length > 0 && <><h2>Même personne morale</h2><Links items={organization.sameLegalUnit} /></>}
+            {replacedBy.length > 0 && <><h2>Remplacée par</h2><Links items={replacedBy} own={id} /></>}
+            {replaces.length > 0 && <><h2>Remplace</h2><Links items={replaces} own={id} /></>}
+            {parents.length > 0 && <><h2>Rattaché à</h2><Links items={parents} own={id} /></>}
+            {children.length > 0 && <><h2>Services rattachés ({children.length})</h2><Links items={children} own={id} /></>}
+            {under.length > 0 && <><h2>Sous l’autorité de</h2><Authorities items={under} own={id} /></>}
+            {over.length > 0 && <><h2>Administrations sous son autorité ({over.length})</h2><Authorities items={over} own={id} /></>}
+            {formerParents.length > 0 && <><h2>Auparavant rattaché à</h2><Links items={formerParents} own={id} /></>}
+            {formerChildren.length > 0 && <><h2>Anciens services ({formerChildren.length})</h2><Links items={formerChildren} own={id} /></>}
+            {organization.sameLegalUnit.length > 0 && <><h2>Même personne morale</h2><Links items={organization.sameLegalUnit} own={id} /></>}
             {names.length > 0 && <><h2>Autres écritures</h2><ul className="hierarchy">{names.map((other) => <li key={other}>{other}</li>)}</ul></>}
           </aside>
         )}
