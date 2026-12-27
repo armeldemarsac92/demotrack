@@ -193,7 +193,7 @@ internal static partial class AuditionsAssemblee
     {
         name = Dangling().Replace(Articles().Replace(Parenthesis().Replace(name, ""), ""), "").Trim(' ', ',', '.', ';', ':', '-', '–', '«', '»');
         // « association », « cabinet » : un mot commun seul ne désigne personne.
-        return name.Length is > 1 and <= 200 && (name.Contains(' ') || name.Any(char.IsUpper)) && !Role().IsMatch(name) && !Vague().IsMatch(name) ? name : null;
+        return name.Length is > 1 and <= 200 && (name.Contains(' ') || name.Any(char.IsUpper)) && !Role().IsMatch(name) && !Vague().IsMatch(name) && !Several().IsMatch(name) ? name : null;
     }
 
     private static string Around(string text, int at)
@@ -256,8 +256,12 @@ internal static partial class AuditionsAssemblee
     [GeneratedRegex(@"\b(?:entretien|échanges?|rencontre|réunion)\b(?!.* avec )", Options | RegexOptions.IgnoreCase)]
     private static partial Regex Hosting();
 
-    [GeneratedRegex(@"[,;]\s+(?:puis\s+)?(?:de\s|d['’])\s*\z", Options)]
+    [GeneratedRegex(@"(?:[,;]\s+(?:puis\s+)?(?:de\s|d['’])|;)\s*\z", Options)]
     private static partial Regex Opening();
+
+    // Un titre qui réunit plusieurs organismes ou un thème n'en désigne aucun.
+    [GeneratedRegex(@"\s(?:sur le thème|sur la question)\s|\bPour (?:la|le|les) |\s(?:et|ainsi que) (?:du|de la|des) (?:Barreau|Cour|Tribunal|Conseil|Syndicat|Fédération|Association)\b", Options)]
+    private static partial Regex Several();
 
     [GeneratedRegex(@"\A(?:co-?\s?)?rapporteur", Options | RegexOptions.IgnoreCase)]
     private static partial Regex Rapporteur();
