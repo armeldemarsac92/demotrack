@@ -48,6 +48,8 @@ public sealed class BodaccTests
     [InlineData("Fictif Paul Adresse : 1 avenue Exemple 99999 Essai Commissaire aux comptes titulaire : ESSAI Anne", "Fictif Paul  Commissaire aux comptes titulaire : ESSAI Anne")]
     [InlineData("Administrateur : FICTIF Paul demeurant 1 rue Exemple en fonction le 3 mars 2020", "Administrateur : FICTIF Paul  en fonction le 3 mars 2020")]
     [InlineData("Présidente : FICTIF (Anne) née LE CORRE ; Membre : ESSAI Paul", "Présidente : FICTIF (Anne) née LE CORRE ; Membre : ESSAI Paul")]
+    [InlineData("Département Exemple, représenté par FICTIF (Paul) 12 bd Eugène Exemple 99999 Essai", "Département Exemple, représenté par FICTIF (Paul)")]
+    [InlineData("Administrateur : SAS RUE EXEMPLE représenté par FICTIF Paul en fonction le 3 mars 2020", "Administrateur : SAS RUE EXEMPLE représenté par FICTIF Paul en fonction le 3 mars 2020")]
     public void ABirthOrAPrivateAddressIsNeverKept(string written, string kept) => Assert.Equal(kept, Bodacc.Private().Replace(written, " ").Trim());
 
     // Les trois écritures du bulletin, avec des personnes fictives.
