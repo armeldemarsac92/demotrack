@@ -14,7 +14,7 @@ internal sealed class ReunionsAssemblee : Source
 
     internal override string Name => "assemblee-reunions";
     internal override string License => "Licence ouverte · Assemblée nationale";
-    internal override int ReaderVersion => 2;
+    internal override int ReaderVersion => 3;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
     {

@@ -21,7 +21,7 @@ internal static partial class AuditionsAssemblee
     internal static IEnumerable<Row> Write(Activity meeting, string[] lines, Func<string, string?> folder)
     {
         lines = [.. lines.SelectMany(Parts)];
-        var heard = new HashSet<string>();
+        var (heard, order) = (new HashSet<string>(), 0);
         foreach (var hearing in Read(lines))
         {
             // L'ordre du jour est parfois écrit deux fois. Une personne n'est entendue qu'une fois par réunion.
@@ -29,7 +29,8 @@ internal static partial class AuditionsAssemblee
             var people = hearing.People.Where(p => (p.Quality ?? p.Organization) is not null && !(p.Quality is { } held && Private().IsMatch(held)) && heard.Add(Names.Label($"{p.Given} {p.Family}"))).ToArray();
             if (people.Length == 0)
                 continue;
-            var key = $"{meeting.Key}:{Ids.From(hearing.Title):N}";
+            // Sa place dans la réunion : un titre corrigé dans une nouvelle édition remplace le précédent.
+            var key = $"{meeting.Key}:audition {++order}";
             var activity = new Activity(key, meeting.Locator, Around(string.Join(" ; ", lines[hearing.Line..(people.Max(p => p.Line) + 1)]), 0), Kind, hearing.Title)
             {
                 Starts = meeting.Starts, Parent = meeting,
@@ -53,11 +54,13 @@ internal static partial class AuditionsAssemblee
         yield return new Participation(key, hearing.Locator, excerpt, hearing, Witness) { Person = mention, Value = person.Quality };
         // La fonction de ministre dit le ministère. Une fonction passée ne dit pas qui la personne représente.
         var label = person.Organization ?? JorfPowers.Portfolio(person.Quality);
-        if (label is null || person.Quality is not { } quality || Past().IsMatch(quality))
+        if (label is null || person.Quality is { } held && Past().IsMatch(held))
             yield break;
         var organization = new OrgMention(key, hearing.Locator, excerpt, label) { Attributes = Known((Organizations.Guessed, person.Shared || person.Organization is null ? "fonction" : null)) };
         yield return organization;
         yield return new Participation($"{key}:organisme", hearing.Locator, excerpt, hearing, Represented) { Org = organization, Value = name };
+        if (person.Quality is not { } quality)
+            yield break;
         // La fonction vaut pour ce jour-là : elle n'a ni début ni fin.
         yield return new Claim(key, hearing.Locator, excerpt, "fonction")
         {
@@ -273,7 +276,7 @@ internal static partial class AuditionsAssemblee
     [GeneratedRegex("""
         \s*[;()«•\n]|,?\s+sur\ (?:l[ae]s?|l['’]|son|sa|ses|leur|une?|des|deux)|,?\s+dont\ (?:la|le)\ (?:nomination|reconduction|désignation|candidature|renouvellement)
         |,?\ (?:en\ vue|dans\ l[ae]\ (?:cadre|perspective)|relatif|relative|consacrée?|portant|afin|pour\ (?:avis|l['’]examen|présenter)|proposée?|candidate?|accompagnée?s?|ainsi\ que|puis|sous\ réserve|en\ visio\w*|par\ visio\w*|en\ présence)\b
-        |(?<=[^.\s]{4})\.(?:\s|\z)|\s[–—-]+\s|--|\s*:\s|\s[Àà]\s\d|,?\s+avec\s
+        |(?<=[^.\s]{4})\.(?:\s|\z)|\s[–—-]+\s|--|\s*:\s|\s[Àà]\s\d|,?\s+avec\s|,\s+pour\s
         """, Options | RegexOptions.IgnorePatternWhitespace)]
     private static partial Regex End();
 

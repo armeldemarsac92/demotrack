@@ -70,6 +70,28 @@ public sealed class AuditionsTests
         Assert.Empty(rows.OfType<Claim>());
     }
 
+    [Fact]
+    public void ThePurposeOfTheHearingIsNotPartOfTheOffice()
+    {
+        var claim = Assert.Single(Write("Audition de M. Paul Fictif, ministre des Armées, pour un point sur le contexte international").OfType<Claim>());
+        Assert.Equal(("ministre des Armées", "Ministère des Armées"), (claim.Title, claim.Org!.Label));
+    }
+
+    [Fact]
+    public void AnOrganizationIsRepresentedEvenWithoutAnOffice()
+    {
+        var rows = Write("Fédération fictive – M. Paul Fictif");
+        Assert.Equal("Fédération fictive", Assert.Single(rows.OfType<OrgMention>()).Label);
+        Assert.Equal([AuditionsAssemblee.Witness, AuditionsAssemblee.Represented], rows.OfType<Participation>().Select(p => p.Role));
+        Assert.Empty(rows.OfType<Claim>());
+    }
+
+    [Fact]
+    public void ACorrectedTitleKeepsTheSameHearing() =>
+        Assert.Equal(Key("Audition de Mme Anne Essai, directrice de l’Agence fictive"), Key("Audition de Mme Anne Essay, directrice de l’Agence fictive"));
+
+    private static string Key(string line) => Assert.Single(Write(line).OfType<Activity>()).Key;
+
     private static string[] Heard(string line) =>
         [.. AuditionsAssemblee.Read([.. AuditionsAssemblee.Parts(line)]).SelectMany(h => h.People).Select(p => $"{p.Civility}|{p.Given}|{p.Family}|{p.Quality}|{p.Organization}|{p.Shared}")];
 
