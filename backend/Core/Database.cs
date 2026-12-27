@@ -65,6 +65,16 @@ internal static class Database
                 ALTER TABLE {schema}.org ADD sector_level text, ADD sector_reason text, ADD sector_proof uuid;
                 UPDATE {schema}.org SET sector = NULL
                 """, transaction: transaction, cancellationToken: token));
+        // Une fiche montre les noms de ses mentions : une ancienne version les reprend des mentions elles-mêmes.
+        foreach (var schema in await connection.QueryAsync<string>(new CommandDefinition("""
+            SELECT n.nspname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 'org_member' AND n.nspname IN ('live', 'previous')
+                AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = c.oid AND attname = 'label')
+            """, transaction: transaction, cancellationToken: token)))
+            await connection.ExecuteAsync(new CommandDefinition($"""
+                ALTER TABLE {schema}.org_member ADD label text;
+                UPDATE {schema}.org_member k SET label = coalesce((SELECT label FROM core.org_mention WHERE id = k.mention_id), '');
+                ALTER TABLE {schema}.org_member ALTER label SET NOT NULL
+                """, transaction: transaction, commandTimeout: 0, cancellationToken: token));
         await transaction.CommitAsync(token);
     }
 
