@@ -465,7 +465,7 @@ test("passer d'une filiale à sa société mère, avec la date et la pièce", as
   await expect(page.getByText("a ses comptes consolidés par")).toBeVisible();
   await expect(page.locator('a[href="https://search.gleif.org/#/record/529900V5RP61YY24YV05"]').first()).toBeVisible();
   await page.goBack();
-  await links.getByRole("link", { name: "TotalEnergies SE", exact: true }).click();
+  await links.getByRole("link", { name: /^TotalEnergies SE$/i }).click();
   await expect(links.getByRole("heading", { name: "Filiales connues ici (1)" })).toBeVisible();
   await fitsTheScreen(page);
 });
