@@ -1,0 +1,186 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<meetings file_generated_on="2026-12-26">
+    <meeting>
+        <cabinet>Cabinet of Executive Vice-President Stéphane Séjourné</cabinet>
+        <date>2025-01-22</date>
+        <location>Switzerland, Davos</location>
+        <subject>State of play of Energy sector</subject>
+        <entities>
+            <entity>
+                <name>ENGIE</name>
+                <id>90947457424-20</id>
+            </entity>
+        </entities>
+        <representatives>
+            <representative>
+                <name>Stéphane Séjourné</name>
+                <title>Executive Vice-President</title>
+            </representative>
+            <representative>
+                <name>Ioan-Dragos Tudorache</name>
+                <title>Cabinet member</title>
+            </representative>
+        </representatives>
+    </meeting>
+    <meeting>
+        <cabinet>Cabinet of Commissioner Thierry Breton</cabinet>
+        <date>2021-09-10</date>
+        <location>Paris, France</location>
+        <subject>Clean energy transition</subject>
+        <entities>
+            <entity>
+                <name>ENGIE</name>
+                <id>90947457424-20</id>
+            </entity>
+        </entities>
+        <representatives>
+            <representative>
+                <name>Thierry Breton</name>
+                <title>Commissioner</title>
+            </representative>
+            <representative>
+                <name>Joan Canton</name>
+                <title>Cabinet member</title>
+            </representative>
+        </representatives>
+    </meeting>
+    <meeting>
+        <dgname>Energy</dgname>
+        <dgacronym>ENER</dgacronym>
+        <date>2026-11-19</date>
+        <location>Teams</location>
+        <subject>Exchange of views on the future of the Clean Hydrogen Joint Undertaking</subject>
+        <entities>
+            <entity>
+                <name>Snam S.p.A.</name>
+                <id>284336314886-25</id>
+            </entity>
+            <entity>
+                <name>Sunfire GmbH</name>
+                <id>090276247302-31</id>
+            </entity>
+            <entity>
+                <name>AIR LIQUIDE</name>
+                <id>94857385769-70</id>
+            </entity>
+            <entity>
+                <name>Hydrogen Europe</name>
+                <id>77659588648-75</id>
+            </entity>
+            <entity>
+                <name>ENGIE</name>
+                <id>90947457424-20</id>
+            </entity>
+            <entity>
+                <name>ORLEN S.A.</name>
+                <id>105450620110-21</id>
+            </entity>
+            <entity>
+                <name>HYDROGEN EUROPE RESEARCH</name>
+                <id>645340928406-53</id>
+            </entity>
+        </entities>
+        <representatives>
+            <representative>
+                <name>Tudor Constantinescu</name>
+                <title>Principal Adviser</title>
+            </representative>
+        </representatives>
+    </meeting>
+    <meeting>
+        <dgname>Energy</dgname>
+        <dgacronym>ENER</dgacronym>
+        <date>2026-11-19</date>
+        <location>Teams</location>
+        <subject>Exchange of views on the future of the Clean Hydrogen Joint Undertaking</subject>
+        <entities>
+            <entity>
+                <name>Snam S.p.A.</name>
+                <id>284336314886-25</id>
+            </entity>
+            <entity>
+                <name>Sunfire GmbH</name>
+                <id>090276247302-31</id>
+            </entity>
+            <entity>
+                <name>AIR LIQUIDE</name>
+                <id>94857385769-70</id>
+            </entity>
+            <entity>
+                <name>Hydrogen Europe</name>
+                <id>77659588648-75</id>
+            </entity>
+            <entity>
+                <name>ENGIE</name>
+                <id>90947457424-20</id>
+            </entity>
+            <entity>
+                <name>ORLEN S.A.</name>
+                <id>105450620110-21</id>
+            </entity>
+            <entity>
+                <name>HYDROGEN EUROPE RESEARCH</name>
+                <id>645340928406-53</id>
+            </entity>
+        </entities>
+        <representatives>
+            <representative>
+                <name>Eric Von Breska</name>
+                <title/>
+            </representative>
+        </representatives>
+    </meeting>
+    <meeting>
+        <cabinet>Cabinet of Executive Vice-President Teresa Ribera Rodríguez</cabinet>
+        <date>2026-04-21</date>
+        <location>Online</location>
+        <subject>Mobilizing investment for clean energy transition</subject>
+        <entities>
+            <entity>
+                <name>Glasgow Financial Alliance for Net Zero</name>
+                <id>862029697231-57</id>
+            </entity>
+            <entity>
+                <name>Bloomberg L.P.</name>
+                <id>214140728444-40</id>
+            </entity>
+        </entities>
+        <representatives>
+            <representative>
+                <name>Terhi Lehtonen</name>
+                <title>Cabinet member</title>
+            </representative>
+            <representative>
+                <name>Valvanera Ulargui Aparicio</name>
+                <title>Cabinet member</title>
+            </representative>
+        </representatives>
+    </meeting>
+    <meeting>
+        <cabinet>Cabinet of President Ursula von der Leyen</cabinet>
+        <date>2026-07-08</date>
+        <location>Berlaymont, Brussels</location>
+        <subject>Exchange of views on EC’s specification of Article 6(11) DMA &#13;
+search data-sharing </subject>
+        <entities>
+            <entity>
+                <name>QWANT</name>
+                <id>2962384101095-17</id>
+            </entity>
+            <entity>
+                <name>DuckDuckGo, Inc.</name>
+                <id>177326839581-89</id>
+            </entity>
+            <entity>
+                <name>Ecosia</name>
+                <id>907388840752-05</id>
+            </entity>
+        </entities>
+        <representatives>
+            <representative>
+                <name>Michele Piergiovanni</name>
+                <title>Cabinet member</title>
+            </representative>
+        </representatives>
+    </meeting>
+</meetings>

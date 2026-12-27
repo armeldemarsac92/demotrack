@@ -20,3 +20,4 @@ Une ligne par idée ou remarque non retenue : date, origine, idée, raison. Rien
 - Un même marché publié sous deux SIRET du même acheteur compte deux fois : marché 202525M015 (vérification de #621).
 - Deux fonctions déclarées à un jour d'écart, ou sous deux titres successifs du même poste, comptent pour deux dans un croisement (vérification de #621).
 - Une ligne d'un texte cité par l'annuaire est publiée sans retirer une date de naissance qu'elle contiendrait. Aucun cas sur 385 extraits réels (revue de #653).
+- Le registre européen n'est lu que pour les inscrits dont le siège est en France. Un cabinet étranger qui a un client français n'apparaît pas sur la fiche de ce client (#465).

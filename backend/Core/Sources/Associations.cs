@@ -17,7 +17,7 @@ internal sealed class Associations : Source
     internal override string License => "Licence ouverte · Répertoire national des associations, ministère de l'Intérieur";
     internal override TimeSpan Every => TimeSpan.FromDays(7);
     internal override int ReaderVersion => 2;
-    internal override string Keeping => "SELECT DISTINCT label FROM core.org_mention WHERE identifiers = '[]'";
+    internal override string Keeping => $"SELECT DISTINCT label FROM core.org_mention WHERE {Organizations.Unidentified}";
 
     internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
     {

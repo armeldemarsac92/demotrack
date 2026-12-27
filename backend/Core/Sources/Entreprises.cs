@@ -15,15 +15,18 @@ internal sealed class Entreprises : LookupSource
     internal override string License => "Licence ouverte 2.0";
     // Sept requêtes par seconde au plus.
     internal override TimeSpan Pause => TimeSpan.FromMilliseconds(150);
-    internal override int ReaderVersion => 2;
+    internal override int ReaderVersion => 3;
 
     internal override IEnumerable<RemoteFile> Lookups(IEnumerable<string> labels) =>
         from asked in labels.Select(l => OrgNames.Read(l).Asked).Distinct().Order(StringComparer.Ordinal)
-        let words = asked.Replace("|", " ")
+        let parts = asked.Split('|')
+        // Un département restreint la réponse : il y a plus de vingt-cinq sociétés « Orange », une seule a son siège dans les Hauts-de-Seine.
+        let seat = parts.Length == 2 && char.IsAsciiDigit(parts[1][0]) ? parts[1] : null
+        let words = seat is null ? asked.Replace("|", " ") : parts[0]
         // Les communes ont leur propre répertoire.
         where words.Length is >= 3 and <= 200 && !words.StartsWith("commune ", StringComparison.Ordinal)
         // « minimal » écarte les dirigeants.
-        select new RemoteFile(asked, $"https://recherche-entreprises.api.gouv.fr/search?q={Uri.EscapeDataString(words)}&per_page={PageSize}&minimal=true&include=siege", Archived: true);
+        select new RemoteFile(asked, $"https://recherche-entreprises.api.gouv.fr/search?q={Uri.EscapeDataString(words)}&per_page={PageSize}&minimal=true&include=siege{(seat is null ? "" : $"&departement={seat.ToUpperInvariant()}")}", Archived: true);
 
     // Seules les personnes morales diffusibles qui portent exactement le nom demandé, au lieu demandé.
     internal override IEnumerable<Row> Read(Stream content, Edition edition)
@@ -40,16 +43,17 @@ internal sealed class Entreprises : LookupSource
             var town = Text(headquarters, "libelle_commune");
             if (!new[] { label, Text(company, "nom_raison_sociale") }.OfType<string>().Any(l => OrgNames.Read(l).Key == name)
                 && Names.Label(Text(company, "sigle") ?? "").Replace(" ", "") != name
-                || place is not null && place != Names.Label(town ?? "") && place != Text(headquarters, "departement"))
+                || place is not null && place != Names.Label(town ?? "") && place != Text(headquarters, "departement")?.ToLowerInvariant())
                 continue;
             yield return new OrgMention($"{edition.ExternalId}:{siren}", $"$.results[{i}]", $"{label}, SIREN {siren}", label)
             {
                 Identifiers = [new("siren", siren)],
                 Attributes = Attributes(
-                    (Organizations.Asked, edition.ExternalId), ("nature_juridique", nature), ("commune", town), ("etat", Text(company, "etat_administratif")), (Organizations.Closed, Text(company, "date_fermeture")),
+                    (Organizations.Asked, edition.ExternalId), ("nature_juridique", nature), ("commune", town), ("departement", Text(headquarters, "departement")), ("etat", Text(company, "etat_administratif")), (Organizations.Closed, Text(company, "date_fermeture")),
                     ("page", $"https://annuaire-entreprises.data.gouv.fr/entreprise/{siren}"),
                     // D'autres réponses n'ont pas été vues : rien ne prouve que ce nom soit le seul.
-                    (Organizations.Partial, total > PageSize ? "oui" : null))
+                    // Dans un département, le nom exact vient en tête : sur 60 réponses lues en entier, une seule cachait un homonyme.
+                    (Organizations.Partial, total > PageSize && (place is null || !char.IsAsciiDigit(place[0])) ? "oui" : null))
             };
         }
     }

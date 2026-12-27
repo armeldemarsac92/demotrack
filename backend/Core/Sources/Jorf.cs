@@ -21,7 +21,7 @@ internal sealed partial class Jorf : Source
 
     internal override string Name => "jorf";
     internal override string License => "Licence ouverte 2.0 · Journal officiel, Légifrance / DILA";
-    internal override int ReaderVersion => 12;
+    internal override int ReaderVersion => 15;
     internal override bool Sendable => true;
     internal override bool Asks => true;
     internal override string? Keeping => $"SELECT ((details->>'correction')::jsonb || jsonb_build_object('Document', document_id))::text FROM core.activity WHERE source = 'jorf' AND kind = '{JorfCorrection.Kind}' UNION ALL {JorfCited.Asking}";
@@ -44,24 +44,33 @@ internal sealed partial class Jorf : Source
         // Les rectificatifs connus sont du JSON, les textes cités par d'autres sources ne le sont pas.
         var corrections = JorfRows.Load(edition.Kept.Where(k => k[0] == '{'));
         var cited = JorfCited.Load(edition.Kept.Where(k => k[0] != '{'));
+        var ministers = new Dictionary<string, PersonMention>(StringComparer.Ordinal);
         using var tar = new TarReader(new GZipStream(content, CompressionMode.Decompress));
         while (tar.GetNextEntry() is { } entry)
         {
-            if (entry.DataStream is null || !entry.Name.Contains("article/", StringComparison.Ordinal))
+            // La fiche d'un texte précède ses articles.
+            var version = entry.Name.Contains("texte/version/", StringComparison.Ordinal);
+            if (entry.DataStream is null || !version && !entry.Name.Contains("article/", StringComparison.Ordinal))
                 continue;
             var bytes = new MemoryStream();
             entry.DataStream.CopyTo(bytes);
             // Un tri rapide avant d'ouvrir le XML : le stock contient des millions d'articles, surtout des textes généraux.
             var text = bytes.GetBuffer().AsSpan(0, (int)bytes.Length);
+            bytes.Position = 0;
+            if (version)
+            {
+                if (text.IndexOf(" cabinet d"u8) >= 0 && text.IndexOf("<SIGNATAIRES>"u8) >= 0 && JorfCabinet.Signature(XElement.Load(bytes)) is var (signed, minister))
+                    ministers[signed] = minister;
+                continue;
+            }
             if (text.IndexOf("nature=\"ARRETE\""u8) < 0 && text.IndexOf("nature=\"DECRET\""u8) < 0 && text.IndexOf("nature=\"DECISION\""u8) < 0)
                 continue;
-            bytes.Position = 0;
-            foreach (var row in ReadArticle(XElement.Load(bytes), corrections, cited))
+            foreach (var row in ReadArticle(XElement.Load(bytes), corrections, cited, ministers))
                 yield return row;
         }
     }
 
-    private static IEnumerable<Row> ReadArticle(XElement element, ILookup<(string, string?), JorfCorrection> corrections, ILookup<string, Cited> cited)
+    private static IEnumerable<Row> ReadArticle(XElement element, ILookup<(string, string?), JorfCorrection> corrections, ILookup<string, Cited> cited, Dictionary<string, PersonMention> ministers)
     {
         var id = element.Element("META")?.Element("META_COMMUN")?.Element("ID")?.Value;
         var act = element.Element("CONTEXTE")?.Element("TEXTE");
@@ -81,7 +90,7 @@ internal sealed partial class Jorf : Source
         if (!JorfActs.NamesSomeone(act.Attribute("nature")?.Value, title, lines))
         {
             var text = new JorfArticle(id, textId, title, Nor(), Known(act.Attribute("date_signature")?.Value), published, lines);
-            foreach (var row in JorfCited.Read(text, lines, cited[textId]))
+            foreach (var row in JorfDelegations.Is(title) ? JorfCited.ReadDelegations(text, lines, cited[textId]) : JorfCited.Read(text, lines, cited[textId]))
                 yield return row;
             // Un texte d'organisation ne nomme personne : chaque article n'est envoyé qu'une fois.
             if (act.Attribute("nature")?.Value is "DECRET" or "ARRETE" && JorfMoves.Concerns(title, lines) && JorfMoves.Ask(title, lines, text.Year) is { Count: > 0 } questions)
@@ -94,7 +103,7 @@ internal sealed partial class Jorf : Source
         }
 
         (title, var kept) = JorfReading.WithoutBirth(title, lines, int.Parse(published[..4], CultureInfo.InvariantCulture));
-        var article = new JorfArticle(id, textId, title, Nor(), Known(act.Attribute("date_signature")?.Value), published, [.. kept]);
+        var article = new JorfArticle(id, textId, title, Nor(), Known(act.Attribute("date_signature")?.Value), published, [.. kept]) { Minister = ministers.GetValueOrDefault(textId) is { } minister ? minister with { Key = $"{id}:signataire" } : null };
         if (JorfRows.ReadCorrection(article) is { } correction)
         {
             yield return JorfRows.Write(correction, article);

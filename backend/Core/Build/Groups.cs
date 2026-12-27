@@ -45,7 +45,7 @@ internal sealed class Groups
         LinkBy(c => c.Identifiers.Select(i => $"{i.Authority} {i.Value}"), key => $"même identifiant officiel ({key})");
         LinkBy(c => c.Record is null ? [] : [c.Record], _ => "même enregistrement de la source");
         LinkBy(c => c.Name is null ? [] : c.Acts.SelectMany(act => c.Name.Families.Select(f => $"{act} {c.Name.First} {f.Key}")),
-            key => $"même nom dans le texte officiel {key.Split(' ')[0]}");
+            key => $"même nom dans le texte officiel {key.Split(' ')[0].Replace('_', ' ')}");
 
         void LinkBy(Func<Candidate, IEnumerable<string>> keys, Func<string, string> reason)
         {

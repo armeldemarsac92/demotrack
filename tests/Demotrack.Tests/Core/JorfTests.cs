@@ -37,6 +37,14 @@ public sealed class JorfTests
         Assert.NotNull(claim.Ends?.Value);
     }
 
+    // L'Assemblée ne cite pas le décret, mais fait commencer la fonction à sa date (#713).
+    [Fact]
+    public void ADecreeFormingTheGovernmentIsAlsoKnownByItsDates()
+    {
+        Assert.Equal("Gouvernement_du_2026-02-26 Gouvernement_du_2026-02-27", Assert.Single(Claims, c => c.Person!.RawName == "Catherine PÉGARD").Person!.Attributes["textes_cités"]);
+        Assert.False(Assert.Single(Claims, c => c.Person!.RawName == "Mohamed AMOURA").Person!.Attributes.ContainsKey("textes_cités"));
+    }
+
     [Fact]
     public void AReplacedPersonIsNotTheAppointee()
     {
