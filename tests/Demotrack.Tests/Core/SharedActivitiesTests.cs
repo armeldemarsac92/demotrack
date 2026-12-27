@@ -326,7 +326,7 @@ public sealed class SharedActivitiesTests
         await fixture.BuildAsync();
         var proof = Assert.Single(await fixture.ReadAsync<Guid>("SELECT sector_proof FROM live.org WHERE sector = 'public' AND sector_level = 'établi'"));
         await using var db = await fixture.Database.Source.OpenConnectionAsync();
-        Assert.Equal("Salle A", (await Reads.EvidenceAsync(db, proof, default))!.Listing!.Label);
+        Assert.Equal("Salle A", (await EvidenceReads.ReadAsync(db, proof, default))!.Listing!.Label);
     }
 
     [Fact]
@@ -373,6 +373,21 @@ public sealed class SharedActivitiesTests
         await Demotrack.Core.Database.PrepareAsync(fixture.Database.Source, default);
         var ids = await fixture.ReadAsync<Guid>("SELECT id FROM live.person WHERE name = 'Alix Fictive' UNION ALL SELECT id FROM live.org");
         Assert.Single(Assert.Single(Assert.Single((await Paths.ReadAsync(db, ids[0], ids[1], new(), default))!.Steps).Shared).Activities);
+    }
+
+    // Une fiche se lit avant le prochain calcul : ses noms viennent alors des mentions de la version en ligne.
+    [Fact]
+    public async Task AnOrganizationFromAnOlderVersionStillShowsItsNames()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await DeliverAsync(fixture, Concerts);
+        await using var db = await fixture.Database.Source.OpenConnectionAsync();
+        var expected = await fixture.ReadAsync<string>("SELECT org_id || label FROM live.org_member ORDER BY 1");
+        Assert.NotEmpty(expected);
+        await db.ExecuteAsync("ALTER TABLE live.org_member DROP COLUMN label");
+        await Demotrack.Core.Database.PrepareAsync(fixture.Database.Source, default);
+        Assert.Equal(expected, await fixture.ReadAsync<string>("SELECT org_id || label FROM live.org_member ORDER BY 1"));
+        Assert.Equal("NO", Assert.Single(await fixture.ReadAsync<string>("SELECT is_nullable FROM information_schema.columns WHERE table_schema = 'live' AND table_name = 'org_member' AND column_name = 'label'")));
     }
 
     [Fact]

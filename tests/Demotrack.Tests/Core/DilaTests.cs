@@ -71,7 +71,7 @@ public sealed class DilaTests
         async Task<OrganizationShown> ShowAsync(string name)
         {
             await using var db = await fixture.Database.Source.OpenConnectionAsync();
-            return (await Reads.OrganizationAsync(db, Assert.Single(await fixture.ReadAsync<Guid>($"SELECT id FROM live.org WHERE name = '{name.Replace("'", "''")}'")), 1, default))!;
+            return (await OrganizationReads.ReadAsync(db, Assert.Single(await fixture.ReadAsync<Guid>($"SELECT id FROM live.org WHERE name = '{name.Replace("'", "''")}'")), 1, default))!;
         }
 
         static string Name(string day) => $"dila_refOrga_admin_Etat_fr_{day}.zip";

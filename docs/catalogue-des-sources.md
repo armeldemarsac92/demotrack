@@ -80,6 +80,61 @@ Comment lire le tableau :
 | DataParl (hors inventaire) | [ODbL 1.0](https://www.dataparl.fr/informations-legales/licences) | Écartée, 24 décembre 2026 | Non | Sans objet | « une base de données dérivée rendue publique doit être diffusée sous ODbL » |
 | JORFSearch (hors inventaire) | Introuvable. Consulté : [accueil](https://jorfsearch.steinertriples.ch/), une fiche de personne, `robots.txt` | Écartée, 24 décembre 2026 | Non | Sans objet | Aucune phrase de licence. Le `robots.txt` écarte les robots des exports : « Disallow: /*?*format=* » |
 
+### Sources complémentaires, étape 10
+
+Décisions d’Armel du 26 décembre 2026, dans #477 à #485. Pages consultées le même jour. Aucune de ces sources n’est encore lue pour cet usage, et aucune n’est autorisée pour le LLM. Chacune aura sa ligne complète dans le tableau précédent quand son connecteur sera écrit.
+
+| Sujet | Source | Licence et lien | Décision |
+| --- | --- | --- | --- |
+| Élus locaux (#477) | Répertoire national des élus | LO 2.0 : [fiche](https://www.data.gouv.fr/datasets/repertoire-national-des-elus-1) | Retenue, 26 décembre 2026. Déjà téléchargé |
+| Élus locaux (#477) | BANATIC | LO 2.0 : [fiche](https://www.data.gouv.fr/datasets/base-nationale-sur-les-intercommunalites) | Retenue, 26 décembre 2026, pour les groupements et leurs présidents |
+| Élus locaux (#477) | Élus municipaux de 2014 publiés par des tiers | ODbL : [un](https://www.data.gouv.fr/datasets/elections-elus-municipaux-2014), [deux](https://www.data.gouv.fr/datasets/les-elus-municipaux-version-enrichie) | Écartée, 26 décembre 2026 |
+| Élus locaux (#477) | Procès-verbaux d'installation | Variable selon la commune | À vérifier dans la piste #487 |
+| Élections (#478) | Résultats par candidat, 1999 à 2026 | LO 2.0 : [fiche](https://www.data.gouv.fr/datasets/donnees-des-elections-agregees) | Retenue, 26 décembre 2026 |
+| Élections (#478) | Candidatures aux législatives de 2012, 2017, 2022 et 2024 | LO : [2012](https://www.data.gouv.fr/datasets/667924ef8a8215bc58268931), [2017](https://www.data.gouv.fr/datasets/elections-legislatives-des-11-et-18-juin-2017-liste-des-candidats-du-1er-tour), [2022](https://www.data.gouv.fr/datasets/elections-legislatives-des-12-et-19-juin-2022-liste-des-candidats-du-1er-tour), [2024](https://www.data.gouv.fr/pages/jeux-de-donnees-des-elections-legislatives) | Retenue, 26 décembre 2026. 2002 et 2007 restent à vérifier |
+| Élections (#478) | Élus des municipales de 2026 | LO 2.0 : [premier tour](https://www.data.gouv.fr/datasets/elections-municipales-2026-resultats-du-premier-tour), [second tour](https://www.data.gouv.fr/datasets/elections-municipales-2026-resultats-du-second-tour) | Retenue, 26 décembre 2026 |
+| Élections (#478) | Décisions du Conseil constitutionnel | LO : [fiche](https://www.data.gouv.fr/datasets/constit-les-decisions-du-conseil-constitutionnel) | Retenue, 26 décembre 2026, pour les annulations et les inéligibilités |
+| Élections (#478) | Candidatures aux municipales de 2020, régionales et départementales de 2021, sénatoriales de 2023 | Non précisée : [municipales](https://www.data.gouv.fr/datasets/elections-municipales-2020-candidatures-au-1er-tour), [régionales](https://www.data.gouv.fr/datasets/elections-regionales-2021-candidatures-au-1er-tour), [départementales](https://www.data.gouv.fr/datasets/elections-departementales-2021-candidatures-au-1er-tour), [sénatoriales](https://www.data.gouv.fr/datasets/elections-senatoriales-2023-candidatures-t1) | Écartée, 26 décembre 2026 |
+| Financement politique (#479) | Comptes des partis | LO : [fiche](https://www.data.gouv.fr/datasets/comptes-des-partis-et-groupements-politiques) | Retenue, 26 décembre 2026 |
+| Financement politique (#479) | Comptes de campagne des législatives de 2012 et des régionales de 2021 | LO : [2012](https://www.data.gouv.fr/datasets/tableau-general-des-elections-legislatives-des-10-et-17-juin-2012), [page de la CNCCFP](https://www.data.gouv.fr/organizations/534fff63a3a7292c64a77d67) | Retenue, 26 décembre 2026 |
+| Financement politique (#479) | Treize autres fichiers de comptes de campagne | Non précisée. Leur liste est dans #479 | Écartée, 26 décembre 2026 |
+| Financement politique (#479) | Publication simplifiée des comptes au Journal officiel | LO 2.0, comme `jorf` | À essayer : le Journal officiel est déjà lu |
+| Subventions (#480) | Effort financier de l'État en faveur des associations, budgets 2017, 2019 et 2023 | LO 2.0 : [2017](https://www.data.gouv.fr/datasets/58078e78c751df2d1a79df72), [2019](https://www.data.gouv.fr/datasets/5dfc120e06e3e74107fac9cf), 2023 dans #686 | Retenue, 26 décembre 2026 |
+| Subventions (#480) | Même annexe, budget 2024 | Non précisée : [fiche](https://www.data.gouv.fr/datasets/655d44fd721472836cd2b6a4) | Écartée, 26 décembre 2026, tant qu'aucune licence n'est écrite |
+| Subventions (#480) | Conventions du ministère de la Culture | LO 2.0 : [fiche](https://www.data.gouv.fr/datasets/donnees-essentielles-des-conventions-de-subvention-5) | Retenue, 26 décembre 2026 |
+| Subventions (#480) | Conventions de la Charente-Maritime | LO : [fiche](https://www.data.gouv.fr/datasets/donnees-essentielles-des-conventions-de-subvention-1) | Retenue, 26 décembre 2026 |
+| Subventions (#480) | Conventions de Nancy | ODbL : [fiche](https://www.data.gouv.fr/datasets/donnees-essentielles-des-conventions-de-subvention-2) | Écartée, 26 décembre 2026 |
+| Subventions (#480) | Conventions de la Somme et de la Meuse | Non précisée : [Somme](https://www.data.gouv.fr/datasets/donnees-essentielles-des-conventions-de-subvention), [Meuse](https://www.data.gouv.fr/datasets/conventions-de-subvention-2017) | Écartée, 26 décembre 2026 |
+| Subventions (#480) | Réserve parlementaire | LO : [Assemblée](https://www.data.gouv.fr/datasets/reserve-parlementaire), [Sénat](https://www.data.gouv.fr/datasets/dotation-daction-parlementaire-senat) | Retenue, 26 décembre 2026 |
+| Subventions (#480) | Fonds vert | LO 2.0 : [fiche](https://www.data.gouv.fr/datasets/fonds-vert-liste-des-projets-subventionnes) | Retenue, 26 décembre 2026 |
+| Subventions (#480) | Fonds européens en Normandie | LO 2.0 : [fiche](https://www.data.gouv.fr/datasets/liste-des-beneficiaires-feder-fse-ftj-en-normandie-2021-2027) | Retenue, 26 décembre 2026 |
+| Subventions (#480) | Fonds européens en Pays de la Loire | ODbL : [fiche](https://www.data.gouv.fr/datasets/europe-operations-en-pays-de-la-loire-feder-fse) | Écartée, 26 décembre 2026 |
+| Subventions (#480) | ADEME et Kohesio | Non trouvée : [ADEME](https://www.data.gouv.fr/dataservices/les-aides-financieres-de-lademe), [Kohesio](https://data.europa.eu/en/publications/datastories/linking-data-kohesio-platform) | À vérifier dans #689 |
+| Commande publique (#481) | Concessions et sous-traitants, dans `decp` | LO, voir la ligne `decp` | Retenue, 26 décembre 2026. Déjà téléchargés |
+| Commande publique (#481) | BOAMP | LO : [fichiers](https://www.data.gouv.fr/datasets/boamp), [API](https://www.data.gouv.fr/datasets/api-boamp) | Retenue, 26 décembre 2026 |
+| Commande publique (#481) | TED | Réutilisation libre, sans licence nommée : [mentions](https://ted.europa.eu/en/legal-notice) | Écartée, 26 décembre 2026 : la règle 8 demande une licence nommée |
+| Commande publique (#481) | BeauAMP | CC BY-SA | Écartée, 26 décembre 2026 |
+| Commande publique (#481) | Prestations de conseil de 2018 à 2021, liste du Sénat | Non trouvée : [rapport](https://www.senat.fr/rap/r21-578-1/r21-578-123.html) | À vérifier dans #694 |
+| Commande publique (#481) | Recours aux conseils extérieurs, annexe au budget 2026 | Non vérifiée : [annexe](https://www.assemblee-nationale.fr/dyn/contenu/visualisation/1090037/file/27-Jaune2026_Recours_Conseils.pdf) | À vérifier dans #694 |
+| Associations et fondations (#482) | Registre national des fonds et fondations | LO 2.0 : [fiche](https://www.data.gouv.fr/datasets/fichiers-relatifs-aux-registre-national-des-fonds-et-fondations-rnf) | Retenue, 26 décembre 2026 |
+| Associations et fondations (#482) | Associations et fondations reconnues d'utilité publique | LO : [associations](https://www.data.gouv.fr/datasets/associations-reconnues-d-utilite-publique), [fondations](https://www.data.gouv.fr/datasets/fondations-reconnues-d-utilite-publique) | Retenue, 26 décembre 2026 |
+| Associations et fondations (#482) | Comptes annuels déposés | LO : [fiche](https://www.data.gouv.fr/datasets/comptes-associations) | Retenue, 26 décembre 2026. Déjà lus pour le nom et la date |
+| Associations et fondations (#482) | Agréments | Non vérifiée : [Éducation nationale](https://www.education.gouv.fr/les-associations-agreees-par-l-education-nationale-467806), [Écologie](https://www.ecologie.gouv.fr/politiques-publiques/participation-associations-dialogue-environnemental-agrement-habilitation) | À vérifier dans #697 |
+| Associations et fondations (#482) | API Association | Accès réservé aux administrations : [fiche](https://www.data.gouv.fr/dataservices/api-association) | Écartée, 26 décembre 2026 |
+| Capital et contrôle (#483) | Actionnaires des sociétés cotées à Paris | LO 2.0 : [fiche](https://www.data.gouv.fr/datasets/liste-des-societes-cotees-a-paris) | Retenue, 26 décembre 2026, après contrôle de vingt lignes |
+| Capital et contrôle (#483) | Participations de l'État, rapport annuel | Non trouvée : [rapport](https://www2.assemblee-nationale.fr/static/17/Annexes-DL/PLF2025-Jaunes/10-Jaune_Etat_actionnaire.pdf) | À vérifier dans #701 |
+| Capital et contrôle (#483) | L'État actionnaire, Cour des comptes | ODbL : [fiche](https://www.data.gouv.fr/datasets/letat-actionnaire) | Écartée, 26 décembre 2026 |
+| Capital et contrôle (#483) | GLEIF, maisons mères et filiales | CC0 : [conditions](https://www.gleif.org/en/meta/lei-data-terms-of-use) | Retenue, 26 décembre 2026. Prévue dans #471 |
+| Capital et contrôle (#483) | Bénéficiaires effectifs | Registre [fermé au public](https://entreprendre.service-public.gouv.fr/actualites/A17554?lang=fr) depuis le 31 juillet 2024 | Écartée, 26 décembre 2026 |
+| Patrimoine et intérêts (#484) | Déclarations d'intérêts, montants compris | LO, voir la ligne `hatvp` | Retenue, 26 décembre 2026 |
+| Patrimoine et intérêts (#484) | Patrimoine du président, des membres du Gouvernement et des candidats à la présidentielle | Publié par la HATVP : [textes](https://hatvp.fr/wordpress/wp-content/uploads/2022/07/Recueil-des-textes-juridiques-oct2024.pdf) | Retenue, 26 décembre 2026. Rien n'est lu avant la réponse du juriste (#424) |
+| Patrimoine et intérêts (#484) | Patrimoine des autres responsables publics | Non public, ou publication punie par la loi | Écartée, 26 décembre 2026 |
+| Contrôles publics (#485) | Autorité de la concurrence | LO 2.0 : [sanctions](https://www.data.gouv.fr/datasets/6137832b5c047eb2ea6c9a34), [décisions](https://www.data.gouv.fr/datasets/decisions-publiees-par-lautorite-de-la-concurrence-depuis-1988) | Retenue, 26 décembre 2026 |
+| Contrôles publics (#485) | CNIL, délibérations | LO : [fiche](https://www.data.gouv.fr/datasets/les-deliberations-de-la-cnil) | Retenue, 26 décembre 2026, pour les décisions qui nomment un organisme |
+| Contrôles publics (#485) | CNIL, contrôles | LO : [fiche](https://www.data.gouv.fr/datasets/controles-realises-par-la-cnil) | À vérifier : la page ne dit pas si les organismes sont nommés |
+| Contrôles publics (#485) | Vie publique, notices de rapports | LO 2.0 pour la notice, pas pour le rapport : [conditions](https://www.vie-publique.fr/utiliser-nos-contenus) | Retenue, 26 décembre 2026 : titre, auteur, date et lien |
+| Contrôles publics (#485) | Rapports des chambres régionales des comptes | ODbL pour [2017](https://www.data.gouv.fr/datasets/594c27c888ee386e92759c49), non précisée pour [2020](https://www.data.gouv.fr/organizations/cour-des-comptes/datasets) | Écartée, 26 décembre 2026 |
+
 ### Règles qui valent pour toutes les sources
 
 - **Données personnelles.** Une licence ouverte ne dispense pas du RGPD. La DILA le rappelle : « la réutilisation d'une information publique contenant des données à caractère personnel est subordonnée au respect de la loi n° 78-17 du 6 janvier 1978 » ([avertissement](https://echanges.dila.gouv.fr/OPENDATA/AVERTISSEMENT-Donnees_a_caractere_personnel.pdf)).
