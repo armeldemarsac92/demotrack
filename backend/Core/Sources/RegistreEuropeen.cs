@@ -46,11 +46,13 @@ internal class RegistreEuropeen : Source
 
     internal override IEnumerable<Row> Read(Stream content, Edition edition)
     {
+        var french = 0;
         foreach (var item in Elements(content, "interestRepresentative"))
         {
             var office = item.Element("headOffice");
             if (!string.Equals(Text(office, "country"), "FRANCE", StringComparison.OrdinalIgnoreCase))
                 continue;
+            french++;
             if (Text(item, "identificationCode") is not { } code || Text(item.Element("name"), "originalName") is not { } name)
             {
                 yield return new Rejection("inscrit", "inscrit", "inscrit sans numéro ou sans nom");
@@ -81,6 +83,8 @@ internal class RegistreEuropeen : Source
                 yield return new Participation($"{code}:{OrgKey(client):N}", code, mention.Excerpt, activity, Client) { Org = mention };
             }
         }
+        if (french == 0)
+            throw new InvalidDataException("Le registre européen a changé de forme : aucun inscrit français.");
     }
 
     internal static OrgMention Organization(string code, string name, string? post) => new($"{code}:{OrgKey(name):N}", code, $"{name}, registre de transparence n° {code}", name)
@@ -121,7 +125,13 @@ internal class RegistreEuropeen : Source
         xml.MoveToContent();
         while (!xml.EOF && !(xml.NodeType == XmlNodeType.EndElement && xml.LocalName == "resultList"))
             if (xml.NodeType == XmlNodeType.Element && xml.LocalName == name)
-                yield return (XElement)XNode.ReadFrom(xml);
+            {
+                var item = (XElement)XNode.ReadFrom(xml);
+                // Jusqu'en janvier 2024, les éléments portent l'espace de noms de la racine.
+                foreach (var element in item.DescendantsAndSelf())
+                    element.Name = element.Name.LocalName;
+                yield return item;
+            }
             else
                 xml.Read();
     }

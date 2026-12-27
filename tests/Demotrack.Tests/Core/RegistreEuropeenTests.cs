@@ -24,6 +24,17 @@ public sealed class RegistreEuropeenTests
         Assert.Throws<InvalidDataException>(() => new RegistreEuropeen().PublishedOn(new MemoryStream("<html>"u8.ToArray())));
     }
 
+    // Jusqu'en janvier 2024, « metaData » et « resultList » n'annulent pas l'espace de noms de la racine.
+    [Fact]
+    public void AnEditionInANamespaceReadsTheSame()
+    {
+        var old = System.Text.Encoding.UTF8.GetString(Extrait.Bytes("registre-europeen.xml")).Replace(" xmlns=\"\"", "", StringComparison.Ordinal);
+        Assert.Equal(Rows.Length, new RegistreEuropeen().Read(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(old)), new("e", "https://exemple.test", new(2023, 6, 21))).Count());
+        // Une forme inconnue est une erreur, jamais une édition vide.
+        var unknown = old.Replace("headOffice", "office", StringComparison.Ordinal);
+        Assert.Throws<InvalidDataException>(() => new RegistreEuropeen().Read(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(unknown)), new("e", "https://exemple.test", new(2023, 6, 21))).Count());
+    }
+
     // Les titres sont ceux du catalogue européen. Avant juin 2022, le fichier avait une autre forme.
     [Theory]
     [InlineData("Organisations in Transparency Register - 2026 - JANUARY.", true)]
