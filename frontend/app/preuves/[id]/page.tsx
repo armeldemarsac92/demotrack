@@ -4,12 +4,12 @@ import { FileText } from "lucide-react";
 import { EmployerDoubt, OfficialLink, OrganizationDoubt } from "@/components/episodes";
 import { Doubts } from "@/components/doubts";
 import { ReportError } from "@/components/report";
-import { capital, explain, isId, readCore, showDate, showDay, showPeriod, sourceNames, type Evidence } from "@/lib/core";
+import { capital, explain, extracts, isId, readCore, showDate, showDay, showPeriod, sourceNames, type Evidence } from "@/lib/core";
 
 export const metadata = { title: "Pièce", robots: { index: false } };
 
 // Du premier organisme vers le second.
-const verbs: Record<string, string> = { rattachement: "dépend de", classement: "est classé dans", "ministère": "dépend du", succession: "a remplacé", "autorité": "est placé sous l’autorité de" };
+const verbs: Record<string, string> = { rattachement: "dépend de", classement: "est classé dans", "ministère": "dépend du", succession: "a remplacé", groupe: "a ses comptes consolidés par", "autorité": "est placé sous l’autorité de" };
 
 export default async function ProofPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -86,7 +86,7 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
           <div className="metadata-full"><dt>Licence</dt><dd>{proof.license}</dd></div>
           <div className="metadata-full"><dt>Fichier lu</dt><dd><a className="source-url" href={evidence.file} rel="noreferrer">{evidence.file}</a></dd></div>
           <div className="metadata-full"><dt>Endroit dans le fichier</dt><dd><code>{proof.locator}</code></dd></div>
-          <div className="metadata-full"><dt>Empreinte SHA-256 du fichier</dt><dd><code>{evidence.sha256}</code></dd></div>
+          <div className="metadata-full"><dt>Empreinte SHA-256 {extracts[proof.source] ? "de l’extrait" : "du fichier"}</dt><dd><code>{evidence.sha256}</code>{extracts[proof.source] && <p className="note">{extracts[proof.source]}</p>}</dd></div>
           {listing?.first && (
             <>
               <div className="metadata-full"><dt>Première édition lue, le {showDay(listing.first.on)}</dt><dd><a className="source-url" href={listing.first.file} rel="noreferrer">{listing.first.file}</a></dd></div>
