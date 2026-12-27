@@ -11,7 +11,7 @@ import { BrusselsSection } from "@/components/brussels";
 import { Clients, LobbyMeans, LobbyRows, LobbyYears } from "@/components/lobbying";
 import { MeetingsSection } from "@/components/meetings";
 import { ReportError } from "@/components/report";
-import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Doubt, type Link as ProvenLink, type Contracts, type Lobbies, type Authority, type Organization, type Reference, type Succession, type Accounts, type Brussels, type Meetings, type Group } from "@/lib/core";
+import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Doubt, type Link as ProvenLink, type Contracts, type Lobbies, type Authority, type Organization, type Reference, type Succession, type Accounts, type Brussels, type Meetings, type Company, type Group } from "@/lib/core";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string | string[] }> };
 
