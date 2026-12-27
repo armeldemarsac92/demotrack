@@ -438,3 +438,13 @@ test("voir auprès de quel ministre un conseiller a travaillé, d'après sa sign
   await page.getByRole("link", { name: "Voir les fiches reliées" }).click();
   await expect(page.getByRole("link", { name: /Owen CHARTIER/i }).first()).toBeVisible();
 });
+
+test("voir ce qu'un organisme déclare à Bruxelles, et avec quelle pièce", async ({ page }) => {
+  await search(page, "engie", /^ENGIE/i);
+  const section = page.getByRole("region", { name: "Lobbying à Bruxelles" });
+  await expect(section.getByText("de 2 000 000 à 2 249 999 €")).toBeVisible();
+  await expect(section.getByText("Entreprise ou groupe")).toBeVisible();
+  await fitsTheScreen(page);
+  await section.getByRole("link", { name: /^Pièce/ }).click();
+  await expect(page.getByText(/inscrit sous le numéro 90947457424-20|inscrit sous le numéro 88317675703-01/).first()).toBeVisible();
+});
