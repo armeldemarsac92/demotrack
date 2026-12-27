@@ -1,4 +1,5 @@
 using Dapper;
+using Demotrack.Core.Build;
 using Npgsql;
 
 namespace Demotrack.Core.Api;
@@ -83,16 +84,19 @@ internal static class Links
         var doubts = await Doubts.ReadAsync(db, links.Where(l => l.Value.Level == "probable" || Stated(l.Key)).Select(l => l.Value).Select(l => l.Proof), links.Keys.Select(g => g.Other).Concat(ends), token);
         return links.ToDictionary(l => l.Key, l =>
         {
-            Doubt[] why = [.. doubts[l.Value.Proof].Where(d => d.Id == l.Key.Other || ends.Contains(d.Id))];
+            Doubt[] why = [.. doubts[l.Value.Proof].Where(d => d.Id == l.Key.Other || ends.Contains(d.Id)).Concat(Served(l.Key)).DistinctBy(d => d.Id)];
             return l.Value with { Level = why.Length > 0 && Stated(l.Key) ? "probable" : l.Value.Level, Doubts = why };
         });
+
+        // Un ministre reconnu par sa seule signature.
+        IEnumerable<Doubt> Served(Group group) => group.Kind == Edges.WorksFor && latest[group].Episode is { } id && episodes.GetValueOrDefault(id) is { EmployerReasons: { } reasons, Employer: { } employer } ? [new(employer.Id, employer.Name, reasons)] : [];
 
         LinkShownBy? Of(Group group, Row row)
         {
             var episode = row.Episode is { } id ? episodes.GetValueOrDefault(id) : null;
             Guid? proof = episode?.Proofs.MaxBy(p => (wanted.Fits(p.EditionOn?.Year), p.EditionOn))?.Id ?? (row.Counts is not null && wanted.Years is not null ? activities.TryGetValue(row.Id, out var activity) ? activity : null : row.Proof);
             // Une fonction est probable par la personne ou par l'organisme.
-            return proof is { } known ? new(group.Kind, group.Total, group.First, group.Last, episode is { Level: "probable" } or { OrganizationReasons: not null } ? "probable" : row.Level ?? "établi", known, []) : null;
+            return proof is { } known ? new(group.Kind, group.Total, group.First, group.Last, episode is { Level: "probable" } or { OrganizationReasons: not null } || Served(group).Any() ? "probable" : row.Level ?? "établi", known, []) : null;
         }
     }
 }

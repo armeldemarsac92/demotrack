@@ -76,6 +76,9 @@ internal static class Edges
             GROUP BY kind, from_kind, from_id, to_kind, to_id) g JOIN core.activity a ON a.id = g.latest;
         """;
 
+    // D'un conseiller ou d'un collaborateur vers l'élu ou le ministre qu'il sert.
+    internal const string WorksFor = "travaille pour";
+
     // org : la fiche de chaque mention d'organisme. siren : la fiche de ce numéro, si une seule le porte.
     internal static Edge[] Build(IEnumerable<(Fact Fact, Guid Card)> renamings, IEnumerable<Episode> episodes, IEnumerable<Fact> facts,
         Func<Guid, Guid> org, Func<string, Guid?> siren)
@@ -86,7 +89,7 @@ internal static class Edges
         return
         [
             .. held.Where(e => e.Org is not null).Select(e => Of(e, e.Kind, false, e.Org!.Value)),
-            .. held.Where(e => e.Other is { } other && other != e.Person).Select(e => Of(e, "travaille pour", true, e.Other!.Value)),
+            .. held.Where(e => e.Other is { } other && other != e.Person).Select(e => Of(e, WorksFor, true, e.Other!.Value)),
             // Un ancien nom relie une fiche à elle-même : il se publie, se prouve et se retire comme les autres liens.
             .. renamings.Select(r => new Edge(Ids.From("lien", r.Fact.Id.ToString(), r.Card.ToString()), r.Fact.Kind, false, r.Card, false, r.Card, r.Fact.Title,
                 r.Fact.StartsOn, r.Fact.EndsOn, null, r.Fact, [])),
