@@ -26,6 +26,14 @@ L'Élysée publie le compte rendu de chaque Conseil des ministres. Le connecteur
 
 La page des actualités ne montre que les dernières semaines. Les comptes rendus plus anciens sont lus à leur adresse, depuis novembre 2022 : avant, le site ne les donne plus à cette adresse. Les mesures écrites sans nom, comme « diverses mesures d'ordre individuel concernant des officiers généraux », ne donnent rien.
 
+## Auditions à l'Assemblée
+
+- Les personnes entendues viennent de l'ordre du jour des réunions de commission, depuis juin 2017. Il est lu par des motifs, sans LLM.
+- La fonction citée vaut pour le jour de l'audition. Une fonction passée (« ancien directeur ») ne crée pas de fonction.
+- Une personne nommée sans fonction ni organisme n'est pas reprise, ni une victime ou un proche.
+- Un ordre du jour qui dit seulement « des représentants de la CFDT » ne nomme personne : l'organisme n'est pas relevé.
+- Le lien mène au compte rendu officiel quand l'Assemblée en publie un, soit pour moins d'une audition sur deux.
+
 ## Sources étudiées
 
 Les lignes suivantes documentent l’accès et les limites observées. Les volumes publiés et les dates de vérification sont sur la page Méthode du site et dans `/api/etat`.
