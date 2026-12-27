@@ -169,6 +169,11 @@ export type State = {
 
 export const PAGE_SIZE = 100;
 
+// Une source dont le fichier gardé réunit plusieurs fichiers du producteur : son empreinte n’est pas celle du fichier en ligne.
+export const extracts: Record<string, string> = {
+  groupes: "Demotrack garde un extrait de deux fichiers du registre, de la même date : les liens entre sociétés, et leurs noms avec leur SIREN. L’empreinte est celle de cet extrait.",
+};
+
 export const sourceNames: Record<string, string> = {
   entreprises: "Répertoire SIRENE des entreprises",
   associations: "Répertoire national des associations",
