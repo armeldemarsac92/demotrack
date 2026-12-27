@@ -150,7 +150,9 @@ CREATE INDEX IF NOT EXISTS activity_dossier ON core.activity ((details->>'dossie
 CREATE INDEX IF NOT EXISTS activity_text ON core.activity ((details->>'texte')) WHERE kind = 'amendement';
 CREATE INDEX IF NOT EXISTS activity_page ON core.activity ((details->>'page')) WHERE kind = 'texte';
 CREATE INDEX IF NOT EXISTS participation_activity ON core.participation (activity_id);
-CREATE INDEX IF NOT EXISTS participation_person ON core.participation (person_id) WHERE person_id IS NOT NULL;
+-- Avec le rôle : savoir si un élu a posé une question ne relit pas ses 25 000 votes.
+CREATE INDEX IF NOT EXISTS participation_person_role ON core.participation (person_id, role) WHERE person_id IS NOT NULL;
+DROP INDEX IF EXISTS core.participation_person;
 CREATE INDEX IF NOT EXISTS participation_org ON core.participation (org_id) WHERE org_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS core.llm_answer (
