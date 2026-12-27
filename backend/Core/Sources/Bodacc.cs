@@ -61,7 +61,7 @@ internal sealed partial class Bodacc : LookupSource
 
     // La naissance, la nationalité et l'adresse d'un dirigeant ne sont jamais gardées. On coupe jusqu'à la fonction suivante, ou jusqu'au bout.
     [GeneratedRegex($"""
-        [\s,]*(?:\b(?i:n[ée]+\s*(?:\(\s*e\s*\))?\s*l[eé]\s+\d|(?:de\s+)?nationalit|demeurant|domicili|adresse\b)).*?
+        [\s,]*(?:\b(?i:n[ée]+\s*(?:\(\s*e\s*\))?\s*l[eé]\s+\d|(?:de\s+)?nationalit|demeurant|domicili|adresse\b|\d+\s*(?:bis|ter)?\s*,?\s*(?:rue|r|avenue|av|boulevard|bd|place|quai|allée|impasse|chemin|che|route|villa|cours)\b\.?\s)).*?
         (?=;|\z|,\s*(?:nomination|modification|{Role})|\s(?:nomination\s+d|modification\s+(?:d|le\s)|en\s+fonction\s+le\s|{Role}[a-zà-ÿ]*(?:[\s-][a-zà-ÿ'’]+)*\s*:))
         """, RegexOptions.Singleline | RegexOptions.IgnorePatternWhitespace | RegexOptions.CultureInvariant)]
     internal static partial Regex Private();
