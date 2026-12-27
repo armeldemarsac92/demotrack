@@ -123,6 +123,36 @@ public sealed class ApiTests
         }
     }
 
+    // Le registre ne donne qu'un nom : la fiche du ministre dit que ce déport lui est attribué sur ce seul nom.
+    [Theory]
+    [InlineData("probable")]
+    [InlineData("établi")]
+    public async Task ARecusalSaysHowItsMinisterWasFoundAndOpensItsRepeal(string level)
+    {
+        const string suite = "pris en application de l’article 2-1 du décret n° 59-178 du 22 janvier 1959 relatif aux attributions des ministres";
+        const string url = "https://exemple.test/deports";
+        await using var site = await Site.OpenAsync("1;Anne;Fictive;P1;Ministre des solidarités et de la santé;Ministère des solidarités et de la santé;2017");
+        var fixture = site.Fixture;
+        fixture.Web.Pages[url] = $"""
+            <Gouvernement><Ministre><Fonction>ministre des solidarités et de la santé</Fonction><Signataire>Anne FICTIVE</Signataire>
+            <Decret_conflit_2_1><Titre_decret>Décret n° 2017-1088 du 29 mai 2017 {suite}</Titre_decret><Url_decret>https://exemple.test/decret</Url_decret><Contenu_Decret>La ministre ne connaît pas des actes relatifs à un institut.</Contenu_Decret></Decret_conflit_2_1>
+            <Decret_conflit_2_1><Titre_decret>Décret n° 2018-876 du 10 octobre 2018 abrogeant le décret n° 2017-1088 du 29 mai 2017 {suite}</Titre_decret><Url_decret>https://exemple.test/abrogation</Url_decret><Contenu_Decret>Le décret n° 2017-1088 du 29 mai 2017 est abrogé.</Contenu_Decret></Decret_conflit_2_1>
+            </Ministre></Gouvernement>
+            """;
+        var source = new Copy(new Deports(), new("registre", url, new(2026, 12, 1)));
+        Assert.Null(Assert.Single(await fixture.FetchAsync(true, source)).Error);
+        Assert.Null(Assert.Single(await fixture.ReadAsync(source)).Error);
+        await using var db = await fixture.Database.Source.OpenConnectionAsync();
+        await fixture.BuildAsync();
+        await db.ExecuteAsync("UPDATE live.person_member SET level = @level, reasons = ARRAY['même nom'] WHERE source = 'deports'", new { level });
+
+        var id = Assert.Single(await fixture.ReadAsync<Guid>("SELECT id FROM live.person"));
+        var recusal = Assert.Single((await PersonReads.ReadAsync(db, id, default))!.Recusals);
+        Assert.Equal(level == "probable" ? ["même nom"] : [], recusal.Doubts.SelectMany(d => d.Reasons));
+        Assert.Equal(new DateOnly(2018, 10, 10), recusal.End!.On);
+        Assert.Equal([recusal.Repeal], await fixture.ReadAsync<Guid?>("SELECT id FROM core.activity WHERE record_key = '2018-876'"));
+    }
+
     [Fact]
     public async Task AnOrganizationJoinedByItsNameSaysSoAndAManualDecisionToo()
     {
