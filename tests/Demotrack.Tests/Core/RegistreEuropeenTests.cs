@@ -14,6 +14,16 @@ public sealed class RegistreEuropeenTests
     private static string Code(string label) => Rows.OfType<Participation>().Single(p => p.Role == RegistreEuropeen.Registrant && p.Org!.Label == label).Activity.Key;
     private static Activity Entry(string label) => Rows.OfType<Activity>().Single(a => a.Key == Code(label));
 
+    // Les titres sont ceux du catalogue européen. Avant juin 2022, le fichier avait une autre forme.
+    [Theory]
+    [InlineData("Organisations in Transparency Register - 2026 - JANUARY.", true)]
+    [InlineData("Organisations in Transparency Register - 2023 – JUNE", true)]
+    [InlineData("Organisations in Transparency Register - 2022 – JUNE", true)]
+    [InlineData("Organisations in Transparency Register - 2022 - JANUARY", false)]
+    [InlineData("Organisations in Transparency Register", false)]
+    [InlineData("Accredited persons for access to the European Parliament", false)]
+    public void ThePastEditionsWithTheSameShapeAreRead(string title, bool read) => Assert.Equal(read, RegistreEuropeen.Past(title));
+
     [Fact]
     public void OnlyRegistrantsSeatedInFranceAreRead()
     {

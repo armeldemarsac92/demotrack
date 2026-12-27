@@ -445,3 +445,11 @@ test("voir qui un organisme a rencontré à la Commission européenne, et sur qu
   await expect(page.getByRole("heading", { level: 1, name: "Stéphane Séjourné" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Rencontres à la Commission européenne" }).getByRole("link", { name: /^ENGIE/i }).first()).toBeVisible();
 });
+
+test("un organisme sorti du registre européen est signalé, et ses rencontres restent", async ({ page }) => {
+  await search(page, "qwant", /^QWANT/i);
+  await expect(page.getByRole("region", { name: "Lobbying à Bruxelles" }).getByText("Dernière édition où figure cet inscrit : 30 juin 2026.")).toBeVisible();
+  const meetings = page.getByRole("region", { name: "Rencontres à la Commission européenne" });
+  await expect(meetings.getByText("DuckDuckGo, Inc., Ecosia")).toBeVisible();
+  await fitsTheScreen(page);
+});

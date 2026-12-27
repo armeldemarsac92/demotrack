@@ -156,4 +156,31 @@
             </representative>
         </representatives>
     </meeting>
+    <meeting>
+        <cabinet>Cabinet of President Ursula von der Leyen</cabinet>
+        <date>2026-07-08</date>
+        <location>Berlaymont, Brussels</location>
+        <subject>Exchange of views on EC’s specification of Article 6(11) DMA &#13;
+search data-sharing </subject>
+        <entities>
+            <entity>
+                <name>QWANT</name>
+                <id>2962384101095-17</id>
+            </entity>
+            <entity>
+                <name>DuckDuckGo, Inc.</name>
+                <id>177326839581-89</id>
+            </entity>
+            <entity>
+                <name>Ecosia</name>
+                <id>907388840752-05</id>
+            </entity>
+        </entities>
+        <representatives>
+            <representative>
+                <name>Michele Piergiovanni</name>
+                <title>Cabinet member</title>
+            </representative>
+        </representatives>
+    </meeting>
 </meetings>

@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 using Demotrack.Core.Build;
@@ -23,8 +25,21 @@ internal class RegistreEuropeen : Source
     internal override TimeSpan Every => TimeSpan.FromDays(7);
     internal override int ReaderVersion => 1;
 
-    internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) =>
-        Task.FromResult<IReadOnlyList<RemoteFile>>([new("organismes", "https://transparency-register.europa.eu/odplastorganisationxml_en")]);
+    // L'édition du jour, et celles de janvier et de juin : un organisme sorti du registre n'est plus que dans celles-là.
+    internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
+    {
+        await using var catalogue = await client.GetStreamAsync(new Uri("https://data.europa.eu/api/hub/search/datasets/transparency-register"), token);
+        using var json = await JsonDocument.ParseAsync(catalogue, cancellationToken: token);
+        var editions = Items(json.RootElement.GetProperty("result"), "distributions").Select(d => d.Item)
+            .Where(d => d.TryGetProperty("format", out var format) && Text(format, "id") == "XML" && d.TryGetProperty("title", out var title) && Past(Text(title, "en")))
+            .Select(d => new RemoteFile("organismes", d.GetProperty("access_url")[0].GetString()!, Archived: true)).ToArray();
+        return editions.Length > 0 ? [.. editions, new("organismes", "https://transparency-register.europa.eu/odplastorganisationxml_en")]
+            : throw new InvalidDataException("Les éditions passées du registre européen ont changé de nom.");
+    }
+
+    // Avant juin 2022, le fichier avait une autre forme.
+    internal static bool Past(string? title) => Regex.Match(title ?? "", @"^Organisations in Transparency Register\W+(20\d\d)\W+(JANUARY|JUNE)\W*$") is { Success: true } edition
+        && string.CompareOrdinal(edition.Groups[1].Value + (edition.Groups[2].Value == "JUNE" ? "-06" : "-01"), "2022-06") >= 0;
 
     internal override DateOnly? PublishedOn(Stream content) =>
         Elements(content, "exportDate").FirstOrDefault() is { } day ? SourceDate.Parse(day.Value)?.Value : null;

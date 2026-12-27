@@ -94,7 +94,7 @@ export type Colleagues = { workplaces: { organization: Reference; mine: Episode[
 export type Year = { year: number | null; count: number; median: number | null };
 // declared et served : les totaux. targets : des catégories de responsables, jamais des personnes.
 export type Registration = {
-  id: string; number: string; since: PartialDate | null; registrants: Reference[]; clients: Reference[]; category: string | null; represents: string | null; subjects: string[];
+  id: string; number: string; since: PartialDate | null; left: string | null; registrants: Reference[]; clients: Reference[]; category: string | null; represents: string | null; subjects: string[];
   measure: string | null; amount: string | null; year: string | null; staff: string | null; fullTime: string | null; url: string; doubts: Doubt[];
 };
 export type Brussels = { registered: Registration[]; served: Registration[]; files: FileRead[] };
