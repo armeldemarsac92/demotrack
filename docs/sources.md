@@ -18,6 +18,8 @@ Une déclaration retirée du fichier ne termine pas les fonctions qu'elle attest
 
 Le stock officiel couvre les textes depuis 1990. Les fichiers quotidiens le complètent et corrigent parfois d'anciens actes. Les dates de signature, de publication et d'effet restent distinctes. [Notice JORF](https://echanges.dila.gouv.fr/OPENDATA/JORF/DILA_JORF_Presentation_20170824.pdf)
 
+Les délégations de signature sont lues sans LLM. Elles prouvent qu'une personne occupait un poste le jour de la signature, jamais qu'elle l'a pris ce jour-là. Un agent dont le texte ne dit que le grade n'est pas retenu. Une ligne qui modifie un texte antérieur ne l'est pas non plus : elle cite aussi les personnes retirées.
+
 ## Auditions à l'Assemblée
 
 - Les personnes entendues viennent de l'ordre du jour des réunions de commission, depuis juin 2017. Il est lu par des motifs, sans LLM.
@@ -25,8 +27,6 @@ Le stock officiel couvre les textes depuis 1990. Les fichiers quotidiens le comp
 - Une personne nommée sans fonction ni organisme n'est pas reprise, ni une victime ou un proche.
 - Un ordre du jour qui dit seulement « des représentants de la CFDT » ne nomme personne : l'organisme n'est pas relevé.
 - Le lien mène au compte rendu officiel quand l'Assemblée en publie un, soit pour moins d'une audition sur deux.
-
-Les délégations de signature sont lues sans LLM. Elles prouvent qu'une personne occupait un poste le jour de la signature, jamais qu'elle l'a pris ce jour-là. Un agent dont le texte ne dit que le grade n'est pas retenu. Une ligne qui modifie un texte antérieur ne l'est pas non plus : elle cite aussi les personnes retirées.
 
 ## Sources étudiées
 
