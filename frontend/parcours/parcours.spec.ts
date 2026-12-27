@@ -449,3 +449,21 @@ test("voir une nomination annoncée au Conseil des ministres, sans décret reli�
   await step.getByRole("link", { name: "Détail de la pièce" }).first().click();
   await expect(page.getByRole("link", { name: "Page officielle" })).toHaveAttribute("href", /elysee\.fr\/emmanuel-macron\/2026\/12\/17\//);
 });
+
+test("un poste connu par une seule délégation de signature est signalé, sans date de début", async ({ page }) => {
+  await search(page, "camille tubiana", /Camille Tubiana/i);
+  const post = page.locator("li").filter({ has: page.getByRole("heading", { name: "Directrice du cabinet", exact: true }) });
+  await expect(post.getByText("Connu par une délégation de signature")).toBeVisible();
+  await expect(post.getByText(/^Attestée le 25 juillet 2022/)).toBeVisible();
+  await fitsTheScreen(page);
+});
+
+test("voir ce qu'un organisme déclare à Bruxelles, et avec quelle pièce", async ({ page }) => {
+  await search(page, "engie", /^ENGIE/i);
+  const section = page.getByRole("region", { name: "Lobbying à Bruxelles" });
+  await expect(section.getByText("de 2 000 000 à 2 249 999 €")).toBeVisible();
+  await expect(section.getByText("Entreprise ou groupe")).toBeVisible();
+  await fitsTheScreen(page);
+  await section.getByRole("link", { name: /^Pièce/ }).click();
+  await expect(page.getByText(/inscrit sous le numéro 90947457424-20|inscrit sous le numéro 88317675703-01/).first()).toBeVisible();
+});

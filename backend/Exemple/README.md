@@ -22,7 +22,7 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Amendements du Sénat : quatre, dont un de Bruno Retailleau et un de Nadine Bellurot, sans leur texte.
 - Répertoire du lobbying : quatre déclarants, dont Engie, avec une fiche d'activité au plus et leurs dépenses déclarées, sans leurs coordonnées. Anthony Escurat y figure, et son passage dans un cabinet est au Journal officiel.
 - Marchés publics : six marchés réels, dont deux de la ville du Cannet présents dans deux éditions et deux obtenus par Engie.
-- Journal officiel : des nominations, et le décret du 10 octobre 2024 sur les attributions du ministre de l'intérieur. Un arrêté de cabinet, avec la signature de la ministre.
+- Journal officiel : des nominations, et le décret du 10 octobre 2024 sur les attributions du ministre de l'intérieur. Un arrêté de cabinet, avec la signature de la ministre. L'arrêté du 25 juillet 2022, qui donne délégation de signature à la directrice d'un cabinet.
 - Associations : neuf lignes du répertoire national, sans les adresses.
 - `records` : les dépôts de comptes d'Engie depuis 2024, tels que le BODACC les rend. Aucune annonce sur ses dirigeants.
 - Comptes des associations : trois dépôts réels.
@@ -30,3 +30,4 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Questions au Gouvernement : des députés de trois législatures, dont Dominique Voynet, et de deux sénateurs, sans leur texte.
 - Parlement européen : Nathalie Loiseau, sans date de naissance, coordonnées, parti national ni intergroupe, avec les organes où elle a siégé. La séance du 28 novembre 2019, deux votes par appel nominal et les titres des textes votés.
 - Conseil des ministres : les mesures individuelles du compte rendu du 17 décembre 2026.
+- Registre de transparence de l’Union européenne : Engie, un cabinet de conseil avec ses clients et une association belge, avec leurs personnes accréditées, sans adresse, téléphone ni texte libre.

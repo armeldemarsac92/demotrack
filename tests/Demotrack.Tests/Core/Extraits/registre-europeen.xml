@@ -1,0 +1,697 @@
+<?xml version='1.1' encoding='UTF-8'?>
+<ListOfIRPublicDetail xmlns="http://intragate.ec.europa.eu/transparencyregister/odp">
+  <metaData xmlns="">
+    <exportDate>2026-12-26T21:00:00.041+00:00</exportDate>
+    <numberOfIR>3</numberOfIR>
+  </metaData>
+  <resultList xmlns="">
+    <interestRepresentative>
+      <identificationCode>90947457424-20</identificationCode>
+      <registrationDate>2011-12-13T15:37:03.689+00:00</registrationDate>
+      <lastUpdateDate>2026-03-06T08:56:13.508+00:00</lastUpdateDate>
+      <name>
+        <originalName>ENGIE</originalName>
+      </name>
+      <acronym>ENGIE</acronym>
+      <entityForm>A public limited company</entityForm>
+      <webSiteURL></webSiteURL>
+      <registrationCategory>Companies &amp; groups</registrationCategory>
+      <headOffice>
+        <address></address>
+        <postCode> 92250</postCode>
+        <city>LA GARENNE-COLOMBES</city>
+        <country>FRANCE</country>
+        <phone>
+          <indicPhone></indicPhone>
+          <phoneNumber></phoneNumber>
+        </phone>
+      </headOffice>
+      <EUOffice>
+        <address></address>
+        <postCode>1000</postCode>
+        <city>Brussel</city>
+        <country>BELGIUM</country>
+        <phone>
+          <indicPhone></indicPhone>
+          <phoneNumber></phoneNumber>
+        </phone>
+      </EUOffice>
+      <goals></goals>
+      <levelsOfInterest>
+        <levelOfInterest>
+          <levelOfInterest>sub-national</levelOfInterest>
+        </levelOfInterest>
+        <levelOfInterest>
+          <levelOfInterest>national</levelOfInterest>
+        </levelOfInterest>
+        <levelOfInterest>
+          <levelOfInterest>global</levelOfInterest>
+        </levelOfInterest>
+        <levelOfInterest>
+          <levelOfInterest>european</levelOfInterest>
+        </levelOfInterest>
+      </levelsOfInterest>
+      <EULegislativeProposals></EULegislativeProposals>
+      <EUSupportedForumsAndPlatforms></EUSupportedForumsAndPlatforms>
+      <communicationActivities></communicationActivities>
+      <interOrUnofficalGroupings></interOrUnofficalGroupings>
+      <members>
+        <members75Percent>3</members75Percent>
+        <members50Percent>3</members50Percent>
+        <members10Percent>2</members10Percent>
+        <members>8.0</members>
+        <membersFTE>3.950000047683716</membersFTE>
+        <infoMembers></infoMembers>
+      </members>
+      <EPAccreditedNumber>5</EPAccreditedNumber>
+      <interests>
+        <interest>
+          <name>Banking and financial services</name>
+        </interest>
+        <interest>
+          <name>Budget</name>
+        </interest>
+        <interest>
+          <name>Business and industry</name>
+        </interest>
+        <interest>
+          <name>Climate action</name>
+        </interest>
+        <interest>
+          <name>Competition</name>
+        </interest>
+        <interest>
+          <name>Consumers</name>
+        </interest>
+        <interest>
+          <name>Digital economy and society</name>
+        </interest>
+        <interest>
+          <name>Economy, finance and the euro</name>
+        </interest>
+        <interest>
+          <name>Energy</name>
+        </interest>
+        <interest>
+          <name>Environment</name>
+        </interest>
+        <interest>
+          <name>External relations</name>
+        </interest>
+        <interest>
+          <name>Institutional affairs</name>
+        </interest>
+        <interest>
+          <name>International co-operation and development</name>
+        </interest>
+        <interest>
+          <name>Regional policy</name>
+        </interest>
+        <interest>
+          <name>Research and innovation</name>
+        </interest>
+        <interest>
+          <name>Single market</name>
+        </interest>
+        <interest>
+          <name>Taxation</name>
+        </interest>
+        <interest>
+          <name>Trade</name>
+        </interest>
+        <interest>
+          <name>Trans-European Networks</name>
+        </interest>
+        <interest>
+          <name>Transport</name>
+        </interest>
+      </interests>
+      <structure type="Structure">
+        <isMemberOf></isMemberOf>
+        <organisationMembers></organisationMembers>
+      </structure>
+      <interestRepresented>Promotes their own interests or the collective interests of their members</interestRepresented>
+      <financialData>
+        <newOrganisation>false</newOrganisation>
+        <closedYear type="ClosedYearIntermediaryFinancialInformation">
+          <startDate>2025-01-01</startDate>
+          <endDate>2025-12-01</endDate>
+          <intermediaries/>
+          <costs type="CostRange" currency="€">
+            <range>
+              <min>2000000</min>
+              <max>2249999</max>
+            </range>
+          </costs>
+          <grants>
+            <grant>
+              <source>Horizon Europe</source>
+              <amount type="AbsoluteCost" currency="€">
+                <absoluteCost>3381986</absoluteCost>
+              </amount>
+            </grant>
+            <grant>
+              <source>LIFE Programme</source>
+              <amount type="AbsoluteCost" currency="€">
+                <absoluteCost>53427</absoluteCost>
+              </amount>
+            </grant>
+          </grants>
+        </closedYear>
+        <currentYear type="CurrentYearIntermediaryFinancialInformation">
+          <intermediaries/>
+          <grants/>
+        </currentYear>
+        <complementaryInformation></complementaryInformation>
+      </financialData>
+    </interestRepresentative>
+    <interestRepresentative>
+      <identificationCode>88317675703-01</identificationCode>
+      <registrationDate>2011-04-20T14:10:05.498+00:00</registrationDate>
+      <lastUpdateDate>2026-12-10T01:45:42.599+00:00</lastUpdateDate>
+      <name>
+        <originalName>EUROTRAN Conseil</originalName>
+      </name>
+      <acronym>EUROTRAN</acronym>
+      <entityForm>SARL</entityForm>
+      <webSiteURL></webSiteURL>
+      <registrationCategory>Professional consultancies</registrationCategory>
+      <headOffice>
+        <address></address>
+        <postCode>67100</postCode>
+        <city>Strasbourg</city>
+        <country>FRANCE</country>
+        <phone>
+          <indicPhone></indicPhone>
+          <phoneNumber></phoneNumber>
+        </phone>
+      </headOffice>
+      <EUOffice>
+        <address></address>
+        <postCode>67100</postCode>
+        <city>Strasbourg</city>
+        <country>FRANCE</country>
+        <phone>
+          <indicPhone></indicPhone>
+          <phoneNumber></phoneNumber>
+        </phone>
+      </EUOffice>
+      <goals></goals>
+      <levelsOfInterest>
+        <levelOfInterest>
+          <levelOfInterest>national</levelOfInterest>
+        </levelOfInterest>
+        <levelOfInterest>
+          <levelOfInterest>sub-national</levelOfInterest>
+        </levelOfInterest>
+        <levelOfInterest>
+          <levelOfInterest>european</levelOfInterest>
+        </levelOfInterest>
+      </levelsOfInterest>
+      <EULegislativeProposals></EULegislativeProposals>
+      <EUSupportedForumsAndPlatforms></EUSupportedForumsAndPlatforms>
+      <communicationActivities></communicationActivities>
+      <interOrUnofficalGroupings></interOrUnofficalGroupings>
+      <members>
+        <members100Percent>2</members100Percent>
+        <members50Percent>2</members50Percent>
+        <members>4.0</members>
+        <membersFTE>3.0</membersFTE>
+        <infoMembers></infoMembers>
+      </members>
+      <EPAccreditedNumber>3</EPAccreditedNumber>
+      <interests>
+        <interest>
+          <name>Borders and security</name>
+        </interest>
+        <interest>
+          <name>Business and industry</name>
+        </interest>
+        <interest>
+          <name>Climate action</name>
+        </interest>
+        <interest>
+          <name>Competition</name>
+        </interest>
+        <interest>
+          <name>Consumers</name>
+        </interest>
+        <interest>
+          <name>Culture and media</name>
+        </interest>
+        <interest>
+          <name>Customs</name>
+        </interest>
+        <interest>
+          <name>Digital economy and society</name>
+        </interest>
+        <interest>
+          <name>Employment and social affairs</name>
+        </interest>
+        <interest>
+          <name>Energy</name>
+        </interest>
+        <interest>
+          <name>Environment</name>
+        </interest>
+        <interest>
+          <name>Institutional affairs</name>
+        </interest>
+        <interest>
+          <name>International co-operation and development</name>
+        </interest>
+        <interest>
+          <name>Justice and fundamental rights</name>
+        </interest>
+        <interest>
+          <name>Maritime affairs and fisheries</name>
+        </interest>
+        <interest>
+          <name>Migration and asylum</name>
+        </interest>
+        <interest>
+          <name>Regional policy</name>
+        </interest>
+        <interest>
+          <name>Research and innovation</name>
+        </interest>
+        <interest>
+          <name>Single market</name>
+        </interest>
+        <interest>
+          <name>Taxation</name>
+        </interest>
+        <interest>
+          <name>Trade</name>
+        </interest>
+        <interest>
+          <name>Trans-European Networks</name>
+        </interest>
+        <interest>
+          <name>Transport</name>
+        </interest>
+      </interests>
+      <structure type="Structure">
+        <isMemberOf></isMemberOf>
+        <organisationMembers></organisationMembers>
+      </structure>
+      <interestRepresented>Advances interests of their clients</interestRepresented>
+      <financialData>
+        <newOrganisation>false</newOrganisation>
+        <closedYear type="ClosedYearClientFinancialInformation">
+          <startDate>2025-01-01</startDate>
+          <endDate>2025-12-01</endDate>
+          <clients>
+            <client>
+              <name>UEM Metz</name>
+              <revenue type="CostRange" currency="€">
+                <range>
+                  <min>25000</min>
+                  <max>49999</max>
+                </range>
+              </revenue>
+              <proposal></proposal>
+            </client>
+            <client>
+              <name>Getlink</name>
+              <revenue type="CostRange" currency="€">
+                <range>
+                  <min>50000</min>
+                  <max>99999</max>
+                </range>
+              </revenue>
+              <proposal></proposal>
+            </client>
+            <client>
+              <name>Port Atlantique La Rochelle</name>
+              <revenue type="CostRange" currency="€">
+                <range>
+                  <min>25000</min>
+                  <max>49999</max>
+                </range>
+              </revenue>
+              <proposal></proposal>
+            </client>
+            <client>
+              <name>SNCF Réseau</name>
+              <revenue type="CostRange" currency="€">
+                <range>
+                  <min>50000</min>
+                  <max>99999</max>
+                </range>
+              </revenue>
+              <proposal></proposal>
+            </client>
+            <client>
+              <name>European Rail Infrastructure Managers</name>
+              <revenue type="CostRange" currency="€">
+                <range>
+                  <min>25000</min>
+                  <max>49999</max>
+                </range>
+              </revenue>
+              <proposal></proposal>
+            </client>
+            <client>
+              <name>European Parking Association aisbl</name>
+              <revenue type="CostRange" currency="€">
+                <range>
+                  <min>10000</min>
+                  <max>24999</max>
+                </range>
+              </revenue>
+              <proposal></proposal>
+            </client>
+            <client>
+              <name>LOHR</name>
+              <revenue type="CostRange" currency="€">
+                <range>
+                  <min>10000</min>
+                  <max>24999</max>
+                </range>
+              </revenue>
+              <proposal></proposal>
+            </client>
+            <client>
+              <name>Syctom Agence métropolitaine des déchets ménagers</name>
+              <revenue type="CostRange" currency="€">
+                <range>
+                  <min>50000</min>
+                  <max>99999</max>
+                </range>
+              </revenue>
+              <proposal></proposal>
+            </client>
+            <client>
+              <name>Irish Road Haulage Association</name>
+              <revenue type="CostRange" currency="€">
+                <range>
+                  <min>50000</min>
+                  <max>99999</max>
+                </range>
+              </revenue>
+              <proposal></proposal>
+            </client>
+            <client>
+              <name>EDENRED</name>
+              <revenue type="CostRange" currency="€">
+                <range>
+                  <min>50000</min>
+                  <max>99999</max>
+                </range>
+              </revenue>
+              <proposal></proposal>
+            </client>
+            <client>
+              <name>EuroCOP</name>
+              <revenue type="CostRange" currency="€">
+                <range>
+                  <min>25000</min>
+                  <max>49999</max>
+                </range>
+              </revenue>
+              <proposal></proposal>
+            </client>
+            <client>
+              <name>Semmaris</name>
+              <revenue type="CostRange" currency="€">
+                <range>
+                  <min>50000</min>
+                  <max>99999</max>
+                </range>
+              </revenue>
+              <proposal></proposal>
+            </client>
+            <client>
+              <name>Région Nouvelle Aquitaine</name>
+              <revenue type="CostRange" currency="€">
+                <range>
+                  <min>10000</min>
+                  <max>24999</max>
+                </range>
+              </revenue>
+              <proposal></proposal>
+            </client>
+            <client>
+              <name>UNION DES PORTS DE FRANCE</name>
+              <revenue type="CostRange" currency="€">
+                <range>
+                  <min>25000</min>
+                  <max>49999</max>
+                </range>
+              </revenue>
+              <proposal></proposal>
+            </client>
+            <client>
+              <name>Transdev Group</name>
+              <revenue type="CostRange" currency="€">
+                <range>
+                  <min>50000</min>
+                  <max>99999</max>
+                </range>
+              </revenue>
+              <proposal></proposal>
+            </client>
+            <client>
+              <name>Etrawler Unlimited Company</name>
+              <revenue type="CostRange" currency="€">
+                <range>
+                  <min>25000</min>
+                  <max>49999</max>
+                </range>
+              </revenue>
+              <proposal></proposal>
+            </client>
+          </clients>
+          <totalAnnualRevenue type="CostRange" currency="€">
+            <range>
+              <min>1000000</min>
+            </range>
+          </totalAnnualRevenue>
+          <grants/>
+        </closedYear>
+        <currentYear type="CurrentYearClientFinancialInformation">
+          <clients>
+            <client>
+              <name>SNCF Réseau</name>
+              <revenue type="CostRange" currency="€">
+                <range/>
+              </revenue>
+            </client>
+            <client>
+              <name>European Rail Infrastructure Managers</name>
+              <revenue type="CostRange" currency="€">
+                <range/>
+              </revenue>
+            </client>
+            <client>
+              <name>Grand Port Maritime de Marseille</name>
+              <revenue type="CostRange" currency="€">
+                <range/>
+              </revenue>
+            </client>
+            <client>
+              <name>Irish Road Haulage Association</name>
+              <revenue type="CostRange" currency="€">
+                <range/>
+              </revenue>
+            </client>
+            <client>
+              <name>Brussels International</name>
+              <revenue type="CostRange" currency="€">
+                <range/>
+              </revenue>
+            </client>
+            <client>
+              <name>Europolia</name>
+              <revenue type="CostRange" currency="€">
+                <range/>
+              </revenue>
+            </client>
+            <client>
+              <name>AGSI and GRA</name>
+              <revenue type="CostRange" currency="€">
+                <range/>
+              </revenue>
+            </client>
+            <client>
+              <name>European Parking Association aisbl</name>
+              <revenue type="CostRange" currency="€">
+                <range/>
+              </revenue>
+            </client>
+            <client>
+              <name>CFL</name>
+              <revenue type="CostRange" currency="€">
+                <range/>
+              </revenue>
+            </client>
+            <client>
+              <name>CCI Alsace</name>
+              <revenue type="CostRange" currency="€">
+                <range/>
+              </revenue>
+            </client>
+            <client>
+              <name>Région Nouvelle Aquitaine</name>
+              <revenue type="CostRange" currency="€">
+                <range/>
+              </revenue>
+            </client>
+            <client>
+              <name>Etrawler Unlimited Company</name>
+              <revenue type="CostRange" currency="€">
+                <range/>
+              </revenue>
+            </client>
+            <client>
+              <name>UNION DES PORTS DE FRANCE</name>
+              <revenue type="CostRange" currency="€">
+                <range/>
+              </revenue>
+            </client>
+            <client>
+              <name>Syctom Agence métropolitaine des déchets ménagers</name>
+              <revenue type="CostRange" currency="€">
+                <range/>
+              </revenue>
+            </client>
+            <client>
+              <name>Getlink</name>
+              <revenue type="CostRange" currency="€">
+                <range/>
+              </revenue>
+            </client>
+            <client>
+              <name>Port Atlantique La Rochelle</name>
+              <revenue type="CostRange" currency="€">
+                <range/>
+              </revenue>
+            </client>
+            <client>
+              <name>Transdev Group</name>
+              <revenue type="CostRange" currency="€">
+                <range/>
+              </revenue>
+            </client>
+            <client>
+              <name>LOHR</name>
+              <revenue type="CostRange" currency="€">
+                <range/>
+              </revenue>
+            </client>
+            <client>
+              <name>Ports de Normandie</name>
+              <revenue type="CostRange" currency="€">
+                <range/>
+              </revenue>
+            </client>
+            <client>
+              <name>European Confederation of Police</name>
+              <revenue type="CostRange" currency="€">
+                <range/>
+              </revenue>
+            </client>
+            <client>
+              <name>ZERO Motorcycles</name>
+              <revenue type="CostRange" currency="€">
+                <range/>
+              </revenue>
+            </client>
+            <client>
+              <name>DB InfraGo</name>
+              <revenue type="CostRange" currency="€">
+                <range/>
+              </revenue>
+            </client>
+          </clients>
+          <grants/>
+        </currentYear>
+        <complementaryInformation></complementaryInformation>
+      </financialData>
+    </interestRepresentative>
+    <interestRepresentative>
+      <identificationCode>907610511640-90</identificationCode>
+      <registrationDate>2013-07-25T12:45:01.425+00:00</registrationDate>
+      <lastUpdateDate>2026-11-20T10:07:43.869+00:00</lastUpdateDate>
+      <name>
+        <originalName>European Pulp and Paper Chemicals Group AISBL</originalName>
+      </name>
+      <acronym>EPCG</acronym>
+      <entityForm>EPCG AISBL Registration in Belgium No 893758097</entityForm>
+      <webSiteURL></webSiteURL>
+      <registrationCategory>Trade and business associations</registrationCategory>
+      <headOffice>
+        <address></address>
+        <postCode>1050</postCode>
+        <city>Brussels</city>
+        <country>BELGIUM</country>
+        <phone>
+          <indicPhone></indicPhone>
+          <phoneNumber></phoneNumber>
+        </phone>
+      </headOffice>
+      <EUOffice>
+        <address></address>
+        <postCode>1050</postCode>
+        <city>Brussels</city>
+        <country>BELGIUM</country>
+        <phone>
+          <indicPhone></indicPhone>
+          <phoneNumber></phoneNumber>
+        </phone>
+      </EUOffice>
+      <goals></goals>
+      <levelsOfInterest>
+        <levelOfInterest>
+          <levelOfInterest>european</levelOfInterest>
+        </levelOfInterest>
+      </levelsOfInterest>
+      <EULegislativeProposals></EULegislativeProposals>
+      <EUSupportedForumsAndPlatforms></EUSupportedForumsAndPlatforms>
+      <interOrUnofficalGroupings></interOrUnofficalGroupings>
+      <members>
+        <members25Percent>1</members25Percent>
+        <members>1.0</members>
+        <membersFTE>0.25</membersFTE>
+        <infoMembers></infoMembers>
+      </members>
+      <EPAccreditedNumber>0</EPAccreditedNumber>
+      <interests>
+        <interest>
+          <name>Consumers</name>
+        </interest>
+        <interest>
+          <name>Environment</name>
+        </interest>
+        <interest>
+          <name>Food safety</name>
+        </interest>
+      </interests>
+      <structure type="Structure">
+        <isMemberOf></isMemberOf>
+        <organisationMembers></organisationMembers>
+      </structure>
+      <interestRepresented>Promotes their own interests or the collective interests of their members</interestRepresented>
+      <financialData>
+        <newOrganisation>false</newOrganisation>
+        <closedYear type="ClosedYearIntermediaryFinancialInformation">
+          <startDate>2025-01-01</startDate>
+          <endDate>2025-12-01</endDate>
+          <intermediaries/>
+          <costs type="CostRange" currency="€">
+            <range>
+              <min>10000</min>
+              <max>24999</max>
+            </range>
+          </costs>
+          <grants/>
+        </closedYear>
+        <currentYear type="CurrentYearIntermediaryFinancialInformation">
+          <intermediaries/>
+          <grants/>
+        </currentYear>
+      </financialData>
+    </interestRepresentative>
+  </resultList>
+</ListOfIRPublicDetail>
