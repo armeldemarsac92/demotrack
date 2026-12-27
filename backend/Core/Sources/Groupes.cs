@@ -80,7 +80,8 @@ internal sealed class Groupes : Source
             {
                 companies[lei] = new(lei, $"{Company} {lei}", $"{name} ({country}), LEI {lei}{(siren.Length > 0 ? $", SIREN {siren}" : "")}", name)
                 {
-                    Identifiers = siren.Length > 0 ? [new("siren", siren), new("lei", lei)] : [new("lei", lei)], Attributes = Attributes(("pays", country), ("page", Page(lei)))
+                    // Le SIREN suffit à retrouver une société française. Un seul numéro : le premier dans l'ordre alphabétique sert de clé.
+                    Identifiers = [siren.Length > 0 ? new("siren", siren) : new("lei", lei)], Attributes = Attributes(("pays", country), ("page", Page(lei)))
                 };
                 if (edition.Kept.Contains(siren))
                     known.Add(lei);

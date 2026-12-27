@@ -39,7 +39,7 @@ public sealed class GroupesTests
     public async Task ClimbsFromAKnownCompanyToTheHeadOfItsGroup()
     {
         var rows = await ReadAsync("111111111");
-        Assert.Equal(["Exemple, \"Fille\" SAS|siren:111111111,lei:FILLE", "Exemple Holding|siren:222222222,lei:HOLDING", "Example Inc.|lei:MERE"],
+        Assert.Equal(["Exemple, \"Fille\" SAS|siren:111111111", "Exemple Holding|siren:222222222", "Example Inc.|lei:MERE"],
             rows.OfType<OrgMention>().Select(m => $"{m.Label}|{string.Join(',', m.Identifiers.Select(i => $"{i.Authority}:{i.Value}"))}"));
         Assert.Equal(["Exemple, \"Fille\" SAS>Exemple Holding|2014-03-31|direct|2026-05-02", "Exemple Holding>Example Inc.|2010-06-01|ultime|2025-01-09"],
             rows.OfType<Claim>().Select(c => $"{c.Org!.Label}>{c.OtherOrg!.Label}|{c.Starts!.Raw}|{c.Attributes[Groupes.Direct]}|{c.Attributes[Groupes.Updated]}"));
