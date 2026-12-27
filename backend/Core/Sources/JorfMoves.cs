@@ -131,7 +131,7 @@ internal static partial class JorfMoves
     private static partial Regex Subject();
 
     // Des créations qui ne sont pas celles d'un service de l'État.
-    [GeneratedRegex(@"\b(?:notaires?|huissiers?|commissaires? de justice|régies? (?:de|d['’])|traitements? (?:automatisé|de données|d['’]informations)|diplômes?|certificats?|baccalauréat|concours|examens?|délégation de signature|commissions? administratives?|comités? techniques?|temps de travail|titre professionnel|taxe)\b", Options)]
+    [GeneratedRegex(@"\b(?:notaires?|huissiers?|commissaires? de justice|commissaires?-priseurs?|sociétés? civiles? professionnelles?|suppression d['’]un office|régies? (?:de|d['’])|traitements? (?:automatisé|de données|d['’]informations)|diplômes?|certificats?|baccalauréat|concours|examens?|délégation de signature|commissions? administratives?|comités? techniques?|temps de travail|titre professionnel|taxe)\b", Options)]
     private static partial Regex Unrelated();
 
     [GeneratedRegex(Bodies, Options)]

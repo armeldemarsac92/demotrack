@@ -17,6 +17,7 @@ public sealed class JorfMovesTests
     [InlineData(Finances, "La direction générale élabore la législation fiscale.", false)]
     [InlineData("Arrêté du 9 novembre 2026 relatif à la suppression d'un office de notaire", "L'office de notaire est supprimé.", false)]
     [InlineData("Arrêté du 4 mai 2010 portant création d'un traitement automatisé de données à la direction générale", "Il est créé à la direction générale un traitement.", false)]
+    [InlineData("Arrêté relatif à la suppression d'un office et à la dissolution de deux sociétés civiles professionnelles", "L'office fictif et la direction fictive sont supprimés.", false)]
     public void OnlyATextThatChangesAServiceIsSent(string title, string line, bool sent) => Assert.Equal(sent, JorfMoves.Concerns(title, [line]));
 
     [Fact]
