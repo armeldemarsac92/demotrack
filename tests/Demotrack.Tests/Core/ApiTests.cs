@@ -60,6 +60,38 @@ public sealed class ApiTests
         }
     }
 
+    // Un décret ne donne que des noms : la fiche, les liens, le chemin et la pièce le disent tous, avec la raison.
+    [Theory]
+    [InlineData("probable")]
+    [InlineData("établi")]
+    public async Task ALinkBetweenOrganizationsKnownByTheirNameSaysSoEverywhere(string level)
+    {
+        await using var site = await Site.OpenAsync("1;Alix;Fictive;P1;Directrice;Service A;2020\n2;Jean;Exemple;P2;Chef;SERVICE A;2019\n3;Zoé;Test;P3;Cheffe;Ministère B;2019");
+        await using var db = await site.Fixture.Database.Source.OpenConnectionAsync();
+        if (level == "établi")
+            await db.ExecuteAsync("""UPDATE core.org_mention SET identifiers = jsonb_build_array(jsonb_build_object('authority', 'dila', 'value', lower(label)))""");
+        var (proof, a, b) = await db.QuerySingleAsync<(Guid, Guid, Guid)>("""
+            WITH link AS (INSERT INTO core.claim (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, kind, org_id, other_org_id, attributes)
+                SELECT gen_random_uuid(), 'essai', 'lien', 'lien', m.document_id, 'ligne 9', 'Le ministre B a autorité sur le service A.', m.first_seen, m.last_seen, 'autorité', m.id, o.id, '{"publié_le":"2024-01-01","acte":"Décret du 1er janvier 2024","texte":"T1"}'
+                FROM live.org_member k JOIN core.org_mention m ON m.id = k.mention_id AND lower(m.label) = 'service a', core.org_mention o WHERE o.label = 'Ministère B' ORDER BY m.id LIMIT 1 RETURNING id)
+            SELECT link.id, (SELECT id FROM live.org WHERE lower(name) = 'service a'), (SELECT id FROM live.org WHERE name = 'Ministère B') FROM link
+            """);
+        await site.Fixture.BuildAsync();
+
+        string[] expected = level == "probable" ? ["même libellé"] : [];
+        var over = Assert.Single((await Reads.OrganizationAsync(db, b, 1, default))!.Over);
+        var under = Assert.Single((await Reads.OrganizationAsync(db, a, 1, default))!.Under);
+        var link = Assert.Single(Assert.Single((await Links.ReadAsync(db, b, new(null, null, null), 1, default))!.Groups, g => g.Kind == "autorité").Items).Link;
+        var tie = Assert.Single((await Links.CommonAsync(db, a, b, new(null, null, null), 1, default))!.Direct.Ties);
+        var piece = (await Reads.EvidenceAsync(db, proof, default))!;
+        Assert.Equal((level, level), (link.Level, piece.Proof.Level));
+        Assert.All(new[] { over.Doubts, under.Doubts, link.Doubts, tie.Doubts, piece.Statement!.Doubts }, doubts =>
+        {
+            Assert.Equal(expected, doubts.SelectMany(d => d.Reasons));
+            Assert.All(doubts, d => Assert.Equal(a, d.Id));
+        });
+    }
+
     [Fact]
     public async Task APathTakesTheFewestLinksAndNeverACardLinkedToEverybody()
     {
