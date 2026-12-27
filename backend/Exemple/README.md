@@ -23,6 +23,7 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Répertoire du lobbying : quatre déclarants, dont Engie, avec une fiche d'activité au plus et leurs dépenses déclarées, sans leurs coordonnées. Anthony Escurat y figure, et son passage dans un cabinet est au Journal officiel.
 - Marchés publics : six marchés réels, dont deux de la ville du Cannet présents dans deux éditions et deux obtenus par Engie.
 - Journal officiel : des nominations, et le décret du 10 octobre 2024 sur les attributions du ministre de l'intérieur.
+- Notices : l’équipe de l’Élysée réduite à deux personnes, la biographie d’Emmanuel Macron, celles de Françoise Gatel et de Philippe Tabarot, et un communiqué de Bercy. Sans phrase de naissance ni contact. Sans LLM, l’exemple n’en tire aucune fonction.
 - Associations : neuf lignes du répertoire national, sans les adresses.
 - `records` : les dépôts de comptes d'Engie depuis 2024, tels que le BODACC les rend. Aucune annonce sur ses dirigeants.
 - Comptes des associations : trois dépôts réels.

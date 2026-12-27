@@ -18,6 +18,12 @@ Une déclaration retirée du fichier ne termine pas les fonctions qu'elle attest
 
 Le stock officiel couvre les textes depuis 1990. Les fichiers quotidiens le complètent et corrigent parfois d'anciens actes. Les dates de signature, de publication et d'effet restent distinctes. [Notice JORF](https://echanges.dila.gouv.fr/OPENDATA/JORF/DILA_JORF_Presentation_20170824.pdf)
 
+## Notices et communiqués officiels
+
+Un seul lecteur ouvre l'équipe et les biographies de l'Élysée, les notices des ministres de la Transition écologique et les communiqués de nomination de Bercy. Le LLM relève les fonctions. Chaque valeur doit figurer dans la page, et une date sur la ligne citée.
+
+Une phrase qui parle de naissance est retirée avant la lecture, comme un âge. Le flux de Bercy ne rend que les communiqués que son moteur de recherche trouve : il n'est pas complet. L'équipe de l'Élysée est donnée sans date de début.
+
 ## Sources étudiées
 
 Les lignes suivantes documentent l’accès et les limites observées. Les volumes publiés et les dates de vérification sont sur la page Méthode du site et dans `/api/etat`.

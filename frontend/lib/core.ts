@@ -178,6 +178,9 @@ export const sourceNames: Record<string, string> = {
   "assemblee-questions": "Questions des députés",
   "senat-questions": "Questions des sénateurs",
   jorf: "Journal officiel",
+  biographies: "Équipe et biographies de l’Élysée",
+  "ecologie-biographies": "Notices des ministres de la Transition écologique",
+  "bercy-biographies": "Communiqués de nomination de Bercy",
   rne: "Répertoire national des élus",
 };
 

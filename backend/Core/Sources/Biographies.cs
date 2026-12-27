@@ -216,14 +216,20 @@ internal abstract partial class Biographies : Source
 // L'Élysée : l'équipe du Président et les biographies des présidents de la Ve République.
 internal sealed class BiographiesElysee : Biographies
 {
-    private static readonly string[] Pages = ["la-presidence/cabinet-du-president-de-la-republique-et-services-de-l-elysee", "emmanuel-macron", "francois-hollande", "nicolas-sarkozy",
-        "jacques-chirac", "francois-mitterrand", "valery-giscard-d-estaing", "georges-pompidou", "charles-de-gaulle"];
+    private const string Site = "https://www.elysee.fr", Team = "/la-presidence/cabinet-du-president-de-la-republique-et-services-de-l-elysee";
 
     internal override string Name => "biographies";
     internal override string License => "Licence ouverte · elysee.fr";
 
-    internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) =>
-        Task.FromResult<IReadOnlyList<RemoteFile>>([.. Pages.Select(p => new RemoteFile(p.Split('/')[^1], $"https://www.elysee.fr/{p}"))]);
+    internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
+    {
+        using var page = Parse(await client.GetStringAsync($"{Site}/la-presidence/les-presidents-de-la-republique", token));
+        // Les présidents sont rangés sous l'intitulé de leur République.
+        var presidents = page.QuerySelectorAll("main h2, main h3, main h4, main li a[href]").SkipWhile(e => Clean(e.TextContent) != "Cinquième République").Skip(1)
+            .TakeWhile(e => e.LocalName == "a").Select(a => a.GetAttribute("href")!).ToArray();
+        return presidents.Length == 0 ? throw new InvalidDataException("La page de l'Élysée ne cite plus les présidents de la Ve République.")
+            : [.. presidents.Prepend(Team).Select(path => new RemoteFile(path.Split('/')[^1], Site + path))];
+    }
 
     private protected override IEnumerable<Notice> Open(string content, Edition edition) => [OpenPage(content, edition)];
 }
