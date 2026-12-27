@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { CareerStep, EpisodeRows, Overridden } from "@/components/episodes";
 import { Recusals } from "@/components/recusals";
+import { MeetingsSection } from "@/components/meetings";
 import { ReportError } from "@/components/report";
 import { readPerson, type PersonProps } from "@/lib/person";
-import { isActive, summarize } from "@/lib/core";
+import { isActive, readCore, summarize, type Meetings } from "@/lib/core";
 
 export async function generateMetadata(props: PersonProps) {
   return { title: (await readPerson(props)).name };
@@ -11,6 +12,7 @@ export async function generateMetadata(props: PersonProps) {
 
 export default async function PersonPage(props: PersonProps) {
   const person = await readPerson(props);
+  const meetings = await readCore<Meetings>(`personnes/${person.id}/rencontres?limite=3`);
   const parliament = person.episodes.filter((e) => e.kind === "fonction parlementaire");
   const interests = person.episodes.filter((e) => e.kind === "participation financière");
   const career = person.episodes.filter((e) => !parliament.includes(e) && !interests.includes(e));
@@ -44,6 +46,7 @@ export default async function PersonPage(props: PersonProps) {
             )}
           </section>
         )}
+        {meetings && <MeetingsSection meetings={meetings} kind="personnes" id={person.id} />}
         {person.homonyms.length > 0 && (
           <section className="profile-section" aria-labelledby="homonymes">
             <h2 id="homonymes">Homonymes possibles</h2>

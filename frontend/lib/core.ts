@@ -94,10 +94,17 @@ export type Colleagues = { workplaces: { organization: Reference; mine: Episode[
 export type Year = { year: number | null; count: number; median: number | null };
 // declared et served : les totaux. targets : des catégories de responsables, jamais des personnes.
 export type Registration = {
-  id: string; number: string; since: PartialDate | null; registrants: Reference[]; clients: Reference[]; category: string | null; represents: string | null; subjects: string[];
+  id: string; number: string; since: PartialDate | null; left: string | null; registrants: Reference[]; clients: Reference[]; category: string | null; represents: string | null; subjects: string[];
   measure: string | null; amount: string | null; year: string | null; staff: string | null; fullTime: string | null; url: string; doubts: Doubt[];
 };
 export type Brussels = { registered: Registration[]; served: Registration[]; files: FileRead[] };
+export type Meetings = {
+  name: string; total: number; files: FileRead[];
+  items: {
+    id: string; subject: string; date: PartialDate | null; service: string; place: string | null; guests: Reference[]; others: string[];
+    hosts: { id: string; name: string; office: string | null }[]; doubts: Doubt[];
+  }[];
+};
 export type Lobbies = {
   name: string; declared: number; served: number; years: Year[];
   means: { id: string; from: PartialDate; to: PartialDate; spending: string; staff: string | null; url: string; subjects: { name: string; actions: number }[] }[];
@@ -177,6 +184,7 @@ export const sourceNames: Record<string, string> = {
   "comptes-societes": "Comptes déposés (BODACC)",
   "conseillers-regionaux": "Conseillers régionaux (Répertoire national des élus et région Île-de-France)",
   lobbying: "Répertoire du lobbying (HATVP)",
+  "rencontres-commission": "Rencontres publiées par la Commission européenne",
   "registre-europeen": "Registre de transparence de l’Union européenne",
   "registre-europeen-personnes": "Personnes accréditées au Parlement européen (registre de transparence)",
   "senat-amendements": "Amendements du Sénat",
