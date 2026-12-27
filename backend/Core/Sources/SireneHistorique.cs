@@ -11,9 +11,6 @@ namespace Demotrack.Core.Sources;
 // Le code d'activité n'est pas lu : le passage à la NAF 2025 ne change rien ici.
 internal sealed class SireneHistorique : Source
 {
-    internal const string Renaming = "changement de nom";
-    internal const string Next = "nom_suivant";
-    internal const string Closing = "cessation";
 
     internal override string Name => "sirene-historique";
     internal override string License => "Licence ouverte 2.0 · Insee, base SIRENE";
@@ -62,7 +59,7 @@ internal sealed class SireneHistorique : Source
         {
             var history = company.OrderBy(p => p.From ?? DateTime.MinValue).ToArray();
             if (history[^1] is { State: "C", To: null, Seat: { } seat } last && Day(last.From) is { } closed)
-                yield return new Claim($"cessation:{company.Key}", $"siren {company.Key}, dateDebut {closed}", $"SIREN {company.Key} : cessation le {closed}, siège {seat}", Closing)
+                yield return new Claim($"cessation:{company.Key}", $"siren {company.Key}, dateDebut {closed}", $"SIREN {company.Key} : cessation le {closed}, siège {seat}", Claim.Closing)
                 {
                     Starts = SourceDate.Parse(closed), Attributes = Attributes(("siren", company.Key), ("siret", company.Key + seat))
                 };
@@ -73,9 +70,9 @@ internal sealed class SireneHistorique : Source
                 var (start, end) = (Day(history[first].From), Day(history[i - 1].To));
                 first = i;
                 if (end is not null)
-                    yield return new Claim($"nom:{company.Key}:{end}", $"siren {company.Key}, dateFin {end}", $"SIREN {company.Key} : « {history[i - 1].Name} » jusqu'au {end}, puis « {history[i].Name} »", Renaming)
+                    yield return new Claim($"nom:{company.Key}:{end}", $"siren {company.Key}, dateFin {end}", $"SIREN {company.Key} : « {history[i - 1].Name} » jusqu'au {end}, puis « {history[i].Name} »", Claim.Renaming)
                     {
-                        Title = history[i - 1].Name, Starts = SourceDate.Parse(start), Ends = SourceDate.Parse(end), Attributes = Attributes(("siren", company.Key), (Next, history[i].Name))
+                        Title = history[i - 1].Name, Starts = SourceDate.Parse(start), Ends = SourceDate.Parse(end), Attributes = Attributes(("siren", company.Key), (Claim.NextName, history[i].Name))
                     };
             }
         }

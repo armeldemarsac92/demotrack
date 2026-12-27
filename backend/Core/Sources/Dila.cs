@@ -15,6 +15,7 @@ internal sealed partial class Dila : Source
     private const string Root = "https://echanges.dila.gouv.fr/OPENDATA/RefOrgaAdminEtat/";
     private const string Folder = Root + "FluxAnneeCourante/";
     private const string History = Root + "FluxHistorique/";
+    internal const string Directory = "dila";
     private const string Service = "http://lannuaire.service-public.fr/";
     private static readonly XNamespace Rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
     private static readonly XNamespace Label = "http://www.w3.org/2000/01/rdf-schema#";
@@ -25,7 +26,7 @@ internal sealed partial class Dila : Source
     internal static readonly Identifier Senate = new("dila", "59003280-8fff-4bc0-b5df-a27299c4d588");
     internal static readonly Identifier EuropeanParliament = new("dila", "185285");
 
-    internal override string Name => "dila";
+    internal override string Name => Directory;
     internal override string License => "Licence ouverte 2.0 · Service-Public.gouv.fr / DILA";
     internal override int ReaderVersion => 3;
 

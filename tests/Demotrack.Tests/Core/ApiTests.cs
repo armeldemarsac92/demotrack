@@ -60,6 +60,38 @@ public sealed class ApiTests
         }
     }
 
+    // Un décret ne donne que des noms : la fiche, les liens, le chemin et la pièce le disent tous, avec la raison.
+    [Theory]
+    [InlineData("probable")]
+    [InlineData("établi")]
+    public async Task ALinkBetweenOrganizationsKnownByTheirNameSaysSoEverywhere(string level)
+    {
+        await using var site = await Site.OpenAsync("1;Alix;Fictive;P1;Directrice;Service A;2020\n2;Jean;Exemple;P2;Chef;SERVICE A;2019\n3;Zoé;Test;P3;Cheffe;Ministère B;2019");
+        await using var db = await site.Fixture.Database.Source.OpenConnectionAsync();
+        if (level == "établi")
+            await db.ExecuteAsync("""UPDATE core.org_mention SET identifiers = jsonb_build_array(jsonb_build_object('authority', 'dila', 'value', lower(label)))""");
+        var (proof, a, b) = await db.QuerySingleAsync<(Guid, Guid, Guid)>("""
+            WITH link AS (INSERT INTO core.claim (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, kind, org_id, other_org_id, attributes)
+                SELECT gen_random_uuid(), 'essai', 'lien', 'lien', m.document_id, 'ligne 9', 'Le ministre B a autorité sur le service A.', m.first_seen, m.last_seen, 'autorité', m.id, o.id, '{"publié_le":"2024-01-01","acte":"Décret du 1er janvier 2024","texte":"T1"}'
+                FROM live.org_member k JOIN core.org_mention m ON m.id = k.mention_id AND lower(m.label) = 'service a', core.org_mention o WHERE o.label = 'Ministère B' ORDER BY m.id LIMIT 1 RETURNING id)
+            SELECT link.id, (SELECT id FROM live.org WHERE lower(name) = 'service a'), (SELECT id FROM live.org WHERE name = 'Ministère B') FROM link
+            """);
+        await site.Fixture.BuildAsync();
+
+        string[] expected = level == "probable" ? ["même libellé"] : [];
+        var over = Assert.Single((await OrganizationReads.ReadAsync(db, b, 1, default))!.Over);
+        var under = Assert.Single((await OrganizationReads.ReadAsync(db, a, 1, default))!.Under);
+        var link = Assert.Single(Assert.Single((await Links.ReadAsync(db, b, new(null, null, null), 1, default))!.Groups, g => g.Kind == "autorité").Items).Link;
+        var tie = Assert.Single((await Links.CommonAsync(db, a, b, new(null, null, null), 1, default))!.Direct.Ties);
+        var piece = (await EvidenceReads.ReadAsync(db, proof, default))!;
+        Assert.Equal((level, level), (link.Level, piece.Proof.Level));
+        Assert.All(new[] { over.Doubts, under.Doubts, link.Doubts, tie.Doubts, piece.Statement!.Doubts }, doubts =>
+        {
+            Assert.Equal(expected, doubts.SelectMany(d => d.Reasons));
+            Assert.All(doubts, d => Assert.Equal(a, d.Id));
+        });
+    }
+
     [Fact]
     public async Task APathTakesTheFewestLinksAndNeverACardLinkedToEverybody()
     {
@@ -89,6 +121,36 @@ public sealed class ApiTests
             Assert.All(steps, step => Assert.NotEmpty(step.GetProperty("episodes")[0].GetProperty("proofs").EnumerateArray()));
             return steps.Length == 0 ? [] : [steps[0].GetProperty("from").GetProperty("name").GetString()!, .. steps.Select(step => step.GetProperty("to").GetProperty("name").GetString()!)];
         }
+    }
+
+    // Le registre ne donne qu'un nom : la fiche du ministre dit que ce déport lui est attribué sur ce seul nom.
+    [Theory]
+    [InlineData("probable")]
+    [InlineData("établi")]
+    public async Task ARecusalSaysHowItsMinisterWasFoundAndOpensItsRepeal(string level)
+    {
+        const string suite = "pris en application de l’article 2-1 du décret n° 59-178 du 22 janvier 1959 relatif aux attributions des ministres";
+        const string url = "https://exemple.test/deports";
+        await using var site = await Site.OpenAsync("1;Anne;Fictive;P1;Ministre des solidarités et de la santé;Ministère des solidarités et de la santé;2017");
+        var fixture = site.Fixture;
+        fixture.Web.Pages[url] = $"""
+            <Gouvernement><Ministre><Fonction>ministre des solidarités et de la santé</Fonction><Signataire>Anne FICTIVE</Signataire>
+            <Decret_conflit_2_1><Titre_decret>Décret n° 2017-1088 du 29 mai 2017 {suite}</Titre_decret><Url_decret>https://exemple.test/decret</Url_decret><Contenu_Decret>La ministre ne connaît pas des actes relatifs à un institut.</Contenu_Decret></Decret_conflit_2_1>
+            <Decret_conflit_2_1><Titre_decret>Décret n° 2018-876 du 10 octobre 2018 abrogeant le décret n° 2017-1088 du 29 mai 2017 {suite}</Titre_decret><Url_decret>https://exemple.test/abrogation</Url_decret><Contenu_Decret>Le décret n° 2017-1088 du 29 mai 2017 est abrogé.</Contenu_Decret></Decret_conflit_2_1>
+            </Ministre></Gouvernement>
+            """;
+        var source = new Copy(new Deports(), new("registre", url, new(2026, 12, 1)));
+        Assert.Null(Assert.Single(await fixture.FetchAsync(true, source)).Error);
+        Assert.Null(Assert.Single(await fixture.ReadAsync(source)).Error);
+        await using var db = await fixture.Database.Source.OpenConnectionAsync();
+        await fixture.BuildAsync();
+        await db.ExecuteAsync("UPDATE live.person_member SET level = @level, reasons = ARRAY['même nom'] WHERE source = 'deports'", new { level });
+
+        var id = Assert.Single(await fixture.ReadAsync<Guid>("SELECT id FROM live.person"));
+        var recusal = Assert.Single((await PersonReads.ReadAsync(db, id, default))!.Recusals);
+        Assert.Equal(level == "probable" ? ["même nom"] : [], recusal.Doubts.SelectMany(d => d.Reasons));
+        Assert.Equal(new DateOnly(2018, 10, 10), recusal.End!.On);
+        Assert.Equal([recusal.Repeal], await fixture.ReadAsync<Guid?>("SELECT id FROM core.activity WHERE record_key = '2018-876'"));
     }
 
     [Fact]
@@ -615,7 +677,7 @@ public sealed class ApiTests
         await db.ExecuteAsync("""
             UPDATE live.episode SET starts_on = @starts::date, starts_precision = 'day', ends_on = @ends::date, ends_precision = @precision, last_seen = @seen::date
             """, new { starts, ends, seen, precision });
-        Assert.All((await Reads.PersonAsync(db, await db.ExecuteScalarAsync<Guid>("SELECT id FROM live.person LIMIT 1"), default))!.Episodes, e => Assert.Equal(state, e.State));
+        Assert.All((await PersonReads.ReadAsync(db, await db.ExecuteScalarAsync<Guid>("SELECT id FROM live.person LIMIT 1"), default))!.Episodes, e => Assert.Equal(state, e.State));
     }
 
     private sealed class Site(Fixture fixture, WebApplication server, HttpClient client) : IAsyncDisposable
