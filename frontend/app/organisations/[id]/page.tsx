@@ -7,9 +7,10 @@ import { AccountRows } from "@/components/accounts";
 import { Doubts } from "@/components/doubts";
 import { FilesRead } from "@/components/files";
 import { ContractRows, ContractYears } from "@/components/contracts";
+import { BrusselsSection } from "@/components/brussels";
 import { Clients, LobbyMeans, LobbyRows, LobbyYears } from "@/components/lobbying";
 import { ReportError } from "@/components/report";
-import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Doubt, type Link as ProvenLink, type Contracts, type Lobbies, type Authority, type Organization, type Reference, type Succession, type Accounts } from "@/lib/core";
+import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Doubt, type Link as ProvenLink, type Contracts, type Lobbies, type Authority, type Organization, type Reference, type Succession, type Accounts, type Brussels } from "@/lib/core";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string | string[] }> };
 
@@ -74,10 +75,10 @@ function Authorities({ items, own }: { items: Authority[]; own: string }) {
 export default async function OrganizationPage(props: Props) {
   const { organization, page } = await read(props);
   const { id, name, kind, siren, association, parents, children, formerParents, formerChildren, formerNames, replaces, replacedBy, under, over, listed, episodes, total } = organization;
-  const [declared, served, awarded, won, accounts] = page === 1 ? await Promise.all([
+  const [declared, served, awarded, won, accounts, brussels] = page === 1 ? await Promise.all([
     readCore<Lobbies>(`organismes/${id}/lobbying?limite=3`), readCore<Lobbies>(`organismes/${id}/lobbying?role=client&limite=3`),
     readCore<Contracts>(`organismes/${id}/marches?limite=3`), readCore<Contracts>(`organismes/${id}/marches?role=titulaire&limite=3`),
-    readCore<Accounts>(`organismes/${id}/comptes`),
+    readCore<Accounts>(`organismes/${id}/comptes`), readCore<Brussels>(`organismes/${id}/registre-europeen`),
   ]) : [];
   const current = episodes.filter(isActive);
   const past = episodes.filter((e) => !isActive(e));
@@ -153,6 +154,7 @@ export default async function OrganizationPage(props: Props) {
               </>}
             </section>
           )}
+          {brussels && <BrusselsSection brussels={brussels} />}
           {awarded && won && awarded.awarded + won.won > 0 && (
             <section className="profile-section" aria-labelledby="marches">
               <h2 id="marches">Marchés publics</h2>
