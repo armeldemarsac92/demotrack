@@ -1,0 +1,40 @@
+{
+ "result": {
+  "id": "transparency-register",
+  "distributions": [
+   {
+    "format": {
+     "id": "XML"
+    },
+    "access_url": [
+     "https://data.europa.eu/data-management/store/api/data/sg/01M323JV693WY8VP2989DA0ZR2"
+    ],
+    "title": {
+     "en": "Organisations in Transparency Register - 2026 - JUNE"
+    }
+   },
+   {
+    "format": {
+     "id": "XML"
+    },
+    "access_url": [
+     "https://data.europa.eu/euodp/en/data/storage/f/2023-05-11T111555/Organisations%20in%20Transparency%20Register%20-%202022%20-%20JANUARY.xml"
+    ],
+    "title": {
+     "en": "Organisations in Transparency Register - 2022 - JANUARY"
+    }
+   },
+   {
+    "format": {
+     "id": "XLS"
+    },
+    "access_url": [
+     "https://data.europa.eu/euodp/en/data/storage/f/2023-05-11T111457/Organisations%20in%20Transparency%20Register%20-%202022%20-%20JANUARY.xls"
+    ],
+    "title": {
+     "en": "Organisations in Transparency Register - 2022 - JANUARY"
+    }
+   }
+  ]
+ }
+}

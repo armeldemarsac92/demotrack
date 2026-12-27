@@ -27,7 +27,7 @@ internal static partial class OrgNames
         ["assoc"] = "association", ["asso"] = "association", ["ass"] = "association", ["dept"] = "departement", ["univ"] = "universite"
     };
     private const string FormWords = @"S\.?A\.?S\.?U|S\.?A\.?S|S\.?A\.?R\.?L|S\.?A|S\.?C\.?I|S\.?N\.?C|E\.?U\.?R\.?L|S\.?C\.?P|S\.?E\.?L\.?A\.?R\.?L|SELAS|SCCV|SCEA|GAEC|EARL|SCOP|SCIC|SAEML|SAEM|SEML|SEM|SPLA|SPL|EPIC|GIE|GIP|asso?c?\.?"
-        + "|société anonyme|société par actions simplifiée|société à responsabilité limitée|société civile immobilière|société en nom collectif|société d['’]économie mixte|société publique locale|société|association";
+        + "|société anonyme|société par actions simplifiée|société à responsabilité limitée|société civile immobilière|société en nom collectif|société d['’]économie mixte|société publique locale|société européenne|société|association";
 
     internal static OrgName Read(string label)
     {
@@ -53,6 +53,7 @@ internal static partial class OrgNames
         "sas" or "selas" => nature.StartsWith("57", StringComparison.Ordinal),
         "sarl" or "selarl" => nature.StartsWith("54", StringComparison.Ordinal),
         "sa" or "sem" or "spl" => nature[..2] is "55" or "56",
+        "se" => nature.StartsWith("58", StringComparison.Ordinal),
         "sci" => nature.StartsWith("65", StringComparison.Ordinal),
         "snc" => nature.StartsWith("52", StringComparison.Ordinal),
         "association" => nature.StartsWith("92", StringComparison.Ordinal),
@@ -122,6 +123,7 @@ internal static partial class OrgNames
         "societeennomcollectif" => "snc",
         "societedeconomiemixte" or "seml" or "saem" or "saeml" => "sem",
         "societepubliquelocale" or "spla" => "spl",
+        "societeeuropeenne" => "se",
         var other => other
     };
 
@@ -164,6 +166,7 @@ internal static partial class OrgNames
     [GeneratedRegex(@"\A(?<form>" + FormWords + @")(?![\p{L}\d&'’-])\.?", Loose)]
     private static partial Regex FormFirst();
 
-    [GeneratedRegex(@"(?<![\p{L}\d&'’-])\(?(?<form>" + FormWords + @")\.?\)?\z", Loose)]
+    // « SE », société européenne : en capitales et à la fin seulement, car « se » est aussi un mot.
+    [GeneratedRegex(@"(?<![\p{L}\d&'’-])\(?(?<form>" + FormWords + @"|(?-i:S\.?E))\.?\)?\z", Loose)]
     private static partial Regex FormLast();
 }

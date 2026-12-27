@@ -20,21 +20,28 @@ internal static class Reads
             WHEN e.ends_on IS NOT NULL OR e.last_seen >= b.day - 31 THEN 'en cours' ELSE 'fin inconnue' END
         """;
 
-    private const string Episodes = $"""
+    private const string Held = $"""
+        {Live}.episode e JOIN {Live}.person p ON p.id = e.person_id
+        CROSS JOIN (SELECT (started_at AT TIME ZONE 'Europe/Paris')::date AS day FROM core.build WHERE state = 'publié') b
+        CROSS JOIN LATERAL (SELECT {State} AS state OFFSET 0) s
+        """;
+
+    // filter choisit et range les épisodes. Le reste n'est lu que pour ceux qui sont montrés.
+    private static string Episodes(string filter) => $"""
         SELECT e.id, e.kind, e.title, e.person_id AS personId, p.name AS person, e.org_id AS orgId, o.name AS org, w.to_id AS employerId, q.name AS employer,
             e.starts_raw AS startsRaw, e.starts_on AS startsOn, e.starts_precision AS startsPrecision,
             e.ends_raw AS endsRaw, e.ends_on AS endsOn, e.ends_precision AS endsPrecision,
             s.state, e.first_seen AS firstSeen, e.last_seen AS seenOn, e.level
-        FROM {Live}.episode e JOIN {Live}.person p ON p.id = e.person_id LEFT JOIN {Live}.org o ON o.id = e.org_id
+        FROM unnest(ARRAY(SELECT e.id FROM {Held} {filter})) WITH ORDINALITY c (id, rank) JOIN ({Held}) ON e.id = c.id
+        LEFT JOIN {Live}.org o ON o.id = e.org_id
         LEFT JOIN {Live}.edge w ON w.episode_id = e.id AND w.kind = 'travaille pour' LEFT JOIN {Live}.person q ON q.id = w.to_id
-        CROSS JOIN (SELECT (started_at AT TIME ZONE 'Europe/Paris')::date AS day FROM core.build WHERE state = 'publié') b
-        CROSS JOIN LATERAL (SELECT {State} AS state OFFSET 0) s
+        ORDER BY c.rank
         """;
 
     internal const string Proofs = $"""
         SELECT v.episode_id AS episodeId, d.url AS file, d.sha256, v.claim_id AS id, v.source, coalesce(v.page, d.url) AS url,
             v.page IS NOT NULL AS exact, d.license, d.published_on AS editionOn, (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn,
-            v.locator, v.excerpt, v.proves, v.level, m.reasons, n.level AS orgLevel, n.reasons AS orgReasons
+            v.locator, v.excerpt, v.proves, v.level, m.reasons, n.level AS orgLevel, n.reasons AS orgReasons, c.attributes->>'{Sources.JorfSituations.Name}' AS situation, coalesce(c.attributes->>'mesure' = '{Sources.JorfCited.Kind}', false) AS delegated
         FROM {Live}.episode_evidence v JOIN core.document d ON d.id = v.document_id
         LEFT JOIN core.claim c ON c.id = v.claim_id LEFT JOIN {Live}.person_member m ON v.level = 'probable' AND m.mention_id = c.person_id
         LEFT JOIN {Live}.org_member n ON n.mention_id = c.org_id
@@ -45,7 +52,7 @@ internal static class Reads
         Guid? EmployerId, string? Employer, string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision,
         string? EndsRaw, DateOnly? EndsOn, string? EndsPrecision, string State, DateOnly FirstSeen, DateOnly SeenOn, string Level);
     internal sealed record ProofRow(Guid EpisodeId, string File, string Sha256, Guid Id, string Source, string Url, bool Exact, string License, DateOnly? EditionOn,
-        DateOnly CheckedOn, string Locator, string Excerpt, Array Proves, string Level, Array? Reasons, string? OrgLevel, Array? OrgReasons)
+        DateOnly CheckedOn, string Locator, string Excerpt, Array Proves, string Level, Array? Reasons, string? OrgLevel, Array? OrgReasons, string? Situation, bool Delegated)
     {
         internal ProofShown Shown => new(Id, Source, Url, Exact, License, EditionOn, CheckedOn, Locator, Excerpt, (string[])Proves, Level)
         {
@@ -67,7 +74,7 @@ internal static class Reads
 
     internal static async Task<EpisodeShown[]> EpisodesAsync(NpgsqlConnection db, string filter, object parameters, CancellationToken token)
     {
-        var rows = (await db.QueryAsync<EpisodeRow>(new CommandDefinition($"{Episodes} {filter}", parameters, cancellationToken: token))).ToArray();
+        var rows = (await db.QueryAsync<EpisodeRow>(new CommandDefinition(Episodes(filter), parameters, cancellationToken: token))).ToArray();
         var proofs = (await db.QueryAsync<ProofRow>(new CommandDefinition($"{Proofs} WHERE v.episode_id = ANY (@ids) ORDER BY v.source, d.published_on DESC NULLS LAST, v.claim_id",
             new { ids = rows.Select(r => r.Id).ToArray() }, cancellationToken: token))).ToLookup(p => p.EpisodeId);
         return [.. rows.Select(r => new EpisodeShown(r.Id, r.Kind, r.Title, new(r.PersonId, r.Person), Refer(r.OrgId, r.Org), Refer(r.EmployerId, r.Employer),
@@ -75,7 +82,9 @@ internal static class Reads
             r.FirstSeen, r.SeenOn, r.Level, [.. proofs[r.Id].Select(p => p.Shown)])
             {
                 // Une seule pièce qui l'identifie suffit à l'établir.
-                OrganizationReasons = proofs[r.Id].Any(p => p.OrgLevel == "établi") ? null : (string[]?)proofs[r.Id].FirstOrDefault(p => p.OrgLevel is not null)?.OrgReasons
+                OrganizationReasons = proofs[r.Id].Any(p => p.OrgLevel == "établi") ? null : (string[]?)proofs[r.Id].FirstOrDefault(p => p.OrgLevel is not null)?.OrgReasons,
+                // Aucune nomination connue : seule une délégation montre la personne à ce poste.
+                Situations = proofs[r.Id].Any() && proofs[r.Id].All(p => p.Delegated) ? ["connu par une délégation de signature"] : [.. proofs[r.Id].Select(p => p.Situation).OfType<string>().Distinct()]
             })];
     }
 

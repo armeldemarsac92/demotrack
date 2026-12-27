@@ -28,6 +28,8 @@ internal sealed record EpisodeShown(Guid Id, string Kind, string Title, Referenc
 {
     // Pourquoi l'organisme cité est rattaché à cette fiche, quand ce n'est que probable : souvent son seul nom.
     public string[]? OrganizationReasons { get; init; }
+    // Disponibilité, détachement, réintégration, maintien, intérim ou retraite, d'après les actes.
+    public string[] Situations { get; init; } = [];
 }
 
 internal sealed record MatchShown(string Source, string Name, string Level, string[] Reasons);

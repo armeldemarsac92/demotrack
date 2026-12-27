@@ -75,6 +75,16 @@ public sealed class JorfReadingTests
         Assert.Equal(kept ? title : null, Assert.Single(Check(["Alix Fictif", "Sont nommés au conseil d'administration, membres titulaires du conseil d'administration :", "Mmes Fictives, directrices générales adjointes."],
             ("nom", "Fictif"), ("fonction", title))).Title);
 
+    // Le modèle a écrit ces noms avec un N grec et un Ç cyrillique (#714).
+    [Theory]
+    [InlineData("CARE\u039DCO", "Jean-Fran\u04ABois", "CARENCO")]
+    [InlineData("CARE\u039DTO", "Jean-Fran\u04ABois", null)]
+    public void ALetterOfAnotherAlphabetIsReadInTheText(string family, string given, string? kept)
+    {
+        var measure = Assert.Single(Check(["M. Jean-François CARENCO, chargé des outre-mer."], ("nom", family), ("prenoms", given), ("fonction", "chargé des outre-mer")));
+        Assert.Equal((kept, "Jean-François"), (measure.Family, measure.Given));
+    }
+
     [Fact]
     public void ANameAbsentFromTheArticleIsErased() =>
         Assert.False(Assert.Single(Check(["Est nommé préfet :", "M. Alix Fictif."], ("nom", "Exemple"), ("fonction", "préfet"))).Complete);

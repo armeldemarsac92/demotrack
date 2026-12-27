@@ -101,11 +101,19 @@ internal static partial class JorfReading
             bool Names(int at) => Value("nom") is { } name && Plain(lines[at]) is var text && Holds(text, Plain(name)) && (Value("prenoms") is not { } given || Holds(text, Plain(given)));
             // « MM. » donne « M. » pour chacun.
             string? Civility() => Value("civilite") is { } value && whole.Contains(Plain(value), StringComparison.Ordinal) ? item.GetProperty("civilite").GetString()!.Trim(' ', ',', ';') : null;
-            string? Value(string name) => item.GetProperty(name).GetString()?.Trim(' ', ',', ';', '.') is { Length: > 0 } value ? value : null;
-            string? Text(string name, string within) => Value(name) is { } value && Holds(within, Plain(value)) ? item.GetProperty(name).GetString()!.Trim(' ', ',', ';') : null;
-            string? Said(string name, int passages) => Value(name) is { } value && Passages(Agreed(value).Split(' '), agreed) <= passages ? item.GetProperty(name).GetString()!.Trim(' ', ',', ';') : null;
+            string? Raw(string name) => item.GetProperty(name).GetString() is { } value ? AsWritten(value, lines) : null;
+            string? Value(string name) => Raw(name)?.Trim(' ', ',', ';', '.') is { Length: > 0 } value ? value : null;
+            string? Text(string name, string within) => Value(name) is { } value && Holds(within, Plain(value)) ? Raw(name)!.Trim(' ', ',', ';') : null;
+            string? Said(string name, int passages) => Value(name) is { } value && Passages(Agreed(value).Split(' '), agreed) <= passages ? Raw(name)!.Trim(' ', ',', ';') : null;
         }
     }
+
+    // Le modèle prend parfois une lettre à un autre alphabet : « FRANҪOIS » avec un Ç cyrillique. Le texte dit laquelle c'est.
+    private static string AsWritten(string value, IReadOnlyList<string> lines) => !Foreign().IsMatch(value) ? value
+        : lines.Select(line => Regex.Match(line, Foreign().Replace(Regex.Escape(value), @"\p{L}"), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)).FirstOrDefault(m => m.Success)?.Value ?? value;
+
+    [GeneratedRegex(@"[\p{IsGreek}\p{IsCyrillic}]")]
+    private static partial Regex Foreign();
 
     // Des mots entiers : « Amour » ne se lit pas dans « Amoura », ni « 1 mai » dans « 11 mai ».
     private static bool Holds(string text, string value)
