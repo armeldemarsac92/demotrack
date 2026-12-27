@@ -44,6 +44,10 @@ internal static class Speeches
         }
     }
 
+    // Une séance de questions traite un sujet par question : un ministre y répond à plusieurs.
+    internal static (string Topic, string Subject, string? Part) Asked(string topic, string subject, string? part, string? place) =>
+        part is not null && subject.StartsWith("Questions ", StringComparison.Ordinal) ? ($"{topic}-{place}", part, subject) : (topic, subject, part);
+
     internal static string Clean(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 }
 
@@ -105,9 +109,7 @@ internal sealed class InterventionsAssemblee : Source
             if ((topics.GetValueOrDefault(topic) ?? parts.LastOrDefault().Title) is not { } subject)
                 continue;
             var part = parts.FirstOrDefault(p => p.Title != subject);
-            // Une séance de questions traite un sujet par question : un ministre y répond à plusieurs.
-            if (subject.StartsWith("Questions ", StringComparison.Ordinal) && part.Title is not null)
-                (topic, subject, part.Title) = ($"{topic}-{part.Id}", part.Title, subject);
+            (topic, subject, part.Title) = Speeches.Asked(topic, subject, part.Title, part.Id);
             // « M. Antoine Valentin (UDR) » : le groupe suit le nom.
             var (given, family) = Jorf.Split(name.Split(" (")[0]);
             yield return new(topic, subject, part.Title, actor, civility, given, family, Named(speaker.Element(Space + "qualite")), Named(turn.Element(Space + "texte")) ?? "", $"{page}#{anchor}");

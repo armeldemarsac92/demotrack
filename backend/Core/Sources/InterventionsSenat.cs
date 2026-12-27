@@ -87,7 +87,7 @@ internal sealed class InterventionsSenat : Source
 
     private static IEnumerable<Speech> ReadSpeeches(IDocument document, string page)
     {
-        var (topic, subject, part) = ("", (string?)null, (string?)null);
+        var (topic, subject, part, place) = ("", (string?)null, (string?)null, (string?)null);
         foreach (var element in document.All)
             switch (element.LocalName)
             {
@@ -97,7 +97,8 @@ internal sealed class InterventionsSenat : Source
                         (topic, subject, part) = (element.GetAttribute("parid") ?? "", Speeches.Clean(title), null);
                     break;
                 case "cri:titres2" or "cri:titres3":
-                    part = Speeches.Clean(element.TextContent) is { Length: > 0 and <= 200 } heading ? heading : part;
+                    if (Speeches.Clean(element.TextContent) is { Length: > 0 and <= 200 } heading)
+                        (part, place) = (heading, element.GetAttribute("parid"));
                     break;
                 case "cri:intervenant":
                     var quality = Speeches.Clean(element.GetAttribute("qua") ?? "");
@@ -105,7 +106,8 @@ internal sealed class InterventionsSenat : Source
                         || element.GetAttribute("parid") is not ['p', 'a', 'r', '_', .. var paragraph] || element.GetAttribute("nom") is not { Length: > 0 } name)
                         break;
                     var (given, family) = Jorf.Split(Speeches.Clean(name));
-                    yield return new(topic, subject, part, speaker, element.GetAttribute("civ") ?? "", given, family, quality.Length == 0 ? null : quality, Said(element), $"{page}#int{paragraph}");
+                    var (about, matter, within) = Speeches.Asked(topic, subject, part, place);
+                    yield return new(about, matter, within, speaker, element.GetAttribute("civ") ?? "", given, family, quality.Length == 0 ? null : quality, Said(element), $"{page}#int{paragraph}");
                     break;
             }
     }

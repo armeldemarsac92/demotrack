@@ -65,6 +65,19 @@ public sealed class InterventionsTests
         Assert.Equal(new Identifier("senat", "19593H"), rows.OfType<PersonMention>().Single().Identifiers.Single());
     }
 
+    [Fact]
+    public void AMinisterAnswersEachQuestionOfTheSenateOnItsOwnSubject()
+    {
+        string Answer(string paragraph) => $"""<cri:intervenant parid="{paragraph}" mat="19265T" nom="Anne ESSAI" civ="Mme" qua="ministre"><p>{Long}</p></cri:intervenant>""";
+        var sitting = $"""
+            <cri:titreS1 parid="par_2" libelle="Questions orales"></cri:titreS1>
+            <cri:titreS2 parid="par_3"><p>prix du lait</p></cri:titreS2>{Answer("par_4")}<cri:titreS2 parid="par_5"><p>fermeture d'une école</p></cri:titreS2>{Answer("par_6")}
+            """;
+        var rows = new InterventionsSenat().Read(new MemoryStream(Encoding.Latin1.GetBytes(sitting)), new("20261216", "", new(2026, 12, 16))).ToArray();
+        Assert.Equal(["prix du lait", "fermeture d'une école"], rows.OfType<Activity>().Select(a => a.Title));
+        Assert.All(rows.OfType<Activity>(), a => Assert.Equal("Questions orales", a.Details["partie"]));
+    }
+
     // L'archive du Sénat fait 550 Mo : une séance en est tirée sans la télécharger en entier.
     [Fact]
     public async Task ASittingIsTakenOutOfTheArchive()
