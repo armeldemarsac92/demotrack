@@ -21,7 +21,7 @@ const uses: Record<string, string> = {
   "sirene-historique": "Les anciens noms des organismes et les sociétés reprises par une autre, aux dates du répertoire SIRENE. Elles s’écartent parfois de la date officielle.",
   communes: "Le numéro officiel des communes, leurs fusions depuis 1943 et leurs intercommunalités.",
   operateurs: "Les opérateurs de l’État, leur programme budgétaire et le ministère qui le porte.",
-  bodacc: "Les dirigeants publiés par les entreprises, pour confirmer une fonction déclarée.",
+  bodacc: "Les dirigeants publiés par les entreprises. Ils confirment une fonction déclarée, ou ajoutent un mandat à une personne déjà liée à la société.",
   hatvp: "Les mandats, activités et employeurs que les responsables publics déclarent.",
   "assemblee-scrutins": "Les scrutins publics depuis juillet 2012, avec la position de chaque député nommé. Jusqu’en 2016, une partie des scrutins ne nomme que les députés en désaccord avec leur groupe.",
   "assemblee-dossiers": "Les textes de loi depuis juin 2017, de leur dépôt à leur promulgation, dans les deux chambres, avec leurs rapporteurs. Les réunions et les séances ne sont pas reprises. Le fichier lu est celui de l’Assemblée : environ 85 textes déposés au Sénat depuis 2017 n’y figurent pas.",

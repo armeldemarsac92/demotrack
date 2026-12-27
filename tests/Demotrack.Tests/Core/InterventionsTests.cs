@@ -35,6 +35,17 @@ public sealed class InterventionsTests
         Assert.Equal((Speeches.Speaker, "rapporteur"), (rows.OfType<Participation>().Single().Role, rows.OfType<Participation>().Single().Value));
     }
 
+    // La qualité d'un orateur est parfois écrite dans une seconde entrée. Deux vrais orateurs restent sans réponse.
+    [Theory]
+    [InlineData("PA2", "suppléante de la rapporteure", 1)]
+    [InlineData("PA3", "", 0)]
+    [InlineData("PA2", "M. Paul Fictif", 0)]
+    public void ASecondEntryOfTheSameSpeakerDoesNotHideTheSpeech(string id, string name, int read)
+    {
+        var turn = Turn("1", "101", "PA2", "Mme Anne Essai", Long).Replace("</orateurs>", $"<orateur><nom>{name}</nom><id>{id[2..]}</id></orateur></orateurs>").Replace("</nom><qualite>", "</nom><id>2</id><qualite>");
+        Assert.Equal(read, ReadAssembly($"""<point id_syceron="10"><texte>Simplification</texte>{turn}</point>""").OfType<Activity>().Count());
+    }
+
     [Fact]
     public void AMinisterAnswersEachQuestionOnItsOwnSubject()
     {

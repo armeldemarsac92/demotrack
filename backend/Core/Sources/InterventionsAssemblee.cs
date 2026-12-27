@@ -58,7 +58,7 @@ internal sealed class InterventionsAssemblee : Source
 
     internal override string Name => "assemblee-interventions";
     internal override string License => "Licence ouverte · Assemblée nationale";
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 2;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) =>
         Task.FromResult<IReadOnlyList<RemoteFile>>([.. new[] { "17", "16", "15" }.Select(l =>
@@ -98,8 +98,9 @@ internal sealed class InterventionsAssemblee : Source
             .ToDictionary(g => g.Key, g => Named(g.First().Element(Space + "titreStruct")?.Element(Space + "intitule")));
         foreach (var turn in report.Descendants(Space + "paragraphe"))
         {
-            // Deux orateurs dans un paragraphe : l'attribut ne dit pas qui parle.
-            if (turn.Elements(Space + "orateurs").Elements(Space + "orateur").ToArray() is not [var speaker] || turn.Attribute("id_acteur")?.Value is not ['P', 'A', ..] actor
+            // Deux orateurs dans un paragraphe : l'attribut ne dit pas qui parle. La qualité d'un seul orateur est parfois écrite dans une seconde entrée, à son numéro.
+            var entries = turn.Elements(Space + "orateurs").Elements(Space + "orateur").ToArray();
+            if (entries.DistinctBy(e => e.Element(Space + "id")?.Value).Count() != 1 || entries.Where(e => Named(e.Element(Space + "nom"))?.StartsWith('M') == true).ToArray() is not [var speaker] || turn.Attribute("id_acteur")?.Value is not ['P', 'A', ..] actor
                 || turn.Attribute("id_syceron")?.Value is not { } anchor || Named(speaker.Element(Space + "nom"))?.Split(' ', 2) is not [("M." or "Mme" or "Mlle") and var civility, var name]
                 || name is "le président" or "la présidente")
                 continue;
