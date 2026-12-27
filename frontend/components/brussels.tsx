@@ -78,7 +78,7 @@ function Registrations({ items, served }: { items: Brussels["registered"]; serve
       {items.map((item) => (
         <li key={item.id}>
           {served && <h4>{names(item.registrants, item.doubts)}</h4>}
-          {item.left && <p><span className="tag">Sorti du registre</span> Dernière édition où figure cet inscrit : {showDay(item.left)}.</p>}
+          {item.left && <p><span className="tag">Absent de la dernière édition</span> Vu pour la dernière fois au registre le {showDay(item.left)}. Aucune pièce ne dit quand l’inscription a pris fin.</p>}
           {item.category && <p>{say(item.category)}. {item.represents && `${say(item.represents)}.`}</p>}
           {item.measure && item.amount && <p>{item.measure[0].toUpperCase() + item.measure.slice(1)}{item.measure === "budget" ? " total" : " de lobbying"}{item.year && ` en ${item.year}`} : <strong>{amount(item.amount)}</strong></p>}
           {item.staff && <p>{count(item.staff)} personne{Number(item.staff) >= 2 && "s"} chargée{Number(item.staff) >= 2 && "s"} de ces activités{item.fullTime && `, soit ${count(item.fullTime)} en équivalent temps plein`}.</p>}

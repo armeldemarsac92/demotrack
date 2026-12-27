@@ -8,7 +8,7 @@ namespace Demotrack.Core.Api;
 // Amount : une tranche ou un montant, tel que déclaré. Measure : dépenses, recettes ou budget, selon ce que l'inscrit représente.
 internal sealed record RegisteredShown(Guid Id, string Number, DateShown? Since, DateOnly? Left, Reference[] Registrants, Reference[] Clients, string? Category, string? Represents, string[] Subjects,
     string? Measure, string? Amount, string? Year, string? Staff, string? FullTime, string Url, Doubt[] Doubts);
-// Left : la dernière édition où figure un inscrit qui n'est plus au registre.
+// Left : la dernière édition où figure un inscrit absent de la plus récente. Aucune pièce n'atteste sa sortie.
 // Registered : l'organisme est inscrit. Served : un inscrit français le déclare comme client.
 internal sealed record BrusselsShown(RegisteredShown[] Registered, RegisteredShown[] Served, FileRead[] Files);
 

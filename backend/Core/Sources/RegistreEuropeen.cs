@@ -25,7 +25,7 @@ internal class RegistreEuropeen : Source
     internal override TimeSpan Every => TimeSpan.FromDays(7);
     internal override int ReaderVersion => 3;
 
-    // L'édition du jour, et celles de janvier et de juin : un organisme sorti du registre n'est plus que dans celles-là.
+    // L'édition du jour, et celles de janvier et de juin : un organisme absent de la dernière n'est que dans celles-là.
     internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
     {
         await using var catalogue = await client.GetStreamAsync(new Uri("https://data.europa.eu/api/hub/search/datasets/transparency-register"), token);
