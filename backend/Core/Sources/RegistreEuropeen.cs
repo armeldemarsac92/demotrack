@@ -114,11 +114,12 @@ internal class RegistreEuropeen : Source
     protected static IEnumerable<XElement> Elements(Stream content, string name)
     {
         using var text = new StreamReader(content, Encoding.UTF8, leaveOpen: true);
-        if (text.ReadLine()?.StartsWith("<?xml", StringComparison.Ordinal) != true)
+        // L'édition de juin 2024 n'a pas cette ligne : c'est la racine qui est passée, et la lecture s'arrête avant sa fin.
+        if (text.ReadLine() is not { } first || !first.StartsWith("<?xml", StringComparison.Ordinal) && !first.StartsWith("<ListOfIRPublicDetail", StringComparison.Ordinal))
             throw new InvalidDataException("Le registre européen a changé de forme.");
-        using var xml = XmlReader.Create(text, new() { CheckCharacters = false, IgnoreWhitespace = true });
+        using var xml = XmlReader.Create(text, new() { CheckCharacters = false, IgnoreWhitespace = true, ConformanceLevel = ConformanceLevel.Fragment });
         xml.MoveToContent();
-        while (!xml.EOF)
+        while (!xml.EOF && !(xml.NodeType == XmlNodeType.EndElement && xml.LocalName == "resultList"))
             if (xml.NodeType == XmlNodeType.Element && xml.LocalName == name)
                 yield return (XElement)XNode.ReadFrom(xml);
             else

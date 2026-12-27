@@ -14,6 +14,16 @@ public sealed class RegistreEuropeenTests
     private static string Code(string label) => Rows.OfType<Participation>().Single(p => p.Role == RegistreEuropeen.Registrant && p.Org!.Label == label).Activity.Key;
     private static Activity Entry(string label) => Rows.OfType<Activity>().Single(a => a.Key == Code(label));
 
+    [Fact]
+    public void AnEditionWithoutItsFirstLineReadsTheSame()
+    {
+        var whole = Extrait.Bytes("registre-europeen.xml");
+        var cut = whole[(Array.IndexOf(whole, (byte)'\n') + 1)..];
+        Assert.Equal(new DateOnly(2026, 12, 26), new RegistreEuropeen().PublishedOn(new MemoryStream(cut)));
+        Assert.Equal(Rows.Length, new RegistreEuropeen().Read(new MemoryStream(cut), new("e", "https://exemple.test", new(2024, 6, 30))).Count());
+        Assert.Throws<InvalidDataException>(() => new RegistreEuropeen().PublishedOn(new MemoryStream("<html>"u8.ToArray())));
+    }
+
     // Les titres sont ceux du catalogue européen. Avant juin 2022, le fichier avait une autre forme.
     [Theory]
     [InlineData("Organisations in Transparency Register - 2026 - JANUARY.", true)]
