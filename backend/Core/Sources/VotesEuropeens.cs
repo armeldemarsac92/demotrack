@@ -43,7 +43,7 @@ internal sealed class TextesEuropeens : Source
     }
 }
 
-// Les séances plénières du Parlement européen : présents, excusés et votes par appel nominal depuis juillet 2019.
+// Les séances plénières du Parlement européen : présents, excusés et votes par appel nominal depuis janvier 2019.
 // Seuls les élus de France sont nommés. Le décompte, lui, porte sur tous les votants.
 internal sealed partial class VotesEuropeens : Source
 {

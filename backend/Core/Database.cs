@@ -28,8 +28,8 @@ internal static class Database
         await using var transaction = await connection.BeginTransactionAsync(token);
         await connection.ExecuteAsync(new CommandDefinition(Parts[0], transaction: transaction, cancellationToken: token));
         // Une base plus ancienne n'a pas cette colonne. La demande bloquerait les lectures en cours : elle n'est faite qu'une fois.
-        if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition("SELECT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'core.activity'::regclass AND attname = 'until_build')",
-            transaction: transaction, cancellationToken: token)))
+        if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+            "SELECT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'core.activity'::regclass AND attname = 'until_build')", transaction: transaction, cancellationToken: token)))
             await connection.ExecuteAsync(new CommandDefinition("""
                 ALTER TABLE core.activity ADD COLUMN IF NOT EXISTS since_build bigint NOT NULL DEFAULT 0, ADD until_build bigint;
                 ALTER TABLE core.participation ADD COLUMN IF NOT EXISTS since_build bigint NOT NULL DEFAULT 0, ADD until_build bigint
@@ -43,19 +43,43 @@ internal static class Database
             SELECT n.nspname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 'edge' AND n.nspname IN ('live', 'previous')
                 AND to_regclass(n.nspname || '.role_held') IS NULL
             """, transaction: transaction, cancellationToken: token)))
-            await connection.ExecuteAsync(new CommandDefinition(
-                $"ALTER TABLE {schema}.edge ADD COLUMN IF NOT EXISTS activity_id uuid, ADD COLUMN IF NOT EXISTS recent uuid[], ADD COLUMN IF NOT EXISTS shared integer, ADD COLUMN IF NOT EXISTS from_roles text[], ADD COLUMN IF NOT EXISTS to_roles text[], ADD COLUMN IF NOT EXISTS level text, ADD COLUMN IF NOT EXISTS from_crowded boolean NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS to_crowded boolean NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS counts integer[], ADD COLUMN IF NOT EXISTS years integer[] NOT NULL DEFAULT '{{}}'; UPDATE {schema}.edge SET recent = coalesce(recent, ARRAY[activity_id]), counts = ARRAY[shared], years = ARRAY[0] WHERE activity_id IS NOT NULL AND counts IS NULL; ALTER TABLE {schema}.episode ADD COLUMN IF NOT EXISTS years integer[] NOT NULL DEFAULT '{{}}'; SET LOCAL search_path TO {schema}; {RolesTable} SET LOCAL search_path TO DEFAULT; {Edges.Crowds(schema)}; DROP TABLE crowd", transaction: transaction, cancellationToken: token));
+            await connection.ExecuteAsync(new CommandDefinition($"""
+                ALTER TABLE {schema}.edge ADD COLUMN IF NOT EXISTS activity_id uuid, ADD COLUMN IF NOT EXISTS recent uuid[], ADD COLUMN IF NOT EXISTS shared integer,
+                    ADD COLUMN IF NOT EXISTS from_roles text[], ADD COLUMN IF NOT EXISTS to_roles text[], ADD COLUMN IF NOT EXISTS level text,
+                    ADD COLUMN IF NOT EXISTS from_crowded boolean NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS to_crowded boolean NOT NULL DEFAULT false,
+                    ADD COLUMN IF NOT EXISTS counts integer[], ADD COLUMN IF NOT EXISTS years integer[] NOT NULL DEFAULT ARRAY[]::integer[];
+                UPDATE {schema}.edge SET recent = coalesce(recent, ARRAY[activity_id]), counts = ARRAY[shared], years = ARRAY[0] WHERE activity_id IS NOT NULL AND counts IS NULL;
+                ALTER TABLE {schema}.episode ADD COLUMN IF NOT EXISTS years integer[] NOT NULL DEFAULT ARRAY[]::integer[];
+                SET LOCAL search_path TO {schema};
+                {RolesTable}
+                SET LOCAL search_path TO DEFAULT;
+                {Edges.Crowds(schema)}
+                DROP TABLE crowd
+                """, transaction: transaction, cancellationToken: token));
         // Une fiche se lit et une pièce se retire avant le prochain calcul : le secteur d'une ancienne version attend, sans niveau ni pièce.
         foreach (var schema in await connection.QueryAsync<string>(new CommandDefinition("""
             SELECT n.nspname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 'org' AND n.nspname IN ('live', 'previous')
                 AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = c.oid AND attname = 'sector_proof')
             """, transaction: transaction, cancellationToken: token)))
-            await connection.ExecuteAsync(new CommandDefinition($"ALTER TABLE {schema}.org ADD sector_level text, ADD sector_reason text, ADD sector_proof uuid; UPDATE {schema}.org SET sector = NULL",
-                transaction: transaction, cancellationToken: token));
+            await connection.ExecuteAsync(new CommandDefinition($"""
+                ALTER TABLE {schema}.org ADD sector_level text, ADD sector_reason text, ADD sector_proof uuid;
+                UPDATE {schema}.org SET sector = NULL
+                """, transaction: transaction, cancellationToken: token));
+        // Une fiche montre les noms de ses mentions : une ancienne version les reprend des mentions elles-mêmes.
+        foreach (var schema in await connection.QueryAsync<string>(new CommandDefinition("""
+            SELECT n.nspname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 'org_member' AND n.nspname IN ('live', 'previous')
+                AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = c.oid AND attname = 'label')
+            """, transaction: transaction, cancellationToken: token)))
+            await connection.ExecuteAsync(new CommandDefinition($"""
+                ALTER TABLE {schema}.org_member ADD label text;
+                UPDATE {schema}.org_member k SET label = coalesce((SELECT label FROM core.org_mention WHERE id = k.mention_id), '');
+                ALTER TABLE {schema}.org_member ALTER label SET NOT NULL
+                """, transaction: transaction, commandTimeout: 0, cancellationToken: token));
         await transaction.CommitAsync(token);
     }
 
-    private static string RolesTable => Parts[1][Parts[1].IndexOf("CREATE TABLE role_held", StringComparison.Ordinal)..Parts[1].IndexOf("CREATE TABLE search_entry", StringComparison.Ordinal)];
+    private static string RolesTable => Parts[1][Table("role_held")..Table("search_entry")];
+    private static int Table(string name) => Parts[1].IndexOf($"CREATE TABLE {name}", StringComparison.Ordinal);
 
     internal static Task CreateRebuiltAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema,
         CancellationToken token)
