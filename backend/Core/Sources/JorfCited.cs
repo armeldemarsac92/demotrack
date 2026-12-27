@@ -17,7 +17,7 @@ internal static partial class JorfCited
 
     // Une ligne par texte et par personne citée, à côté des rectificatifs.
     internal const string Asking = """
-        SELECT DISTINCT t || '|' || given_names || '|' || family_name FROM core.person_mention, regexp_split_to_table(attributes->>'textes_cités', ' ') t WHERE attributes ? 'textes_cités'
+        SELECT DISTINCT t || '|' || given_names || '|' || family_name FROM core.person_mention, regexp_split_to_table(attributes->>'textes_cités', ' ') t WHERE attributes ? 'textes_cités' AND t LIKE 'JORFTEXT%'
         """;
 
     internal static ILookup<string, Cited> Load(IEnumerable<string> kept) => kept.Order(StringComparer.Ordinal).Select(k => k.Split('|')).ToLookup(k => k[0], k => new Cited(k[1], k[2]));

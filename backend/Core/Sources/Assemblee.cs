@@ -15,7 +15,7 @@ internal sealed class Assemblee : Source
 
     internal override string Name => "assemblee";
     internal override string License => "Licence ouverte · Assemblée nationale";
-    internal override int ReaderVersion => 6;
+    internal override int ReaderVersion => 7;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) =>
         Task.FromResult<IReadOnlyList<RemoteFile>>(
@@ -112,7 +112,9 @@ internal sealed class Assemblee : Source
             Identifiers = [new("assemblee", id), .. string.IsNullOrEmpty(page) ? (Identifier[])[] : [new("hatvp:page", page)]],
             Attributes = Attributes(("profession", Child(actor, "profession") is { } profession ? Text(profession, "libelleCourant") : null),
                 // Seuls les députés, actuels ou anciens, ont une page.
-                ("page", Each(Child(actor, "mandats", "mandat"), "").Any(m => Text(m.Item1, "typeOrgane") == "ASSEMBLEE") ? $"https://www.assemblee-nationale.fr/dyn/deputes/{id}" : null))
+                ("page", Each(Child(actor, "mandats", "mandat"), "").Any(m => Text(m.Item1, "typeOrgane") == "ASSEMBLEE") ? $"https://www.assemblee-nationale.fr/dyn/deputes/{id}" : null),
+                // Un ministre l'est depuis la date du décret qui le nomme.
+                ("textes_cités", string.Join(' ', Each(Child(actor, "mandats", "mandat"), "").Where(m => Text(m.Item1, "typeOrgane") == "MINISTERE").Select(m => Text(m.Item1, "dateDebut")).OfType<string>().Distinct().Order(StringComparer.Ordinal).Select(JorfRows.GovernmentOf))))
         };
         yield return person;
 

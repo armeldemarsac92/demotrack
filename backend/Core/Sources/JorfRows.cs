@@ -41,7 +41,7 @@ internal static partial class JorfRows
             // Le numéro de texte et le NOR décrivent l'acte, jamais la personne.
             var person = new PersonMention(key, locator, excerpt, name, measure.Given ?? "", measure.Family!)
             {
-                Civility = measure.Civility, Attributes = Attributes([("qualité", measure.Quality), ("fonction_précédente", measure.Previous), .. context])
+                Civility = measure.Civility, Attributes = Attributes([("qualité", measure.Quality), ("fonction_précédente", measure.Previous), ("textes_cités", Government(article)), .. context])
             };
             yield return person;
             // Un membre du Gouvernement : son ministère a le nom de sa fonction.
@@ -65,6 +65,12 @@ internal static partial class JorfRows
             };
         }
     }
+
+    // Un décret qui forme ou remanie le Gouvernement est aussi connu par sa date : une autre source fait commencer la fonction le jour où il paraît, ou le jour où il est signé.
+    internal static string GovernmentOf(string day) => $"Gouvernement_du_{day}";
+
+    private static string? Government(JorfArticle article) => Forming().IsMatch(article.Title)
+        ? string.Join(' ', new[] { article.Signed, article.Published }.OfType<string>().Distinct().Select(GovernmentOf)) : null;
 
     // La ligne qui nomme la personne, précédée de l'intertitre quand la fonction n'y est pas. Une longue ligne est coupée autour du nom.
     private static string Excerpt(IReadOnlyList<string> lines, JorfMeasure measure)
@@ -123,6 +129,9 @@ internal static partial class JorfRows
 
     [GeneratedRegex(@"(?:au lieu de(?: lire)?|(?<after>après))\s*:?\s*(?:«|<<)\s*(?<old>[^«»<>]+?)\s*(?:»|>>)\s*[,;.]?\s*(?:il (?:faut|convient de) )?(?(after)(?:ajouter|insérer)|(?:lire|écrire))\s*:?\s*(?:«|<<)\s*(?<new>[^«»<>]+?)\s*(?:»|>>)", RegexOptions.IgnoreCase)]
     private static partial Regex Changes();
+
+    [GeneratedRegex(@"\ADécrets? du .{5,40} (?:relatifs? à la composition du Gouvernement|portant nomination du Premier ministre)\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex Forming();
 
     [GeneratedRegex(@"\b\d{1,2}(?:er)? \p{L}+ \d{4}\b")]
     private static partial Regex Days();
