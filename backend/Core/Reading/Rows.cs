@@ -90,6 +90,11 @@ internal sealed record OrgMention(string Key, string Locator, string Excerpt, st
 // Une fonction exercée, une relation entre organismes ou un changement de nom.
 internal sealed record Claim(string Key, string Locator, string Excerpt, string Kind) : Row(Key, Locator, Excerpt)
 {
+    // Le type du fait qui dit qu'une personne morale a cessé son activité, avec le « siret » de son siège.
+    internal const string Closing = "cessation";
+    // Le type du fait qui donne l'ancien nom d'un organisme, et l'attribut qui dit le suivant.
+    internal const string Renaming = "changement de nom", NextName = "nom_suivant";
+
     internal PersonMention? Person { get; init; }
     internal OrgMention? Org { get; init; }
     internal PersonMention? OtherPerson { get; init; }
@@ -128,6 +133,8 @@ internal sealed record Participation(string Key, string Locator, string Excerpt,
 {
     // La valeur, ou son début avant une virgule, de qui est nommé sans avoir pris part au vote. Ce n'est pas un votant.
     internal const string NonVoter = "non-votant";
+    // Le rôle de chacun, quand la source publie qui était là. Un excusé ou un absent n'a pas pris part.
+    internal const string Present = "présent", Excused = "excusé", Absent = "absent";
 
     internal PersonMention? Person { get; init; }
     internal OrgMention? Org { get; init; }

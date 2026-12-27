@@ -22,7 +22,8 @@ internal sealed record Organization(Guid Id, string Source, string Key, string L
     internal DateOnly LastSeen { get; init; }
     // Le début de la dernière fonction exercée sous cette mention.
     internal DateOnly? Held { get; init; }
-    // L'accord d'envoi au LLM, et les noms de famille des personnes qui citent cet organisme : ils ne sont jamais envoyés.
+    // L'accord d'envoi au LLM, pour un employeur déclaré. Une écriture du Journal officiel changerait la question, et la réponse déjà payée serait perdue.
+    // Citing : les noms de famille des personnes qui citent cet organisme : ils ne sont jamais envoyés.
     internal bool Sendable { get; init; }
     internal string[] Citing { get; init; } = [];
 
@@ -67,7 +68,7 @@ internal sealed record Inputs(IReadOnlyList<Person> People, IReadOnlyList<Organi
                 first_seen, {LastSeen} FROM core.person_mention {From}
             """, r => new Person(r.GetGuid(0), Share(r.GetString(1), known), Share(r.GetString(2), known), Share(r.GetString(3), known), Share(r.GetString(4), known), Share(r.GetString(5), known), Text(r, 6, known),
                 Text(r, 7, known), Text(r, 8, known), Identifiers(r, 9, known), Attributes(r, 10, known), Date(r, 11)!.Value, Date(r, 12)!.Value), token);
-        var sendable = $"{{{string.Join(',', Registry.Sources.Where(s => s.Sendable).Select(s => s.Name))}}}";
+        var sendable = $"{{{string.Join(',', Registry.Sources.Where(s => s.Sendable && s.Employers).Select(s => s.Name))}}}";
         var organizations = await ReadAsync(db, $"""
             SELECT m.id, m.source, record_key, label, kind, identifiers, attributes, first_seen, {LastSeen}, (SELECT max(starts_on) FROM core.claim WHERE org_id = m.id),
                 CASE WHEN m.source = ANY ('{sendable}') THEN ARRAY(SELECT DISTINCT n FROM core.claim c JOIN core.person_mention p ON p.id = c.person_id

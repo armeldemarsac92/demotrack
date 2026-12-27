@@ -73,7 +73,7 @@ public sealed class VotesEuropeensTests
             """, "1", "2");
         Assert.Equal([false, true], rows.OfType<Activity>().Select(a => a.Details.ContainsKey(ReunionsAssemblee.List)));
         Assert.Equal([new DateOnly(2019, 1, 14), new(2019, 7, 2)], rows.OfType<Activity>().Select(a => a.Starts!.Value!.Value));
-        Assert.Equal([("1", ReunionsAssemblee.Present), ("2", ReunionsAssemblee.Excused)], rows.OfType<Participation>().Where(p => p.Person is not null).Select(p => (p.Person!.Key, p.Role)));
+        Assert.Equal([("1", Participation.Present), ("2", Participation.Excused)], rows.OfType<Participation>().Where(p => p.Person is not null).Select(p => (p.Person!.Key, p.Role)));
         Assert.All(rows.OfType<Participation>().Where(p => p.Org is not null), p => Assert.Equal(Dila.EuropeanParliament, p.Org!.Identifiers.Single()));
     }
 

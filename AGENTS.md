@@ -12,8 +12,8 @@ Parcours à servir, par priorité :
 2. Chercher un organisme et voir qui y a exercé, et quand.
 3. Lister les passages entre public et privé, et entre cabinet et lobbying.
 4. Ouvrir la pièce d'un fait, à l'endroit cité.
-5. Voir les intérêts déclarés, les votes, les amendements, les questions et la présence d'un élu.
-6. Voir les marchés et les activités de lobbying d'un organisme.
+5. Voir les intérêts déclarés, les votes, les amendements, les questions et la présence d'un élu, ses candidatures, ses comptes de campagne et le patrimoine que la loi rend public.
+6. Voir les marchés, les subventions, les activités de lobbying, les comptes, les actionnaires et les contrôles d'un organisme.
 7. Voir les employeurs communs à plusieurs personnes.
 8. Trouver le chemin entre deux fiches, et ce qu'elles ont en commun, à travers toutes les données lues.
 9. Voir qui a rencontré ou entendu qui, et sur quel sujet.
@@ -44,7 +44,7 @@ La surveillance est une tâche planifiée qui contrôle le travail plusieurs foi
 **Signaler.**
 
 - Problème réel hors du ticket : une issue `bug` avec sa preuve, rattachée à l'epic et au jalon. Ne pas le corriger dans la PR en cours.
-- Ticket faux, trop gros ou ambigu, ou trois essais sans progrès : l'expliquer en commentaire, ajouter `question`, passer au suivant. La surveillance le corrige, le découpe ou tranche. Elle ne transmet à Armel que ce qui l'engage : but, seuil, dépense au-delà du plafond, nouvelle source envoyée au LLM, cadre juridique, mise en ligne, compte ou clé.
+- Ticket faux, trop gros ou ambigu, ou trois essais sans progrès : l'expliquer en commentaire, ajouter `question`, passer au suivant. La surveillance le corrige, le découpe ou tranche. Elle ne transmet à Armel que ce qui l'engage : but, seuil, nouvelle source envoyée au LLM, cadre juridique, mise en ligne, compte ou clé.
 - Ticket `pour: Armel` : ne pas le traiter. Il ne retarde que les tickets qui en dépendent.
 - Ticket `à valider` : ne pas le développer.
 
@@ -94,10 +94,10 @@ Un épisode réunit les faits d'une fiche qui ont le même organisme et la même
 
 1. Chaque fait publié renvoie à une pièce : URL, empreinte, repère, extrait.
 2. Aucune date inventée. Garder la valeur brute et sa précision.
-3. Une ligne absente d'une nouvelle édition ne termine pas le fait. Seule une fin attestée le termine.
+3. Une ligne absente d'une nouvelle édition ne termine pas le fait. Seule une fin attestée le termine. Exception : une déclaration de patrimoine ou une sanction que sa source retire disparaît du site au calcul suivant.
 4. Un rapprochement est publié avec son niveau et ses raisons. Il n'attend pas une seconde preuve indépendante. À partir de 0,90, un rapprochement probable est publié : le site le marque « Probable » et dit pourquoi (choix d'Armel du 24 décembre 2026, #340).
 5. Le rapprochement ne connaît pas le nom des sources. Il reçoit des attributs et des identifiants avec leur autorité.
-6. La date de naissance sert au calcul et n'est jamais publiée. Coordonnées privées, proches et patrimoine détaillé sont hors périmètre.
+6. La date de naissance sert au calcul et n'est jamais publiée. Coordonnées privées et proches sont hors périmètre. Le patrimoine n'est lu que pour le président, les membres du Gouvernement et les candidats à la présidentielle, parce que la loi le rend public.
 7. Un retrait supprime tout de suite en ligne les preuves de la clé, puis les épisodes et liens restés sans preuve. Les calculs suivants écartent cette clé.
 8. Seules les données sous licence ouverte sont lues (Licence ouverte, CC0 ou CC BY), sans clé d'accès, sans compte et sans accord à demander. La licence est citée avec la source. L'envoi d'une source au LLM demande en plus l'accord daté d'Armel.
 9. Pas de mise en ligne publique avant la validation juridique prévue dans `docs/exploitation.md`.
@@ -108,7 +108,7 @@ Un épisode réunit les faits d'une fiche qui ont le même organisme et la même
 Exemple exécutable, sur population fictive : `docs/prototype-rapprochement.mjs`.
 
 1. **Normaliser** : casse, accents, tirets, particules, nom d'usage. Lire aussi le format « M. Giraud (Pierre, Laurent) ».
-2. **Liens certains** : même identifiant de personne pour une même autorité. Même nom dans le texte officiel que cite l'annuaire DILA (`texte_reference`). Lien `uri_hatvp` de l'Assemblée.
+2. **Liens certains** : même identifiant de personne pour une même autorité. Même nom dans le texte officiel que cite l'annuaire DILA (`texte_reference`). Lien `uri_hatvp` de l'Assemblée. Même nom dans un décret qui forme le Gouvernement, signé le jour où l'Assemblée fait commencer la fonction : cette date est juste dans 37 cas sur 39 depuis 2017, et ce lien réunit 98,5 % des ministres et de leur décret, contre 59 % sans lui.
 3. **Fusions interdites** : dates de naissance incompatibles, deux identifiants de personne différents pour une même autorité, `override`. Sans lien certain, aussi plus de 60 ans entre deux faits. Un numéro d'article, de ligne ou de déclaration n'est pas un identifiant de personne.
 4. **Comparer** les mentions de même patronyme et même premier prénom. Ajouter ensuite les noms composés, les particules et une coquille.
 5. **Score d'une paire** = `-ln(N × f)` + indices.
@@ -225,3 +225,4 @@ Chaque étape est un jalon GitHub. Passer à la suivante quand il ne reste que d
 7. **Sources actuelles restantes**, par leurs identifiants officiels. Terminé quand les parcours 5, 6 et 8 rendent des résultats.
 8. **Ouverture au public.** Terminé quand le cadre juridique est validé et le site en ligne.
 9. **Sources cibles** de la version finale, une à la fois, pour compléter les parcours 1, 2, 3, 5 et 9.
+10. **Sources complémentaires**, acceptées par Armel le 26 décembre 2026, une à la fois. Terminé quand les parcours 5 et 6 rendent des résultats sur ces données.

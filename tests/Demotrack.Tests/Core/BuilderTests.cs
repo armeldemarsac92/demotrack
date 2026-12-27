@@ -71,6 +71,22 @@ public sealed class BuilderTests
         Assert.Equal(["publié", "remplacé", "précédent"], await fixture.ReadAsync<string>("SELECT state FROM core.build ORDER BY id"));
     }
 
+    // Deux fiches réunies n'en font plus qu'une : l'adresse perdue y renvoie.
+    [Fact]
+    public async Task ACardThatDisappearsSendsItsOldAddressToTheOther()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.DeliverAsync("essai", new(2026, 12, 1), Two);
+        await fixture.BuildAsync();
+        var people = await fixture.ReadAsync<Guid>("SELECT id FROM core.person_mention ORDER BY id");
+        var organizations = await fixture.ReadAsync<Guid>("SELECT id FROM core.org_mention ORDER BY id");
+        foreach (var pair in new[] { people, organizations })
+            await Overrides.SaveAsync(fixture.Database.Source, "réunir", pair.First(), pair.Last(), "essai", "Même fiche.", fixture.Clock.Now, default);
+        await fixture.BuildAsync();
+        Assert.Equal(new[] { 1 }, await fixture.ReadAsync<int>("SELECT count(*)::int FROM live.person_redirect r JOIN live.person p ON p.id = r.person_id"));
+        Assert.Equal(new[] { 1 }, await fixture.ReadAsync<int>("SELECT count(*)::int FROM live.org_redirect r JOIN live.org o ON o.id = r.org_id"));
+    }
+
     // Une connexion rendue au réservoir garde sa session : le verrou doit être rendu avant elle.
     [Fact]
     public async Task ASecondProgramCanStartAsSoonAsTheFirstIsDone()
