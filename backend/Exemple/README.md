@@ -19,6 +19,7 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Amendements : trois, dont un du Gouvernement et un de Dominique Voynet, avec les textes qu'ils modifient.
 - Scrutins du Sénat : deux, dont un où le résultat et la liste des noms diffèrent d'une voix.
 - Conseillers régionaux : trois élus réels du Répertoire national, sans leur date de naissance, dont deux d'Île-de-France présents aussi dans la liste de la région.
+- Comptes rendus : une séance par législature à l'Assemblée depuis 2017, dont les questions au Gouvernement du 2 octobre 2024, et la séance du Sénat du 18 juillet 2024. Bruno Retailleau parle dans les deux chambres.
 - Amendements du Sénat : quatre, dont un de Bruno Retailleau et un de Nadine Bellurot, sans leur texte.
 - Répertoire du lobbying : quatre déclarants, dont Engie, avec une fiche d'activité au plus et leurs dépenses déclarées, sans leurs coordonnées. Anthony Escurat y figure, et son passage dans un cabinet est au Journal officiel.
 - Marchés publics : six marchés réels, dont deux de la ville du Cannet présents dans deux éditions et deux obtenus par Engie.

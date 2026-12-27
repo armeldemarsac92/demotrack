@@ -41,6 +41,8 @@ const uses: Record<string, string> = {
   "parlement-europeen-amendements": "Les amendements déposés en séance sur les textes de juillet 2019 et après, et ceux déposés en commission. Les signataires sont lus dans le document officiel, d’après leur nom complet. Le sort de l’amendement n’y figure pas. Ceux qui portent sur un texte plus ancien ne sont pas lus.",
   "parlement-europeen-votes": "Les séances plénières et les votes par appel nominal depuis janvier 2019. Tous les votants sont comptés, seuls les élus de France sont nommés. Une correction déclarée après le vote est écrite à côté du vote, sans le remplacer.",
   "assemblee-reunions": "Les réunions de commission et les séances de l’Assemblée depuis juin 2017. Les présents, excusés et absents ne sont montrés que si l’Assemblée publie la liste. Un vote manqué n’est jamais compté comme une absence.",
+  "assemblee-interventions": "Ce que disent les orateurs en séance publique à l’Assemblée depuis juin 2017 : le sujet, un extrait et le lien vers le passage. Les commissions n’y sont pas.",
+  "senat-interventions": "Ce que disent les orateurs en séance publique au Sénat depuis juin 2017, avec un extrait et le lien vers le passage. Les commissions n’y sont pas.",
   "assemblee-questions": "Les questions des députés au Gouvernement depuis juin 2017, avec le ministre interrogé, le sujet et la date de la réponse. Leur texte se lit sur le site officiel.",
   "senat-questions": "Les questions des sénateurs au Gouvernement depuis 1978, avec le ministre interrogé, le sujet et la date de la réponse. Leur texte se lit sur le site officiel.",
   jorf: "Les nominations publiées, avec leur date et le texte exact. Les décrets d’attributions, qui placent des administrations sous l’autorité d’un ministre.",
