@@ -149,6 +149,8 @@ CREATE INDEX IF NOT EXISTS activity_parent ON core.activity (parent_id) WHERE pa
 CREATE INDEX IF NOT EXISTS activity_dossier ON core.activity ((details->>'dossier')) WHERE details->>'dossier' IS NOT NULL;
 CREATE INDEX IF NOT EXISTS activity_text ON core.activity ((details->>'texte')) WHERE kind = 'amendement';
 CREATE INDEX IF NOT EXISTS activity_page ON core.activity ((details->>'page')) WHERE kind = 'texte';
+-- Les mentions qui portent un numéro officiel : une sur quatre.
+CREATE INDEX IF NOT EXISTS org_mention_numbered ON core.org_mention (id) WHERE identifiers <> '[]';
 CREATE INDEX IF NOT EXISTS participation_activity ON core.participation (activity_id);
 -- Avec le rôle : savoir si un élu a posé une question ne relit pas ses 25 000 votes.
 CREATE INDEX IF NOT EXISTS participation_person_role ON core.participation (person_id, role) WHERE person_id IS NOT NULL;
@@ -242,6 +244,7 @@ CREATE TABLE org_member (
     source     text NOT NULL,                   -- clé de la mention, pour un retrait immédiat
     record_key text NOT NULL,
     org_id     uuid NOT NULL REFERENCES org,
+    label      text NOT NULL,                   -- le nom lu, à côté des autres noms de la fiche : une école en a 26 000
     level      text NOT NULL CHECK (level IN ('établi', 'probable')),
     score      double precision,
     reasons    text[] NOT NULL

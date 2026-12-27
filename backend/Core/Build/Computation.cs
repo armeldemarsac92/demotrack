@@ -67,9 +67,9 @@ internal sealed class Computation(NpgsqlConnection db, NpgsqlTransaction transac
                 card.Siren, card.Identified, card.Members.Any(m => touched.Contains(m.Mention.Id)) };
         }));
         await WriteAsync("org_redirect", ["old_id", "org_id"], redirects.Select(r => new object?[] { r.Old, r.Card }));
-        await WriteAsync("org_member", ["mention_id", "source", "record_key", "org_id", "level", "reasons"],
-            cards.SelectMany((card, i) => card.Members.Select(m => new object?[] { m.Mention.Id, m.Mention.Source, m.Mention.Key, ids[i], Level(m.Established), m.Reasons }))
-                .Concat(built.Followers.Select(f => new object?[] { f.Mention.Id, f.Mention.Source, f.Mention.Key, ids[f.Card], Level(true), new[] { f.Reason } })));
+        await WriteAsync("org_member", ["mention_id", "source", "record_key", "org_id", "label", "level", "reasons"],
+            cards.SelectMany((card, i) => card.Members.Select(m => new object?[] { m.Mention.Id, m.Mention.Source, m.Mention.Key, ids[i], m.Mention.Label, Level(m.Established), m.Reasons }))
+                .Concat(built.Followers.Select(f => new object?[] { f.Mention.Id, f.Mention.Source, f.Mention.Key, ids[f.Card], f.Mention.Label, Level(true), new[] { f.Reason } })));
         return built;
     }
 
