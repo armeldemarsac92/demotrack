@@ -5,12 +5,12 @@ using Npgsql;
 
 namespace Demotrack.Core.Api;
 
-// Published : le nombre annoncé par la source. Named : le nombre de votants qu'elle nomme.
+// Published : le nombre annoncé par la source. Named : le nombre de votants qu'elle nomme, montrés ici ou non.
 internal sealed record Tally(string Position, int? Published, int Named);
 // Person est vide quand aucune fiche ne porte l'identifiant du votant.
 // Group : le groupe politique de l'élu le jour du scrutin.
 internal sealed record VoteShown(string Official, Reference? Person, string Position, string? Note, GroupShown? Group);
-internal sealed record BallotShown(string Key, string Number, string Title, DateShown? Date, string? Outcome, string? Type, bool EveryVoteNamed, Tally[] Tallies, VoteShown[] Votes,
+internal sealed record BallotShown(string Key, string Number, string Title, DateShown? Date, string? Outcome, string? Type, bool EveryVoteNamed, bool OnlyFrench, Tally[] Tallies, VoteShown[] Votes,
     string Source, string Url, string License, DateOnly? EditionOn, DateOnly CheckedOn, string Locator, string File, string Sha256, BillListed? Bill);
 
 // Un scrutin, désigné par son numéro officiel, avec la position de chacun.
@@ -27,7 +27,7 @@ internal static class Ballots
     internal static string GroupOn(string person, string day) => $"""
         LEFT JOIN LATERAL (SELECT o.id, o.name, (SELECT v.claim_id FROM {Database.Live}.episode_evidence v WHERE v.episode_id = e.id ORDER BY 'début' = ANY (v.proves) DESC, v.claim_id LIMIT 1) AS proof FROM {Database.Live}.episode e JOIN {Database.Live}.org o ON o.id = e.org_id
             WHERE e.person_id = {person} AND e.kind = 'fonction parlementaire' AND e.starts_on <= {day} AND (e.ends_on IS NULL OR e.ends_on >= {day})
-                AND EXISTS (SELECT FROM {Database.Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id WHERE k.org_id = o.id AND m.attributes->>'type' = '{Assemblee.Group}')
+                AND EXISTS (SELECT FROM {Database.Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id WHERE k.org_id = o.id AND m.attributes->>'type' IN ('{Assemblee.Group}', '{ParlementEuropeen.Group}'))
             ORDER BY e.starts_on DESC, e.id LIMIT 1) g ON true
         """;
 
@@ -51,8 +51,9 @@ internal static class Ballots
             """, new { ballot.Id, StartsOn = ballot.StartsOn?.ToString("yyyy-MM-dd") }, cancellationToken: token)))
             .Select(v => (v, Parts: v.Value.Split(", ", 2))).Select(x => new VoteShown(x.v.Official, x.v.Id is { } id ? new(id, x.v.Name!) : null, x.Parts[0], x.Parts.ElementAtOrDefault(1), x.v.GroupId is { } group ? new(group, x.v.Group!, x.v.Proof!.Value) : null)).ToArray();
         return new(ballot.Key, details["numéro"], ballot.Title, ballot.StartsOn is { } on ? new(ballot.StartsRaw, on, ballot.StartsPrecision!) : null, ballot.Status, details.GetValueOrDefault("type"),
-            details.GetValueOrDefault("publication") == ScrutinsAssemblee.EveryName,
-            [.. ScrutinsAssemblee.Positions.Select(p => new Tally(p.Position, int.TryParse(details.GetValueOrDefault(p.Position), out var published) ? published : null, votes.Count(v => v.Position == p.Position)))],
+            details.GetValueOrDefault("publication") is ScrutinsAssemblee.EveryName or VotesEuropeens.French, details.GetValueOrDefault("publication") == VotesEuropeens.French,
+            [.. ScrutinsAssemblee.Positions.Select(p => new Tally(p.Position, int.TryParse(details.GetValueOrDefault(p.Position), out var published) ? published : null,
+                int.TryParse(details.GetValueOrDefault(VotesEuropeens.Counted + p.Position), out var counted) ? counted : votes.Count(v => v.Position == p.Position)))],
             votes, ballot.Source, details["page"], ballot.License, ballot.EditionOn, ballot.CheckedOn, ballot.Locator, ballot.File, ballot.Sha256, await Bills.OfAsync(db, details.GetValueOrDefault(DossiersLegislatifs.Key), token));
     }
 }
