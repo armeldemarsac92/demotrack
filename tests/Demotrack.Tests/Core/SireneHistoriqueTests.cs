@@ -23,7 +23,7 @@ public sealed class SireneHistoriqueTests
     [InlineData("343059564", "VIVENDI TELECOM INTERNATIONAL", "2007-06-30")]
     [InlineData("403210032", "VIVENDI ENVIRONNEMENT", "2002-12-31")]
     public void AFormerNameEndsOnItsDate(string siren, string name, string until) =>
-        Assert.Contains(Read("noms", siren).OfType<Claim>(), c => c is { Kind: SireneHistorique.Renaming, Title: var title, Ends.Raw: var end } && title == name && end == until);
+        Assert.Contains(Read("noms", siren).OfType<Claim>(), c => c is { Kind: Claim.Renaming, Title: var title, Ends.Raw: var end } && title == name && end == until);
 
     // D'autres changements (siège, activité) découpent les périodes. Une écriture différente n'est pas un nouveau nom.
     [Fact]

@@ -326,7 +326,7 @@ public sealed class SharedActivitiesTests
         await fixture.BuildAsync();
         var proof = Assert.Single(await fixture.ReadAsync<Guid>("SELECT sector_proof FROM live.org WHERE sector = 'public' AND sector_level = 'établi'"));
         await using var db = await fixture.Database.Source.OpenConnectionAsync();
-        Assert.Equal("Salle A", (await Reads.EvidenceAsync(db, proof, default))!.Listing!.Label);
+        Assert.Equal("Salle A", (await EvidenceReads.ReadAsync(db, proof, default))!.Listing!.Label);
     }
 
     [Fact]

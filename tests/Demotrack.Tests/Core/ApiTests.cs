@@ -79,11 +79,11 @@ public sealed class ApiTests
         await site.Fixture.BuildAsync();
 
         string[] expected = level == "probable" ? ["même libellé"] : [];
-        var over = Assert.Single((await Reads.OrganizationAsync(db, b, 1, default))!.Over);
-        var under = Assert.Single((await Reads.OrganizationAsync(db, a, 1, default))!.Under);
+        var over = Assert.Single((await OrganizationReads.ReadAsync(db, b, 1, default))!.Over);
+        var under = Assert.Single((await OrganizationReads.ReadAsync(db, a, 1, default))!.Under);
         var link = Assert.Single(Assert.Single((await Links.ReadAsync(db, b, new(null, null, null), 1, default))!.Groups, g => g.Kind == "autorité").Items).Link;
         var tie = Assert.Single((await Links.CommonAsync(db, a, b, new(null, null, null), 1, default))!.Direct.Ties);
-        var piece = (await Reads.EvidenceAsync(db, proof, default))!;
+        var piece = (await EvidenceReads.ReadAsync(db, proof, default))!;
         Assert.Equal((level, level), (link.Level, piece.Proof.Level));
         Assert.All(new[] { over.Doubts, under.Doubts, link.Doubts, tie.Doubts, piece.Statement!.Doubts }, doubts =>
         {
@@ -647,7 +647,7 @@ public sealed class ApiTests
         await db.ExecuteAsync("""
             UPDATE live.episode SET starts_on = @starts::date, starts_precision = 'day', ends_on = @ends::date, ends_precision = @precision, last_seen = @seen::date
             """, new { starts, ends, seen, precision });
-        Assert.All((await Reads.PersonAsync(db, await db.ExecuteScalarAsync<Guid>("SELECT id FROM live.person LIMIT 1"), default))!.Episodes, e => Assert.Equal(state, e.State));
+        Assert.All((await PersonReads.ReadAsync(db, await db.ExecuteScalarAsync<Guid>("SELECT id FROM live.person LIMIT 1"), default))!.Episodes, e => Assert.Equal(state, e.State));
     }
 
     private sealed class Site(Fixture fixture, WebApplication server, HttpClient client) : IAsyncDisposable
