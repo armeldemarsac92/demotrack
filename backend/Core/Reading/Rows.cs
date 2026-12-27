@@ -92,6 +92,8 @@ internal sealed record Claim(string Key, string Locator, string Excerpt, string 
 {
     // Le type du fait qui dit qu'une personne morale a cessé son activité, avec le « siret » de son siège.
     internal const string Closing = "cessation";
+    // Le type du fait qui donne l'ancien nom d'un organisme, et l'attribut qui dit le suivant.
+    internal const string Renaming = "changement de nom", NextName = "nom_suivant";
     // Un texte crée ou supprime l'organisme cité. « texte » : le numéro de ce texte.
     internal const string Created = "création", Abolished = "suppression";
 

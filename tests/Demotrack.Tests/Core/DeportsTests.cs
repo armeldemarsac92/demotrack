@@ -18,7 +18,9 @@ public sealed class DeportsTests
             ($"Décret n° 2018-876 du 10 octobre 2018 abrogeant le décret n° 2017-1088 du 29 mai 2017 {Suite}", "Le décret n° 2017-1088 du 29 mai 2017 pris en application du décret n° 59-178 du 22 janvier 1959 est abrogé."),
             ("", "")));
 
-        var decree = Assert.Single(rows.OfType<Activity>());
+        var decree = Assert.Single(rows.OfType<Activity>(), a => a.Kind == Deports.Kind);
+        // Le décret qui abroge reste une pièce, et n'écarte personne.
+        Assert.Equal((Deports.Repeal, decree.Details["abrogé_par"]), Assert.Single(rows.OfType<Activity>(), a => a != decree) is var repeal ? (repeal.Kind, repeal.Key) : default);
         Assert.Equal(("2017-1088", "abrogé"), (decree.Key, decree.Status));
         Assert.Equal((new DateOnly(2017, 5, 29), new DateOnly(2018, 10, 10)), (decree.Starts!.Value!.Value, decree.Ends!.Value!.Value));
         var claim = Assert.Single(rows.OfType<Claim>());

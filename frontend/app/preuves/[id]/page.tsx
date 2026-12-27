@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { FileText } from "lucide-react";
 import { OfficialLink, OrganizationDoubt } from "@/components/episodes";
+import { Doubts } from "@/components/doubts";
 import { ReportError } from "@/components/report";
 import { capital, explain, isId, readCore, showDate, showDay, showPeriod, sourceNames, type Evidence } from "@/lib/core";
 
@@ -46,6 +47,7 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
             {statement.start && `, le ${showDay(statement.start)}`}.
           </p>
         )}
+        {statement && <Doubts doubts={statement.doubts} />}
         {renaming && <p>« {renaming.name} » est devenu <strong>{renaming.next}</strong> après le {showDay(renaming.until)}.</p>}
         {registration && (
           <p>

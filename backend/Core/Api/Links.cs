@@ -78,8 +78,14 @@ internal static class Links
             SELECT DISTINCT ON (e.id) e.id, a.id FROM {Database.Live}.edge e JOIN core.activity a ON a.id = ANY (e.recent) WHERE e.id = ANY (@ids) AND extract(year FROM a.starts_on)::int = ANY (@years) ORDER BY e.id, a.starts_on DESC, a.record_key DESC, a.id
             """, new { ids = latest.Values.Where(r => r.Counts is not null).Select(r => r.Id).ToArray(), wanted.Years }, cancellationToken: token))).ToDictionary(a => a.Edge, a => a.Activity);
         var links = latest.Select(l => (l.Key, Link: Of(l.Key, l.Value))).Where(l => l.Link is not null).ToDictionary(l => l.Key, l => l.Link!);
-        var doubts = await Doubts.ReadAsync(db, links.Values.Where(l => l.Level == "probable").Select(l => l.Proof), links.Keys.Select(g => g.Other).Concat(ends), token);
-        return links.ToDictionary(l => l.Key, l => l.Value.Level == "probable" ? l.Value with { Doubts = [.. doubts[l.Value.Proof].Where(d => d.Id == l.Key.Other || ends.Contains(d.Id))] } : l.Value);
+        // Un lien entre organismes n'a pas de niveau à lui : il vaut ce que vaut sa pièce.
+        bool Stated(Group group) => latest[group] is { Episode: null, Level: null };
+        var doubts = await Doubts.ReadAsync(db, links.Where(l => l.Value.Level == "probable" || Stated(l.Key)).Select(l => l.Value).Select(l => l.Proof), links.Keys.Select(g => g.Other).Concat(ends), token);
+        return links.ToDictionary(l => l.Key, l =>
+        {
+            Doubt[] why = [.. doubts[l.Value.Proof].Where(d => d.Id == l.Key.Other || ends.Contains(d.Id))];
+            return l.Value with { Level = why.Length > 0 && Stated(l.Key) ? "probable" : l.Value.Level, Doubts = why };
+        });
 
         LinkShownBy? Of(Group group, Row row)
         {

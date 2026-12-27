@@ -1,5 +1,6 @@
 using Dapper;
 using Demotrack.Core.Build;
+using Demotrack.Core.Reading;
 using Demotrack.Core.Sources;
 using Npgsql;
 
@@ -7,7 +8,7 @@ namespace Demotrack.Core.Api;
 
 internal sealed record NodeShown(string Kind, Guid Id, string Name);
 // Un lien entre deux organismes. Proof : l'affirmation qui l'atteste. Upward : From dépend de To. Pour une succession, From est le nouvel organisme.
-internal sealed record TieShown(string Kind, bool Upward, DateOnly? On, DateOnly? SeenOn, Guid Proof);
+internal sealed record TieShown(string Kind, bool Upward, DateOnly? On, DateOnly? SeenOn, Guid Proof, Doubt[] Doubts);
 // Une activité partagée, avec les rôles de chacun. Du côté d'une activité choisie comme départ ou arrivée, les rôles sont vides.
 internal sealed record TakenShown(Guid Id, string Title, DateShown? Date, string[] FromRoles, string[] ToRoles);
 // Les activités d'un même type que partagent deux fiches. Total : leur nombre. First et Last : leurs années. Activities : les plus récentes. Doubts : ce qui rend le lien probable.
@@ -98,10 +99,12 @@ internal static class Paths
             SELECT kind, from_id = @a AS upward, starts_on AS "on", ends_on AS until, last_seen AS seenOn, claim_id AS proof, episode_id AS episode, recent, years, counts, level FROM {Database.Live}.edge
             WHERE (from_id = @a AND to_id = @b OR from_id = @b AND to_id = @a) AND {Chosen} ORDER BY last_seen DESC NULLS LAST, kind, id
             """, new { a = from.Id, b = to.Id, wanted.Kinds, wanted.Years }, cancellationToken: token))).ToArray();
+        var proven = ties.Where(t => t.Proof is not null).DistinctBy(t => (t.Kind, t.Upward)).ToArray();
+        var doubts = await Doubts.ReadAsync(db, proven.Select(t => t.Proof!.Value), [from.Id, to.Id], token);
         var episodes = ties.Select(t => t.Episode).OfType<Guid>().Distinct().ToArray();
         return new(from, to, episodes.Length,
             await Reads.EpisodesAsync(db, "WHERE e.id = ANY (@episodes) ORDER BY coalesce(e.starts_on, e.last_seen) DESC, e.title, e.id LIMIT @most", new { episodes, most = MostEpisodes }, token),
-            [.. ties.Where(t => t.Proof is not null).DistinctBy(t => (t.Kind, t.Upward)).Select(t => new TieShown(t.Kind, t.Upward, t.On, t.SeenOn, t.Proof!.Value))],
+            [.. proven.Select(t => new TieShown(t.Kind, t.Upward, t.On, t.SeenOn, t.Proof!.Value, [.. doubts[t.Proof!.Value]]))],
             await SharedAsync(db, from.Id, to.Id, [.. ties.Where(t => t.Recent is not null)], wanted, token));
     }
 
