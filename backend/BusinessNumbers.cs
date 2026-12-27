@@ -25,21 +25,6 @@ internal static class BusinessNumbers
             (IsSiren(siren) && HasValidChecksum(siret));
     }
 
-    internal static bool Consistent(string?[] identifiers, string siren)
-    {
-        foreach (var reference in identifiers)
-        {
-            if (reference is null)
-                continue;
-            if (reference.StartsWith("siren:", StringComparison.Ordinal) && reference[6..] != siren)
-                return false;
-            if (reference.StartsWith("siret:", StringComparison.Ordinal) &&
-                (!IsSiret(reference[6..]) || !reference.AsSpan(6).StartsWith(siren, StringComparison.Ordinal)))
-                return false;
-        }
-        return true;
-    }
-
     private static bool HasValidChecksum(ReadOnlySpan<char> digits)
     {
         var sum = 0;
