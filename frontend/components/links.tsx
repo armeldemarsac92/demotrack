@@ -49,7 +49,8 @@ function Tie({ step, tie }: { step: Path["steps"][number]; tie: Path["steps"][nu
   return (
     <li>
       <strong>{first.name}</strong> {replaced ? "a été remplacé par" : "dépend de"} <strong>{second.name}</strong>
-      <p className="note">{tie.on ? `Le ${showDay(tie.on)}` : tie.seenOn ? `Attesté au ${showDay(tie.seenOn)}` : "Date non publiée"}</p>
+      <p className="note">{tie.on ? `Le ${showDay(tie.on)}` : tie.seenOn ? `Attesté au ${showDay(tie.seenOn)}` : "Date non publiée"}{tie.doubts.length > 0 && <>, <strong>probable</strong></>}</p>
+      <Doubts doubts={tie.doubts} />
       <p className="proof-links"><FileText size={15} aria-hidden="true" /><Link className="text-link" href={`/preuves/${tie.proof}`} prefetch={false}>Pièce<span className="visually-hidden"> : {first.name} et {second.name}</span></Link></p>
     </li>
   );

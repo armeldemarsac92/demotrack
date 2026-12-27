@@ -371,8 +371,11 @@ test("voir les administrations placées sous l’autorité d’un ministre, avec
   await expect(page.getByRole("heading", { name: /Administrations sous son autorité/ })).toBeVisible();
   await page.getByRole("link", { name: "Direction des Français à l'étranger et de l'administration consulaire", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Sous l’autorité de" })).toBeVisible();
+  // Le décret ne donne que des noms : la fiche et la pièce le disent.
+  await expect(page.getByText(/^Rattachement probable de Ministère de l.Intérieur/).first()).toBeVisible();
   await page.getByRole("link", { name: /^Décret publié le 11 octobre 2024/ }).click();
   await expect(page.getByText("est placé sous l’autorité de")).toBeVisible();
+  await expect(page.getByText(/^Rattachement probable de Ministère de l.Intérieur/)).toBeVisible();
   await expect(page.getByRole("link", { name: /officiel/ }).first()).toHaveAttribute("href", /JORFARTI000050330230/);
   await fitsTheScreen(page);
 });

@@ -3,10 +3,10 @@ import { cache } from "react";
 // Ce que rend l'API de lecture (backend/Core/Api/Reads.cs).
 export type PartialDate = { raw: string | null; on: string; precision: "day" | "month" | "year" };
 export type Reference = { id: string; name: string };
-export type Link = Reference & { proofs: string[] };
+export type Link = Reference & { proofs: string[]; doubts: Doubt[] };
 // Un rattachement que la source ne donne plus, et la dernière date où elle le donnait.
 export type FormerLink = Link & { seenOn: string };
-export type Succession = Link & { on: string };
+export type Succession = Reference & { proofs: string[]; on: string };
 export type Level = "établi" | "probable";
 export type Proof = {
   id: string; source: string; url: string; exact: boolean; license: string; editionOn: string | null; checkedOn: string;
@@ -18,7 +18,7 @@ export type Episode = {
   firstSeen: string; seenOn: string; level: Level; proofs: Proof[]; organizationReasons: string[] | null;
 };
 // Un sujet dont un ministre s'est écarté par décret. ended : le décret qui y a mis fin. missing : pourquoi l'article officiel manque.
-export type Recusal = { id: string; title: string; office: string; text: string; signed: PartialDate | null; end: PartialDate | null; ended: string | null; url: string; missing: string | null };
+export type Recusal = { id: string; title: string; office: string; text: string; signed: PartialDate | null; end: PartialDate | null; ended: string | null; repeal: string | null; url: string; missing: string | null; doubts: Doubt[] };
 export type Passage = { before: Episode; after: Episode; months: number | null; level: Level; doubts: string[] };
 export type Passages = { total: number; established: number; probable: number; items: Passage[] };
 // present, excused, absent : d'après les listes publiées. held : réunions tenues par les mêmes organes, listed : celles dont la liste est publiée.
@@ -35,7 +35,7 @@ export type Person = {
   episodes: Episode[];
 };
 // Une administration sous l'autorité d'un ministre, avec chaque décret d'attributions. name : le titre du décret.
-export type Authority = { id: string; name: string; acts: Succession[] };
+export type Authority = { id: string; name: string; acts: Succession[]; doubts: Doubt[] };
 export type Organization = {
   id: string; name: string; kind: string | null; sector: string | null; sectorLevel: Level | null; sectorReason: string | null; sectorProof: string | null; siren: string | null; sirenLevel: Level | null; sirenProof: string | null; sameLegalUnit: Reference[]; identified: boolean; overridden: boolean; names: string[];
   parents: Link[]; children: Link[]; formerParents: FormerLink[]; formerChildren: FormerLink[]; association: { id: string; number: string; created: string | null; closed: string | null } | null; formerNames: { id: string; name: string; from: string | null; until: string }[]; replaces: Succession[]; replacedBy: Succession[];
@@ -44,7 +44,7 @@ export type Organization = {
 };
 export type Evidence = {
   proof: Proof; file: string; sha256: string; episode: Episode | null;
-  statement: { kind: string; from: Reference; to: Reference; start: string | null } | null;
+  statement: { kind: string; from: Reference; to: Reference; start: string | null; doubts: Doubt[] } | null;
   renaming: { name: string; next: string; until: string } | null;
   registration: { organization: { id: string; name: string }; association: { number: string; created: string | null; closed: string | null } } | null;
   listing: { organization: Reference; label: string; siren: string | null; from: string; to: string; first: { on: string; file: string; sha256: string } | null; namesake: boolean } | null;
@@ -123,7 +123,7 @@ export type Node = { kind: "personne" | "organisme" | "activité"; id: string; n
 export type Path = {
   from: Node; to: Node;
   steps: {
-    from: Node; to: Node; total: number; episodes: Episode[]; ties: { kind: string; upward: boolean; on: string | null; seenOn: string | null; proof: string }[];
+    from: Node; to: Node; total: number; episodes: Episode[]; ties: { kind: string; upward: boolean; on: string | null; seenOn: string | null; proof: string; doubts: Doubt[] }[];
     // Les activités partagées, par type. total : leur nombre. activities : les plus récentes. Les rôles sont vides du côté d'une activité.
     shared: { kind: string; total: number; first: number | null; last: number | null; level: string; activities: { id: string; title: string; date: PartialDate | null; fromRoles: string[]; toRoles: string[] }[]; doubts: Doubt[] }[];
   }[];

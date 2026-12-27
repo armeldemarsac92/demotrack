@@ -31,7 +31,7 @@ internal static class Server
             (db, token) => Crossings.ReadAsync(db, premier, second, depuis, jusqua, Math.Clamp(page ?? 1, 1, 10_000), token)));
         app.MapGet("/api/recherche", (string? q, string? type, int? de, int? a, int? limite, HttpContext http) => AnswerAsync(database, http,
             async (db, token) => await Search.RunAsync(db, q is { Length: > LongestSearch } ? q[..LongestSearch] : q ?? "", new(type, de, a), Math.Clamp(limite ?? 20, 1, 50), token)));
-        app.MapGet("/api/personnes/{id:guid}", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => Reads.PersonAsync(db, id, token)));
+        app.MapGet("/api/personnes/{id:guid}", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => PersonReads.ReadAsync(db, id, token)));
         app.MapGet("/api/personnes/{id:guid}/collegues", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => Colleagues.ReadAsync(db, id, token)));
         app.MapGet("/api/personnes/{id:guid}/amendements", (Guid id, string? role, string? sort, string? q, int? de, int? a, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
             (db, token) => Amendments.ReadAsync(db, id, role == AmendementsAssemblee.Cosigner, sort, Sought(q, de, a), Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
@@ -48,8 +48,8 @@ internal static class Server
         app.MapGet("/api/organismes/{id:guid}/marches", (Guid id, string? role, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
             (db, token) => Contracts.ReadAsync(db, id, role == Marches.Holder, Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
         app.MapGet("/api/organismes/{id:guid}", (Guid id, int? page, HttpContext http) => AnswerAsync(database, http,
-            (db, token) => Reads.OrganizationAsync(db, id, Math.Clamp(page ?? 1, 1, 10_000), token)));
-        app.MapGet("/api/preuves/{id:guid}", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => Reads.EvidenceAsync(db, id, token),
+            (db, token) => OrganizationReads.ReadAsync(db, id, Math.Clamp(page ?? 1, 1, 10_000), token)));
+        app.MapGet("/api/preuves/{id:guid}", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => EvidenceReads.ReadAsync(db, id, token),
             "Cette pièce n'est plus en ligne : elle a été retirée, ou remplacée par une version plus récente."));
         app.MapGet("/api/textes", (string? q, int? de, int? a, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
             async (db, token) => await Bills.ListAsync(db, Sought(q, de, a), Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));

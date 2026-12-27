@@ -11,7 +11,7 @@ namespace Demotrack.Core.Sources;
 // Le Journal officiel donne l'article de chaque décret, retrouvé par son numéro.
 internal sealed partial class Deports : Source
 {
-    internal const string Kind = "décret de déport", Minister = "ministre écarté", Repealed = "abrogé";
+    internal const string Kind = "décret de déport", Minister = "ministre écarté", Repealed = "abrogé", Repeal = "abrogation de déport";
     // L'article du Journal officiel, lu par sa propre source : il sert de repère et ne s'affiche pas seul.
     internal const string Article = "article de déport";
     private const RegexOptions Options = RegexOptions.CultureInvariant | RegexOptions.IgnoreCase;
@@ -19,7 +19,7 @@ internal sealed partial class Deports : Source
     internal override string Name => "deports";
     internal override string License => "Licence ouverte · Registre de prévention des conflits d'intérêts, Premier ministre";
     internal override TimeSpan Every => TimeSpan.FromDays(1);
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 2;
     internal override string Keeping => $"SELECT DISTINCT (details->>'numéro') || '|' || (details->>'page') FROM core.activity WHERE kind = '{Article}'";
 
     internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
@@ -42,7 +42,7 @@ internal sealed partial class Deports : Source
         // « Le décret n° 2017-1088 du 29 mai 2017 est abrogé » : la seule fin attestée d'un déport.
         var ends = decrees.Where(d => d.Title is not null && d.Text is not null && Repeals().IsMatch(d.Text)).SelectMany(d => Cited().Matches(d.Text!).Select(m => (Number: m.Groups["number"].Value, By: d)))
             .Where(e => Number(e.By.Title!) != e.Number).GroupBy(e => e.Number).ToDictionary(g => g.Key, g => g.First().By.Title!);
-        var written = new Dictionary<string, Activity>();
+        var (written, repeals) = (new Dictionary<string, Activity>(), new HashSet<string>());
         for (var i = 0; i < decrees.Length; i++)
         {
             var (person, office, title, url, text) = decrees[i];
@@ -53,16 +53,21 @@ internal sealed partial class Deports : Source
                 continue;
             }
             // Un décret qui en abroge un autre ne retire aucun sujet au ministre : il date la fin du premier.
-            if (Repeals().IsMatch(text) && !Away().IsMatch(text))
-                continue;
+            // Il reste une pièce : celle de cette fin.
             var date = JorfRows.Day(signed.Groups["date"].Value);
+            if (Repeals().IsMatch(text) && !Away().IsMatch(text))
+            {
+                if (repeals.Add(number))
+                    yield return new Activity(number, locator, text, Repeal, title) { Starts = date, Details = Attributes(("page", articles.GetValueOrDefault(number) ?? url)) };
+                continue;
+            }
             var end = ends.GetValueOrDefault(number);
             if (!written.TryGetValue(number, out var decree))
             {
                 decree = new Activity(number, locator, text, Kind, title)
                 {
                     Starts = date, Ends = end is null ? null : JorfRows.Day(Signed().Match(end).Groups["date"].Value), Status = end is null ? null : Repealed,
-                    Details = Attributes(("numéro", number), ("page", articles.GetValueOrDefault(number) ?? url), ("texte", text), ("fin", end),
+                    Details = Attributes(("numéro", number), ("page", articles.GetValueOrDefault(number) ?? url), ("texte", text), ("fin", end), ("abrogé_par", end is null ? null : Number(end)),
                         ("sans_article", articles.ContainsKey(number) ? null : "aucun article de ce numéro dans les fichiers ouverts du Journal officiel"))
                 };
                 written.Add(number, decree);
