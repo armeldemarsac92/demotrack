@@ -49,8 +49,8 @@ internal static class Server
         app.MapGet("/api/organismes/{id:guid}/lobbying", (Guid id, string? role, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
             (db, token) => Lobby.ReadAsync(db, id, role == Lobbying.Client, Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
         app.MapGet("/api/organismes/{id:guid}/registre-europeen", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => Brussels.ReadAsync(db, id, token)));
-        app.MapGet("/api/{kind:regex(^(personnes|organismes)$)}/{id:guid}/rencontres", (string kind, Guid id, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
-            (db, token) => Meetings.ReadAsync(db, id, kind == "personnes" ? "person" : "org", Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
+        app.MapGet("/api/{kind:regex(^(personnes|organismes)$)}/{id:guid}/{nature:regex(^(rencontres|auditions)$)}", (string kind, Guid id, string nature, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
+            (db, token) => Meetings.ReadAsync(db, id, kind == "personnes" ? "person" : "org", nature == "auditions" ? Meetings.Hearings : Meetings.Commission, Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
         app.MapGet("/api/organismes/{id:guid}/marches", (Guid id, string? role, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
             (db, token) => Contracts.ReadAsync(db, id, role == Marches.Holder, Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
         app.MapGet("/api/organismes/{id:guid}", (Guid id, int? page, HttpContext http) => AnswerAsync(database, http,

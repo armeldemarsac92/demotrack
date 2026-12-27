@@ -30,9 +30,17 @@ Les élus, les textes, les votes, les questions, les interventions et les amende
 
 ## Comptes rendus des séances
 
-- Les interventions en séance publique sont lues depuis juin 2017, à l'Assemblée et au Sénat. Aucune des deux chambres ne publie les comptes rendus de ses commissions en données ouvertes.
+- Les interventions en séance publique sont lues depuis juin 2017 au Sénat et depuis juin 2022 à l'Assemblée, dont le serveur coupe le fichier de la législature précédente. Aucune des deux chambres ne publie les comptes rendus de ses commissions en données ouvertes.
 - Une personne a une intervention par sujet et par séance : sa plus longue prise de parole, avec un extrait et le lien vers le passage. Une réponse à une question a son propre sujet. En dessous de 200 caractères, rien n'est gardé.
 - Le Sénat publie une seule archive de 550 Mo, refaite chaque nuit. Seule la partie de chaque séance est téléchargée. Les trente dernières séances sont relues chaque semaine.
+
+## Auditions à l'Assemblée
+
+- Les personnes entendues viennent de l'ordre du jour des réunions de commission, depuis juin 2017. Il est lu par des motifs, sans LLM.
+- La fonction citée vaut pour le jour de l'audition. Une fonction passée (« ancien directeur ») ne crée pas de fonction.
+- Une personne nommée sans fonction ni organisme n'est pas reprise, ni une victime ou un proche.
+- Un ordre du jour qui dit seulement « des représentants de la CFDT » ne nomme personne : l'organisme n'est pas relevé.
+- Le lien mène au compte rendu officiel quand l'Assemblée en publie un, soit pour moins d'une audition sur deux.
 
 ## Sources étudiées
 

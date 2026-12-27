@@ -76,10 +76,10 @@ function Authorities({ items, own }: { items: Authority[]; own: string }) {
 export default async function OrganizationPage(props: Props) {
   const { organization, page } = await read(props);
   const { id, name, kind, siren, association, parents, children, formerParents, formerChildren, formerNames, replaces, replacedBy, under, over, listed, episodes, total } = organization;
-  const [declared, served, awarded, won, accounts, brussels, meetings] = page === 1 ? await Promise.all([
+  const [declared, served, awarded, won, accounts, brussels, meetings, hearings] = page === 1 ? await Promise.all([
     readCore<Lobbies>(`organismes/${id}/lobbying?limite=3`), readCore<Lobbies>(`organismes/${id}/lobbying?role=client&limite=3`),
     readCore<Contracts>(`organismes/${id}/marches?limite=3`), readCore<Contracts>(`organismes/${id}/marches?role=titulaire&limite=3`),
-    readCore<Accounts>(`organismes/${id}/comptes`), readCore<Brussels>(`organismes/${id}/registre-europeen`), readCore<Meetings>(`organismes/${id}/rencontres?limite=3`),
+    readCore<Accounts>(`organismes/${id}/comptes`), readCore<Brussels>(`organismes/${id}/registre-europeen`), readCore<Meetings>(`organismes/${id}/rencontres?limite=3`), readCore<Meetings>(`organismes/${id}/auditions?limite=3`),
   ]) : [];
   const current = episodes.filter(isActive);
   const past = episodes.filter((e) => !isActive(e));
@@ -156,7 +156,8 @@ export default async function OrganizationPage(props: Props) {
             </section>
           )}
           {brussels && <BrusselsSection brussels={brussels} />}
-          {meetings && <MeetingsSection meetings={meetings} kind="organismes" id={id} />}
+          {hearings && <MeetingsSection meetings={hearings} kind="organismes" id={id} nature="auditions" />}
+          {meetings && <MeetingsSection meetings={meetings} kind="organismes" id={id} nature="rencontres" />}
           {awarded && won && awarded.awarded + won.won > 0 && (
             <section className="profile-section" aria-labelledby="marches">
               <h2 id="marches">Marchés publics</h2>
