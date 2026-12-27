@@ -74,6 +74,8 @@ public sealed class TravauxEuropeensTests
         var bill = rows.OfType<Activity>().Single(a => a.Kind == AmendementsAssemblee.Bill);
         Assert.Equal(("A-10-2026-0316", "Véhicules d’entreprise propres", "A10-0316/2026"), (bill.Key, bill.Title, bill.Details["numéro"]));
         Assert.Equal([("A-10-2026-0316-AM-084-092:84", "1", AmendementsAssemblee.Author), ("A-10-2026-0316-AM-084-092:85", "1", AmendementsAssemblee.Cosigner)], Taken(rows));
+        // La pièce ne donne que le nom : l'extrait ne cite pas un numéro qu'elle ne contient pas.
+        Assert.Equal(["Anne-Sophie Frigout : auteur", "Anne-Sophie FRIGOUT : cosignataire"], rows.OfType<Participation>().Select(p => p.Excerpt));
         var second = rows.OfType<Activity>().Last();
         Assert.Equal(("Article 1, Article 21", new DateOnly(2026, 12, 9), bill.Key), (second.Details["article"], second.Starts!.Value, second.Details[AmendementsAssemblee.BillKey]));
         Assert.EndsWith("A-10-2026-0316-AM-084-092_fr.pdf", second.Details["page"]);

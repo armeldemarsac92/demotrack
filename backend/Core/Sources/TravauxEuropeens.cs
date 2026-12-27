@@ -163,7 +163,7 @@ internal sealed partial class AmendementsEuropeens : LookupSource
     // Le document nomme les élus : le nom complet, tel que le Parlement l'écrit, donne leur numéro.
     internal override string Keeping => "SELECT DISTINCT i->>'value' || '|' || given_names || ' ' || family_name FROM core.person_mention m, jsonb_array_elements(m.identifiers) i WHERE m.source = 'parlement-europeen' AND i->>'authority' = 'europarl'";
     internal override bool Asks => true;
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 2;
 
     internal override IEnumerable<RemoteFile> Lookups(IEnumerable<string> asked) => asked.Order(StringComparer.Ordinal).Select(f => new RemoteFile(Path.GetFileNameWithoutExtension(f), f, Archived: true));
 
@@ -181,8 +181,8 @@ internal sealed partial class AmendementsEuropeens : LookupSource
         foreach (var part in parts.Skip(1))
         {
             var number = Marked(part, "NumAmA?");
-            var signers = Signers().Matches(part).SelectMany(m => m.Groups[1].Value.Split([',', '\n'])).Select(n => named.GetValueOrDefault(Plain(n)) ?? "").ToArray();
-            if (signers.All(s => s.Length == 0))
+            var signers = Signers().Matches(part).SelectMany(m => m.Groups[1].Value.Split([',', '\n'])).Select(n => (Actor: named.GetValueOrDefault(Plain(n)) ?? "", Written: n.Trim())).ToArray();
+            if (signers.All(s => s.Actor.Length == 0))
                 continue;
             if (number is null || bill is null)
             {
@@ -193,7 +193,7 @@ internal sealed partial class AmendementsEuropeens : LookupSource
                 yield return bill;
             billed = true;
             // Le premier signataire est l'auteur, qu'il soit élu de France ou non.
-            var actors = signers.Select((s, i) => (Actor: s, Role: i == 0 ? AmendementsAssemblee.Author : AmendementsAssemblee.Cosigner)).Where(s => s.Actor.Length > 0).DistinctBy(s => s.Actor).ToArray();
+            var actors = signers.Select((s, i) => (s.Actor, Role: i == 0 ? AmendementsAssemblee.Author : AmendementsAssemblee.Cosigner)).Where(s => s.Actor.Length > 0).DistinctBy(s => s.Actor).ToArray();
             var place = string.Join(", ", Places().Matches(part).Select(m => m.Groups[1].Value.Trim()).Where(p => p is not ("" or "—")));
             var title = $"Amendement n° {number}";
             var activity = new Activity($"{list}:{number}", $"amendement {number}", $"{title}{(place.Length == 0 ? "" : $", {place}")}", AmendementsAssemblee.Kind, title)
@@ -203,7 +203,7 @@ internal sealed partial class AmendementsEuropeens : LookupSource
             };
             yield return activity;
             foreach (var (actor, role) in actors)
-                foreach (var row in members.Taking([actor], activity, activity.Locator, role))
+                foreach (var row in members.Taking([actor], activity, activity.Locator, role, signers.First(s => s.Actor == actor).Written))
                     yield return row;
         }
     }
