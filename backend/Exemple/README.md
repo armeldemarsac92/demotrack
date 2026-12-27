@@ -29,3 +29,4 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Tableaux du Sénat (`ODSEN_*.csv`) : les mêmes sept sénateurs, avec leurs mandats et leurs commissions.
 - Questions au Gouvernement : des députés de trois législatures, dont Dominique Voynet, et de deux sénateurs, sans leur texte.
 - Parlement européen : Nathalie Loiseau, sans date de naissance, coordonnées, parti national ni intergroupe, avec les organes où elle a siégé. La séance du 28 novembre 2019, deux votes par appel nominal et les titres des textes votés.
+- Conseil des ministres : les mesures individuelles du compte rendu du 17 décembre 2026.

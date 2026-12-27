@@ -18,6 +18,12 @@ Une déclaration retirée du fichier ne termine pas les fonctions qu'elle attest
 
 Le stock officiel couvre les textes depuis 1990. Les fichiers quotidiens le complètent et corrigent parfois d'anciens actes. Les dates de signature, de publication et d'effet restent distinctes. [Notice JORF](https://echanges.dila.gouv.fr/OPENDATA/JORF/DILA_JORF_Presentation_20170824.pdf)
 
+## Conseil des ministres
+
+L'Élysée publie le compte rendu de chaque Conseil des ministres. Le connecteur n'en lit que les mesures individuelles : nominations, renouvellements et fins de fonctions. Une annonce rejoint la nomination du Journal officiel quand les deux disent la même fonction au même moment. Sinon, elle reste marquée « annoncée ».
+
+La page des actualités ne montre que les dernières semaines. Les comptes rendus plus anciens sont lus à leur adresse, depuis mai 2022 : avant, l'adresse avait une autre forme. Les mesures écrites sans nom, comme « diverses mesures d'ordre individuel concernant des officiers généraux », ne donnent rien.
+
 ## Sources étudiées
 
 Les lignes suivantes documentent l’accès et les limites observées. Les volumes publiés et les dates de vérification sont sur la page Méthode du site et dans `/api/etat`.
