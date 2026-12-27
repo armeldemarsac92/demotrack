@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 using Demotrack.Core.Build;
@@ -21,21 +23,36 @@ internal class RegistreEuropeen : Source
     internal override string License => "CC BY 4.0 · Commission européenne";
     // Le fichier est refait chaque jour, une inscription change une fois par an.
     internal override TimeSpan Every => TimeSpan.FromDays(7);
-    internal override int ReaderVersion => 2;
+    internal override int ReaderVersion => 3;
 
-    internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) =>
-        Task.FromResult<IReadOnlyList<RemoteFile>>([new("organismes", "https://transparency-register.europa.eu/odplastorganisationxml_en")]);
+    // L'édition du jour, et celles de janvier et de juin : un organisme absent de la dernière n'est que dans celles-là.
+    internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
+    {
+        await using var catalogue = await client.GetStreamAsync(new Uri("https://data.europa.eu/api/hub/search/datasets/transparency-register"), token);
+        using var json = await JsonDocument.ParseAsync(catalogue, cancellationToken: token);
+        var editions = Items(json.RootElement.GetProperty("result"), "distributions").Select(d => d.Item)
+            .Where(d => d.TryGetProperty("format", out var format) && Text(format, "id") == "XML" && d.TryGetProperty("title", out var title) && Past(Text(title, "en")))
+            .Select(d => new RemoteFile("organismes", d.GetProperty("access_url")[0].GetString()!, Archived: true)).ToArray();
+        return editions.Length > 0 ? [.. editions, new("organismes", "https://transparency-register.europa.eu/odplastorganisationxml_en")]
+            : throw new InvalidDataException("Les éditions passées du registre européen ont changé de nom.");
+    }
+
+    // Avant juin 2022, le fichier avait une autre forme.
+    internal static bool Past(string? title) => Regex.Match(title ?? "", @"^Organisations in Transparency Register\W+(20\d\d)\W+(JANUARY|JUNE)\W*$") is { Success: true } edition
+        && string.CompareOrdinal(edition.Groups[1].Value + (edition.Groups[2].Value == "JUNE" ? "-06" : "-01"), "2022-06") >= 0;
 
     internal override DateOnly? PublishedOn(Stream content) =>
         Elements(content, "exportDate").FirstOrDefault() is { } day ? SourceDate.Parse(day.Value)?.Value : null;
 
     internal override IEnumerable<Row> Read(Stream content, Edition edition)
     {
+        var french = 0;
         foreach (var item in Elements(content, "interestRepresentative"))
         {
             var office = item.Element("headOffice");
             if (!string.Equals(Text(office, "country"), "FRANCE", StringComparison.OrdinalIgnoreCase))
                 continue;
+            french++;
             if (Text(item, "identificationCode") is not { } code || Text(item.Element("name"), "originalName") is not { } name)
             {
                 yield return new Rejection("inscrit", "inscrit", "inscrit sans numéro ou sans nom");
@@ -66,6 +83,8 @@ internal class RegistreEuropeen : Source
                 yield return new Participation($"{code}:{OrgKey(client):N}", code, mention.Excerpt, activity, Client) { Org = mention };
             }
         }
+        if (french == 0)
+            throw new InvalidDataException("Le registre européen a changé de forme : aucun inscrit français.");
     }
 
     internal static OrgMention Organization(string code, string name, string? post) => new($"{code}:{OrgKey(name):N}", code, $"{name}, registre de transparence n° {code}", name)
@@ -99,13 +118,20 @@ internal class RegistreEuropeen : Source
     protected static IEnumerable<XElement> Elements(Stream content, string name)
     {
         using var text = new StreamReader(content, Encoding.UTF8, leaveOpen: true);
-        if (text.ReadLine()?.StartsWith("<?xml", StringComparison.Ordinal) != true)
+        // L'édition de juin 2024 n'a pas cette ligne : c'est la racine qui est passée, et la lecture s'arrête avant sa fin.
+        if (text.ReadLine() is not { } first || !first.StartsWith("<?xml", StringComparison.Ordinal) && !first.StartsWith("<ListOfIRPublicDetail", StringComparison.Ordinal))
             throw new InvalidDataException("Le registre européen a changé de forme.");
-        using var xml = XmlReader.Create(text, new() { CheckCharacters = false, IgnoreWhitespace = true });
+        using var xml = XmlReader.Create(text, new() { CheckCharacters = false, IgnoreWhitespace = true, ConformanceLevel = ConformanceLevel.Fragment });
         xml.MoveToContent();
-        while (!xml.EOF)
+        while (!xml.EOF && !(xml.NodeType == XmlNodeType.EndElement && xml.LocalName == "resultList"))
             if (xml.NodeType == XmlNodeType.Element && xml.LocalName == name)
-                yield return (XElement)XNode.ReadFrom(xml);
+            {
+                var item = (XElement)XNode.ReadFrom(xml);
+                // Jusqu'en janvier 2024, les éléments portent l'espace de noms de la racine.
+                foreach (var element in item.DescendantsAndSelf())
+                    element.Name = element.Name.LocalName;
+                yield return item;
+            }
             else
                 xml.Read();
     }
@@ -116,7 +142,9 @@ internal class RegistreEuropeen : Source
 internal sealed class AccreditationsEuropeennes : RegistreEuropeen
 {
     internal override string Name => "registre-europeen-personnes";
-    internal override string Keeping => $"SELECT DISTINCT n->>'value' FROM core.org_mention, jsonb_array_elements(identifiers) n WHERE n->>'authority' = '{Organizations.Registration}' AND source = '{Id}'";
+    // Les numéros des inscrits français.
+    internal static readonly string Registrants = $"SELECT DISTINCT n->>'value' FROM core.org_mention, jsonb_array_elements(identifiers) n WHERE n->>'authority' = '{Organizations.Registration}' AND source = '{Id}'";
+    internal override string Keeping => Registrants;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) =>
         Task.FromResult<IReadOnlyList<RemoteFile>>([new("personnes", "https://transparency-register.europa.eu/odplastaccreditedxml_en")]);
