@@ -680,6 +680,42 @@ public sealed class ApiTests
         Assert.Equal("Chef", card.GetProperty("homonyms")[0].GetProperty("latest").GetProperty("title").GetString());
     }
 
+    // L'acte ne nomme pas le ministre : sa signature le fait, et elle ne donne qu'un nom.
+    [Theory]
+    [InlineData("probable")]
+    [InlineData("établi")]
+    public async Task AMinisterKnownByASignatureSaysSoEverywhere(string level)
+    {
+        await using var site = await Site.OpenAsync(Content);
+        await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+            await db.ExecuteAsync("""
+                WITH minister AS (SELECT m.mention_id, p.id FROM live.person p JOIN live.person_member m ON m.person_id = p.id WHERE p.name = 'Jean Exemple' ORDER BY 1 LIMIT 1),
+                    act AS (SELECT v.claim_id, v.episode_id, e.person_id FROM live.episode_evidence v JOIN live.episode e ON e.id = v.episode_id JOIN live.person p ON p.id = e.person_id WHERE p.name = 'Alix Fictive' ORDER BY 1 LIMIT 1),
+                    signed AS (UPDATE core.person_mention SET locator = 'JORFTEXT1, signataires', excerpt = 'Arrêté de cabinet. Fait le 1er décembre 2026. Jean Exemple' WHERE id = (SELECT mention_id FROM minister)),
+                    known AS (UPDATE live.person_member SET level = @level, reasons = ARRAY['même nom'] WHERE mention_id = (SELECT mention_id FROM minister)),
+                    cited AS (UPDATE core.claim SET other_person_id = (SELECT mention_id FROM minister) WHERE id = (SELECT claim_id FROM act))
+                INSERT INTO live.edge (id, kind, from_kind, from_id, to_kind, to_id, episode_id, years)
+                    SELECT gen_random_uuid(), 'travaille pour', 'personne', act.person_id, 'personne', minister.id, act.episode_id, ARRAY[2026] FROM act, minister
+                """, new { level });
+        var (from, to) = (await FindAsync("Alix Fictive"), await FindAsync("Jean Exemple"));
+        string[] expected = level == "probable" ? ["même nom"] : [];
+
+        var job = (await ReadAsync($"personnes/{from}")).GetProperty("episodes").EnumerateArray().Single(e => e.GetProperty("employer").ValueKind != JsonValueKind.Null);
+        var piece = await ReadAsync($"preuves/{job.GetProperty("proofs")[0].GetProperty("id").GetString()}");
+        var step = (await ReadAsync($"chemin?de={from}&a={to}")).GetProperty("steps")[0].GetProperty("episodes")[0];
+        Assert.All(new[] { job, piece.GetProperty("episode"), step }, shown => Assert.Equal(expected, Texts(shown.GetProperty("employerReasons"))));
+        Assert.EndsWith("Jean Exemple", piece.GetProperty("proof").GetProperty("signature").GetString());
+        foreach (var card in new[] { from, to })
+        {
+            var link = (await ReadAsync($"liens/{card}")).GetProperty("groups").EnumerateArray().Single(g => g.GetProperty("kind").GetString() == "travaille pour").GetProperty("items")[0].GetProperty("link");
+            Assert.Equal((level, expected.Length), (link.GetProperty("level").GetString(), link.GetProperty("doubts").GetArrayLength()));
+        }
+
+        async Task<string?> FindAsync(string name) => (await ReadAsync($"recherche?q={Uri.EscapeDataString(name)}")).EnumerateArray().First(f => f.GetProperty("name").GetString() == name).GetProperty("id").GetString();
+        async Task<JsonElement> ReadAsync(string path) => (await site.GetAsync(path)).GetProperty("data");
+        static string[] Texts(JsonElement list) => list.ValueKind == JsonValueKind.Null ? [] : [.. list.EnumerateArray().Select(t => t.GetString()!)];
+    }
+
     [Theory]
     [InlineData("2020-01-01", null, "2026-12-01", "en cours")]
     [InlineData("2020-01-01", null, "2026-06-01", "fin inconnue")]

@@ -10,12 +10,12 @@ export type Succession = Reference & { proofs: string[]; on: string };
 export type Level = "établi" | "probable";
 export type Proof = {
   id: string; source: string; url: string; exact: boolean; license: string; editionOn: string | null; checkedOn: string;
-  locator: string; excerpt: string; proves: string[]; level: Level; reasons: string[] | null;
+  locator: string; excerpt: string; proves: string[]; level: Level; reasons: string[] | null; signature: string | null;
 };
 export type Episode = {
   id: string; kind: string; title: string; person: Reference; organization: Reference | null; employer: Reference | null;
   start: PartialDate | null; end: PartialDate | null; state: "en cours" | "terminée" | "à venir" | "fin inconnue";
-  firstSeen: string; seenOn: string; level: Level; proofs: Proof[]; organizationReasons: string[] | null; situations: string[];
+  firstSeen: string; seenOn: string; level: Level; proofs: Proof[]; organizationReasons: string[] | null; employerReasons: string[] | null; situations: string[];
 };
 // Un sujet dont un ministre s'est écarté par décret. ended : le décret qui y a mis fin. missing : pourquoi l'article officiel manque.
 export type Recusal = { id: string; title: string; office: string; text: string; signed: PartialDate | null; end: PartialDate | null; ended: string | null; repeal: string | null; url: string; missing: string | null; doubts: Doubt[] };
