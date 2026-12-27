@@ -26,7 +26,7 @@ internal abstract class Source
     // L'accord d'Armel pour envoyer cette source au LLM, daté dans docs/catalogue-des-sources.md.
     internal virtual bool Sendable => false;
 
-    // Ses organismes sont des employeurs déclarés : leur secteur compte, et le LLM le lit dans leur nom quand aucun répertoire ne le donne.
+    // Ses organismes sont des employeurs déclarés : le nom du déclarant ne part jamais au LLM.
     internal virtual bool Employers => false;
 
     // Le temps laissé au producteur avant chaque requête.
