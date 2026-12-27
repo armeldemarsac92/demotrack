@@ -149,6 +149,7 @@ export type State = {
 export const PAGE_SIZE = 100;
 
 export const sourceNames: Record<string, string> = {
+  "conseil-des-ministres": "Comptes rendus du Conseil des ministres (Élysée)",
   entreprises: "Répertoire SIRENE des entreprises",
   associations: "Répertoire national des associations",
   "sirene-historique": "Historique SIRENE (Insee)",

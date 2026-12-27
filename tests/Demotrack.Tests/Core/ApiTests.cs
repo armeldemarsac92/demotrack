@@ -490,6 +490,21 @@ public sealed class ApiTests
         async Task<JsonElement[]> WorkplacesAsync() => [.. (await site.GetAsync($"personnes/{id}/collegues")).GetProperty("data").GetProperty("workplaces").EnumerateArray()];
     }
 
+    // La nomination reste « annoncée » tant qu'aucun décret n'y est réuni (#447).
+    [Fact]
+    public async Task WithoutADecreeTheAppointmentStaysAnnounced()
+    {
+        await using var site = await Site.OpenAsync("1;Alix;Fictive;P1;Directrice;Service A;2020");
+        var id = (await site.Fixture.ReadAsync<Guid>("SELECT id FROM live.person")).Single();
+        Assert.Empty(await SituationsAsync());
+        await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+            await db.ExecuteAsync("""UPDATE core.claim SET attributes = attributes || '{"annonce": "oui"}'""");
+        Assert.Equal(["annoncée"], await SituationsAsync());
+
+        async Task<string[]> SituationsAsync() => [.. (await site.GetAsync($"personnes/{id}")).GetProperty("data").GetProperty("episodes").EnumerateArray()
+            .SelectMany(e => e.GetProperty("situations").EnumerateArray()).Select(s => s.GetString()!)];
+    }
+
     // L'arrêté de mise en disponibilité paraît après sa date d'effet : la personne était déjà partie (#448).
     [Fact]
     public async Task ALeaveFollowedByAPrivateJobIsAPassage()

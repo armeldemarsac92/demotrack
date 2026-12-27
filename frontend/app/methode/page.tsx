@@ -33,6 +33,7 @@ const uses: Record<string, string> = {
   marches: "Les marchés publics, avec leur acheteur, leurs titulaires, leur montant et leurs modifications, tels que publiés. Les fichiers récents ne donnent que le numéro SIRET : un numéro faux n’est rattaché à aucun organisme.",
   "senat-amendements": "Les amendements déposés depuis 2001, avec leur auteur, leurs cosignataires et le texte visé. Ceux du Gouvernement ne sont attribués à personne. Le Sénat ne nomme plus l’auteur d’un amendement retiré avant la séance.",
   "senat-scrutins": "Les scrutins publics depuis octobre 2006, avec la position de chaque sénateur. Le Sénat ne dit pas sur quel texte porte un scrutin : nous le rattachons quand son intitulé cite le titre d’un seul texte.",
+  "conseil-des-ministres": "Les nominations et les fins de fonctions annoncées à l’issue du Conseil des ministres, depuis mai 2022. Une annonce est réunie à son décret quand les deux disent la même fonction au même moment. Sinon, elle reste marquée « annoncée ».",
   deports: "Les décrets qui écartent un ministre d’un sujet pour prévenir un conflit d’intérêts, d’après le registre du Premier ministre, depuis juin 2017.",
   "parlement-europeen": "Les eurodéputés représentant la France, actuels et anciens, avec leurs mandats, leurs fonctions, leurs groupes et leurs commissions. L’appartenance à un parti national ou à un intergroupe n’est pas reprise.",
   "parlement-europeen-textes": "Les rapports et les propositions de résolution du Parlement européen depuis 2019. Leur titre dit sur quoi porte un vote.",
