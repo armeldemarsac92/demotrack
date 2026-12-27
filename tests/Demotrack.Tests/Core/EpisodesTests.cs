@@ -167,6 +167,17 @@ public sealed class EpisodesTests
             Assert.Equal(expected, Episodes.Build([Act(announced, "ANNONCE", "2024-03-05"), decree with { Deduced = deduced }]).Length);
     }
 
+    // Couples réels qu'une règle plus large réunissait à tort.
+    [Theory]
+    [InlineData("lieutenant de réserve", "sous-lieutenant de réserve")]
+    [InlineData("cheffe de cabinet", "cheffe adjointe de cabinet")]
+    [InlineData("juge", "juge de l'application des peines")]
+    public void TwoOfficesNamedTheSameMonthStayApart(string one, string other)
+    {
+        foreach (var org in new Guid?[] { null, Archives })
+            Assert.Equal(2, Episodes.Build([Act(one, "ACTE1", "2024-03-05") with { Org = org }, Act(other, "ACTE2", "2024-03-07") with { Org = org }]).Length);
+    }
+
     [Fact]
     public void AnAnnouncementNeverJoinsTheActThatEndsTheOffice() =>
         Assert.Equal(2, Episodes.Build([Act("directeur des archives", "ANNONCE", "2024-03-05"), Act("directeur des archives", "ACTE1", "2024-03-02", ending: true) with { Org = Archives, OrgLabel = "Direction des archives" }]).Length);

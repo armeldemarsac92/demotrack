@@ -114,7 +114,7 @@ internal static class Episodes
     }
 
     // Une pièce qui ne nomme pas l'organisme à part (« ministre de l'intérieur ») dit la même fonction que celle qui a commencé
-    // au même moment, si l'une et l'autre emploient les mêmes mots : deux sur trois, tous si l'autre n'est située que par sa signature. Entre plusieurs candidates
+    // au même moment, si l'une et l'autre emploient les mêmes mots : deux sur trois, tous et rien d'autre que l'organisme si l'autre n'est située que par sa signature. Entre plusieurs candidates
     // du même organisme, celle au début le plus précis, puis le plus proche. Entre plusieurs organismes, celui déduit de la fonction, sinon aucun.
     // Un acte déjà réuni à une ligne d'annuaire sans date suit la même règle, dans son seul organisme.
     private static void JoinSameStart(List<List<Placed>> episodes)
@@ -122,7 +122,9 @@ internal static class Episodes
         foreach (var bare in episodes.Where(e => e[0].Unnamed || e.All(f => f.Start is null) && e.Any(f => f.Signed is not null && !f.EndsOffice)).OrderBy(e => e.Min(f => f.Fact.Id)).ToArray())
         {
             var found = (from named in episodes where named != bare && (bare[0].Org is null || !named[0].Unnamed && (bare[0].Unnamed || named[0].Org == bare[0].Org)) && named.Any(n => bare.Any(b => StartTogether(n, b))) && !named.Any(n => bare.Any(b => Contradicts(n, b)))
-                         let share = (named[0].Org == bare[0].Org ? 1 : 0) + (named[0].Function == bare[0].Function ? 1 : Covered(bare[0], named[0]) < (named.Any(n => n.Start is not null) ? 2 / 3.0 : 1) ? -1 : Share(named[0], bare[0])) where share >= 0.5 select (named, share)).ToArray();
+                         let dated = named.Any(n => n.Start is not null)
+                         let words = named[0].Function == bare[0].Function ? 1 : Covered(bare[0], named[0]) < (dated ? 2 / 3.0 : 1) ? -1 : Share(named[0], bare[0])
+                         let share = words + (named[0].Org is { } org && org == bare[0].Org ? 1 : 0) where share >= 0.5 && (dated || words >= 0.5) select (named, share)).ToArray();
             if (found.Where(f => f.share == found.Max(o => o.share)).GroupBy(f => f.named[0].Org).ToArray() is [var same])
                 Join(episodes, found.Where(f => f.named[0].Org == same.Key).MinBy(f => f.named.Where(n => Began(n) is not null).Min(n => (n.Start?.Rank ?? 3, Far(Began(n)!.On, bare), n.Fact.Id))).named, bare);
         }
