@@ -56,7 +56,9 @@ public sealed class RegistreEuropeenTests
     [Fact]
     public void EachRegistrantDeclaresItsOwnKindOfAmount()
     {
-        Assert.Equal(("2000000-2249999", "Companies & groups", "2011-12-13"), (Entry("ENGIE").Details["dépenses"], Entry("ENGIE").Details["catégorie"], Entry("ENGIE").Starts!.Value!.Value.ToString("yyyy-MM-dd")));
+        Assert.Equal(("2000000-2249999", "Companies & groups", "2011-12-13"), (Entry("ENGIE").Details["dépenses"], Entry("ENGIE").Details["catégorie"], SourceDate.Parse(Entry("ENGIE").Details["inscrit_le"])!.Value!.Value.ToString("yyyy-MM-dd")));
+        // Un client de 2025 n'est pas daté de l'inscription, en 2011.
+        Assert.All(Rows.OfType<Participation>(), p => Assert.Null(p.Activity.Starts));
         Assert.Equal((true, false), (Entry("EUROTRAN Conseil").Details.ContainsKey("recettes"), Entry("EUROTRAN Conseil").Details.ContainsKey("dépenses")));
     }
 
@@ -114,6 +116,11 @@ public sealed class RegistreEuropeenTests
     {
         var card = Assert.Single(Organizations.Build([Mention("Engie", new(Organizations.Registration, "1")), Mention("ENGIE", new("siren", "542107651"))], new([], [])));
         Assert.Equal(("542107651", true), (card.Siren, card.Identified));
+        // Deux éditions du registre s'accordent entre elles, mais seul le nom les rattache à la personne morale.
+        Organization[] twice = [Mention("Engie", new(Organizations.Registration, "1")), Mention("Engie", new(Organizations.Registration, "1")), Mention("ENGIE", new("siren", "542107651"))];
+        var members = Assert.Single(Organizations.Build(twice, new([], []))).Members.ToDictionary(m => m.Mention.Id);
+        Assert.Equal([false, false, true], twice.Select(m => members[m.Id].Established));
+        Assert.Equal(["rattaché par le nom, sans numéro officiel commun"], members[twice[0].Id].Reasons);
         Assert.False(Assert.Single(Organizations.Build([Mention("Engie", new(Organizations.Registration, "1"))], new([], []))).Identified);
     }
 

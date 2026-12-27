@@ -220,9 +220,11 @@ internal static class Organizations
             var shown = members.Where(i => i < cited).Select(i => mentions[i]).OrderByDescending(m => Registries.Contains(m.Identifiers.FirstOrDefault()?.Authority) ? m.LastSeen : default)
                 .ThenByDescending(m => m.Identifiers.Length > 0).ThenByDescending(m => m.Attributes.GetValueOrDefault("depuis"), StringComparer.Ordinal).ThenByDescending(m => writings[m.Label]).ThenBy(m => m.Label, StringComparer.Ordinal).First();
             var sirens = members.SelectMany(i => mentions[i].Identifiers).Where(i => i.Authority == "siren").Select(i => i.Value).Distinct().Take(2).ToArray();
+            // Le numéro du registre européen ne dit pas quelle personne morale c'est : seul le nom rattache l'inscrit à un organisme identifié.
+            bool Named(int i) => mentions[i].Identifiers is [{ Authority: Registration }, ..] && members.Any(m => Official(mentions[m]));
             return new(shown.Label, shown.Kind, sirens is [var siren] ? siren : null, members.Any(i => Official(mentions[i])),
-                [.. members.Order().Select(i => new OrganizationMember(mentions[i], !mentions[i].Attributes.ContainsKey(Guessed) && (members.Count == 1 || established[i] || mentions[i].Identifiers.Length > 0),
-                    [.. new[] { reasons[i], mentions[i].Attributes.TryGetValue(Guessed, out var origin) ? $"déduit de la {origin}" : null }.OfType<string>()]))]) { Ambiguous = members.Any(ambiguous.ContainsKey), Candidates = [.. members.SelectMany(i => ambiguous.GetValueOrDefault(i, []))] };
+                [.. members.Order().Select(i => new OrganizationMember(mentions[i], !mentions[i].Attributes.ContainsKey(Guessed) && !Named(i) && (members.Count == 1 || established[i] || mentions[i].Identifiers.Length > 0),
+                    [.. new[] { Named(i) ? "rattaché par le nom, sans numéro officiel commun" : reasons[i], mentions[i].Attributes.TryGetValue(Guessed, out var origin) ? $"déduit de la {origin}" : null }.OfType<string>()]))]) { Ambiguous = members.Any(ambiguous.ContainsKey), Candidates = [.. members.SelectMany(i => ambiguous.GetValueOrDefault(i, []))] };
         }
     }
 }
