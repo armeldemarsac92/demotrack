@@ -27,6 +27,7 @@ internal sealed partial class Hatvp : Source
     internal override string Name => Declarations;
     internal override string License => "Licence ouverte · Haute Autorité pour la transparence de la vie publique";
     internal override bool Sendable => true;
+    internal override bool Employers => true;
     internal override int ReaderVersion => 6;
 
     private const string Site = "https://www.hatvp.fr/livraison/";
