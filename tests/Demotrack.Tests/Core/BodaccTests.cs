@@ -52,6 +52,24 @@ public sealed class BodaccTests
     [InlineData("Administrateur : SAS RUE EXEMPLE représenté par FICTIF Paul en fonction le 3 mars 2020", "Administrateur : SAS RUE EXEMPLE représenté par FICTIF Paul en fonction le 3 mars 2020")]
     public void ABirthOrAPrivateAddressIsNeverKept(string written, string kept) => Assert.Equal(kept, Bodacc.Private().Replace(written, " ").Trim());
 
+    // Les trois écritures du bulletin, avec des personnes fictives.
+    [Theory]
+    [InlineData("nomination de l'Administrateur : FICTIF, Paul Jean ; nomination du Directeur général délégué : ESSAI, Anne", "Administrateur|FICTIF Paul Jean", "Directeur général délégué|ESSAI Anne")]
+    [InlineData("Président du conseil d'administration : FICTIF Paul Jean Administrateur : ESSAI Anne nom d'usage : EXEMPLE Commissaire aux comptes titulaire : AUTRE Luc", "Président du conseil d'administration|FICTIF Paul Jean", "Administrateur|ESSAI Anne")]
+    [InlineData("Administrateur partant : FICTIF (Paul), Gérant : ESSAI Anne en fonction le 3 mars 2020", "Administrateur|FICTIF (Paul)|fin", "Gérant|ESSAI Anne")]
+    public void AnOfficeIsReadWithItsHolder(string board, params string[] expected) =>
+        Assert.Equal(expected, MandatsBodacc.Read(board).Select(o => $"{o.Title}|{o.Name}{(o.Leaving ? "|fin" : "")}"));
+
+    [Fact]
+    public void OnlySomeoneAlreadyTiedToTheCompanyGetsAnOffice()
+    {
+        const string board = "Administrateur : FICTIF Paul Jean ; Président : ESSAI Anne ; Gérant : SOCIETE EXEMPLE représenté par FICTIF Paul ; Administrateur : FICTIF Pauline";
+        var linked = MandatsBodacc.Load(new HashSet<string> { $"{Siren}|Paul, Luc|Fictif", "111111118|Anne|Essai" })[Siren];
+        var rows = MandatsBodacc.Write("A1", "$", Siren, "SOCIETE EXEMPLE", board, new Dictionary<string, string>(), linked).ToArray();
+        var claim = Assert.Single(rows.OfType<Claim>());
+        Assert.Equal(("direction", "Administrateur", "Fictif", "Paul Jean", Siren), (claim.Kind, claim.Title, claim.Person!.FamilyName, claim.Person.GivenNames, claim.Org!.Identifiers.Single().Value));
+    }
+
     private static Episode Confirm(string given, string family, int? start, int? end, string siren = Siren)
     {
         var episode = new Episode(Guid.NewGuid(), Person, Company, null, "direction", "Administrateur", Year(start), Year(end), default, default, true, []);
