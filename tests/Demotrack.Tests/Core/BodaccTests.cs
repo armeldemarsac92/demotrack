@@ -40,6 +40,16 @@ public sealed class BodaccTests
     [Fact]
     public void AnotherCompanyConfirmsNothing() => Assert.Empty(Confirm("Pierre", "BIHL", null, null, "111111118").Proofs);
 
+    // Tournures réelles, avec des personnes et des adresses fictives.
+    [Theory]
+    [InlineData("Membre du conseil : Fictif Paul né(e) le 01/02/1903 à Pau de nationalité Française demeurant 1 rue du Président Exemple 99999 Essai France ; Administrateur : ESSAI Anne", "Membre du conseil : Fictif Paul ; Administrateur : ESSAI Anne")]
+    [InlineData("Administrateur : X REPRESENTE PAR FICTIF PAUL NE(E) LE 01/02/1903 A ESSAI DE NATIONALITE FRANCAISE 1 CHE DE L'EXEMPLE 99999 ESSAI, modification de l'Administrateur ESSAI Anne", "Administrateur : X REPRESENTE PAR FICTIF PAUL , modification de l'Administrateur ESSAI Anne")]
+    [InlineData("Administrateur : FICTIF PAUL, NE LE 01/ 02/1903 A ESSAI (99), DEMEURANT : 1 RUE DE L'ESSAI 99999 ESSAI, FRANCAIS. ", "Administrateur : FICTIF PAUL")]
+    [InlineData("Fictif Paul Adresse : 1 avenue Exemple 99999 Essai Commissaire aux comptes titulaire : ESSAI Anne", "Fictif Paul  Commissaire aux comptes titulaire : ESSAI Anne")]
+    [InlineData("Administrateur : FICTIF Paul demeurant 1 rue Exemple en fonction le 3 mars 2020", "Administrateur : FICTIF Paul  en fonction le 3 mars 2020")]
+    [InlineData("Présidente : FICTIF (Anne) née LE CORRE ; Membre : ESSAI Paul", "Présidente : FICTIF (Anne) née LE CORRE ; Membre : ESSAI Paul")]
+    public void ABirthOrAPrivateAddressIsNeverKept(string written, string kept) => Assert.Equal(kept, Bodacc.Private().Replace(written, " ").Trim());
+
     private static Episode Confirm(string given, string family, int? start, int? end, string siren = Siren)
     {
         var episode = new Episode(Guid.NewGuid(), Person, Company, null, "direction", "Administrateur", Year(start), Year(end), default, default, true, []);
