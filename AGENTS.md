@@ -108,7 +108,7 @@ Un épisode réunit les faits d'une fiche qui ont le même organisme et la même
 Exemple exécutable, sur population fictive : `docs/prototype-rapprochement.mjs`.
 
 1. **Normaliser** : casse, accents, tirets, particules, nom d'usage. Lire aussi le format « M. Giraud (Pierre, Laurent) ».
-2. **Liens certains** : même identifiant de personne pour une même autorité. Même nom dans le texte officiel que cite l'annuaire DILA (`texte_reference`). Lien `uri_hatvp` de l'Assemblée.
+2. **Liens certains** : même identifiant de personne pour une même autorité. Même nom dans le texte officiel que cite l'annuaire DILA (`texte_reference`). Lien `uri_hatvp` de l'Assemblée. Même nom dans un décret qui forme le Gouvernement, signé le jour où l'Assemblée fait commencer la fonction : cette date est juste dans 37 cas sur 39 depuis 2017, et ce lien réunit 98,5 % des ministres et de leur décret, contre 59 % sans lui.
 3. **Fusions interdites** : dates de naissance incompatibles, deux identifiants de personne différents pour une même autorité, `override`. Sans lien certain, aussi plus de 60 ans entre deux faits. Un numéro d'article, de ligne ou de déclaration n'est pas un identifiant de personne.
 4. **Comparer** les mentions de même patronyme et même premier prénom. Ajouter ensuite les noms composés, les particules et une coquille.
 5. **Score d'une paire** = `-ln(N × f)` + indices.
