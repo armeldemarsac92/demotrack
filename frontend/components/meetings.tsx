@@ -15,7 +15,21 @@ const offices: Record<string, string> = {
   Director: "direction",
 };
 
-export function MeetingRows({ items, about }: { items: Meetings["items"]; about: string }) {
+// nature : la fin de l’adresse, dans l’API comme sur le site.
+export type Nature = "rencontres" | "auditions";
+export const natures = {
+  rencontres: {
+    title: "Rencontres à la Commission européenne", one: "rencontre", every: "toutes les rencontres", self: "Pour la Commission, au titre de", people: "Pour la Commission", received: "Reçus", others: "Autres organismes reçus",
+    source: "par la Commission, avec un organisme français inscrit au registre de transparence",
+  },
+  auditions: {
+    title: "Auditions à l’Assemblée nationale", one: "audition", every: "toutes les auditions", self: "Au titre de", people: "Personnes entendues", received: "Organismes représentés", others: "Autres organismes représentés",
+    source: "dans l’ordre du jour des commissions depuis juin 2017",
+  },
+};
+
+export function MeetingRows({ items, about, nature }: { items: Meetings["items"]; about: string; nature: Nature }) {
+  const words = natures[nature];
   return (
     <ul className="hierarchy">
       {items.map((item) => {
@@ -26,15 +40,15 @@ export function MeetingRows({ items, about }: { items: Meetings["items"]; about:
         return (
           <li key={item.id}>
             <h3>{item.subject}</h3>
-            <p className="note">{item.date && `${showDate(item.date)}, `}{item.service}{item.place && ` · ${item.place}`}</p>
-            {self?.office && <p>Pour la Commission, au titre de : {offices[self.office] ?? self.office}</p>}
+            <p className="note">{[item.date && showDate(item.date), item.service].filter(Boolean).join(", ")}{item.place && ` · ${item.place}`}</p>
+            {self?.office && <p>{words.self} : {offices[self.office] ?? self.office}</p>}
             {hosts.length > 0 && (
-              <p>{self ? "Avec" : "Pour la Commission"} : {hosts.map((host, i) => (
+              <p>{self ? "Avec" : words.people} : {hosts.map((host, i) => (
                 <span key={host.id}>{i > 0 && ", "}<Link className="text-link" href={`/personnes/${host.id}`} prefetch={false}>{host.name}</Link>{host.office && ` (${offices[host.office] ?? host.office})`}{probable(host.id)}</span>
               ))}</p>
             )}
             {guests.length + item.others.length > 0 && (
-              <p>{self ? "Reçus" : "Autres organismes reçus"} : {guests.map((guest, i) => (
+              <p>{self ? words.received : words.others} : {guests.map((guest, i) => (
                 <span key={guest.id}>{i > 0 && ", "}<Link className="text-link" href={`/organisations/${guest.id}`} prefetch={false}>{guest.name}</Link>{probable(guest.id)}</span>
               ))}{guests.length > 0 && item.others.length > 0 && ", "}{item.others.join(", ")}</p>
             )}
@@ -48,14 +62,15 @@ export function MeetingRows({ items, about }: { items: Meetings["items"]; about:
 }
 
 // id : la fiche ouverte. kind : personnes ou organismes, comme dans l'adresse de l'API.
-export function MeetingsSection({ meetings, kind, id }: { meetings: Meetings; kind: "personnes" | "organismes"; id: string }) {
+export function MeetingsSection({ meetings, kind, id, nature }: { meetings: Meetings; kind: "personnes" | "organismes"; id: string; nature: Nature }) {
   if (meetings.total === 0) return null;
+  const words = natures[nature];
   return (
-    <section className="profile-section" aria-labelledby="rencontres">
-      <h2 id="rencontres">Rencontres à la Commission européenne</h2>
-      <p>{meetings.total.toLocaleString("fr-FR")} rencontre{meetings.total > 1 && "s"} publiée{meetings.total > 1 && "s"} par la Commission, avec un organisme français inscrit au registre de transparence.</p>
-      <MeetingRows items={meetings.items} about={id} />
-      {meetings.total > meetings.items.length && <p><Link className="text-link" href={`/rencontres/${kind}/${id}`} prefetch={false}>Voir toutes les rencontres</Link></p>}
+    <section className="profile-section" aria-labelledby={nature}>
+      <h2 id={nature}>{words.title}</h2>
+      <p>{meetings.total.toLocaleString("fr-FR")} {words.one}{meetings.total > 1 && "s"} publiée{meetings.total > 1 && "s"} {words.source}.</p>
+      <MeetingRows items={meetings.items} about={id} nature={nature} />
+      {meetings.total > meetings.items.length && <p><Link className="text-link" href={`/${nature}/${kind}/${id}`} prefetch={false}>Voir {words.every}</Link></p>}
     </section>
   );
 }
