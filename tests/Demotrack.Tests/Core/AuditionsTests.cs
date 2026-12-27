@@ -14,6 +14,9 @@ public sealed class AuditionsTests
         "M.|Paul|FICTIF|président de l’association Exemple|association Exemple|False", "Mme|Anne|de L’Essai|secrétaire générale|association Exemple|True")]
     [InlineData("Audition de MM. Paul Fictif, secrétaire général, et Jean Essai, délégué national du Syndicat fictif des essais",
         "M.|Paul|Fictif|secrétaire général|Syndicat fictif des essais|True", "M.|Jean|Essai|délégué national du Syndicat fictif des essais|Syndicat fictif des essais|False")]
+    [InlineData("Audition de Mme Anne Essai, directrice de la Banque fictive, de M. Paul Fictif, président, et Mme Luce Exemple, vice-présidente du Conseil fictif",
+        "Mme|Anne|Essai|directrice de la Banque fictive|Banque fictive|False", "M.|Paul|Fictif|président|Conseil fictif|True", "Mme|Luce|Exemple|vice-présidente du Conseil fictif|Conseil fictif|False")]
+    [InlineData("Audition du Groupe fictif des essais (GFE), représenté par Mme Anne Essai, présidente", "Mme|Anne|Essai|présidente|Groupe fictif des essais|False")]
     [InlineData("Audition de Mme Anne Essai et de M. Paul Fictif, membres de l’association Exemple",
         "Mme|Anne|Essai|membres de l’association Exemple|association Exemple|False", "M.|Paul|Fictif|membres de l’association Exemple|association Exemple|False")]
     [InlineData("Audition, à huis clos, de M. le général d’armée aérienne Paul Fictif, chef d’état-major de l’armée de l’air", "M.|Paul|Fictif|chef d’état-major de l’armée de l’air|état-major de l’armée de l’air|False")]

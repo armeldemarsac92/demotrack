@@ -5,8 +5,8 @@ using Demotrack.Core.Reading;
 
 namespace Demotrack.Core.Sources;
 
-// Une personne entendue. Shared : l'organisme est celui de la personne citée juste avant ou juste après.
-internal sealed record Heard(int Line, string? Civility, string Given, string Family, string? Quality, string? Organization, bool Shared);
+// Une personne entendue. First : elle ouvre un groupe, « , de M. X, président, et Mme Y ». Shared : l'organisme est celui d'une autre personne du groupe.
+internal sealed record Heard(int Line, string? Civility, string Given, string Family, string? Quality, string? Organization, bool First, bool Shared);
 
 // Une audition ou une table ronde : la ligne qui l'annonce, et les personnes nommées dessous.
 internal sealed record Hearing(int Line, string Title, List<Heard> People);
@@ -135,13 +135,13 @@ internal static partial class AuditionsAssemblee
         {
             var (given, family) = Jorf.Split(name.Trim(' ', '.'));
             var organization = (held is null ? AfterName().Match(rest) is { Success: true } said ? Trim(said.Groups["group"].Value) : null : Organization(held)) ?? group;
-            return family.Length == 0 ? null : new(at, civility, given, family, held, organization, false);
+            return family.Length == 0 ? null : new(at, civility, given, family, held, organization, Opening().IsMatch(before), false);
         }
     }
 
     // « Fédération X – Mme Y, présidente », « représentants de l'association X : Mme Y ».
     private static string? Announced(string before) =>
-        (Of().Match(before) is { Success: true } of ? of : Prefix().Match(before)) is { Success: true } said ? Trim(said.Groups["group"].Value) : null;
+        (Of().Match(before) is { Success: true } of ? of : Prefix().Match(before)) is { Success: true } said && !Person().IsMatch(said.Groups["group"].Value) ? Trim(said.Groups["group"].Value) : null;
 
     // « M. X, président de l'association Y, et Mme Z, trésorière » : la trésorière vient aussi de l'association Y.
     // « Mme X et M. Y, membres de l'association Z » : la qualité commune est au pluriel.
@@ -152,7 +152,10 @@ internal static partial class AuditionsAssemblee
                 people[i] = people[i] with { Quality = common, Organization = people[i].Organization ?? people[i + 1].Organization };
         for (var i = 0; i < people.Length; i++)
             if (people[i] is { Organization: null, Quality: { } quality } && Bare().IsMatch(quality))
-                people[i] = people[i] with { Organization = (i > 0 ? people[i - 1].Organization : null) ?? people.Skip(i + 1).FirstOrDefault()?.Organization, Shared = true };
+                people[i] = people[i] with
+                {
+                    Organization = (i > 0 && !people[i].First ? people[i - 1].Organization : null) ?? people.Skip(i + 1).Take(1).FirstOrDefault(p => !p.First)?.Organization, Shared = true
+                };
         return people;
     }
 
@@ -253,6 +256,9 @@ internal static partial class AuditionsAssemblee
     [GeneratedRegex(@"\b(?:entretien|échanges?|rencontre|réunion)\b(?!.* avec )", Options | RegexOptions.IgnoreCase)]
     private static partial Regex Hosting();
 
+    [GeneratedRegex(@"[,;]\s+(?:puis\s+)?(?:de\s|d['’])\s*\z", Options)]
+    private static partial Regex Opening();
+
     [GeneratedRegex(@"\A(?:co-?\s?)?rapporteur", Options | RegexOptions.IgnoreCase)]
     private static partial Regex Rapporteur();
 
@@ -270,7 +276,7 @@ internal static partial class AuditionsAssemblee
     [GeneratedRegex(@"(?:[\s,]+(?:et|ou|de|du|des|d['’]|la|le|l['’]|en|à|au|avec|par|puis|sur))+[\s,]*\z", Options)]
     private static partial Regex Dangling();
 
-    [GeneratedRegex(@"(?:\A|[;–—]|\s-\s)\s*-*\s*(?:(?:audition|table[ -]ronde|échanges?|entretien)\b.*?\s(?:de\s|du\s|des\s|d['’]|avec\s))?(?<group>[^;:–—]{2,160}?)\s*(?::|\s[–—-])\s*[–-]*\s*\z", Options | RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?:\A|[;–—]|\s-\s)\s*-*\s*(?:(?:audition|table[ -]ronde|échanges?|entretien)\b.*?\s(?:de\s|du\s|des\s|d['’]|avec\s))?(?<group>[^;:–—]{2,160}?)\s*(?::|\s[–—-]|,?\sreprésentée?s?\spar)\s*[–-]*\s*\z", Options | RegexOptions.IgnoreCase)]
     private static partial Regex Prefix();
 
     [GeneratedRegex(@"\A[\s–•-]*(?<group>[^:;]{2,160}?)\s*:\s*\z", Options)]
@@ -300,11 +306,11 @@ internal static partial class AuditionsAssemblee
     [GeneratedRegex($@"(?:,|\set|\smais\saussi)\s+(?={RoleWord}|en\scharge|en\sprésence|dans\s|qui\s)|\s+et\s+(?=à\s)|\s+(?=en\s(?:charge|qualité)\s)|,(?!\s*(?:de|du|des|d['’])\b)\s*", Options | RegexOptions.IgnorePatternWhitespace)]
     private static partial Regex Another();
 
-    [GeneratedRegex(@"(?<![\w’'])(?:(?:de|à|au sein de|chez|pour|auprès de) (?:la |le |l['’])?|du |des |au |aux |d['’])(?=\S)", Options)]
+    [GeneratedRegex(@"(?<![\w’'])(?:(?:de|à|au sein de|chez|pour|auprès de|près) (?:la |le |l['’])?|du |des |au |aux |d['’])(?=\S)", Options)]
     private static partial Regex Link();
 
     // Un nom propre, sauf ceux d'un domaine ou d'un territoire, ou un nom d'institution.
-    [GeneratedRegex($@"\A[«\s]*(?:(?!(?i:union\seuropéenne))(?i:{Institution})\b|(?!France(?!\s\p{{Lu}})|(?:Universités|[ÉE]tat|Paris|République|Europe|Union\seuropéenne|Afrique|Amérique|Affaires|Relations|Ressources|Politiques?|Public|Santé|Recherche|Développement|Communication|Droit|Finances|Projets?|Opérations
+    [GeneratedRegex($@"\A[«\s]*(?:(?!(?i:union\seuropéenne))(?i:{Institution})\b|(?!France(?!\s\p{{Lu}})|(?:Universités|[ÉE]tat|Paris|République|Europe|Asie|Nord|Sud|Est|Ouest|Union\seuropéenne|Afrique|Amérique|Affaires|Relations|Ressources|Politiques?|Public|Santé|Recherche|Développement|Communication|Droit|Finances|Projets?|Opérations
         |Stratégi\w*|Patrimoine|Trésor|Numérique|Travail|Agriculture|Environnement|[ÉE]ducation|Culture|Défense|Intérieur|Justice|[ÉE]conomie|Budget|Logement|Territoires?|Services?|Programmes?|Outre-?|[IÎ]le)\b)[\p{{Lu}}\d])", Options | RegexOptions.IgnorePatternWhitespace)]
     private static partial Regex Body();
 
