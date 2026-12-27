@@ -10,11 +10,11 @@ namespace Demotrack.Core.Sources;
 internal sealed class ReunionsAssemblee : Source
 {
     internal const string Kind = "réunion", Body = "organe réuni";
-    internal const string Held = "Confirmé", List = "liste", Published = "publiée", Agenda = "ordre_du_jour", Type = "type", Committee = "commission", Sitting = "séance";
+    internal const string Held = "Confirmé", List = "liste", Published = "publiée", Agenda = "ordre_du_jour", Type = "type", Committee = "commission", Sitting = "séance", Minutes = "compte_rendu";
 
     internal override string Name => "assemblee-reunions";
     internal override string License => "Licence ouverte · Assemblée nationale";
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 3;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
     {
@@ -40,12 +40,12 @@ internal sealed class ReunionsAssemblee : Source
         foreach (var entry in zip.Entries.Where(e => e.Name.EndsWith(".json", StringComparison.Ordinal)))
         {
             using var json = Parse(entry);
-            foreach (var row in ReadMeeting(Assemblee.Child(json.RootElement, "reunion") ?? default, entry.FullName, members, bodies))
+            foreach (var row in ReadMeeting(Assemblee.Child(json.RootElement, "reunion") ?? default, entry.FullName, edition.Date, members, bodies))
                 yield return row;
         }
     }
 
-    private static IEnumerable<Row> ReadMeeting(JsonElement meeting, string file, Dictionary<string, PersonMention> members, Dictionary<string, OrgMention> bodies)
+    private static IEnumerable<Row> ReadMeeting(JsonElement meeting, string file, DateOnly read, Dictionary<string, PersonMention> members, Dictionary<string, OrgMention> bodies)
     {
         if (Text(meeting, "uid") is not { } id || Text(meeting, "timeStampDebut") is not { } start || Text(Assemblee.Child(meeting, "cycleDeVie") ?? default, "etat") is not { } status)
         {
@@ -69,9 +69,17 @@ internal sealed class ReunionsAssemblee : Source
         var activity = new Activity(id, locator, $"{(sitting ? "Séance" : "Réunion")} du {start[..10]} ({status}) : {string.Join(" ; ", agenda)}", Kind, title)
         {
             Starts = SourceDate.Parse(start), Status = status,
-            Details = Attributes((Type, sitting ? Sitting : Committee), (List, published ? Published : null), (Agenda, string.Join('\n', agenda)), ("compte_rendu", Text(meeting, "compteRenduRef")))
+            Details = Attributes((Type, sitting ? Sitting : Committee), (List, published ? Published : null), (Agenda, string.Join('\n', agenda)), (Minutes, Text(meeting, "compteRenduRef")))
         };
         yield return activity;
+        // Une audition prévue n'a pas encore eu lieu.
+        if (!sitting && status == Held && activity.Starts?.Value <= read)
+        {
+            var points = Assemblee.Each(Assemblee.Child(meeting, "ODJ", "pointsODJ", "pointODJ"), "").Select(p => p.Item).ToArray();
+            foreach (var row in AuditionsAssemblee.Write(activity, agenda, name => points.Where(p => Text(p, "objet")?.Contains(name, StringComparison.Ordinal) is true)
+                .SelectMany(p => Assemblee.Each(Assemblee.Child(p, "dossiersLegislatifsRefs", "dossierRef"), "")).Select(d => d.Item.ToString()).FirstOrDefault()))
+                yield return row;
+        }
         // Le fichier ne nomme ni l'organe ni les députés : ils sont reliés par leur identifiant officiel.
         if (!bodies.TryGetValue(body, out var organ))
         {

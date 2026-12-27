@@ -429,6 +429,24 @@ test("voir comment une eurodéputée a voté, le compte de tous les votants, et 
   await expect(page.getByText("1 présent, 0 excusé, 0 absent")).toBeVisible();
 });
 
+test("voir auprès de quel ministre un conseiller a travaillé, d'après sa signature", async ({ page }) => {
+  await search(page, "chartier", /Owen CHARTIER/i);
+  await expect(page.getByText(/^Auprès de/).first()).toBeVisible();
+  await fitsTheScreen(page);
+  await page.getByRole("link", { name: /Elisabeth Moreno/i }).first().click();
+  await expect(page.getByRole("heading", { level: 1, name: /Elisabeth Moreno/i })).toBeVisible();
+  await page.getByRole("link", { name: "Voir les fiches reliées" }).click();
+  await expect(page.getByRole("link", { name: /Owen CHARTIER/i }).first()).toBeVisible();
+});
+
+test("un poste connu par une seule délégation de signature est signalé, sans date de début", async ({ page }) => {
+  await search(page, "camille tubiana", /Camille Tubiana/i);
+  const post = page.locator("li").filter({ has: page.getByRole("heading", { name: "Directrice du cabinet", exact: true }) });
+  await expect(post.getByText("Connu par une délégation de signature")).toBeVisible();
+  await expect(post.getByText(/^Attestée le 25 juillet 2022/)).toBeVisible();
+  await fitsTheScreen(page);
+});
+
 test("voir ce qu'un organisme déclare à Bruxelles, et avec quelle pièce", async ({ page }) => {
   await search(page, "engie", /^ENGIE/i);
   const section = page.getByRole("region", { name: "Lobbying à Bruxelles" });
@@ -437,4 +455,36 @@ test("voir ce qu'un organisme déclare à Bruxelles, et avec quelle pièce", asy
   await fitsTheScreen(page);
   await section.getByRole("link", { name: /^Pièce/ }).click();
   await expect(page.getByText(/inscrit sous le numéro 90947457424-20|inscrit sous le numéro 88317675703-01/).first()).toBeVisible();
+});
+
+test("voir qui un organisme a rencontré à la Commission européenne, et sur quel sujet", async ({ page }) => {
+  await search(page, "engie", /^ENGIE/i);
+  const section = page.getByRole("region", { name: "Rencontres à la Commission européenne" });
+  await expect(section.getByRole("heading", { name: "State of play of Energy sector" })).toBeVisible();
+  await fitsTheScreen(page);
+  await section.getByRole("link", { name: "Stéphane Séjourné" }).first().click();
+  await expect(page.getByRole("heading", { level: 1, name: "Stéphane Séjourné" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Rencontres à la Commission européenne" }).getByRole("link", { name: /^ENGIE/i }).first()).toBeVisible();
+});
+
+test("un organisme absent de la dernière édition du registre européen est signalé, et ses rencontres restent", async ({ page }) => {
+  await search(page, "qwant", /^QWANT/i);
+  await expect(page.getByRole("region", { name: "Lobbying à Bruxelles" }).getByText("Vu pour la dernière fois au registre le 30 juin 2026.", { exact: false })).toBeVisible();
+  const meetings = page.getByRole("region", { name: "Rencontres à la Commission européenne" });
+  await expect(meetings.getByText("DuckDuckGo, Inc., Ecosia")).toBeVisible();
+  await fitsTheScreen(page);
+});
+
+test("qui une commission de l'Assemblée a entendu : la personne, l'organisme représenté et le compte rendu", async ({ page }) => {
+  await search(page, "lecornu", /S[ée]bastien LECORNU/i);
+  const heard = page.getByRole("region", { name: "Auditions à l’Assemblée nationale" });
+  await expect(heard).toContainText("9 avril 2025");
+  await expect(heard).toContainText("Au titre de : ministre des Armées");
+  await search(page, "pouyanne", /Patrick POUYANN[ÉE]/i);
+  await heard.getByRole("link", { name: /^TotalEnergies( SE)?$/i }).click();
+  await expect(page.getByRole("heading", { level: 1, name: /^TotalEnergies/i })).toBeVisible();
+  await expect(heard).toContainText("Personnes entendues : Patrick POUYANNE (président-directeur général de TotalEnergies)");
+  await fitsTheScreen(page);
+  await heard.getByRole("link", { name: /^Pièce/ }).click();
+  await expect(page.locator('a[href="https://www.assemblee-nationale.fr/dyn/opendata/CRCANR5L17S2026PO59048N110.html"]').first()).toBeVisible();
 });

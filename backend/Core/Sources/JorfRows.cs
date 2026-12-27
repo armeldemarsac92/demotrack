@@ -9,6 +9,8 @@ namespace Demotrack.Core.Sources;
 // Un article du Journal officiel et l'acte qui le contient. Ses lignes n'ont plus de date de naissance.
 internal sealed record JorfArticle(string Id, string TextId, string Title, string? Nor, string? Signed, string Published, string[] Lines)
 {
+    // Le membre du Gouvernement qui a signé la composition de son cabinet.
+    internal PersonMention? Minister { get; init; }
     internal int Year => int.Parse(Published[..4], CultureInfo.InvariantCulture);
     internal string Page => $"https://www.legifrance.gouv.fr/jorf/article_jo/{Id}";
 }
@@ -27,7 +29,7 @@ internal static partial class JorfRows
 
     internal static IEnumerable<Row> Write(JorfArticle article, IEnumerable<JorfMeasure> measures, JorfCorrection[]? corrections = null)
     {
-        var seen = new Dictionary<(int, string), int>();
+        var (seen, signed) = (new Dictionary<(int, string), int>(), false);
         foreach (var measure in measures.Where(m => m.Family is not null))
         {
             var name = measure.Given is null ? measure.Family! : $"{measure.Given} {measure.Family}";
@@ -52,7 +54,12 @@ internal static partial class JorfRows
             };
             if (organization is not null)
                 yield return organization;
+            var minister = measure.End ? null : article.Minister;
+            if (minister is not null && !signed)
+                yield return minister;
+            signed |= minister is not null;
             var date = Day(measure.Date);
+            var situation = JorfSituations.Read(article.Lines[measure.Line], measure.Family!, measure.Title, measure.End);
             yield return Fact(key, locator, excerpt, article.Published, article.Page);
             // Les deux pièces : l'acte, et le rectificatif qui change cette ligne.
             foreach (var (correction, change) in (corrections ?? []).SelectMany(c => c.Changes.Select(change => (c, change))).Where(c => Correct(article.Lines[measure.Line], c.change) != article.Lines[measure.Line]).Take(1))
@@ -60,8 +67,9 @@ internal static partial class JorfRows
 
             Claim Fact(string key, string locator, string excerpt, string published, string page) => new(key, locator, excerpt, "fonction")
             {
-                Person = person, Org = organization, Title = measure.Title, Starts = measure.End ? null : date, Ends = measure.End ? date : null,
-                Attributes = Attributes(("mesure", measure.End ? "fin de fonctions" : "nomination"), ("acte", article.Title), ("texte", article.TextId), ("signé_le", article.Signed), ("publié_le", published), ("page", page))
+                Person = person, Org = organization, OtherPerson = minister, Title = measure.Title, Starts = measure.End ? null : date, Ends = measure.End ? date : null,
+                Attributes = Attributes(("mesure", measure.End ? "fin de fonctions" : "nomination"), (JorfSituations.Name, situation),
+                    ("acte", article.Title), ("texte", article.TextId), ("signé_le", article.Signed), ("publié_le", published), ("page", page))
             };
         }
     }

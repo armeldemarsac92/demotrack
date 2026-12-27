@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { Doubts } from "@/components/doubts";
-import { showDate, type Brussels, type Doubt, type Reference } from "@/lib/core";
+import { showDate, showDay, type Brussels, type Doubt, type Reference } from "@/lib/core";
 
 // Le registre est rédigé en anglais. Une valeur inconnue d'ici est montrée telle quelle.
 const french: Record<string, string> = {
@@ -78,6 +78,7 @@ function Registrations({ items, served }: { items: Brussels["registered"]; serve
       {items.map((item) => (
         <li key={item.id}>
           {served && <h4>{names(item.registrants, item.doubts)}</h4>}
+          {item.left && <p><span className="tag">Absent de la dernière édition</span> Vu pour la dernière fois au registre le {showDay(item.left)}. Aucune pièce ne dit quand l’inscription a pris fin.</p>}
           {item.category && <p>{say(item.category)}. {item.represents && `${say(item.represents)}.`}</p>}
           {item.measure && item.amount && <p>{item.measure[0].toUpperCase() + item.measure.slice(1)}{item.measure === "budget" ? " total" : " de lobbying"}{item.year && ` en ${item.year}`} : <strong>{amount(item.amount)}</strong></p>}
           {item.staff && <p>{count(item.staff)} personne{Number(item.staff) >= 2 && "s"} chargée{Number(item.staff) >= 2 && "s"} de ces activités{item.fullTime && `, soit ${count(item.fullTime)} en équivalent temps plein`}.</p>}

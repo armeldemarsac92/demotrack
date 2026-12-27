@@ -17,15 +17,22 @@ internal static class Passages
 
     private const string Idle = @"^\W*(en )?((pré-?)?retrait|pensions? (de retraite|civile)|(indemnités? )?ch[oô]mage|demandeu[rs]e?s?\M|(en )?recherche d.emploi|sans emploi|contrat de s[ée]curisation professionnel)";
 
+    private const string Leave = @"e.kind = 'fonction' AND e.title ~* '\mdisponibilité\M'";
+
     // Un mandat ou une collaboration parlementaire est public, quel que soit l'organisme rapproché. Une nomination par l'État l'est aussi quand l'organisme n'est pas lu.
     // Siéger au conseil d'un organisme, être membre d'un groupe ou détenir une part n'est pas un emploi.
     // Seules comptent les personnes qui ont une fonction privée ou de représentant d'intérêts : les autres, presque toutes, n'ont pas pu passer d'un secteur à l'autre.
     // Un suppléant qui n'a pas siégé n'a pas exercé. Une retraite ou une période sans emploi, parfois déclarée comme une activité, n'en est pas une.
+    // Une mise en disponibilité ouvre une absence : la personne n'exerce plus dès ce jour, même si l'acte paraît plus tard.
     // Over : quand la fonction est sûrement finie, selon la précision de la date. Until : la fin écrite, sinon la dernière pièce qui dit la fonction exercée. Held : jusqu'où la personne exerçait déjà dans le même secteur. Public_until, private_until : jusqu'où elle a exercé dans chacun, parmi les fonctions commencées avant.
     private const string Steps = $$"""
         SELECT s.*, max(coalesce(ends_on, 'infinity')) OVER (PARTITION BY person_id, sector ORDER BY since, id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS held,
             max(until) FILTER (WHERE sector = 'public') OVER earlier AS public_until, max(until) FILTER (WHERE sector = 'privé') OVER earlier AS private_until
-        FROM (SELECT e.id, e.person_id, e.org_id, e.starts_on, e.ends_on, e.ends_on + CASE e.ends_precision WHEN 'year' THEN interval '1 year' WHEN 'month' THEN interval '1 month' ELSE interval '0' END AS over, coalesce(e.starts_on, e.first_seen) AS since, coalesce(e.ends_on, e.last_seen) AS until, e.kind = 'représentation d''intérêts' AS lobbyist,
+        FROM (SELECT e.id, e.person_id, e.org_id, e.starts_on, e.ends_on, coalesce(e.starts_on, e.first_seen) AS since,
+                CASE WHEN {{Leave}} THEN coalesce(e.starts_on, e.ends_on)
+                    ELSE e.ends_on + CASE e.ends_precision WHEN 'year' THEN interval '1 year' WHEN 'month' THEN interval '1 month' ELSE interval '0' END END AS over,
+                CASE WHEN {{Leave}} THEN coalesce(e.starts_on, e.ends_on, e.last_seen) ELSE coalesce(e.ends_on, e.last_seen) END AS until,
+                e.kind = 'représentation d''intérêts' AS lobbyist,
                 concat_ws(' ', e.title, o.name) AS text, e.level = 'probable' AS person_doubted, o.sector_level IS NOT DISTINCT FROM 'probable' AS sector_doubted,
                 CASE WHEN e.kind IN ('fonction gouvernementale', 'mandat', 'mandat électif', 'collaboration parlementaire') THEN 'public' WHEN e.kind = 'fonction' THEN coalesce(o.sector, 'public') ELSE o.sector END AS sector,
                 CASE WHEN e.kind = 'fonction gouvernementale' THEN 'gouvernement' WHEN e.kind IN ('mandat', 'mandat électif') THEN 'mandat' WHEN e.kind = 'collaboration parlementaire' THEN 'parlement'
@@ -51,7 +58,7 @@ internal static class Passages
     // Le premier exercice dans le nouveau secteur, et la dernière fonction quittée avant. Rien si la personne y exerçait déjà, si elle exerçait encore dans l'ancien, ou si les dates ne donnent pas l'ordre.
     // Quand la fin de la première n'est pas écrite, ou que sa précision ne la place pas avant l'autre, les deux ont pu se chevaucher : le passage n'est que probable.
     private static readonly string Following = $"""
-        SELECT DISTINCT ON (b.id) a.id AS before, b.id AS after, b.since, a.text || ' ' || b.text AS text, {Doubts("CASE WHEN a.ends_on IS NULL THEN 'fin non écrite' WHEN a.over > b.since THEN 'même période' END")} AS doubts,
+        SELECT DISTINCT ON (b.id) a.id AS before, b.id AS after, b.since, a.text || ' ' || b.text AS text, {Doubts("CASE WHEN a.over IS NULL THEN 'fin non écrite' WHEN a.over > b.since THEN 'même période' END")} AS doubts,
             (extract(year FROM age(b.since, a.until)) * 12 + extract(month FROM age(b.since, a.until)))::int AS months
         FROM steps b JOIN steps a ON a.person_id = b.person_id AND a.since < b.since AND a.until <= b.since
         WHERE a.sector = @left AND b.sector = @right AND b.starts_on IS NOT NULL AND (b.held IS NULL OR b.held <= a.since)
