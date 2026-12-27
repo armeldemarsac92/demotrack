@@ -59,12 +59,14 @@ internal sealed class QuestionsEuropeennes : Source
                 continue;
             }
             var number = $"{letter}-{order}/{year}";
+            // Le portail cite parfois la réponse sans sa date : c'est une réponse quand même.
+            var answered = Items(question, "inverse_answers_to").Any();
             var answer = Items(question, "inverse_answers_to").Select(a => Text(a.Item, "document_date")).Where(d => d is not null).Order(StringComparer.Ordinal).FirstOrDefault();
             var activity = new Activity(id, place, $"{char.ToUpperInvariant(type[0])}{type[1..]} {number} du {asked.Raw} : {title}", QuestionsAssemblee.Kind, title)
             {
                 Starts = asked, Ends = SourceDate.Parse(answer),
                 // La réponse à une question orale est donnée en séance : ce fichier n'en dit rien.
-                Status = answer is not null ? QuestionsAssemblee.Answered : type.Contains("écrite") ? QuestionsAssemblee.Waiting : null,
+                Status = answered ? QuestionsAssemblee.Answered : type.Contains("écrite") ? QuestionsAssemblee.Waiting : null,
                 Details = Attributes(("numéro", number), ("type", type), ("ministre", Asked(question)), ("page", VotesEuropeens.Page(id)))
             };
             yield return activity;

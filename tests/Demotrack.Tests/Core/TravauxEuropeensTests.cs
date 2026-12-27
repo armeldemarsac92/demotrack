@@ -31,11 +31,13 @@ public sealed class TravauxEuropeensTests
             {"data":[{"identifier":"E-10-2025-000001","document_date":"2025-01-01","work_type":"def/ep-document-types/QUESTION_WRITTEN","creator":["person/9","person/1"],"title_dcterms":{"fr":"Pêche"},
               "workHadParticipation":[{"had_participant_organization":["org/COM"],"participation_role":"def/ep-roles/ADDRESSEE"}],"inverse_answers_to":[{"document_date":"2025-02-24"}]},
              {"identifier":"E-10-2025-000002","document_date":"2025-01-02","work_type":"def/ep-document-types/QUESTION_WRITTEN","creator":["person/1"],"title_dcterms":{"fr":"Rail"}},
+             {"identifier":"P-9-2020-000005","document_date":"2020-01-05","work_type":"def/ep-document-types/QUESTION_WRITTEN_PRIORITY","creator":["person/1"],"title_dcterms":{"fr":"Gaz"},"inverse_answers_to":[{"id":"eli/dl/doc/P-9-2020-000005-ASW"}]},
              {"identifier":"O-10-2025-000003","document_date":"2025-01-03","work_type":"def/ep-document-types/QUESTION_ORAL","creator":["person/1"],"title_dcterms":{"fr":"Acier"}},
              {"identifier":"E-10-2025-000004","document_date":"2025-01-04","work_type":"def/ep-document-types/QUESTION_WRITTEN","creator":["person/9"],"title_dcterms":{"fr":"Autre"}}]}
             """, "1");
         var questions = rows.OfType<Activity>().ToArray();
-        Assert.Equal([("E-000001/2025", QuestionsAssemblee.Answered), ("E-000002/2025", QuestionsAssemblee.Waiting), ("O-000003/2025", null)], questions.Select(q => (q.Details["numéro"], q.Status)));
+        Assert.Equal([("E-000001/2025", QuestionsAssemblee.Answered), ("E-000002/2025", QuestionsAssemblee.Waiting),
+            ("P-000005/2020", QuestionsAssemblee.Answered), ("O-000003/2025", null)], questions.Select(q => (q.Details["numéro"], q.Status)));
         Assert.Equal(("Commission européenne", "2025-02-24"), (questions[0].Details["ministre"], questions[0].Ends!.Raw));
         Assert.All(rows.OfType<Participation>(), p => Assert.Equal(("1", QuestionsAssemblee.Asker), (p.Person!.Key, p.Role)));
     }
