@@ -490,6 +490,25 @@ public sealed class ApiTests
         async Task<JsonElement[]> WorkplacesAsync() => [.. (await site.GetAsync($"personnes/{id}/collegues")).GetProperty("data").GetProperty("workplaces").EnumerateArray()];
     }
 
+    // L'arrêté de mise en disponibilité paraît après sa date d'effet : la personne était déjà partie (#448).
+    [Fact]
+    public async Task ALeaveFollowedByAPrivateJobIsAPassage()
+    {
+        await using var site = await Site.OpenAsync("1;Alix;Fictive;P1;Position de disponibilité;Service A;2020\n2;Alix;Fictive;P1;Consultante;Société B;2020");
+        await using var db = await site.Fixture.Database.Source.OpenConnectionAsync();
+        await db.ExecuteAsync("""
+            UPDATE live.org SET sector = CASE name WHEN 'Service A' THEN 'public' ELSE 'privé' END, sector_level = 'établi';
+            UPDATE live.org_member SET level = 'établi';
+            UPDATE live.episode SET level = 'établi', starts_on = '2020-03-01', starts_precision = 'day', kind = 'fonction', first_seen = '2020-09-01', last_seen = '2020-09-01' WHERE title ~* 'disponibilité';
+            UPDATE live.episode SET level = 'établi', starts_on = '2020-07-01', starts_precision = 'day', kind = 'activité professionnelle' WHERE title = 'Consultante';
+            UPDATE core.claim SET attributes = attributes || '{"situation": "disponibilité"}' WHERE title ~* 'disponibilité'
+            """);
+        var passage = Assert.Single((await site.GetAsync("passages")).GetProperty("data").GetProperty("items").EnumerateArray());
+        Assert.Equal(("établi", 4), (passage.GetProperty("level").GetString(), passage.GetProperty("months").GetInt32()));
+        Assert.Equal(["disponibilité"], passage.GetProperty("before").GetProperty("situations").EnumerateArray().Select(s => s.GetString()));
+        Assert.Empty(passage.GetProperty("after").GetProperty("situations").EnumerateArray());
+    }
+
     [Theory]
     // La fonction publique, l'emploi privé, puis ce que la liste en dit : le délai et le niveau.
     [InlineData("2015-01-01", "2020-01-01", "2020-07-01", 6, "établi")]
