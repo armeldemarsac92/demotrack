@@ -83,14 +83,14 @@ internal static partial class JorfRows
     // La ligne qui nomme la personne, précédée de l'intertitre quand la fonction n'y est pas. Une longue ligne est coupée autour du nom.
     private static string Excerpt(IReadOnlyList<string> lines, JorfMeasure measure)
     {
-        var line = lines[measure.Line];
+        var line = Addresses.Without(lines[measure.Line]);
         if (line.Length > LongestExcerpt)
         {
             var start = Math.Clamp(line.IndexOf(measure.Family!, StringComparison.OrdinalIgnoreCase) - LongestExcerpt / 3, 0, line.Length - LongestExcerpt);
             line = (start > 0 ? "… " : "") + line.Substring(start, LongestExcerpt).Trim() + (start + LongestExcerpt < line.Length ? " …" : "");
         }
         var heading = measure.Title is null || line.Contains(measure.Title, StringComparison.OrdinalIgnoreCase) ? null : lines.Take(measure.Line).LastOrDefault(l => l.EndsWith(':') && l.Length <= LongestExcerpt);
-        return heading is null ? line : $"{heading} {line}";
+        return heading is null ? line : $"{Addresses.Without(heading)} {line}";
     }
 
     // Une seule date d'effet, lisible. « Jusqu'au » dit une fin prévue, pas un début.
