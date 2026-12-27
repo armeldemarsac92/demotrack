@@ -28,6 +28,14 @@ Les élus, les textes, les votes, les questions, les interventions et les amende
 - Un amendement est lu dans le document Word de sa liste, qui marque le numéro, les signataires et l'article visé. Son sort n'y figure pas.
 - Le site qui affiche les documents refuse les robots. Nos liens vers ses pages ne sont donc pas vérifiés automatiquement.
 
+## Auditions à l'Assemblée
+
+- Les personnes entendues viennent de l'ordre du jour des réunions de commission, depuis juin 2017. Il est lu par des motifs, sans LLM.
+- La fonction citée vaut pour le jour de l'audition. Une fonction passée (« ancien directeur ») ne crée pas de fonction.
+- Une personne nommée sans fonction ni organisme n'est pas reprise, ni une victime ou un proche.
+- Un ordre du jour qui dit seulement « des représentants de la CFDT » ne nomme personne : l'organisme n'est pas relevé.
+- Le lien mène au compte rendu officiel quand l'Assemblée en publie un, soit pour moins d'une audition sur deux.
+
 ## Sources étudiées
 
 Les lignes suivantes documentent l’accès et les limites observées. Les volumes publiés et les dates de vérification sont sur la page Méthode du site et dans `/api/etat`.

@@ -12,7 +12,7 @@ export async function generateMetadata(props: PersonProps) {
 
 export default async function PersonPage(props: PersonProps) {
   const person = await readPerson(props);
-  const meetings = await readCore<Meetings>(`personnes/${person.id}/rencontres?limite=3`);
+  const [meetings, hearings] = await Promise.all((["rencontres", "auditions"] as const).map((nature) => readCore<Meetings>(`personnes/${person.id}/${nature}?limite=3`)));
   const parliament = person.episodes.filter((e) => e.kind === "fonction parlementaire");
   const interests = person.episodes.filter((e) => e.kind === "participation financière");
   const career = person.episodes.filter((e) => !parliament.includes(e) && !interests.includes(e));
@@ -46,7 +46,8 @@ export default async function PersonPage(props: PersonProps) {
             )}
           </section>
         )}
-        {meetings && <MeetingsSection meetings={meetings} kind="personnes" id={person.id} />}
+        {hearings && <MeetingsSection meetings={hearings} kind="personnes" id={person.id} nature="auditions" />}
+        {meetings && <MeetingsSection meetings={meetings} kind="personnes" id={person.id} nature="rencontres" />}
         {person.homonyms.length > 0 && (
           <section className="profile-section" aria-labelledby="homonymes">
             <h2 id="homonymes">Homonymes possibles</h2>
