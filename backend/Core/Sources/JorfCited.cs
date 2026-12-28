@@ -50,10 +50,11 @@ internal static partial class JorfCited
 
     private static IEnumerable<Row> Write(JorfArticle article, string[] lines, Delegate held, string? title, string? service)
     {
-        var line = lines[held.Line];
+        var before = Addresses.Without(lines[held.Line][..held.At]);
+        var line = before + Addresses.Without(lines[held.Line][held.At..]);
         var key = $"{article.Id}:{Ids.From(Kind, Build.Names.Label($"{held.Given} {held.Family}")):N}";
         var locator = $"{article.Id}, alinéa {held.Line + 1}";
-        var start = Math.Clamp(held.At - LongestExcerpt / 3, 0, Math.Max(0, line.Length - LongestExcerpt));
+        var start = Math.Clamp(before.Length - LongestExcerpt / 3, 0, Math.Max(0, line.Length - LongestExcerpt));
         var excerpt = (start > 0 ? "… " : "") + line[start..Math.Min(line.Length, start + LongestExcerpt)] + (start + LongestExcerpt < line.Length ? " …" : "");
         var mention = new PersonMention(key, locator, excerpt, $"{held.Given} {held.Family}", held.Given, held.Family)
         {

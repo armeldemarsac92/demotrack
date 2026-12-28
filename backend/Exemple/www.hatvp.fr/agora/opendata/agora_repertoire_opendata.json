@@ -321,6 +321,15 @@
    ],
    "exercices": [],
    "clients": []
+  },
+  {
+   "typeIdentifiantNational": "SIREN",
+   "denomination": "TOTALENERGIES PETROCHEMICALS FRANCE",
+   "identifiantNational": "428891113",
+   "dirigeants": [],
+   "collaborateurs": [],
+   "exercices": [],
+   "clients": []
   }
  ]
 }

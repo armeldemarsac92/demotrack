@@ -34,6 +34,13 @@ Les élus, les textes, les votes, les questions, les interventions et les amende
 - Une personne a une intervention par sujet et par séance : sa plus longue prise de parole, avec un extrait et le lien vers le passage. Une réponse à une question a son propre sujet. En dessous de 200 caractères, rien n'est gardé.
 - Le Sénat publie une seule archive de 550 Mo, refaite chaque nuit. Seule la partie de chaque séance est téléchargée. Les trente dernières séances sont relues chaque semaine.
 
+## Groupes de sociétés
+
+- Chaque société inscrite au registre mondial des entités (LEI) déclare qui consolide ses comptes. Le lien porte sa date de début et celle de la déclaration.
+- Le registre ne couvre que les sociétés qui ont un LEI. Une société absente ou qui refuse de déclarer sa mère n'a pas de lien.
+- Un lien vers une administration n'est pas repris : le registre place des communes et des hôpitaux sous la Présidence de la République.
+- Le fichier complet pèse 500 Mo. Seuls les liens et les noms des sociétés liées sont conservés.
+
 ## Auditions à l'Assemblée
 
 - Les personnes entendues viennent de l'ordre du jour des réunions de commission, depuis juin 2017. Il est lu par des motifs, sans LLM.

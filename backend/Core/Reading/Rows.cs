@@ -92,6 +92,8 @@ internal sealed record Claim(string Key, string Locator, string Excerpt, string 
 {
     // Le type du fait qui dit qu'une personne morale a cessé son activité, avec le « siret » de son siège.
     internal const string Closing = "cessation";
+    // Le type du lien entre une société et celle qui consolide ses comptes. Il dure tant que le registre le déclare.
+    internal const string Grouping = "groupe";
     // Le type du fait qui donne l'ancien nom d'un organisme, et l'attribut qui dit le suivant.
     internal const string Renaming = "changement de nom", NextName = "nom_suivant";
 
