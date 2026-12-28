@@ -466,6 +466,17 @@ test("voir auprès de quel ministre un conseiller a travaillé, d'après sa sign
   await expect(page.getByRole("link", { name: /Owen CHARTIER/i }).first()).toBeVisible();
 });
 
+test("voir une nomination annoncée au Conseil des ministres, sans décret relié", async ({ page }) => {
+  await search(page, "gwenola chambon", /Gwenola CHAMBON/i);
+  await expect(page.getByText("Annoncée", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(/Philharmonie de Paris/).first()).toBeVisible();
+  await fitsTheScreen(page);
+  const step = page.locator("details").filter({ hasText: "Conseil des ministres" }).first();
+  await step.locator("summary").click();
+  await step.getByRole("link", { name: "Détail de la pièce" }).first().click();
+  await expect(page.getByRole("link", { name: "Page officielle" })).toHaveAttribute("href", /elysee\.fr\/emmanuel-macron\/2026\/12\/17\//);
+});
+
 test("un poste connu par une seule délégation de signature est signalé, sans date de début", async ({ page }) => {
   await search(page, "camille tubiana", /Camille Tubiana/i);
   const post = page.locator("li").filter({ has: page.getByRole("heading", { name: "Directrice du cabinet", exact: true }) });

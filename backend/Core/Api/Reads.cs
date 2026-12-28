@@ -41,7 +41,7 @@ internal static class Reads
     internal const string Proofs = $"""
         SELECT v.episode_id AS episodeId, d.url AS file, d.sha256, v.claim_id AS id, v.source, coalesce(v.page, d.url) AS url,
             v.page IS NOT NULL AS exact, d.license, d.published_on AS editionOn, (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn,
-            v.locator, v.excerpt, v.proves, v.level, m.reasons, n.level AS orgLevel, n.reasons AS orgReasons, c.attributes->>'{Sources.JorfSituations.Name}' AS situation, coalesce(c.attributes->>'mesure' = '{Sources.JorfCited.Kind}', false) AS delegated,
+            v.locator, v.excerpt, v.proves, v.level, m.reasons, n.level AS orgLevel, n.reasons AS orgReasons, c.attributes->>'{Sources.JorfSituations.Name}' AS situation, coalesce(c.attributes->>'mesure' = '{Sources.JorfCited.Kind}', false) AS delegated, coalesce(c.attributes ? '{Sources.ConseilDesMinistres.Announced}', false) AS announced,
             t.level AS employerLevel, t.reasons AS employerReasons, CASE WHEN g.locator LIKE '%, signataires' THEN g.excerpt END AS signature
         FROM {Live}.episode_evidence v JOIN core.document d ON d.id = v.document_id
         LEFT JOIN core.claim c ON c.id = v.claim_id LEFT JOIN {Live}.person_member m ON v.level = 'probable' AND m.mention_id = c.person_id
@@ -54,7 +54,7 @@ internal static class Reads
         Guid? EmployerId, string? Employer, string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision,
         string? EndsRaw, DateOnly? EndsOn, string? EndsPrecision, string State, DateOnly FirstSeen, DateOnly SeenOn, string Level);
     internal sealed record ProofRow(Guid EpisodeId, string File, string Sha256, Guid Id, string Source, string Url, bool Exact, string License, DateOnly? EditionOn,
-        DateOnly CheckedOn, string Locator, string Excerpt, Array Proves, string Level, Array? Reasons, string? OrgLevel, Array? OrgReasons, string? Situation, bool Delegated, string? EmployerLevel, Array? EmployerReasons, string? Signature)
+        DateOnly CheckedOn, string Locator, string Excerpt, Array Proves, string Level, Array? Reasons, string? OrgLevel, Array? OrgReasons, string? Situation, bool Delegated, bool Announced, string? EmployerLevel, Array? EmployerReasons, string? Signature)
     {
         internal ProofShown Shown => new(Id, Source, Url, Exact, License, EditionOn, CheckedOn, Locator, Excerpt, (string[])Proves, Level)
         {
@@ -85,8 +85,9 @@ internal static class Reads
             {
                 // Une seule pièce qui l'identifie suffit à l'établir.
                 OrganizationReasons = Why(proofs[r.Id].Select(p => (p.OrgLevel, p.OrgReasons))), EmployerReasons = Why(proofs[r.Id].Select(p => (p.EmployerLevel, p.EmployerReasons))),
-                // Aucune nomination connue : seule une délégation montre la personne à ce poste.
-                Situations = proofs[r.Id].Any() && proofs[r.Id].All(p => p.Delegated) ? ["connu par une délégation de signature"] : [.. proofs[r.Id].Select(p => p.Situation).OfType<string>().Distinct()]
+                // Sans nomination publiée, la fiche dit ce qui montre la personne à ce poste.
+                Situations = proofs[r.Id].Any() && proofs[r.Id].All(p => p.Delegated) ? ["connu par une délégation de signature"]
+                    : [.. proofs[r.Id].Select(p => p.Situation).OfType<string>().Distinct(), .. proofs[r.Id].Any() && proofs[r.Id].All(p => p.Announced) ? ["annoncée"] : Array.Empty<string>()]
             })];
 
         static string[]? Why(IEnumerable<(string? Level, Array? Reasons)> cited) => cited.Any(c => c.Level == "établi") ? null : (string[]?)cited.FirstOrDefault(c => c.Level is not null).Reasons;

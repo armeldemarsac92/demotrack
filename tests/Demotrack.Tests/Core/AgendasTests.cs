@@ -12,6 +12,7 @@ public sealed class AgendasTests
     [Theory]
     [InlineData("Entretien avec Alix Fictive, Directrice générale de l'Agence de l'essai (AE).", "|Alix|Fictive|Directrice générale de l'Agence de l'essai")]
     [InlineData("Entretien avec Mme Anne ESSAI, ministre de la Culture, et M. Jean EXEMPLE, ministre du Travail.", "Mme|Anne|ESSAI|ministre de la Culture", "M.|Jean|EXEMPLE|ministre du Travail")]
+    [InlineData("Dîner avec Mme Anne ESSAI, Chancelière de la République de l'essai.", "Mme|Anne|ESSAI|Chancelière de la République de l'essai")]
     [InlineData("Entretien avec le Premier ministre.")]
     [InlineData("Entretien avec Alix Fictive.")]
     [InlineData("Rencontre avec Alix Fictive, mère d'une victime.")]
@@ -80,11 +81,19 @@ public sealed class AgendasTests
         // Le déjeuner a disparu de la page : il reste, avec la date de l'édition où il manque.
         Assert.Equal(new DateOnly(2026, 12, 2), Assert.Single(shown.Items, i => i.Subject == "Déjeuner.").Left);
 
-        async Task DeliverAsync(string lines)
+        // Une page téléchargée mais pas encore lue ne dit rien de plus.
+        fixture.Clock.Now = fixture.Clock.Now.AddDays(1);
+        await DeliverAsync(Line("10h00", "Un autre jour."), read: false);
+        shown = (await Meetings.ReadAsync(db, presidency, "org", Meetings.Diaries, 1, 50, default))!;
+        Assert.Equal(new DateOnly(2026, 12, 2), Assert.Single(shown.Items, i => i.Left is not null).Left);
+
+        async Task DeliverAsync(string lines, bool read = true)
         {
             fixture.Web.Pages[page] = $"<div id=\"d-170515\"><ul>{lines}{string.Concat(Enumerable.Range(1, 40).Select(i => Line($"15h{i:00}", $"Réunion {i}.")))}</ul></div></section>";
             var source = new Agendas();
             Assert.Null(Assert.Single(await fixture.FetchAsync(true, source)).Error);
+            if (!read)
+                return;
             Assert.Null(Assert.Single(await fixture.ReadAsync(source)).Error);
             await fixture.BuildAsync();
         }

@@ -132,7 +132,7 @@ export type Contracts = {
 // name : le nom écrit dans le dépôt. closed : la clôture de l'exercice.
 export type Account = { id: string; name: string; closed: PartialDate; source: string; url: string; locator: string };
 // Head : la tête du groupe, quand la mère directe n'est pas déclarée.
-export type Company = { id: string; name: string; since: string | null; declared: string | null; head: boolean; proof: string };
+export type Company = { id: string; name: string; since: string | null; declared: string | null; head: boolean; proof: string; left: string | null };
 export type Group = { parents: Company[]; children: Company[] };
 export type Accounts = { items: Account[]; files: FileRead[] };
 // steps : vide quand aucun chemin n'est trouvé. total : les fonctions qui relient les deux fiches, episodes : les plus récentes.
@@ -164,7 +164,7 @@ export type Found = {
 };
 export type State = {
   online: { id: number; startedAt: string } | null;
-  figures: { people: number; organizations: number; unidentified: number; episodes: number; precision: number | null; recall: number | null; manualPrecision: number | null; manualPairs: number | null } | null;
+  figures: { people: number; organizations: number; unidentified: number; episodes: number; precision: number | null; recall: number | null; manualPrecision: number | null; manualPairs: number | null; associations: number | null; numbered: number | null } | null;
   sources: { source: string; license: string; checkedAt: string; since: string | null; publishedOn: string | null; rows: number | null }[];
 };
 
@@ -176,6 +176,7 @@ export const extracts: Record<string, string> = {
 };
 
 export const sourceNames: Record<string, string> = {
+  "conseil-des-ministres": "Comptes rendus du Conseil des ministres (Élysée)",
   entreprises: "Répertoire SIRENE des entreprises",
   associations: "Répertoire national des associations",
   "sirene-historique": "Historique SIRENE (Insee)",

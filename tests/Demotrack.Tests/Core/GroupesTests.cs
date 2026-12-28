@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Net;
 using System.Text;
+using Demotrack.Core.Api;
 using Demotrack.Core.Collect;
 using Demotrack.Core.Reading;
 using Demotrack.Core.Sources;
@@ -52,6 +53,64 @@ public sealed class GroupesTests
     [InlineData("888888888")]
     [InlineData("333333333")]
     public async Task AnAdministrationIsNotTheHeadOfAGroup(string siren) => Assert.Empty(await ReadAsync(siren));
+
+    // Un registre d'une ligne par lien : « fille;mère ».
+    private sealed class Registry(string url, DateOnly on) : Source
+    {
+        internal override string Name => "groupes";
+        internal override string License => "CC0 1.0";
+        internal override int ReaderVersion => 1;
+        internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) => Task.FromResult<IReadOnlyList<RemoteFile>>([new("registre", url, on)]);
+
+        internal override IEnumerable<Row> Read(Stream content, Edition edition)
+        {
+            foreach (var link in new StreamReader(content).ReadToEnd().Split('\n').Select(l => l.Split(';')))
+            {
+                var (child, parent) = (Company(link[0]), Company(link[1]));
+                yield return child;
+                yield return parent;
+                yield return new Claim(link[0], link[0], $"{link[0]} : comptes consolidés par {link[1]}", Groupes.Kind) { Org = child, OtherOrg = parent, Attributes = Attributes((Groupes.Direct, "direct"), (Groupes.Updated, "2026-05-02")) };
+            }
+            static OrgMention Company(string name) => new(name, name, name, name) { Identifiers = [new("lei", name)] };
+        }
+    }
+
+    [Fact]
+    public async Task ALinkMissingFromTheLatestEditionIsStillShownWithTheDayItWasLastSeen()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await DeliverAsync("Fille Une;Mere Fictive\nFille Deux;Mere Fictive", 1);
+        Assert.Equal(["Mere Fictive|"], await ShownAsync("Fille Une", g => g.Parents));
+        await DeliverAsync("Fille Une;Autre Mere\nFille Trois;Mere Fictive", 8);
+        // La mère actuelle d'abord, puis celle que le registre ne donne plus.
+        Assert.Equal(["Autre Mere|", "Mere Fictive|2026-12-01"], await ShownAsync("Fille Une", g => g.Parents));
+        Assert.Equal(["Mere Fictive|2026-12-01"], await ShownAsync("Fille Deux", g => g.Parents));
+        Assert.Equal(["Fille Trois|", "Fille Deux|2026-12-01", "Fille Une|2026-12-01"], await ShownAsync("Mere Fictive", g => g.Children));
+        // Le registre ne donne plus aucun de ces liens : ils ne redeviennent pas actuels.
+        await DeliverAsync("Fille Quatre;Autre Mere\nFille Cinq;Mere Neuve", 15);
+        Assert.Equal(["Mere Fictive|2026-12-08"], await ShownAsync("Fille Trois", g => g.Parents));
+
+        // Une édition lue dont le calcul n'est pas encore en ligne ne change rien aux fiches.
+        await DeliverAsync("Fille Quatre;Autre Mere\nFille Six;Mere Neuve", 22, build: false);
+        Assert.Equal(["Autre Mere|"], await ShownAsync("Fille Quatre", g => g.Parents));
+
+        async Task DeliverAsync(string content, int day, bool build = true)
+        {
+            var source = new Registry($"https://exemple.test/groupes/{day}", new(2026, 12, day));
+            fixture.Web.Pages[$"https://exemple.test/groupes/{day}"] = content;
+            Assert.Null(Assert.Single(await fixture.FetchAsync(true, source)).Error);
+            Assert.Null(Assert.Single(await fixture.ReadAsync(source)).Error);
+            if (build)
+                await fixture.BuildAsync();
+        }
+
+        async Task<string[]> ShownAsync(string name, Func<CompaniesShown, CompanyShown[]> side)
+        {
+            var id = Assert.Single(await fixture.ReadAsync<Guid>($"SELECT id FROM live.org WHERE name = '{name}'"));
+            await using var db = await fixture.Database.Source.OpenConnectionAsync();
+            return [.. side((await Demotrack.Core.Api.Groups.ReadAsync(db, id, default))!).Select(c => $"{c.Name}|{c.Left:yyyy-MM-dd}")];
+        }
+    }
 
     private static async Task<Row[]> ReadAsync(string siren)
     {

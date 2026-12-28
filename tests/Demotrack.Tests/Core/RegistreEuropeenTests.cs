@@ -1,4 +1,5 @@
 using System.Text;
+using Demotrack.Core.Api;
 using Demotrack.Core.Build;
 using Demotrack.Core.Collect;
 using Demotrack.Core.Reading;
@@ -22,6 +23,27 @@ public sealed class RegistreEuropeenTests
         Assert.Equal(new DateOnly(2026, 12, 26), new RegistreEuropeen().PublishedOn(new MemoryStream(cut)));
         Assert.Equal(Rows.Length, new RegistreEuropeen().Read(new MemoryStream(cut), new("e", "https://exemple.test", new(2024, 6, 30))).Count());
         Assert.Throws<InvalidDataException>(() => new RegistreEuropeen().PublishedOn(new MemoryStream("<html>"u8.ToArray())));
+    }
+
+    [Fact]
+    public async Task AnEditionNotReadYetLeavesEveryoneInTheRegister()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        Assert.Null(Assert.Single(await fixture.ReadAsync(await DownloadAsync(20, ""))).Error);
+        await fixture.BuildAsync();
+        await DownloadAsync(27, "\n");
+        var engie = Assert.Single(await fixture.ReadAsync<Guid>("SELECT id FROM live.org WHERE name ILIKE 'engie'"));
+        await using var db = await fixture.Database.Source.OpenConnectionAsync();
+        Assert.Null(Assert.Single((await Brussels.ReadAsync(db, engie, default))!.Registered).Left);
+
+        async Task<Source> DownloadAsync(int day, string more)
+        {
+            var url = $"https://exemple.test/registre/{day}";
+            fixture.Web.Files[url] = [.. Extrait.Bytes("registre-europeen.xml"), .. Encoding.UTF8.GetBytes(more)];
+            var source = new Copy(new RegistreEuropeen(), new($"{day}", url, new(2026, 12, day)));
+            Assert.Null(Assert.Single(await fixture.FetchAsync(true, source)).Error);
+            return source;
+        }
     }
 
     // Jusqu'en janvier 2024, « metaData » et « resultList » n'annulent pas l'espace de noms de la racine.
