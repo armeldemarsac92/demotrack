@@ -41,6 +41,12 @@ Les élus, les textes, les votes, les questions, les interventions et les amende
 - Un lien vers une administration n'est pas repris : le registre place des communes et des hôpitaux sous la Présidence de la République.
 - Le fichier complet pèse 500 Mo. Seuls les liens et les noms des sociétés liées sont conservés.
 
+## Conseil des ministres
+
+L'Élysée publie le compte rendu de chaque Conseil des ministres. Le connecteur n'en lit que les mesures individuelles : nominations, renouvellements et fins de fonctions. Une annonce rejoint la nomination du Journal officiel quand les deux disent la même fonction au même moment. Sinon, elle reste marquée « annoncée ».
+
+La page des actualités ne montre que les dernières semaines. Les comptes rendus plus anciens sont lus à leur adresse, depuis novembre 2022 : avant, le site ne les donne plus à cette adresse. Les mesures écrites sans nom, comme « diverses mesures d'ordre individuel concernant des officiers généraux », ne donnent rien.
+
 ## Auditions à l'Assemblée
 
 - Les personnes entendues viennent de l'ordre du jour des réunions de commission, depuis juin 2017. Il est lu par des motifs, sans LLM.
