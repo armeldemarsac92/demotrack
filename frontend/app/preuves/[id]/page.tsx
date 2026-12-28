@@ -16,7 +16,7 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
   const { id } = await params;
   const evidence = isId(id) ? await readCore<Evidence>(`preuves/${id}`) : null;
   if (!evidence) notFound();
-  const { proof, episode, statement, renaming, registration, listing, activity } = evidence;
+  const { proof, episode, statement, renaming, formerSector, registration, listing, activity } = evidence;
 
   return (
     <div className="frame standard-page narrow">
@@ -56,6 +56,11 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
         )}
         {statement && <Doubts doubts={statement.doubts} />}
         {renaming && <p>« {renaming.name} » est devenu <strong>{renaming.next}</strong> après le {showDay(renaming.until)}.</p>}
+        {formerSector && (
+          <p>
+            Jusqu’au {showDay(formerSector.until)}, le secteur de <Link className="text-link" href={`/organisations/${formerSector.organization.id}`} prefetch={false}>{formerSector.organization.name}</Link> était : <strong>{formerSector.sector}</strong>, d’après sa forme juridique.
+          </p>
+        )}
         {registration && (
           <p>
             Association n° {registration.association.number}{registration.association.created && `, créée le ${showDay(registration.association.created)}`}{registration.association.closed && `, dissoute le ${showDay(registration.association.closed)}`}.

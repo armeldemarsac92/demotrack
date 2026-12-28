@@ -1,5 +1,6 @@
 using Dapper;
 using Demotrack.Core.Build;
+using Demotrack.Core.Reading;
 using Npgsql;
 
 namespace Demotrack.Core.Api;
@@ -28,6 +29,9 @@ internal static class Passages
             OR e.title ILIKE ANY ('{%censeur%,administrat%}') AND e.title ~* '^\W*(censeur|administrat(eur|rice))s?( (titulaire|suppléant|suppléante)s?)?\W*$')
         """;
 
+    // Le secteur d'un organisme avant qu'il change de forme juridique, d'après l'historique SIRENE. Peu en ont changé.
+    private const string Past = $"SELECT from_id AS org_id, label AS sector, ends_on FROM {Database.Live}.edge WHERE kind = '{Claim.FormerSector}'";
+
     // Un mandat ou une collaboration parlementaire est public, quel que soit l'organisme rapproché. Une nomination par l'État l'est aussi quand l'organisme n'est pas lu.
     // Siéger au conseil d'un organisme, même nommé par décret, être membre d'un groupe ou détenir une part n'est pas un emploi.
     // Seules comptent les personnes qui ont une fonction privée ou de représentant d'intérêts : les autres, presque toutes, n'ont pas pu passer d'un secteur à l'autre.
@@ -44,12 +48,13 @@ internal static class Passages
                 CASE WHEN {{Leave}} THEN coalesce(e.starts_on, e.ends_on, e.last_seen) ELSE coalesce(e.ends_on, e.last_seen) END AS until,
                 e.kind = 'représentation d''intérêts' AS lobbyist,
                 concat_ws(' ', e.title, o.name) AS text, e.level = 'probable' AS person_doubted, o.sector_level IS NOT DISTINCT FROM 'probable' AS sector_doubted,
-                CASE WHEN e.kind IN ('fonction gouvernementale', 'mandat', 'mandat électif', 'collaboration parlementaire') OR {{Envoy}} THEN 'public' WHEN e.kind = 'fonction' THEN coalesce(o.sector, 'public') ELSE o.sector END AS sector,
+                CASE WHEN e.kind IN ('fonction gouvernementale', 'mandat', 'mandat électif', 'collaboration parlementaire') OR {{Envoy}} THEN 'public' WHEN e.kind = 'fonction' THEN coalesce(p.sector, o.sector, 'public') ELSE coalesce(p.sector, o.sector) END AS sector,
                 CASE WHEN e.kind = 'fonction gouvernementale' THEN 'gouvernement' WHEN e.kind IN ('mandat', 'mandat électif') THEN 'mandat' WHEN e.kind = 'collaboration parlementaire' THEN 'parlement'
                     WHEN concat_ws(' ', e.title, o.name) ~* '\mcabinet\M' THEN 'cabinet' ELSE 'administration' END AS office
             FROM (SELECT * FROM {{Database.Live}}.episode WHERE kind NOT IN ('fonction parlementaire', 'participation financière', 'direction', 'suppléance')
-                    AND person_id IN (SELECT x.person_id FROM {{Database.Live}}.episode x LEFT JOIN {{Database.Live}}.org y ON y.id = x.org_id WHERE y.sector = 'privé' OR x.kind = 'représentation d''intérêts')
+                    AND person_id IN (SELECT x.person_id FROM {{Database.Live}}.episode x LEFT JOIN {{Database.Live}}.org y ON y.id = x.org_id WHERE y.sector = 'privé' OR y.id = ANY (ARRAY(SELECT org_id FROM past WHERE sector = 'privé')) OR x.kind = 'représentation d''intérêts')
                     OFFSET 0) e LEFT JOIN {{Database.Live}}.org o ON o.id = e.org_id
+                LEFT JOIN LATERAL (SELECT sector FROM past WHERE org_id = e.org_id AND ends_on >= coalesce(e.starts_on, e.first_seen) ORDER BY ends_on LIMIT 1) p ON true
             WHERE (e.kind = 'fonction' OR e.title !~* '{{Idle}}') AND ({{Seat}}) IS NOT TRUE) s
         WINDOW earlier AS (PARTITION BY person_id ORDER BY since RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE GROUP)
         """;
@@ -90,7 +95,7 @@ internal static class Passages
     {
         var (left, right) = filter.Way == ToPublic ? ("privé", "public") : ("public", "privé");
         var rows = (await db.QueryAsync<(long Established, long Probable, Guid? Before, Guid? After, int? Months, string Doubts)>(new CommandDefinition($"""
-            WITH steps AS MATERIALIZED ({Steps}), found AS MATERIALIZED (SELECT * FROM ({(filter.Way == Lobbying ? Both : Following)}) f WHERE {Wanted.Matches("text", "since")}),
+            WITH past AS MATERIALIZED ({Past}), steps AS MATERIALIZED ({Steps}), found AS MATERIALIZED (SELECT * FROM ({(filter.Way == Lobbying ? Both : Following)}) f WHERE {Wanted.Matches("text", "since")}),
             listed AS (SELECT * FROM found WHERE @doubtful::boolean IS NULL OR (doubts <> '') = @doubtful ORDER BY since DESC, months, after LIMIT @size OFFSET @skip)
             SELECT (SELECT count(*) FROM found WHERE doubts = ''), (SELECT count(*) FROM found WHERE doubts <> ''), l.before, l.after, l.months, coalesce(l.doubts, '')
             FROM (SELECT 1) one LEFT JOIN listed l ON true ORDER BY l.since DESC, l.months, l.after

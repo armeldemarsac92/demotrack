@@ -40,7 +40,9 @@ internal static class EvidenceReads
         if (link is null)
             return await RegistrationAsync(db, id, token) ?? await ListingAsync(db, id, token) ?? await ActivityAsync(db, id, token);
         Doubt[] doubts = [.. (await Doubts.ReadAsync(db, [id], [link.FromId, link.ToId], token))[id]];
-        // Un ancien nom relie une fiche à elle-même.
+        // Un ancien secteur et un ancien nom relient une fiche à elle-même.
+        if (link.Kind == Claim.FormerSector)
+            return new(Proof(link, "ancien secteur"), link.File, link.Sha256, null, null) { FormerSector = new(new(link.FromId, link.From), link.Label!, link.EndsOn!.Value) };
         if (link.Next is { } next && link.FromId == link.ToId)
             return new(Proof(link, "ancien nom"), link.File, link.Sha256, null, null) { Renaming = new(link.Label!, next, link.EndsOn!.Value) };
         return new(Proof(link, "lien"), link.File, link.Sha256, null, new(link.Kind, new(link.FromId, link.From), new(link.ToId, link.To), link.StartsOn, doubts));

@@ -62,6 +62,7 @@ internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, str
 internal sealed record EvidenceShown(ProofShown Proof, string File, string Sha256, EpisodeShown? Episode, StatementShown? Statement)
 {
     public RenamingShown? Renaming { get; init; }
+    public FormerSectorShown? FormerSector { get; init; }
     public RegistrationShown? Registration { get; init; }
     public ListingShown? Listing { get; init; }
     public ActivityShown? Activity { get; init; }
@@ -73,5 +74,6 @@ internal sealed record ActivityShown(Guid Id, string Kind, string Title, DateSho
 internal sealed record ListingShown(Reference Organization, string Label, string? Siren, DateOnly From, DateOnly To, EditionShown? First, bool Namesake);
 internal sealed record EditionShown(DateOnly On, string File, string Sha256);
 internal sealed record RegistrationShown(Reference Organization, Registered Association);
+internal sealed record FormerSectorShown(Reference Organization, string Sector, DateOnly Until);
 internal sealed record RenamingShown(string Name, string Next, DateOnly Until);
 internal sealed record StatementShown(string Kind, Reference From, Reference To, DateOnly? Start, Doubt[] Doubts);

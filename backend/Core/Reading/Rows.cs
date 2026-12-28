@@ -94,6 +94,8 @@ internal sealed record Claim(string Key, string Locator, string Excerpt, string 
     internal const string Closing = "cessation";
     // Le type du lien entre une société et celle qui consolide ses comptes. Il dure tant que le registre le déclare.
     internal const string Grouping = "groupe";
+    // Le type du fait qui donne le secteur d'un organisme avant un changement de forme juridique.
+    internal const string FormerSector = "secteur passé";
     // Le type du fait qui donne l'ancien nom d'un organisme, et l'attribut qui dit le suivant.
     internal const string Renaming = "changement de nom", NextName = "nom_suivant";
     // Un texte crée ou supprime l'organisme cité. « texte » : le numéro de ce texte.

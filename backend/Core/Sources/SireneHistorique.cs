@@ -6,7 +6,7 @@ using Parquet.Schema;
 
 namespace Demotrack.Core.Sources;
 
-// Les fichiers mensuels de l'Insee : les noms successifs des personnes morales, et les sociétés reprises par une autre.
+// Les fichiers mensuels de l'Insee : les noms successifs des personnes morales, leur secteur avant un changement de forme juridique, et les sociétés reprises par une autre.
 // Seulement les numéros SIREN déjà cités. Le format Parquet remplace le CSV, que l'Insee arrête en 2027.
 // Le code d'activité n'est pas lu : le passage à la NAF 2025 ne change rien ici.
 internal sealed class SireneHistorique : Source
@@ -15,7 +15,7 @@ internal sealed class SireneHistorique : Source
     internal override string Name => "sirene-historique";
     internal override string License => "Licence ouverte 2.0 · Insee, base SIRENE";
     internal override TimeSpan Every => TimeSpan.FromDays(7);
-    internal override int ReaderVersion => 2;
+    internal override int ReaderVersion => 4;
     internal override string Keeping => "SELECT DISTINCT n->>'value' FROM core.org_mention, jsonb_array_elements(identifiers) n WHERE n->>'authority' = 'siren'";
 
     internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
@@ -42,7 +42,7 @@ internal sealed class SireneHistorique : Source
     // Chaque nom porté puis quitté, et la cessation avec le siège de ce jour-là. Une période par changement, quel qu'il soit : celles qui se suivent sous le même nom n'en font qu'une.
     private static IEnumerable<Row> Names(ParquetReader reader, IReadOnlySet<string> kept)
     {
-        var periods = new List<(string Siren, DateTime? From, DateTime? To, string Name, string? State, string? Seat)>();
+        var periods = new List<(string Siren, DateTime? From, DateTime? To, string Name, string? State, string? Seat, string? Nature)>();
         foreach (var group in Groups(reader))
         {
             var sirens = Column<string>(group, "siren");
@@ -50,10 +50,11 @@ internal sealed class SireneHistorique : Source
                 continue;
             var (from, to, names) = (Column<DateTime?>(group, "dateDebut"), Column<DateTime?>(group, "dateFin"), Column<string?>(group, "denominationUniteLegale"));
             var (states, seats) = (Column<string?>(group, "etatAdministratifUniteLegale"), Column<string?>(group, "nicSiegeUniteLegale"));
+            var natures = Column<string?>(group, "categorieJuridiqueUniteLegale");
             for (var i = 0; i < sirens.Length; i++)
                 // Une personne physique n'a pas de dénomination.
                 if (kept.Contains(sirens[i]) && !string.IsNullOrWhiteSpace(names[i]))
-                    periods.Add((sirens[i], from[i], to[i], names[i]!.Trim(), states[i], seats[i]));
+                    periods.Add((sirens[i], from[i], to[i], names[i]!.Trim(), states[i], seats[i], natures[i]));
         }
         foreach (var company in periods.GroupBy(p => p.Siren))
         {
@@ -63,6 +64,14 @@ internal sealed class SireneHistorique : Source
                 {
                     Starts = SourceDate.Parse(closed), Attributes = Attributes(("siren", company.Key), ("siret", company.Key + seat))
                 };
+            // Une période sans forme connue ne dit rien.
+            var sectors = history.Select(p => (p.To, Sector: p.Nature is null ? null : Build.Sectors.Of(p.Nature))).Where(p => p.Sector is not null).ToArray();
+            foreach (var (past, next) in sectors.Zip(sectors.Skip(1)))
+                if (past.Sector != next.Sector && Day(past.To) is { } changed)
+                    yield return new Claim($"secteur:{company.Key}:{changed}", $"siren {company.Key}, dateFin {changed}", $"SIREN {company.Key} : organisme {past.Sector} jusqu'au {changed}, puis {next.Sector}", Claim.FormerSector)
+                    {
+                        Title = past.Sector, Ends = SourceDate.Parse(changed), Attributes = Attributes(("siren", company.Key), (Claim.NextName, history[^1].Name))
+                    };
             for (var (first, i) = (0, 1); i < history.Length; i++)
             {
                 if (Plain(history[i].Name) == Plain(history[i - 1].Name))

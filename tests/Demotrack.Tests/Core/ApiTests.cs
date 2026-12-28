@@ -586,6 +586,31 @@ public sealed class ApiTests
         Assert.Empty(passage.GetProperty("after").GetProperty("situations").EnumerateArray());
     }
 
+    // La société était un établissement public jusqu'en mars 2010 : y entrer avant n'est pas partir dans le privé (#788).
+    [Theory]
+    [InlineData("2005-01-01", 0)]
+    [InlineData("2012-01-01", 1)]
+    public async Task TheSectorIsTheOneOfThatDay(string hired, int passages)
+    {
+        await using var site = await Site.OpenAsync("1;Alix;Fictive;P1;Directrice;Service A;2020\n2;Alix;Fictive;P1;Consultante;Société B;2020");
+        await using var db = await site.Fixture.Database.Source.OpenConnectionAsync();
+        await db.ExecuteAsync("""
+            UPDATE live.org SET sector = CASE name WHEN 'Service A' THEN 'public' ELSE 'privé' END, sector_level = 'établi';
+            UPDATE live.org_member SET level = 'établi';
+            UPDATE live.episode SET kind = 'activité professionnelle', starts_on = '2000-01-01', ends_on = '2004-01-01', first_seen = '2000-01-01', last_seen = '2000-01-01' WHERE title = 'Directrice';
+            UPDATE live.episode SET kind = 'activité professionnelle', starts_on = @hired::date, ends_on = NULL, first_seen = '2024-01-01', last_seen = '2024-01-01' WHERE title = 'Consultante';
+            INSERT INTO live.edge (id, kind, from_kind, from_id, to_kind, to_id, label, ends_on, claim_id, source, record_key, document_id, locator, excerpt)
+                SELECT id, 'secteur passé', 'organisme', id, 'organisme', id, 'public', '2010-02-25', id, 'sirene-historique', 'secteur', (SELECT id FROM core.document LIMIT 1), '', '' FROM live.org WHERE name = 'Société B'
+            """, new { hired });
+        Assert.Equal(passages, (await site.GetAsync("passages")).GetProperty("data").GetProperty("total").GetInt64());
+
+        // Sa pièce dit un changement de secteur, jamais un changement de nom.
+        var proof = (await site.GetAsync($"preuves/{await db.ExecuteScalarAsync<Guid>("SELECT claim_id FROM live.edge WHERE kind = 'secteur passé'")}")).GetProperty("data");
+        Assert.False(proof.TryGetProperty("renaming", out var renaming) && renaming.ValueKind != JsonValueKind.Null);
+        var former = proof.GetProperty("formerSector");
+        Assert.Equal(("Société B", "public", "2010-02-25"), (former.GetProperty("organization").GetProperty("name").GetString(), former.GetProperty("sector").GetString(), former.GetProperty("until").GetString()));
+    }
+
     [Theory]
     // La fonction publique, l'emploi privé, puis ce que la liste en dit : le délai et le niveau.
     [InlineData("2015-01-01", "2020-01-01", "2020-07-01", 6, "établi")]

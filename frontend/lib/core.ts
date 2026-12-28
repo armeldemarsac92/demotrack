@@ -51,6 +51,7 @@ export type Evidence = {
   proof: Proof; file: string; sha256: string; episode: Episode | null;
   statement: { kind: string; from: Reference; to: Reference; start: string | null; doubts: Doubt[] } | null;
   renaming: { name: string; next: string; until: string } | null;
+  formerSector?: { organization: Reference; sector: string; until: string } | null;
   registration: { organization: { id: string; name: string }; association: { number: string; created: string | null; closed: string | null } } | null;
   listing: { organization: Reference; label: string; siren: string | null; from: string; to: string; first: { on: string; file: string; sha256: string } | null; namesake: boolean } | null;
   activity: { id: string; kind: string; title: string; date: PartialDate | null; person: Reference | null; role: string | null } | null;
