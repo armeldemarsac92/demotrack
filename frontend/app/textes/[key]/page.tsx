@@ -7,7 +7,7 @@ import { capital, readCore, showDate, type Bill, type Carrier } from "@/lib/core
 
 type Props = { params: Promise<{ key: string }> };
 
-const chambers: Record<string, string> = { "assemblee-amendements": "À l’Assemblée nationale", "senat-amendements": "Au Sénat" };
+const chambers: Record<string, string> = { "assemblee-amendements": "À l’Assemblée nationale", "assemblee-amendements-archives": "À l’Assemblée nationale", "senat-amendements": "Au Sénat" };
 
 async function read({ params }: Props) {
   const { key } = await params;

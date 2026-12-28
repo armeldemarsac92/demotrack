@@ -89,13 +89,31 @@ public sealed class InterventionsTests
         Assert.All(rows.OfType<Activity>(), a => Assert.Equal("Questions orales", a.Details["partie"]));
     }
 
+    // Les comptes rendus anciens sont en UTF-8. Leur libellé manque, ou n'est qu'un code sans accents.
+    [Theory]
+    [InlineData("")]
+    [InlineData("""libelle="debat_general" """)]
+    public void AnOldSittingKeepsItsAccents(string label)
+    {
+        var sitting = $"""
+            <cri:titreS1 parid="par_2" {label}><p>DÉbat gÉnÉral</p></cri:titreS1>
+            <cri:titreS1 parid="par_3" {label.Replace("debat_general", "presidence_de_m._paul_fictif")}><p>PRÉSIDENCE DE M. Paul Fictif</p></cri:titreS1>
+            <cri:intervenant parid="par_4" mat="19593H" nom="Zoé ESSAI" civ="Mme" qua=""><p>{Long}</p></cri:intervenant>
+            """;
+        foreach (var encoding in new[] { Encoding.UTF8, Encoding.Latin1 })
+        {
+            var rows = new InterventionsSenat().Read(new MemoryStream(encoding.GetBytes(sitting)), new("20041116", "", new(2004, 11, 16))).ToArray();
+            Assert.Equal(("débat général", "Zoé"), (Assert.Single(rows.OfType<Activity>()).Title, Assert.Single(rows.OfType<PersonMention>()).GivenNames));
+        }
+    }
+
     // L'archive du Sénat fait 550 Mo : une séance en est tirée sans la télécharger en entier.
     [Fact]
     public async Task ASittingIsTakenOutOfTheArchive()
     {
         var archive = new MemoryStream();
         using (var zip = new ZipArchive(archive, ZipArchiveMode.Create, leaveOpen: true))
-            foreach (var (name, text) in new[] { ("index.html", "liste"), ("cri/d20161006.xml", "trop ancien"), ("cri/d20261216.xml", Long), ("cri/d20180102.xml", "séance de 2018") })
+            foreach (var (name, text) in new[] { ("index.html", "liste"), ("cri/d20040304.xml", "trop ancien"), ("cri/d20261216.xml", Long), ("cri/d20180102.xml", "séance de 2018") })
             {
                 await using var writer = new StreamWriter(zip.CreateEntry(name).Open());
                 await writer.WriteAsync(text);

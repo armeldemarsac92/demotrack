@@ -25,6 +25,7 @@ const uses: Record<string, string> = {
   hatvp: "Les mandats, activités et employeurs que les responsables publics déclarent.",
   "assemblee-scrutins": "Les scrutins publics depuis juillet 2012, avec la position de chaque député nommé. Jusqu’en 2016, une partie des scrutins ne nomme que les députés en désaccord avec leur groupe.",
   "assemblee-dossiers": "Les textes de loi depuis juin 2017, de leur dépôt à leur promulgation, dans les deux chambres, avec leurs rapporteurs. Les réunions et les séances ne sont pas reprises. Le fichier lu est celui de l’Assemblée : environ 85 textes déposés au Sénat depuis 2017 n’y figurent pas.",
+  "assemblee-amendements-archives": "Les amendements déposés à l’Assemblée de juillet 2012 à juin 2024, avec leur auteur, leur sort et le texte visé. L’Assemblée publie ces fichiers, mais son serveur les coupe avant la fin : nous lisons la copie d’Eutyn, sous la même licence ouverte. Elle ne donne que le nom de famille des cosignataires, qui ne sont donc reliés à personne.",
   "assemblee-amendements": "Les amendements de la législature en cours, avec leur auteur, leurs cosignataires et le texte visé. Ceux du Gouvernement ne sont attribués à personne.",
   assemblee: "Les députés, leurs mandats, leurs commissions et leurs collaborateurs. Les ministres et leurs périodes. La liste des députés est incomplète avant le 20 juin 2007.",
   senat: "Les sénateurs, leurs mandats, avec la personne remplacée le cas échéant, et leurs commissions.",
@@ -47,13 +48,31 @@ const uses: Record<string, string> = {
   "parlement-europeen-amendements": "Les amendements déposés en séance sur les textes de juillet 2019 et après, et ceux déposés en commission. Les signataires sont lus dans le document officiel, d’après leur nom complet. Le sort de l’amendement n’y figure pas. Ceux qui portent sur un texte plus ancien ne sont pas lus.",
   "parlement-europeen-votes": "Les séances plénières et les votes par appel nominal depuis janvier 2019. Tous les votants sont comptés, seuls les élus de France sont nommés. Une correction déclarée après le vote est écrite à côté du vote, sans le remplacer.",
   "assemblee-interventions": "Ce que disent les orateurs en séance publique à l’Assemblée depuis juin 2022 : le sujet, un extrait et le lien vers le passage. Les commissions n’y sont pas.",
-  "senat-interventions": "Ce que disent les orateurs en séance publique au Sénat depuis juin 2017, avec un extrait et le lien vers le passage. Les commissions n’y sont pas.",
+  "senat-interventions": "Ce que disent les orateurs en séance publique au Sénat depuis mai 2004, avec un extrait et le lien vers le passage. Les commissions n’y sont pas.",
   "assemblee-reunions": "Les réunions de commission et les séances de l’Assemblée depuis juin 2017. Les présents, excusés et absents ne sont montrés que si l’Assemblée publie la liste. Un vote manqué n’est jamais compté comme une absence. L’ordre du jour dit aussi qui a été entendu, avec sa fonction et son organisme ce jour-là.",
-  "assemblee-questions": "Les questions des députés au Gouvernement depuis juin 2017, avec le ministre interrogé, le sujet et la date de la réponse. Leur texte se lit sur le site officiel.",
+  "assemblee-questions": "Les questions orales des députés au Gouvernement depuis juillet 2012 et leurs questions écrites depuis juin 2017, avec le ministre interrogé, le sujet et la date de la réponse. Leur texte se lit sur le site officiel.",
   "senat-questions": "Les questions des sénateurs au Gouvernement depuis 1978, avec le ministre interrogé, le sujet et la date de la réponse. Leur texte se lit sur le site officiel.",
   jorf: "Les nominations publiées, avec leur date et le texte exact. Les décrets d’attributions, qui placent des administrations sous l’autorité d’un ministre.",
   rne: "Sert seulement à mesurer notre précision et à savoir quels noms sont courants. Aucune fiche n’en vient.",
 };
+
+// La première date lue. Quand une chambre publie plus ancien, la ligne dit pourquoi nous ne le lisons pas.
+const periods: [string, [string, string][]][] = [
+  ["Assemblée nationale", [
+    ["Votes", "Depuis juillet 2012."],
+    ["Amendements", "Depuis juillet 2012. Jusqu’en juin 2024, seul l’auteur est relié à sa fiche, pas les cosignataires."],
+    ["Questions", "Depuis juillet 2012 pour les questions orales, depuis juillet 2017 pour les questions écrites. L’Assemblée publie les questions écrites plus anciennes, mais son serveur coupe le fichier avant la fin."],
+    ["Réunions", "Depuis juin 2017. Le fichier annoncé pour la législature précédente ne contient que des réunions de juin 2017 à décembre 2018."],
+    ["Interventions en séance", "Depuis juin 2022. L’Assemblée publie aussi celles de 2017 à 2022, mais son serveur coupe le fichier avant la fin."]
+  ]],
+  ["Sénat", [
+    ["Votes", "Depuis octobre 2006."],
+    ["Amendements", "Depuis octobre 2001."],
+    ["Questions", "Depuis février 1978."],
+    ["Réunions", "Le Sénat ne publie pas ses réunions en données ouvertes."],
+    ["Interventions en séance", "Depuis mai 2004. Les comptes rendus publiés commencent en janvier 2003, mais les premiers ne désignent pas les orateurs."]
+  ]]
+];
 
 export default async function MethodPage() {
   const { online, figures, sources } = await readState();
@@ -100,6 +119,14 @@ export default async function MethodPage() {
                 </li>
               ))}
             </ul>
+            <h3>L’activité des parlementaires, depuis quand ?</h3>
+            <p>Sauf mention contraire, c’est la première date publiée en données ouvertes par chaque chambre.</p>
+            {periods.map(([chamber, lines]) => (
+              <div key={chamber}>
+                <h4>{chamber}</h4>
+                <dl className="definitions">{lines.map(([what, since]) => <div key={what}><dt>{what}</dt><dd>{since}</dd></div>)}</dl>
+              </div>
+            ))}
           </section>
           <section id="rapprochement">
             <h2>Une personne, une fiche</h2>

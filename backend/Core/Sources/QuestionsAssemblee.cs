@@ -4,7 +4,7 @@ using Demotrack.Core.Reading;
 
 namespace Demotrack.Core.Sources;
 
-// Les questions des députés au Gouvernement depuis la XVe législature : écrites, orales sans débat, et au Gouvernement.
+// Les questions des députés au Gouvernement depuis juin 2017 : écrites, orales sans débat, et au Gouvernement. Les deux dernières se lisent depuis juillet 2012 : le serveur coupe le fichier des questions écrites de la XIVe législature.
 // Le fichier ne donne pas le nom de l'auteur : c'est une mention sans nom, reliée par son identifiant officiel.
 internal sealed class QuestionsAssemblee : Source
 {
@@ -18,13 +18,14 @@ internal sealed class QuestionsAssemblee : Source
 
     internal override string Name => "assemblee-questions";
     internal override string License => "Licence ouverte · Assemblée nationale";
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 2;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
     {
         const string folder = "https://data.assemblee-nationale.fr/static/openData/repository/";
-        return Task.FromResult<IReadOnlyList<RemoteFile>>([.. from term in new[] { ("15", "_XV"), ("16", ""), ("17", "") }
+        return Task.FromResult<IReadOnlyList<RemoteFile>>([.. from term in new[] { ("14", "_XIV"), ("15", "_XV"), ("16", ""), ("17", "") }
             from kind in new[] { "Questions_ecrites", "Questions_gouvernement", "Questions_orales_sans_debat" }
+            where (term.Item1, kind) != ("14", "Questions_ecrites")
             select new RemoteFile($"{term.Item1}-{kind}", $"{folder}{term.Item1}/questions/{kind.ToLowerInvariant()}/{kind}{term.Item2}.json.zip", Archived: term.Item1 != "17")]);
     }
 
@@ -41,8 +42,10 @@ internal sealed class QuestionsAssemblee : Source
         foreach (var entry in zip.Entries.Where(e => e.Name.EndsWith(".json", StringComparison.Ordinal)))
         {
             using var json = Parse(entry);
-            if (Assemblee.Child(json.RootElement, "question") is { } question)
-                foreach (var row in ReadQuestion(question, entry.FullName, askers))
+            // Un fichier par question, ou un seul pour toute la XIVe législature.
+            foreach (var (question, locator) in Assemblee.Each(Assemblee.Child(json.RootElement, "question"), entry.FullName)
+                .Concat(new[] { "questionsGvt", "questionsOralesSansDebat" }.SelectMany(list => Assemblee.Each(Assemblee.Child(json.RootElement, list, "question"), $"{entry.FullName}#/{list}/question"))))
+                foreach (var row in ReadQuestion(question, locator, askers))
                     yield return row;
         }
     }
