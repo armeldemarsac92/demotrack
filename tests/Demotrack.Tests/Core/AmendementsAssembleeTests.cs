@@ -36,6 +36,13 @@ public sealed class AmendementsAssembleeTests
     [Fact]
     public void ACorrectedAmendmentKeepsItsAddress() => Assert.EndsWith("/2621/AN/6", Amendment("Amendement n° 6 (Rect)").Details["page"], StringComparison.Ordinal);
 
+    // Adresses ouvertes sur le site de l'Assemblée le 28 décembre 2026.
+    [Theory]
+    [InlineData("PRJLANR5L17B3210", "I-CF1613", "CION_FIN", "amendements/3210A/CION_FIN/CF1613")]
+    [InlineData("PRJLANR5L17B3210", "II-701 (Rect)", "AN", "amendements/3210C/AN/701")]
+    [InlineData("PRJLANR5L17B3211", "AS1584", "CION-SOC", "amendements/3211/CION-SOC/AS1584")]
+    public void ABudgetHasOneTextForEachPart(string bill, string number, string scope, string address) => Assert.Equal(address, AmendementsAssemblee.Address(bill, scope, number));
+
     // La source ne donne pas de nom : un signataire n'est désigné que par son identifiant officiel.
     [Fact]
     public void ASignerIsKnownOnlyByTheOfficialIdentifier() => Assert.All(Rows.OfType<Participation>(), s =>
