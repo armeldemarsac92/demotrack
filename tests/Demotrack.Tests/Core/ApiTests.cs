@@ -576,6 +576,22 @@ public sealed class ApiTests
             await db.ExecuteAsync("UPDATE live.episode SET kind = 'activité professionnelle', title = 'Consultante' WHERE title = @title", new { title });
         }
 
+        // L'État nomme son représentant auprès d'une société, ou un membre de son conseil : ni l'un ni l'autre n'est parti dans le privé (#787).
+        foreach (var title in new[] { "commissaire du Gouvernement", "Représentante de l’État au conseil d’administration", "contrôle économique et financier de l'Etat", "membre suppléant du conseil d'administration", "représentant du ministre au conseil de surveillance", "censeur", "administratrice titulaire" })
+        {
+            await db.ExecuteAsync("UPDATE live.episode SET kind = 'fonction', title = @title WHERE title = 'Consultante'", new { title });
+            Assert.Equal(0, (await ListAsync("passages")).GetProperty("total").GetInt64());
+            await db.ExecuteAsync("UPDATE live.episode SET kind = 'activité professionnelle', title = 'Consultante' WHERE title = @title", new { title });
+        }
+
+        // Diriger la société, ou y être détaché dans un corps de l'État, reste un emploi.
+        foreach (var title in new[] { "président du conseil d'administration", "administratrice des postes et télécommunications" })
+        {
+            await db.ExecuteAsync("UPDATE live.episode SET title = @title WHERE title = 'Consultante'", new { title });
+            Assert.Equal(level is null ? 0 : 1, (await ListAsync("passages")).GetProperty("total").GetInt64());
+            await db.ExecuteAsync("UPDATE live.episode SET title = 'Consultante' WHERE title = @title", new { title });
+        }
+
         // Le répertoire ne date pas les personnes : l'ordre reste inconnu.
         await db.ExecuteAsync("UPDATE live.episode SET title = 'Directrice de cabinet' WHERE title = 'Directrice'; UPDATE live.episode SET kind = 'représentation d''intérêts', starts_on = NULL WHERE title = 'Consultante'");
         var both = Assert.Single((await ListAsync("passages?sens=cabinet-lobbying")).GetProperty("items").EnumerateArray());
