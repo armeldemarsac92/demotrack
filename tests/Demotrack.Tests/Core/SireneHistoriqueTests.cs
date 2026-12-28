@@ -48,6 +48,14 @@ public sealed class SireneHistoriqueTests
         Assert.Empty(Edges.Build([], [], facts.Where(f => f.Kind != Claim.Closing), id => id, siren => cards[siren]));
     }
 
+    // Gaz de France était un établissement public ; Orange est une société depuis que le répertoire la connaît (#788).
+    [Fact]
+    public void AFormerSectorEndsWithTheLegalForm()
+    {
+        var past = Assert.Single(Read("noms", "542107651", "380129866").OfType<Claim>(), c => c.Kind == Claim.FormerSector);
+        Assert.Equal(("542107651", "public", "2004-12-24"), (past.Attributes["siren"], past.Title, past.Ends?.Raw));
+    }
+
     // L'annuaire donne à un service du ministère de la Justice le SIREN de l'Inspection.
     [Theory]
     [InlineData("Département Numérique, données et intelligence artificielle", false)]

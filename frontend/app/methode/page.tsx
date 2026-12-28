@@ -18,7 +18,7 @@ const uses: Record<string, string> = {
   "comptes-societes": "Les comptes déposés par les sociétés connues : le nom, le numéro SIREN et la date de clôture. Un dépôt annulé n’est pas repris.",
   associations: "Le numéro et les dates des associations citées par leur titre exact, quand une seule le porte.",
   groupes: "Les maisons mères et les filiales, d’après ce que chaque société déclare au registre mondial des entités juridiques. Une société sans numéro dans ce registre, ou qui ne déclare rien, n’a pas de lien ici.",
-  "sirene-historique": "Les anciens noms des organismes et les sociétés reprises par une autre, aux dates du répertoire SIRENE. Elles s’écartent parfois de la date officielle.",
+  "sirene-historique": "Les anciens noms des organismes, leur passage du public au privé ou l’inverse, et les sociétés reprises par une autre, aux dates du répertoire SIRENE. Elles s’écartent parfois de la date officielle.",
   communes: "Le numéro officiel des communes, leurs fusions depuis 1943 et leurs intercommunalités.",
   operateurs: "Les opérateurs de l’État, leur programme budgétaire et le ministère qui le porte.",
   bodacc: "Les dirigeants publiés par les entreprises. Ils confirment une fonction déclarée, ou ajoutent un mandat à une personne déjà liée à la société.",

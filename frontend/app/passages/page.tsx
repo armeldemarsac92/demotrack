@@ -19,7 +19,7 @@ const doubts: Record<string, string> = {
   "même période": "la fin de la première et le début de la seconde tombent le même mois ou la même année, sans que le jour soit écrit",
   personne: "le rapprochement de la personne est probable",
   organisme: "un organisme n’est reconnu que par son nom",
-  secteur: "un secteur est déduit du nom de l’organisme",
+  secteur: "un secteur est déduit du nom de l’organisme : c’est celui d’aujourd’hui, il a pu changer",
 };
 
 function Choice({ name, label, all, options, value }: { name: string; label: string; all: string; options: readonly (readonly [string, string])[]; value: string }) {

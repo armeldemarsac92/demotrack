@@ -75,7 +75,7 @@ internal static class Sectors
     }
 
     // Les catégories juridiques de l'Insee, par leurs premiers chiffres. Les régimes de protection sociale et les formes étrangères rares restent sans réponse.
-    private static string? Of(string nature) => nature switch
+    internal static string? Of(string nature) => nature switch
     {
         "3205" or "3210" or "3110" => "international",
         "3120" or "3220" => "privé",

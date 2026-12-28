@@ -524,6 +524,24 @@ public sealed class ApiTests
         Assert.Empty(passage.GetProperty("after").GetProperty("situations").EnumerateArray());
     }
 
+    // La société était un établissement public jusqu'en mars 2010 : y entrer avant n'est pas partir dans le privé (#788).
+    [Theory]
+    [InlineData("2005-01-01", 0)]
+    [InlineData("2012-01-01", 1)]
+    public async Task TheSectorIsTheOneOfThatDay(string hired, int passages)
+    {
+        await using var site = await Site.OpenAsync("1;Alix;Fictive;P1;Directrice;Service A;2020\n2;Alix;Fictive;P1;Consultante;Société B;2020");
+        await using var db = await site.Fixture.Database.Source.OpenConnectionAsync();
+        await db.ExecuteAsync("""
+            UPDATE live.org SET sector = CASE name WHEN 'Service A' THEN 'public' ELSE 'privé' END, sector_level = 'établi';
+            UPDATE live.org_member SET level = 'établi';
+            UPDATE live.episode SET kind = 'activité professionnelle', starts_on = '2000-01-01', ends_on = '2004-01-01', first_seen = '2000-01-01', last_seen = '2000-01-01' WHERE title = 'Directrice';
+            UPDATE live.episode SET kind = 'activité professionnelle', starts_on = @hired::date, ends_on = NULL, first_seen = '2024-01-01', last_seen = '2024-01-01' WHERE title = 'Consultante';
+            INSERT INTO live.edge (id, kind, from_kind, from_id, to_kind, to_id, label, ends_on) SELECT id, 'secteur passé', 'organisme', id, 'organisme', id, 'public', '2010-02-25' FROM live.org WHERE name = 'Société B'
+            """, new { hired });
+        Assert.Equal(passages, (await site.GetAsync("passages")).GetProperty("data").GetProperty("total").GetInt64());
+    }
+
     [Theory]
     // La fonction publique, l'emploi privé, puis ce que la liste en dit : le délai et le niveau.
     [InlineData("2015-01-01", "2020-01-01", "2020-07-01", 6, "établi")]

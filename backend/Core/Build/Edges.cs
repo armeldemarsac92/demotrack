@@ -90,7 +90,7 @@ internal static class Edges
         [
             .. held.Where(e => e.Org is not null).Select(e => Of(e, e.Kind, false, e.Org!.Value)),
             .. held.Where(e => e.Other is { } other && other != e.Person).Select(e => Of(e, WorksFor, true, e.Other!.Value)),
-            // Un ancien nom relie une fiche à elle-même : il se publie, se prouve et se retire comme les autres liens.
+            // Un ancien nom ou un ancien secteur relie une fiche à elle-même : il se publie, se prouve et se retire comme les autres liens.
             .. renamings.Select(r => new Edge(Ids.From("lien", r.Fact.Id.ToString(), r.Card.ToString()), r.Fact.Kind, false, r.Card, false, r.Card, r.Fact.Title,
                 r.Fact.StartsOn, r.Fact.EndsOn, null, r.Fact, [])),
             // Du service vers celui dont il dépend. Le même lien lu plusieurs fois garde, pour chaque année, sa pièce la plus récente. Chaque décret d'attributions reste.
