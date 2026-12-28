@@ -83,16 +83,12 @@ internal sealed partial class AmendementsArchives : Source
         }
     }
 
-    // Un budget a deux parties, chacune sous son texte : « I-CF933 » se lit à « 1255A/CION_FIN/CF933 », « II-CL133 » à « 0273C/CION_LOIS/CL133 ».
     private static string? Page(string? term, string bill, string? committee, string number)
     {
-        if (AmendementsAssemblee.Amended().Match(bill) is not { Success: true } match || committee is null || (committee.StartsWith("PO", StringComparison.Ordinal) ? Committees.GetValueOrDefault(committee) : committee) is not { } scope)
-            return null;
-        var (part, alone) = number.Split(' ')[0].Split('-', 2) switch { ["I", var rest] => ("A", rest), ["II", var rest] => ("C", rest), _ => ("", number.Split(' ')[0]) };
         // Les commissions n'ont pas de page pour la seconde partie des budgets de la XIVe législature.
-        if (term == "14" && part == "C" && scope != "AN")
+        if (committee is null || term == "14" && committee != "AN" && number.StartsWith("II-", StringComparison.Ordinal))
             return null;
-        var path = $"{term}/amendements/{int.Parse(match.Groups["number"].Value):D4}{part}/{scope}/{alone}";
-        return term == "14" ? $"{Site}{path}.asp" : $"{Site}dyn/{path}";
+        var scope = committee.StartsWith("PO", StringComparison.Ordinal) ? Committees.GetValueOrDefault(committee) : committee;
+        return scope is null || AmendementsAssemblee.Address(bill, scope, number) is not { } address ? null : term == "14" ? $"{Site}14/{address}.asp" : $"{Site}dyn/{term}/{address}";
     }
 }
