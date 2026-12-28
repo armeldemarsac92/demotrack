@@ -34,6 +34,9 @@ internal abstract class Source
 
     internal abstract Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token);
 
+    // Pour un fichier que son adresse ne suffit pas à ouvrir, comme une partie d'une archive. Vide : l'adresse est téléchargée.
+    internal virtual Task<Stream>? OpenAsync(HttpClient client, RemoteFile file, CancellationToken token) => null;
+
     // À augmenter quand la lecture change : les lignes sont effacées et les fichiers conservés sont relus.
     internal abstract int ReaderVersion { get; }
 
@@ -102,5 +105,5 @@ internal abstract class LookupSource : Source
 
 internal static class Registry
 {
-    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp(), new Deports(), new Assemblee(), new ScrutinsAssemblee(), new ReunionsAssemblee(), new DossiersLegislatifs(), new AmendementsAssemblee(), new AmendementsSenat(), new QuestionsAssemblee(), new QuestionsSenat(), new Lobbying(), new Marches(), new Senat(), new SenatTableaux(), new ConseillersRegionaux(), new ScrutinsSenat(), new ParlementEuropeen(), new TextesEuropeens(), new VotesEuropeens(), new Jorf(), new BiographiesElysee(), new BiographiesEcologie(), new BiographiesBercy(), new Rne(), new Communes(), new Operateurs(), new Entreprises(), new Bodacc(), new Associations(), new ComptesAssociations(), new ComptesSocietes(), new SireneHistorique(), new RegistreEuropeen(), new AccreditationsEuropeennes(), new RencontresCommission()];
+    internal static readonly IReadOnlyList<Source> Sources = [new Dila(), new Hatvp(), new Deports(), new Assemblee(), new ScrutinsAssemblee(), new ReunionsAssemblee(), new DossiersLegislatifs(), new AmendementsAssemblee(), new AmendementsSenat(), new QuestionsAssemblee(), new QuestionsSenat(), new InterventionsAssemblee(), new InterventionsSenat(), new Lobbying(), new Marches(), new Senat(), new SenatTableaux(), new ConseillersRegionaux(), new ScrutinsSenat(), new ParlementEuropeen(), new TextesEuropeens(), new VotesEuropeens(), new QuestionsEuropeennes(), new InterventionsEuropeennes(), new AmendementsEuropeens(), new Jorf(), new Rne(), new Communes(), new Operateurs(), new Entreprises(), new Bodacc(), new Associations(), new ComptesAssociations(), new ComptesSocietes(), new SireneHistorique(), new Groupes(), new RegistreEuropeen(), new AccreditationsEuropeennes(), new RencontresCommission(), new BiographiesElysee(), new BiographiesEcologie(), new BiographiesBercy()];
 }

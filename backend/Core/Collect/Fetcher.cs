@@ -23,15 +23,25 @@ internal sealed class Fetcher(NpgsqlDataSource database, FileStore files, HttpCl
         {
             if (!force && !await IsDueAsync(source, token))
                 continue;
-            var (added, unchanged) = (0, 0);
+            var (added, unchanged, missing) = (0, 0, 0);
             string? error = null;
             try
             {
                 foreach (var file in source is LookupSource lookup ? await UnknownAsync(lookup, token) : await source.ListAsync(client, token))
-                    if (await FetchAsync(source, file, token))
-                        added++;
-                    else
-                        unchanged++;
+                    try
+                    {
+                        if (await FetchAsync(source, file, token))
+                            added++;
+                        else
+                            unchanged++;
+                    }
+                    // Un fichier annoncé par la source mais absent n'arrête pas les suivants.
+                    catch (HttpRequestException failure) when (failure.StatusCode == HttpStatusCode.NotFound)
+                    {
+                        missing++;
+                    }
+                if (missing > 0)
+                    error = $"{missing} fichier(s) annoncé(s) par la source mais introuvable(s)";
             }
             catch (Exception failure) when (!token.IsCancellationRequested)
             {
@@ -92,6 +102,23 @@ internal sealed class Fetcher(NpgsqlDataSource database, FileStore files, HttpCl
         }
     }
 
+    // L'empreinte, la taille, et la taille annoncée quand le producteur la donne.
+    private async Task<(string Sha256, long Bytes, long? Announced)> SaveAsync(Source source, RemoteFile file, CancellationToken token)
+    {
+        if (source.OpenAsync(client, file, token) is { } opening)
+        {
+            await Task.Delay(source.Pause, clock, token);
+            await using var part = await opening;
+            var (hash, size) = await files.SaveAsync(source.Name, part, token);
+            return (hash, size, null);
+        }
+        using var response = await GetAsync(source, file.Url, token);
+        response.EnsureSuccessStatusCode();
+        await using var content = new Resumed(client, file.Url, response, TimeSpan.FromSeconds(2));
+        var (sha256, bytes) = await files.SaveAsync(source.Name, content, token);
+        return (sha256, bytes, response.Content.Headers.ContentLength);
+    }
+
     private async Task<bool> FetchAsync(Source source, RemoteFile file, CancellationToken token)
     {
         await using var db = await database.OpenConnectionAsync(token);
@@ -100,11 +127,8 @@ internal sealed class Fetcher(NpgsqlDataSource database, FileStore files, HttpCl
             """, new { source.Name, file.ExternalId, file.Url, now = clock.GetUtcNow() }, cancellationToken: token)) > 0)
             return false;
 
-        using var response = await GetAsync(source, file.Url, token);
-        response.EnsureSuccessStatusCode();
-        await using var content = new Resumed(client, file.Url, response, TimeSpan.FromSeconds(2));
-        var (sha256, bytes) = await files.SaveAsync(source.Name, content, token);
-        if (bytes == 0 || response.Content.Headers.ContentLength is { } announced && announced != bytes)
+        var (sha256, bytes, announced) = await SaveAsync(source, file, token);
+        if (bytes == 0 || announced is not null && announced != bytes)
             throw new InvalidDataException($"{file.ExternalId} : fichier vide ou incomplet.");
 
         var publishedOn = file.PublishedOn;

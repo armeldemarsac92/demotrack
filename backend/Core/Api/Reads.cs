@@ -34,17 +34,19 @@ internal static class Reads
             s.state, e.first_seen AS firstSeen, e.last_seen AS seenOn, e.level
         FROM unnest(ARRAY(SELECT e.id FROM {Held} {filter})) WITH ORDINALITY c (id, rank) JOIN ({Held}) ON e.id = c.id
         LEFT JOIN {Live}.org o ON o.id = e.org_id
-        LEFT JOIN {Live}.edge w ON w.episode_id = e.id AND w.kind = 'travaille pour' LEFT JOIN {Live}.person q ON q.id = w.to_id
+        LEFT JOIN {Live}.edge w ON w.episode_id = e.id AND w.kind = '{Edges.WorksFor}' LEFT JOIN {Live}.person q ON q.id = w.to_id
         ORDER BY c.rank
         """;
 
     internal const string Proofs = $"""
         SELECT v.episode_id AS episodeId, d.url AS file, d.sha256, v.claim_id AS id, v.source, coalesce(v.page, d.url) AS url,
             v.page IS NOT NULL AS exact, d.license, d.published_on AS editionOn, (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn,
-            v.locator, v.excerpt, v.proves, v.level, m.reasons, n.level AS orgLevel, n.reasons AS orgReasons, c.attributes->>'{Sources.JorfSituations.Name}' AS situation, coalesce(c.attributes->>'mesure' = '{Sources.JorfCited.Kind}', false) AS delegated
+            v.locator, v.excerpt, v.proves, v.level, m.reasons, n.level AS orgLevel, n.reasons AS orgReasons, c.attributes->>'{Sources.JorfSituations.Name}' AS situation, coalesce(c.attributes->>'mesure' = '{Sources.JorfCited.Kind}', false) AS delegated,
+            t.level AS employerLevel, t.reasons AS employerReasons, CASE WHEN g.locator LIKE '%, signataires' THEN g.excerpt END AS signature
         FROM {Live}.episode_evidence v JOIN core.document d ON d.id = v.document_id
         LEFT JOIN core.claim c ON c.id = v.claim_id LEFT JOIN {Live}.person_member m ON v.level = 'probable' AND m.mention_id = c.person_id
         LEFT JOIN {Live}.org_member n ON n.mention_id = c.org_id
+        LEFT JOIN {Live}.person_member t ON t.mention_id = c.other_person_id LEFT JOIN core.person_mention g ON g.id = t.mention_id
         """;
 
     // Dapper rend un tableau de PostgreSQL sous le type Array.
@@ -52,11 +54,11 @@ internal static class Reads
         Guid? EmployerId, string? Employer, string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision,
         string? EndsRaw, DateOnly? EndsOn, string? EndsPrecision, string State, DateOnly FirstSeen, DateOnly SeenOn, string Level);
     internal sealed record ProofRow(Guid EpisodeId, string File, string Sha256, Guid Id, string Source, string Url, bool Exact, string License, DateOnly? EditionOn,
-        DateOnly CheckedOn, string Locator, string Excerpt, Array Proves, string Level, Array? Reasons, string? OrgLevel, Array? OrgReasons, string? Situation, bool Delegated)
+        DateOnly CheckedOn, string Locator, string Excerpt, Array Proves, string Level, Array? Reasons, string? OrgLevel, Array? OrgReasons, string? Situation, bool Delegated, string? EmployerLevel, Array? EmployerReasons, string? Signature)
     {
         internal ProofShown Shown => new(Id, Source, Url, Exact, License, EditionOn, CheckedOn, Locator, Excerpt, (string[])Proves, Level)
         {
-            Reasons = (string[]?)Reasons
+            Reasons = (string[]?)Reasons, Signature = Signature
         };
     }
 
@@ -82,10 +84,12 @@ internal static class Reads
             r.FirstSeen, r.SeenOn, r.Level, [.. proofs[r.Id].Select(p => p.Shown)])
             {
                 // Une seule pièce qui l'identifie suffit à l'établir.
-                OrganizationReasons = proofs[r.Id].Any(p => p.OrgLevel == "établi") ? null : (string[]?)proofs[r.Id].FirstOrDefault(p => p.OrgLevel is not null)?.OrgReasons,
+                OrganizationReasons = Why(proofs[r.Id].Select(p => (p.OrgLevel, p.OrgReasons))), EmployerReasons = Why(proofs[r.Id].Select(p => (p.EmployerLevel, p.EmployerReasons))),
                 // Aucune nomination connue : seule une délégation montre la personne à ce poste.
                 Situations = proofs[r.Id].Any() && proofs[r.Id].All(p => p.Delegated) ? ["connu par une délégation de signature"] : [.. proofs[r.Id].Select(p => p.Situation).OfType<string>().Distinct()]
             })];
+
+        static string[]? Why(IEnumerable<(string? Level, Array? Reasons)> cited) => cited.Any(c => c.Level == "établi") ? null : (string[]?)cited.FirstOrDefault(c => c.Level is not null).Reasons;
     }
 
     internal static Reference? Refer(Guid? id, string? name) => id is { } known ? new(known, name!) : null;
