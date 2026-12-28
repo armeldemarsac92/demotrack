@@ -38,6 +38,7 @@ const uses: Record<string, string> = {
   marches: "Les marchés publics, avec leur acheteur, leurs titulaires, leur montant et leurs modifications, tels que publiés. Les fichiers récents ne donnent que le numéro SIRET : un numéro faux n’est rattaché à aucun organisme.",
   "senat-amendements": "Les amendements déposés depuis 2001, avec leur auteur, leurs cosignataires et le texte visé. Ceux du Gouvernement ne sont attribués à personne. Le Sénat ne nomme plus l’auteur d’un amendement retiré avant la séance.",
   "senat-scrutins": "Les scrutins publics depuis octobre 2006, avec la position de chaque sénateur. Le Sénat ne dit pas sur quel texte porte un scrutin : nous le rattachons quand son intitulé cite le titre d’un seul texte.",
+  "conseil-des-ministres": "Les nominations et les fins de fonctions annoncées à l’issue du Conseil des ministres, depuis novembre 2022. Une annonce est réunie à son décret quand les deux disent la même fonction au même moment. Sinon, elle reste marquée « annoncée ».",
   deports: "Les décrets qui écartent un ministre d’un sujet pour prévenir un conflit d’intérêts, d’après le registre du Premier ministre, depuis juin 2017.",
   "parlement-europeen": "Les eurodéputés représentant la France, actuels et anciens, avec leurs mandats, leurs fonctions, leurs groupes et leurs commissions. L’appartenance à un parti national ou à un intergroupe n’est pas reprise.",
   "parlement-europeen-textes": "Les rapports et les propositions de résolution du Parlement européen depuis 2019, les avis de ses commissions, et les élus de France qui les ont portés. Leur titre dit aussi sur quoi porte un vote. Un rapporteur fictif, qui suit un texte pour son groupe, n’est pas montré.",
@@ -158,6 +159,7 @@ export default async function MethodPage() {
               <div><dt>Un passage entre public et privé se lit dans les dates</dt><dd>Il n’est cité que si les dates donnent l’ordre des deux fonctions. Il reste « probable » quand la fin de la première n’est pas écrite, ou quand un organisme n’est relié que par son nom. Le répertoire des représentants d’intérêts ne date pas les personnes : l’ordre reste alors inconnu.</dd></div>
               <div><dt>Les déclarations engagent leur auteur</dt><dd>Les activités déclarées à la HATVP sont reprises telles quelles, fautes de frappe comprises.</dd></div>
               {figures && <div><dt>Certains organismes ne sont qu’un nom</dt><dd>{number.format(figures.unidentified)} organismes cités dans une déclaration ou un acte ne sont pas encore reliés à un référentiel officiel. Un même organisme peut donc avoir plusieurs fiches.</dd></div>}
+              {!!figures?.associations && <div><dt>{percent((figures.numbered ?? 0) / figures.associations)} des associations citées ont un numéro officiel</dt><dd>Il s’agit de celles qu’une personne déclare comme employeur, ou un lobbyiste comme cliente : {number.format(figures.numbered ?? 0)} sur {number.format(figures.associations)}. Une association n’est reliée au répertoire que si son nom exact n’y est porté que par elle.</dd></div>}
             </dl>
           </section>
           <section id="rectification">

@@ -90,7 +90,7 @@ internal static class Server
 
     internal sealed record State(BuildState? LastBuild, BuildState? Online, Figures? Figures, SourceState[] Sources);
     // Les mesures de la version en ligne, sans les exemples nominatifs.
-    internal sealed record Figures(long People, long Organizations, long Unidentified, long Episodes, double? Precision, double? Recall, double? ManualPrecision, int? ManualPairs);
+    internal sealed record Figures(long People, long Organizations, long Unidentified, long Episodes, double? Precision, double? Recall, double? ManualPrecision, int? ManualPairs, long? Associations, long? Numbered);
     internal sealed record BuildState(long Id, DateTime StartedAt, DateTime? FinishedAt, string State, string? Message);
     internal sealed record SourceState(string Source, string License, DateTime CheckedAt, DateOnly? Since, DateOnly? PublishedOn)
     {
@@ -110,7 +110,7 @@ internal static class Server
             await db.QueryFirstOrDefaultAsync<BuildState>(new CommandDefinition($"{build} ORDER BY id DESC LIMIT 1", cancellationToken: token)),
             await db.QueryFirstOrDefaultAsync<BuildState>(new CommandDefinition($"{build} WHERE state = 'publié'", cancellationToken: token)),
             measures is null ? null : new(measures.People, measures.Organizations, measures.Unidentified ?? 0, measures.Episodes, measures.Matching?.Value, measures.Matching?.Recall,
-                measures.Manual?.Precision, measures.Manual?.Answered),
+                measures.Manual?.Precision, measures.Manual?.Answered, measures.Associations, measures.Numbered),
             [.. sources.Select(s => s with { Rows = measures?.Volumes.TryGetValue(s.Source, out var rows) == true ? rows : null })]);
     }
 }

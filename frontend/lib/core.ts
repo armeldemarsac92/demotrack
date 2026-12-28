@@ -163,7 +163,7 @@ export type Found = {
 };
 export type State = {
   online: { id: number; startedAt: string } | null;
-  figures: { people: number; organizations: number; unidentified: number; episodes: number; precision: number | null; recall: number | null; manualPrecision: number | null; manualPairs: number | null } | null;
+  figures: { people: number; organizations: number; unidentified: number; episodes: number; precision: number | null; recall: number | null; manualPrecision: number | null; manualPairs: number | null; associations: number | null; numbered: number | null } | null;
   sources: { source: string; license: string; checkedAt: string; since: string | null; publishedOn: string | null; rows: number | null }[];
 };
 
@@ -175,6 +175,7 @@ export const extracts: Record<string, string> = {
 };
 
 export const sourceNames: Record<string, string> = {
+  "conseil-des-ministres": "Comptes rendus du Conseil des ministres (Élysée)",
   entreprises: "Répertoire SIRENE des entreprises",
   associations: "Répertoire national des associations",
   "sirene-historique": "Historique SIRENE (Insee)",
