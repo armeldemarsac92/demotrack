@@ -110,7 +110,7 @@ internal static class Edges
                 // Un fait daté sans fin, comme une succession, ne vaut que pour son année. Un groupe dure tant que le registre le dit.
                 // Un décret sans date d'effet vaut pour l'année où il paraît, pas pour celle de l'archive qui le contient.
                 var on = f.StartsOn ?? SourceDate.Parse(f.Attributes.GetValueOrDefault("publié_le"))?.Value;
-                var years = Years(on, f.EndsOn, f.FirstSeen, f.LastSeen, on is not null && f.Kind != Sources.Groupes.Kind).Where(known.Add).ToArray();
+                var years = Years(on, f.EndsOn, f.FirstSeen, f.LastSeen, on is not null && f.Kind != Claim.Grouping).Where(known.Add).ToArray();
                 string[] act = f.Attributes.GetValueOrDefault("texte") is { } text ? [text] : [];
                 var id = first ? Ids.From(["lien", f.Kind, from.ToString(), to.ToString(), .. act]) : Ids.From("lien", f.Id.ToString(), from.ToString(), to.ToString());
                 if (first || years.Length > 0)
