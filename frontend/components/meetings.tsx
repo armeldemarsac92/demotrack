@@ -16,7 +16,7 @@ const offices: Record<string, string> = {
 };
 
 // nature : la fin de l’adresse, dans l’API comme sur le site.
-export type Nature = "rencontres" | "auditions" | "agendas";
+export type Nature = "rencontres" | "auditions" | "agendas" | "contacts";
 export const natures = {
   rencontres: {
     title: "Rencontres à la Commission européenne", one: "rencontre", every: "toutes les rencontres", self: "Pour la Commission, au titre de", people: "Pour la Commission", received: "Reçus", others: "Autres organismes reçus",
@@ -26,17 +26,25 @@ export const natures = {
     title: "Auditions à l’Assemblée nationale", one: "audition", every: "toutes les auditions", self: "Au titre de", people: "Personnes entendues", received: "Organismes représentés", others: "Autres organismes représentés",
     source: "dans l’ordre du jour des commissions depuis juin 2017",
   },
+  // Tout sur une même page. Les mots de chaque ligne viennent alors de sa nature.
+  contacts: {
+    title: "Rencontres, auditions et lobbying", one: "fait", every: "tous les faits", self: "Au titre de", people: "Personnes nommées", received: "Déclaré par ou pour", others: "Déclaré par ou pour", source: "",
+  },
   agendas: {
     title: "Agendas publics", one: "rendez-vous", every: "tous les rendez-vous", self: "Au titre de", people: "Personnes nommées", received: "Organismes cités", others: "Organismes cités",
     source: "dans l’agenda de l’Élysée depuis mai 2017, ou dans celui des ministères de l’Éducation nationale et de la Recherche",
   },
 };
 
+const natureOf: Record<string, Nature> = { "rencontre à la Commission européenne": "rencontres", audition: "auditions", "rendez-vous": "agendas", "action de lobbying": "contacts" };
+const labels: Record<Nature, string> = { rencontres: "Rencontre à la Commission européenne", auditions: "Audition à l’Assemblée nationale", agendas: "Agenda public", contacts: "Action de lobbying déclarée" };
+
 export function MeetingRows({ items, about, nature }: { items: Meetings["items"]; about: string; nature: Nature }) {
-  const words = natures[nature];
   return (
     <ul className="hierarchy">
       {items.map((item) => {
+        const own = natureOf[item.kind] ?? nature;
+        const words = natures[own];
         const probable = (id: string) => item.doubts.some((doubt) => doubt.id === id) && " (probable)";
         const hosts = item.hosts.filter((host) => host.id !== about);
         const guests = item.guests.filter((guest) => guest.id !== about);
@@ -44,7 +52,7 @@ export function MeetingRows({ items, about, nature }: { items: Meetings["items"]
         return (
           <li key={item.id}>
             <h3>{item.subject}</h3>
-            <p className="note">{[item.date && showDate(item.date), item.hour, item.service].filter(Boolean).join(", ")}{item.place && ` · ${item.place}`}</p>
+            <p className="note">{[nature === "contacts" && labels[own], item.date && (item.until ? `exercice du ${showDate(item.date)} au ${showDate(item.until)}` : showDate(item.date)), item.hour, item.service].filter(Boolean).join(", ")}{item.place && ` · ${item.place}`}</p>
             {self?.office && <p>{words.self} : {offices[self.office] ?? self.office}</p>}
             {hosts.length > 0 && (
               <p>{self ? "Avec" : words.people} : {hosts.map((host, i) => (
@@ -68,6 +76,11 @@ export function MeetingRows({ items, about, nature }: { items: Meetings["items"]
     </ul>
   );
 }
+
+// Ouvre la page commune, si la fiche a au moins un de ces faits.
+export const ContactsLink = ({ kind, id, shown }: { kind: "personnes" | "organismes"; id: string; shown: boolean }) => shown && (
+  <p><Link className="text-link" href={`/contacts/${kind}/${id}`} prefetch={false}>Voir rencontres, auditions{kind === "organismes" && " et lobbying"} dans l’ordre des dates</Link></p>
+);
 
 // id : la fiche ouverte. kind : personnes ou organismes, comme dans l'adresse de l'API.
 export function MeetingsSection({ meetings, kind, id, nature }: { meetings: Meetings; kind: "personnes" | "organismes"; id: string; nature: Nature }) {
