@@ -102,8 +102,8 @@ internal sealed class InterventionsSenat : Source
             {
                 case "cri:titres1":
                     // La présidence change au milieu d'un débat, sans changer de sujet.
-                    if (element.GetAttribute("libelle") is { } title && !title.StartsWith("présidence", StringComparison.OrdinalIgnoreCase))
-                        (topic, subject, part) = (element.GetAttribute("parid") ?? "", Speeches.Clean(title.Replace('_', ' ')), null);
+                    if (Titled(element) is { } title && !title.StartsWith("présidence", StringComparison.OrdinalIgnoreCase))
+                        (topic, subject, part) = (element.GetAttribute("parid") ?? "", title, null);
                     break;
                 case "cri:titres2" or "cri:titres3":
                     if (Speeches.Clean(element.TextContent) is { Length: > 0 and <= 200 } heading)
@@ -119,6 +119,15 @@ internal sealed class InterventionsSenat : Source
                     yield return new(about, matter, within, speaker, element.GetAttribute("civ") ?? "", given, family, quality.Length == 0 ? null : quality, Said(element), $"{page}#int{paragraph}");
                     break;
             }
+    }
+
+    // En 2004 et 2005, le libellé manque ou n'est qu'un code (« eau_et_milieux_aquatiques ») : le titre se lit alors dans le texte, en minuscules comme les autres libellés.
+    private static string? Titled(IElement heading)
+    {
+        var label = heading.GetAttribute("libelle");
+        if (label?.Contains('_') == false)
+            return Speeches.Clean(label);
+        return Speeches.Clean(heading.TextContent) is { Length: > 0 } written ? written.ToLowerInvariant() : label is null ? null : Speeches.Clean(label.Replace('_', ' '));
     }
 
     // Le nom et la qualité ouvrent la prise de parole, les réactions de la salle la coupent.

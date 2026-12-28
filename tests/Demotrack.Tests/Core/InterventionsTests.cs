@@ -89,12 +89,15 @@ public sealed class InterventionsTests
         Assert.All(rows.OfType<Activity>(), a => Assert.Equal("Questions orales", a.Details["partie"]));
     }
 
-    // Les comptes rendus anciens sont en UTF-8, et leurs titres portent des tirets bas.
-    [Fact]
-    public void AnOldSittingKeepsItsAccents()
+    // Les comptes rendus anciens sont en UTF-8. Leur libellé manque, ou n'est qu'un code sans accents.
+    [Theory]
+    [InlineData("")]
+    [InlineData("""libelle="debat_general" """)]
+    public void AnOldSittingKeepsItsAccents(string label)
     {
         var sitting = $"""
-            <cri:titreS1 parid="par_2" libelle="débat_général"></cri:titreS1>
+            <cri:titreS1 parid="par_2" {label}><p>DÉbat gÉnÉral</p></cri:titreS1>
+            <cri:titreS1 parid="par_3" {label.Replace("debat_general", "presidence_de_m._paul_fictif")}><p>PRÉSIDENCE DE M. Paul Fictif</p></cri:titreS1>
             <cri:intervenant parid="par_4" mat="19593H" nom="Zoé ESSAI" civ="Mme" qua=""><p>{Long}</p></cri:intervenant>
             """;
         foreach (var encoding in new[] { Encoding.UTF8, Encoding.Latin1 })
