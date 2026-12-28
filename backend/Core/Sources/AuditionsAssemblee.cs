@@ -39,19 +39,26 @@ internal static partial class AuditionsAssemblee
             };
             yield return activity;
             foreach (var person in people)
-                foreach (var row in Write(activity, lines[person.Line], person))
+                foreach (var row in Write(activity, lines[person.Line], person, Witness))
                     yield return row;
         }
     }
 
-    private static IEnumerable<Row> Write(Activity hearing, string line, Heard person)
+    // Les personnes nommées dans une ligne qui n'annonce pas d'audition. Sans fonction, ou à titre privé, elles ne sont pas reprises.
+    internal static IEnumerable<Heard> People(string line)
+    {
+        var people = Person().Matches(line);
+        return Share([.. people.SelectMany((p, n) => Named(line, 0, p, n + 1 < people.Count ? people[n + 1].Index : line.Length, null))]).Where(p => p.Quality is { } held && !Private().IsMatch(held));
+    }
+
+    internal static IEnumerable<Row> Write(Activity hearing, string line, Heard person, string role)
     {
         var name = $"{person.Given} {person.Family}";
         var key = $"{hearing.Key}:{Ids.From(Names.Label(name)):N}";
         var excerpt = Around(line, line.IndexOf(person.Family, StringComparison.Ordinal));
         var mention = new PersonMention(key, hearing.Locator, excerpt, name, person.Given, person.Family) { Civility = person.Civility, Attributes = Known(("qualité", person.Quality)) };
         yield return mention;
-        yield return new Participation(key, hearing.Locator, excerpt, hearing, Witness) { Person = mention, Value = person.Quality };
+        yield return new Participation(key, hearing.Locator, excerpt, hearing, role) { Person = mention, Value = person.Quality };
         // La fonction de ministre dit le ministère. Une fonction passée ne dit pas qui la personne représente.
         var label = person.Organization ?? JorfPowers.Portfolio(person.Quality);
         if (label is null || person.Quality is { } held && Past().IsMatch(held))
@@ -65,7 +72,7 @@ internal static partial class AuditionsAssemblee
         yield return new Claim(key, hearing.Locator, excerpt, "fonction")
         {
             Person = mention, Org = organization, Title = quality,
-            Attributes = Known(("mesure", Kind), ("acte", hearing.Title), ("signé_le", hearing.Starts?.Value?.ToString("yyyy-MM-dd")), ("page", hearing.Details.GetValueOrDefault("page")))
+            Attributes = Known(("mesure", hearing.Kind), ("acte", hearing.Title), ("signé_le", hearing.Starts?.Value?.ToString("yyyy-MM-dd")), ("page", hearing.Details.GetValueOrDefault("page")))
         };
     }
 
@@ -162,7 +169,7 @@ internal static partial class AuditionsAssemblee
         return people;
     }
 
-    private static string? Stated(string rest)
+    internal static string? Stated(string rest)
     {
         var said = Quality().Match(rest);
         if (!said.Success)
@@ -225,7 +232,7 @@ internal static partial class AuditionsAssemblee
         (?:(?:[Cc]o-?|[Vv]ice[\s-]|[Aa]ncien(?:ne)?\s|[Pp]remi(?:er|ère)s?\s|[Hh]aute?\s|[Ss]ous-)*(?:[Pp]résiden|[Dd]irect(?:eu|ric)|[Ss]ecrétaire|[Mm]inistre|[Cc]hef|[Cc]hief|[Cc]onseill|[Rr]esponsable|[Dd]élégué|[Mm]embre|[Aa]dministrat[er]|[Pp]rofesseur
         |[Aa]mbassad(?:eu|ri)|[Pp]orte-|[Cc]hargé|[Cc]oordinat(?:eu|ri)|[Ii]nspect(?:eu|ri)|[Cc]ommissaire|[Cc]ontrôleu|[Gg]ouverneu|[Mm]aire\b|[Pp]réf[eè]te?\b|[Ff]ondat(?:eu|ri)|[Gg]érant|[Aa]vocat|[Ee]xpert|[Mm]édecin|[Mm]édiat(?:eu|ri)|[Éé]conomiste
         |[Cc]hercheu|[Tt]résori|[Rr]eprésentant|[Rr]ect(?:eu|ri)|[Ff]onctionnaire|[Gg]énérale?\b|[Dd]éfenseure?\sdes|[Dd]oyen|[Ss]énat(?:eu|ri)|[Dd]éputé|[Mm]anager|[Aa]djoint|[Hh]istorien|[Ss]ociologue|[Mm]agistrat|[Pp]rocureu|[Jj]uge\b
-        |[Aa]ssocié|[Cc]onsult|[Ii]ngénieu|[Pp]sych|[Jj]ournalist|[Aa]ut(?:eu|ri)|[Rr]apporteu|[Rr]éférent|[Mm]a[iî]tre\sde|[Gg]arde\sdes|DGA?\b|PDG\b|CEO\b))
+        |[Aa]ssocié|[Cc]onsult|[Ii]ngénieu|[Pp]sych|[Jj]ournalist|[Aa]ut(?:eu|ri)|[Rr]apporteu|[Rr]éférent|[Mm]a[iî]tre\sde|[Gg]arde\sdes|[Cc]hanceli|[Pp]lénipotentiaire|[Rr]oi\b|[Rr]eine\b|[Pp]rince(?:sse)?\b|[ÉéEe]mir\b|[Ss]ultan\b|DGA?\b|P\.?D\.?G\b|CEO\b))
         """;
     private const string Institution = """
         (?:association|amicale|f[ée]d[ée]ration|conf[ée]d[ée]ration|syndicats?|intersyndicale|union|fondation|conseil|comité|commissariat|institut\w*|université|école|agence|(?:haute\ )?autorité|cour|chambre|région|collectivité|ville

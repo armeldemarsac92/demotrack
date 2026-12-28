@@ -36,3 +36,4 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Conseil des ministres : les mesures individuelles du compte rendu du 17 décembre 2026.
 - Registre de transparence de l’Union européenne : Engie, un cabinet de conseil avec ses clients et une association belge, avec leurs personnes accréditées, sans adresse, téléphone ni texte libre. L’édition de juin 2026 montre Qwant, absent de la dernière.
 - Rencontres de la Commission européenne : trois rencontres d’Engie, dont celles avec Stéphane Séjourné et Thierry Breton, une de Qwant et une sans organisme français.
+- Agendas publics : deux jours de l'Élysée, dont l'entretien du 21 octobre 2024 avec Bruno Retailleau, et quelques rendez-vous de l'Éducation nationale et de la Recherche.
