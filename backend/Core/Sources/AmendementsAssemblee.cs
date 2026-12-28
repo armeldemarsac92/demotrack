@@ -28,7 +28,7 @@ internal sealed partial class AmendementsAssemblee : Source
     internal override string License => "Licence ouverte · Assemblée nationale";
     // Quatre millions de signatures : une lecture par semaine suffit.
     internal override TimeSpan Every => TimeSpan.FromDays(7);
-    internal override int ReaderVersion => 3;
+    internal override int ReaderVersion => 4;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
     {
@@ -58,7 +58,7 @@ internal sealed partial class AmendementsAssemblee : Source
     }
 
     // Un rapport ou un avis n'est pas amendé : seuls les textes sont gardés.
-    private static IEnumerable<Row> ReadBill(JsonElement document, string file)
+    internal static IEnumerable<Row> ReadBill(JsonElement document, string file)
     {
         if (Text(document, "uid") is not { } id || !Amended().IsMatch(id) || Assemblee.Child(document, "titres") is not { } titles || Text(titles, "titrePrincipal") is not { } title)
             yield break;
@@ -84,9 +84,7 @@ internal sealed partial class AmendementsAssemblee : Source
         var handled = Assemblee.Child(life, "etatDesTraitements") ?? default;
         var status = Text(life, "sort") ?? (Assemblee.Child(handled, "etat") is { } state ? Text(state, "libelle") : null);
         var place = Assemblee.Child(amendment, "pointeurFragmentTexte", "division") is { } division ? Text(division, "articleDesignationCourte") ?? Text(division, "titre") : null;
-        // « 86 (Rect) » : la page officielle porte le numéro seul.
-        var page = Amended().Match(bill) is { Success: true } numbered && Text(named, "prefixeOrganeExamen") is { } scope
-            ? $"{Site}{Text(amendment, "legislature")}/amendements/{int.Parse(numbered.Groups["number"].Value):D4}/{scope}/{number.Split(' ')[0]}" : $"{Site}opendata/{id}.json";
+        var page = Text(named, "prefixeOrganeExamen") is { } scope && Address(bill, scope, number) is { } address ? $"{Site}{Text(amendment, "legislature")}/{address}" : $"{Site}opendata/{id}.json";
         var signer = Text(author, "typeAuteur");
         // Le Gouvernement signe en son nom : aucune personne n'en est l'auteur.
         var actors = signer == "Gouvernement" ? [] : (Text(author, "acteurRef") is { } first ? new[] { (Actor: first, Role: Author) } : [])
@@ -107,6 +105,16 @@ internal sealed partial class AmendementsAssemblee : Source
             }
             yield return new Participation($"{id}:{actor}", "signataires", role, activity, role) { Person = person };
         }
+    }
+
+    // « 86 (Rect) » : la page officielle porte le numéro seul.
+    // Un budget a deux parties, chacune sous son texte : « I-CF933 » se lit à « 1255A/CION_FIN/CF933 », « II-CL133 » à « 0273C/CION_LOIS/CL133 ».
+    internal static string? Address(string bill, string scope, string number)
+    {
+        if (Amended().Match(bill) is not { Success: true } match)
+            return null;
+        var (part, alone) = number.Split(' ')[0].Split('-', 2) switch { ["I", var rest] => ("A", rest), ["II", var rest] => ("C", rest), _ => ("", number.Split(' ')[0]) };
+        return $"amendements/{int.Parse(match.Groups["number"].Value):D4}{part}/{scope}/{alone}";
     }
 
     // Un signataire de plus ou de moins fait une nouvelle version de l'amendement, qui remplace l'ancienne et ses signatures.

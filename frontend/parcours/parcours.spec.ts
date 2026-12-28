@@ -161,6 +161,19 @@ test("les questions d'une députée : la réponse, ou le temps écoulé sans ell
   await expect(page.getByRole("link", { name: /^Pièce : / }).first()).toHaveAttribute("href", /^\/preuves\//);
 });
 
+test("les amendements d'une députée élue en 2017, avant juillet 2024", async ({ page }) => {
+  await search(page, "panot", /Mathilde Panot/);
+  await page.getByRole("navigation", { name: "Rubriques de la fiche" }).getByRole("link", { name: "Amendements" }).click();
+  await expect(page.getByText(/de juillet 2012 à juin 2024/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Amendement n° CD48", exact: true })).toHaveAttribute("href", "https://www.assemblee-nationale.fr/dyn/15/amendements/0155/CION-DVP/CD48");
+  await expect(page.getByText(/Déposé le 22 septembre 2017/)).toBeVisible();
+  await fitsTheScreen(page);
+  await page.getByRole("link", { name: "Pièce : Amendement n° CD48" }).click();
+  await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
+  await page.goto("/methode#sources");
+  await expect(page.getByRole("heading", { name: "L’activité des parlementaires, depuis quand ?" })).toBeVisible();
+});
+
 test("les amendements d'une députée, filtrés, avec leur page officielle", async ({ page }) => {
   await search(page, "voynet", /Dominique Voynet/);
   await page.getByRole("navigation", { name: "Rubriques de la fiche" }).getByRole("link", { name: "Amendements" }).click();
@@ -521,6 +534,16 @@ test("qui a rencontré le Président, à quelle heure et avec quelle pièce", as
   await fitsTheScreen(page);
   await diary.getByRole("link", { name: /^Pièce/ }).first().click();
   await expect(page.locator('a[href="https://www.elysee.fr/agenda-octobre-2024"]').first()).toBeVisible();
+});
+
+test("les rencontres, auditions et actions de lobbying d'un organisme sur une même page datée", async ({ page }) => {
+  await search(page, "engie", /^ENGIE/i);
+  await page.getByRole("link", { name: "Voir rencontres, auditions et lobbying dans l’ordre des dates" }).click();
+  await expect(page.getByText("Leur proximité ne prouve aucun lien entre eux.")).toBeVisible();
+  await expect(page.getByText(/^Rencontre à la Commission européenne, 22 janvier 2025/)).toBeVisible();
+  await expect(page.getByText(/^Action de lobbying déclarée, exercice du/).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Pièce/ }).first()).toBeVisible();
+  await fitsTheScreen(page);
 });
 
 test("passer d'une filiale à sa société mère, avec la date et la pièce", async ({ page }) => {

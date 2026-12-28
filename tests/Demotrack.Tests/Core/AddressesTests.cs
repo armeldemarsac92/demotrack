@@ -13,6 +13,11 @@ public sealed class AddressesTests
     [InlineData("M. Paul FICTIF, demeurant au 10, boulevard Essai, 92200 Ville-sur-Seine, est le représentant", "M. Paul FICTIF, est le représentant")]
     [InlineData("Les experts dont les noms suivent : Fictif (Paul), 84700 Essai.", "Les experts dont les noms suivent : Fictif (Paul).")]
     [InlineData("Mutuelles de l'Essai, 160, rue H.-Fictif, 72031 LE MANS CEDEX 9, en remplacement de Mme Essai", "Mutuelles de l'Essai, en remplacement de Mme Essai")]
+    [InlineData("M. Fictif (Paul), 11 Place Saint Essai ;", "M. Fictif (Paul) ;")]
+    [InlineData("Mme Fictive (Alix), Association de l'Essai, 83-85 Boulevard Essai ;", "Mme Fictive (Alix), Association de l'Essai ;")]
+    [InlineData("M. Fictif (Paul), L'Essai - 01590 Ville ;", "M. Fictif (Paul) ;")]
+    [InlineData("M. Fictif (Paul), chemin du Val-Essai. 27000 Ville.", "M. Fictif (Paul).")]
+    [InlineData("M. Fictif (Paul). 29300 Ville.", "M. Fictif (Paul).")]
     [InlineData("exerce 9, rue Essai à compter du 1er avril 2013", "exerce à compter du 1er avril 2013")]
     public void AnAddressLeavesTheExcerpt(string written, string kept) => Assert.Equal(kept, Addresses.Without(written));
 
@@ -36,6 +41,7 @@ public sealed class AddressesTests
     [InlineData("Mme Fictive, attachée principale, demeurant suppléante")]
     [InlineData("3631 Mme Demeurant (Alix), médecine générale à Nancy")]
     [InlineData("Fictif (Paul), AG 09344 Q.")]
+    [InlineData("1207 Fictif (Paul), 1208 Villa (Alix), 1209 Place (Jean) ;")]
     [InlineData("nommé pour 3 ans à la route de l'Essai, le 12 mars 2020")]
     [InlineData("domicilié en cette qualité audit siège")]
     public void TheRestOfTheLineStays(string written) => Assert.Equal(written, Addresses.Without(written));

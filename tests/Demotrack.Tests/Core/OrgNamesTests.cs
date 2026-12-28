@@ -1,4 +1,5 @@
 using System.Text;
+using Demotrack.Core;
 using Demotrack.Core.Build;
 using Xunit;
 
@@ -13,10 +14,10 @@ public sealed class OrgNamesTests
     public void RealLabelsAreComparedAsAReaderWould()
     {
         Assert.True(Pairs.SelectMany(p => p.Skip(1)).Distinct().Count() >= 100 && Pairs.Count(p => p[0] == "autre") >= 30);
-        var acronyms = OrgNames.Acronyms(Pairs.SelectMany(p => p.Skip(1)).Select(OrgNames.Read));
-        Assert.Empty(Pairs.Where(p => Resolve(p[1]).Allows(Resolve(p[2])) != (p[0] == "même")).Select(p => string.Join(" ; ", p)));
-
-        OrgName Resolve(string label) => OrgNames.Read(label) is var name && acronyms.TryGetValue(name.Key, out var key) ? name with { Key = key } : name;
+        var labels = Pairs.SelectMany(p => p.Skip(1)).Distinct().ToArray();
+        var cards = Organizations.Build([.. labels.Select(l => new Organization(Ids.From(l), "exemple", l, l, null, [], new Dictionary<string, string>()))], new Overrides([], []))
+            .SelectMany((card, i) => card.Members.Select(m => (m.Mention.Label, i))).ToDictionary(m => m.Label, m => m.i);
+        Assert.Empty(Pairs.Where(p => cards[p[1]] == cards[p[2]] != (p[0] == "même")).Select(p => string.Join(" ; ", p)));
     }
 
     [Theory]

@@ -66,27 +66,29 @@ public sealed class JorfNightTests
     public async Task ACorrectionReplacesTheFactAndKeepsBothPieces()
     {
         await using var night = await Nights.StartAsync();
-        await night.DeliverAsync("JORF_20000829-000000", Article("JORFARTI000000000001", Title, "2000-08-29", "M. Le Leur (Joël) est nommé directeur de l'école du Val.", "Mme Fictive (Alix) est nommée directrice adjointe de l'école du Val."));
+        await night.DeliverAsync("JORF_20000829-000000", Article("JORFARTI000000000001", Title, "2000-08-29", "M. Le Leur (Joël), 12, rue de l'Essai, 99999 Essai, est nommé directeur de l'école du Val.", "Mme Fictive (Alix) est nommée directrice adjointe de l'école du Val."));
         await night.AskAsync();
         night.Answer(night.Last, Named("Le Leur", "Joël", 1), Named("Fictive", "Alix", 2));
         await night.AskAsync();
         Assert.Equal(["Alix Fictive|directeur|école du Val|", "Joël Le Leur|directeur|école du Val|"], await night.FactsAsync());
 
         await night.DeliverAsync("JORF_20000923-000000", Article("JORFARTI000000000002", Title + " (rectificatif)", "2000-09-23",
-            "Rectificatif au Journal officiel du 29 août 2000, page 13320, au lieu de : « Le Leur (Joël) », lire : « Le Meur (Joël). »"));
+            "Rectificatif au Journal officiel du 29 août 2000, page 13320, au lieu de : « Le Leur (Joël), 12, rue de l'Essai, 99999 Essai », lire : « Le Meur (Joël), 14, rue de l'Essai, 99999 Essai »."));
         await night.AskAsync();
-        Assert.Contains("Le Meur (Joël) est nommé", night.Last, StringComparison.Ordinal);
+        Assert.Contains("Le Meur (Joël)", night.Last, StringComparison.Ordinal);
         night.Answer(night.Last, Named("Le Meur", "Joël", 1), Named("Fictive", "Alix", 2));
         await night.AskAsync();
         Assert.Equal(["Alix Fictive|directeur|école du Val|", "Joël Le Meur|directeur|école du Val|", "Joël Le Meur|directeur|école du Val|"], await night.FactsAsync());
 
+        // Les deux pièces donnent son adresse : aucun extrait ne la publie.
         await night.Fixture.BuildAsync();
         var proofs = await night.Fixture.ReadAsync<string>("""
             SELECT split_part(v.page, '/', 6) || '|' || d.external_id || '|' || v.excerpt FROM live.episode_evidence v JOIN live.episode e ON e.id = v.episode_id JOIN live.person p ON p.id = e.person_id
                 JOIN core.document d ON d.id = v.document_id WHERE p.name = 'Joël Le Meur' ORDER BY 1
             """);
-        Assert.Equal(["JORFARTI000000000001|JORF_20000829-000000|M. Le Leur (Joël) est nommé directeur de l'école du Val.",
-            "JORFARTI000000000002|JORF_20000923-000000|au lieu de : « Le Leur (Joël) », lire : « Le Meur (Joël). »"], proofs);
+        Assert.Equal(["JORFARTI000000000001|JORF_20000829-000000|M. Le Leur (Joël), est nommé directeur de l'école du Val.",
+            "JORFARTI000000000002|JORF_20000923-000000|au lieu de : « Le Leur (Joël) », lire : « Le Meur (Joël) »"], proofs);
+        Assert.DoesNotContain(await night.Fixture.ReadAsync<string>("SELECT excerpt FROM core.activity UNION ALL SELECT excerpt FROM core.claim UNION ALL SELECT excerpt FROM core.person_mention"), e => e.Contains("rue", StringComparison.Ordinal));
         Assert.Equal(2, Assert.Single(await night.Fixture.ReadAsync<long>("SELECT count(*) FROM live.episode")));
 
         static object Named(string family, string given, int line) => new { ligne = line, nom = family, prenoms = given, fonction = "directeur", organisme = "école du Val" };
