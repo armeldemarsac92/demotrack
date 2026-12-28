@@ -1,0 +1,19 @@
+{
+ "data": {
+  "publish_date": "2026-12-27 08:00:00",
+  "lei2": {
+   "full_file": {
+    "csv": {
+     "url": "https://goldencopy.gleif.org/storage/lei2.csv.zip"
+    }
+   }
+  },
+  "rr": {
+   "full_file": {
+    "csv": {
+     "url": "https://goldencopy.gleif.org/storage/rr.csv.zip"
+    }
+   }
+  }
+ }
+}
