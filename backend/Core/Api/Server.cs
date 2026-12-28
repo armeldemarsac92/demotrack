@@ -46,6 +46,7 @@ internal static class Server
         app.MapGet("/api/personnes/{id:guid}/votes", (Guid id, string? q, int? de, int? a, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
             (db, token) => Votes.ReadAsync(db, id, Sought(q, de, a), Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
         app.MapGet("/api/organismes/{id:guid}/comptes", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => Accounts.ReadAsync(db, id, token)));
+        app.MapGet("/api/organismes/{id:guid}/groupe", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => Groups.ReadAsync(db, id, token)));
         app.MapGet("/api/organismes/{id:guid}/lobbying", (Guid id, string? role, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
             (db, token) => Lobby.ReadAsync(db, id, role == Lobbying.Client, Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
         app.MapGet("/api/organismes/{id:guid}/registre-europeen", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => Brussels.ReadAsync(db, id, token)));

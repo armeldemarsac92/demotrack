@@ -10,12 +10,12 @@ export type Succession = Reference & { proofs: string[]; on: string };
 export type Level = "établi" | "probable";
 export type Proof = {
   id: string; source: string; url: string; exact: boolean; license: string; editionOn: string | null; checkedOn: string;
-  locator: string; excerpt: string; proves: string[]; level: Level; reasons: string[] | null;
+  locator: string; excerpt: string; proves: string[]; level: Level; reasons: string[] | null; signature: string | null;
 };
 export type Episode = {
   id: string; kind: string; title: string; person: Reference; organization: Reference | null; employer: Reference | null;
   start: PartialDate | null; end: PartialDate | null; state: "en cours" | "terminée" | "à venir" | "fin inconnue";
-  firstSeen: string; seenOn: string; level: Level; proofs: Proof[]; organizationReasons: string[] | null; situations: string[];
+  firstSeen: string; seenOn: string; level: Level; proofs: Proof[]; organizationReasons: string[] | null; employerReasons: string[] | null; situations: string[];
 };
 // Un sujet dont un ministre s'est écarté par décret. ended : le décret qui y a mis fin. missing : pourquoi l'article officiel manque.
 export type Recusal = { id: string; title: string; office: string; text: string; signed: PartialDate | null; end: PartialDate | null; ended: string | null; repeal: string | null; url: string; missing: string | null; doubts: Doubt[] };
@@ -130,6 +130,9 @@ export type Contracts = {
 };
 // name : le nom écrit dans le dépôt. closed : la clôture de l'exercice.
 export type Account = { id: string; name: string; closed: PartialDate; source: string; url: string; locator: string };
+// Head : la tête du groupe, quand la mère directe n'est pas déclarée.
+export type Company = { id: string; name: string; since: string | null; declared: string | null; head: boolean; proof: string };
+export type Group = { parents: Company[]; children: Company[] };
 export type Accounts = { items: Account[]; files: FileRead[] };
 // steps : vide quand aucun chemin n'est trouvé. total : les fonctions qui relient les deux fiches, episodes : les plus récentes.
 export type Node = { kind: "personne" | "organisme" | "activité"; id: string; name: string };
@@ -166,10 +169,16 @@ export type State = {
 
 export const PAGE_SIZE = 100;
 
+// Une source dont le fichier gardé réunit plusieurs fichiers du producteur : son empreinte n’est pas celle du fichier en ligne.
+export const extracts: Record<string, string> = {
+  groupes: "Demotrack garde un extrait de deux fichiers du registre, de la même date : les liens entre sociétés, et leurs noms avec leur SIREN. L’empreinte est celle de cet extrait.",
+};
+
 export const sourceNames: Record<string, string> = {
   entreprises: "Répertoire SIRENE des entreprises",
   associations: "Répertoire national des associations",
   "sirene-historique": "Historique SIRENE (Insee)",
+  groupes: "Registre mondial des entités juridiques (GLEIF)",
   communes: "Répertoire des communes (INSEE et DGCL)",
   operateurs: "Opérateurs de l’État (Direction du budget)",
   bodacc: "Annonces commerciales (BODACC)",
