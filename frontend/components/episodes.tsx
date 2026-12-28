@@ -77,6 +77,12 @@ export function OrganizationDoubt({ episode }: { episode: Episode }) {
   return <p className="note">Organisme probable : {explain(episode.organizationReasons)}.</p>;
 }
 
+// Le ministre ou l’élu servi, reconnu par sa seule signature.
+export function EmployerDoubt({ episode }: { episode: Episode }) {
+  if (!episode.employerReasons || !episode.employer) return null;
+  return <p className="note">Rattachement probable de <strong>{episode.employer.name}</strong> : {explain(episode.employerReasons)}.</p>;
+}
+
 // Une fonction dans une carrière : ce qui a été exercé, où, quand et d'après quoi.
 export function CareerStep({ episode }: { episode: Episode }) {
   return (
@@ -91,6 +97,7 @@ export function CareerStep({ episode }: { episode: Episode }) {
       {episode.organization && <p><Link className="text-link" href={`/organisations/${episode.organization.id}`} prefetch={false}>{episode.organization.name}</Link></p>}
       <OrganizationDoubt episode={episode} />
       {episode.employer && <p>Auprès de <Link className="text-link" href={`/personnes/${episode.employer.id}`} prefetch={false}>{episode.employer.name}</Link></p>}
+      <EmployerDoubt episode={episode} />
       <p className="episode-period">{showPeriod(episode)}</p>
       <Doubt episode={episode} />
       <Proofs episode={episode} />
@@ -111,6 +118,7 @@ export function EpisodeRows({ episodes, people = false, note }: { episodes: Epis
           <p className="note">{[showPeriod(episode), ...episode.situations.map(capital)].filter(Boolean).join(" · ")}</p>
           {note && <p>{note(episode)}</p>}
           <OrganizationDoubt episode={episode} />
+          <EmployerDoubt episode={episode} />
           <Doubt episode={episode} />
           <p className="proof-links">
             <FileText size={15} aria-hidden="true" />

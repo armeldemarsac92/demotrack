@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { capital, showDate, showDay, type Amendments } from "@/lib/core";
 
-const periods: Record<string, string> = { "assemblee-amendements": "À l’Assemblée nationale, depuis juillet 2024.", "senat-amendements": "Au Sénat, depuis 2001." };
+const periods: Record<string, string> = { "assemblee-amendements": "À l’Assemblée nationale, depuis juillet 2024.", "senat-amendements": "Au Sénat, depuis 2001.", "parlement-europeen-amendements": "Au Parlement européen, depuis juillet 2019." };
 
 // La période que couvrent les fichiers lus.
 export const covered = ({ files }: Amendments) => files.map((read) => periods[read.source]).filter(Boolean).join(" ");

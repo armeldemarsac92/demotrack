@@ -10,12 +10,12 @@ export type Succession = Reference & { proofs: string[]; on: string };
 export type Level = "établi" | "probable";
 export type Proof = {
   id: string; source: string; url: string; exact: boolean; license: string; editionOn: string | null; checkedOn: string;
-  locator: string; excerpt: string; proves: string[]; level: Level; reasons: string[] | null;
+  locator: string; excerpt: string; proves: string[]; level: Level; reasons: string[] | null; signature: string | null;
 };
 export type Episode = {
   id: string; kind: string; title: string; person: Reference; organization: Reference | null; employer: Reference | null;
   start: PartialDate | null; end: PartialDate | null; state: "en cours" | "terminée" | "à venir" | "fin inconnue";
-  firstSeen: string; seenOn: string; level: Level; proofs: Proof[]; organizationReasons: string[] | null; situations: string[];
+  firstSeen: string; seenOn: string; level: Level; proofs: Proof[]; organizationReasons: string[] | null; employerReasons: string[] | null; situations: string[];
 };
 // Un sujet dont un ministre s'est écarté par décret. ended : le décret qui y a mis fin. missing : pourquoi l'article officiel manque.
 export type Recusal = { id: string; title: string; office: string; text: string; signed: PartialDate | null; end: PartialDate | null; ended: string | null; repeal: string | null; url: string; missing: string | null; doubts: Doubt[] };
@@ -30,7 +30,7 @@ export type Person = {
   id: string; name: string; givenNames: string; familyName: string; usageName: string | null; level: Level; overridden: boolean;
   matches: { source: string; name: string; level: Level; reasons: string[] }[];
   homonyms: { id: string; name: string; latest: Episode | null }[];
-  votes: boolean; amendments: boolean; questions: boolean; presences: boolean; colleagues: boolean;
+  votes: boolean; amendments: boolean; questions: boolean; speeches: boolean; works: boolean; presences: boolean; colleagues: boolean;
   recusals: Recusal[];
   episodes: Episode[];
 };
@@ -90,6 +90,11 @@ export type Questions = {
   items: { id: string; key: string; number: string; title: string; type: string | null; theme: string | null; minister: string | null; asked: PartialDate | null; closed: PartialDate | null; status: string | null; waiting: boolean; days: number | null; source: string; url: string }[];
   files: FileRead[];
 };
+// roles : les rôles tenus au Parlement européen, avec ce que la recherche retient pour chacun. role : celui des items.
+export type EuropeanWorks = {
+  name: string; role: string | null; roles: { role: string; count: number }[];
+  items: { id: string; title: string; number: string | null; type: string | null; on: PartialDate | null; url: string | null; excerpt: string }[]; files: FileRead[];
+};
 // from et to : la période où les deux fonctions sont sûrement exercées ensemble. total : les collègues possibles, dont les premiers seulement sont donnés.
 export type Colleagues = { workplaces: { organization: Reference; mine: Episode[]; total: number; colleagues: { theirs: Episode; from: string; to: string }[] }[] };
 // year : null quand la date publiée est impossible. median : le montant du milieu, pour les marchés.
@@ -127,6 +132,9 @@ export type Contracts = {
 };
 // name : le nom écrit dans le dépôt. closed : la clôture de l'exercice.
 export type Account = { id: string; name: string; closed: PartialDate; source: string; url: string; locator: string };
+// Head : la tête du groupe, quand la mère directe n'est pas déclarée.
+export type Company = { id: string; name: string; since: string | null; declared: string | null; head: boolean; proof: string };
+export type Group = { parents: Company[]; children: Company[] };
 export type Accounts = { items: Account[]; files: FileRead[] };
 // steps : vide quand aucun chemin n'est trouvé. total : les fonctions qui relient les deux fiches, episodes : les plus récentes.
 export type Node = { kind: "personne" | "organisme" | "activité"; id: string; name: string };
@@ -163,15 +171,24 @@ export type State = {
 
 export const PAGE_SIZE = 100;
 
+// Une source dont le fichier gardé réunit plusieurs fichiers du producteur : son empreinte n’est pas celle du fichier en ligne.
+export const extracts: Record<string, string> = {
+  groupes: "Demotrack garde un extrait de deux fichiers du registre, de la même date : les liens entre sociétés, et leurs noms avec leur SIREN. L’empreinte est celle de cet extrait.",
+};
+
 export const sourceNames: Record<string, string> = {
   entreprises: "Répertoire SIRENE des entreprises",
   associations: "Répertoire national des associations",
   "sirene-historique": "Historique SIRENE (Insee)",
+  groupes: "Registre mondial des entités juridiques (GLEIF)",
   communes: "Répertoire des communes (INSEE et DGCL)",
   operateurs: "Opérateurs de l’État (Direction du budget)",
   bodacc: "Annonces commerciales (BODACC)",
   "parlement-europeen": "Parlement européen (portail de données)",
   "parlement-europeen-textes": "Textes du Parlement européen",
+  "parlement-europeen-questions": "Questions des eurodéputés",
+  "parlement-europeen-interventions": "Interventions au Parlement européen",
+  "parlement-europeen-amendements": "Amendements au Parlement européen",
   "parlement-europeen-votes": "Votes et séances du Parlement européen",
   dila: "Annuaire de l’administration",
   hatvp: "Déclaration à la HATVP",
@@ -194,6 +211,8 @@ export const sourceNames: Record<string, string> = {
   deports: "Registre des déports",
   "assemblee-reunions": "Réunions de l’Assemblée",
   "assemblee-questions": "Questions des députés",
+  "assemblee-interventions": "Comptes rendus de l’Assemblée",
+  "senat-interventions": "Comptes rendus du Sénat",
   "senat-questions": "Questions des sénateurs",
   jorf: "Journal officiel",
   rne: "Répertoire national des élus",
