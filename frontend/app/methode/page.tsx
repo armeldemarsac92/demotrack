@@ -131,6 +131,7 @@ export default async function MethodPage() {
               <div><dt>Un passage entre public et privé se lit dans les dates</dt><dd>Il n’est cité que si les dates donnent l’ordre des deux fonctions. Il reste « probable » quand la fin de la première n’est pas écrite, ou quand un organisme n’est relié que par son nom. Le répertoire des représentants d’intérêts ne date pas les personnes : l’ordre reste alors inconnu.</dd></div>
               <div><dt>Les déclarations engagent leur auteur</dt><dd>Les activités déclarées à la HATVP sont reprises telles quelles, fautes de frappe comprises.</dd></div>
               {figures && <div><dt>Certains organismes ne sont qu’un nom</dt><dd>{number.format(figures.unidentified)} organismes cités dans une déclaration ou un acte ne sont pas encore reliés à un référentiel officiel. Un même organisme peut donc avoir plusieurs fiches.</dd></div>}
+              {!!figures?.associations && <div><dt>{percent((figures.numbered ?? 0) / figures.associations)} des associations citées ont un numéro officiel</dt><dd>Il s’agit de celles qu’une personne déclare comme employeur, ou un lobbyiste comme cliente : {number.format(figures.numbered ?? 0)} sur {number.format(figures.associations)}. Une association n’est reliée au répertoire que si son nom exact n’y est porté que par elle.</dd></div>}
             </dl>
           </section>
           <section id="rectification">

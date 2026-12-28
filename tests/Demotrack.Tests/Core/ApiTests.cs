@@ -680,6 +680,23 @@ public sealed class ApiTests
         Assert.Equal("Chef", card.GetProperty("homonyms")[0].GetProperty("latest").GetProperty("title").GetString());
     }
 
+    // Un organisme compte s'il est associatif, et cité comme employeur. Un SIREN lui donne un numéro.
+    [Fact]
+    public async Task TheShareOfNumberedAssociationsIsMeasured()
+    {
+        await using var site = await Site.OpenAsync(Content);
+        await using var db = await site.Fixture.Database.Source.OpenConnectionAsync();
+        Assert.Equal((0, 0), await Associations.CountAsync(db, "live", default));
+        await db.ExecuteAsync("""
+            UPDATE live.org SET sector = 'associatif', siren = NULL;
+            UPDATE live.episode SET kind = 'fonction';
+            UPDATE live.episode SET kind = 'direction' WHERE org_id = (SELECT org_id FROM live.episode WHERE org_id IS NOT NULL ORDER BY 1 LIMIT 1)
+            """);
+        Assert.Equal((1, 0), await Associations.CountAsync(db, "live", default));
+        await db.ExecuteAsync("UPDATE live.org SET siren = '123456782' WHERE id = (SELECT org_id FROM live.episode WHERE kind = 'direction' LIMIT 1)");
+        Assert.Equal((1, 1), await Associations.CountAsync(db, "live", default));
+    }
+
     // L'acte ne nomme pas le ministre : sa signature le fait, et elle ne donne qu'un nom.
     [Theory]
     [InlineData("probable")]
