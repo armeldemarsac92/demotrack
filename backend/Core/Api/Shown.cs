@@ -32,7 +32,7 @@ internal sealed record EpisodeShown(Guid Id, string Kind, string Title, Referenc
     public string[]? OrganizationReasons { get; init; }
     // Pourquoi le ministre ou l'élu servi est rattaché à cette fiche, quand ce n'est que probable.
     public string[]? EmployerReasons { get; init; }
-    // Disponibilité, détachement, réintégration, maintien, intérim ou retraite, d'après les actes.
+    // Disponibilité, détachement, réintégration, maintien, intérim ou retraite, d'après les actes. « Annoncée » : aucun décret relié.
     public string[] Situations { get; init; } = [];
 }
 

@@ -28,7 +28,7 @@ internal static class Brussels
                 a.details->>'dépenses' AS costs, a.details->>'recettes' AS revenue, a.details->>'budget' AS budget,
                 left(a.details->>'exercice_fin', 4) AS year, a.details->>'effectif' AS staff, a.details->>'équivalent_temps_plein' AS fulltime,
                 a.details->>'page' AS url, a.document_id AS document, t.own,
-                CASE WHEN s.seen < (SELECT max(published_on) FROM core.document WHERE source = '{RegistreEuropeen.Id}') THEN s.seen END AS "left"
+                CASE WHEN s.seen < (SELECT max(published_on) FROM core.document WHERE source = '{RegistreEuropeen.Id}' AND reader_version IS NOT NULL) THEN s.seen END AS "left"
             FROM (SELECT activity_id, bool_or(role = '{RegistreEuropeen.Registrant}') AS own FROM core.participation
                   WHERE org_id = ANY (ARRAY(SELECT mention_id FROM {Database.Live}.org_member WHERE org_id = @id))
                     AND role IN ('{RegistreEuropeen.Registrant}', '{RegistreEuropeen.Client}') AND {Ballots.Published}
