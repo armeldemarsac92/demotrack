@@ -130,6 +130,8 @@ internal static partial class JorfReading
     // « Sont nommés membres titulaires : » devient « membre titulaire ». Une fonction se lit souvent en plusieurs endroits : le titre, l'intertitre et la ligne.
     private const int MostPassages = 3;
 
+    internal static bool Said(string value, string text, int passages) => Passages(Agreed(value).Split(' '), $" {Agreed(text)} ") <= passages;
+
     // En combien de passages du texte se lit cette valeur, aux accords près. Un seul mot absent suffit à l'écarter.
     internal static int Passages(string[] words, string text)
     {

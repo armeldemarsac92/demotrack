@@ -11,7 +11,7 @@ import { BrusselsSection } from "@/components/brussels";
 import { Clients, LobbyMeans, LobbyRows, LobbyYears } from "@/components/lobbying";
 import { ContactsLink, MeetingsSection } from "@/components/meetings";
 import { ReportError } from "@/components/report";
-import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Doubt, type Link as ProvenLink, type Contracts, type Lobbies, type Authority, type Organization, type Reference, type Succession, type Accounts, type Brussels, type Meetings, type Company, type Group } from "@/lib/core";
+import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Doubt, type Link as ProvenLink, type Move, type Contracts, type Lobbies, type Authority, type Organization, type Reference, type Succession, type Accounts, type Brussels, type Meetings, type Company, type Group } from "@/lib/core";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string | string[] }> };
 
@@ -35,7 +35,7 @@ const Proofs = ({ ids, about }: { ids: string[]; about: string }) => ids.map((id
 ));
 
 // Ce qui rend cette fiche incertaine vaut pour toute la liste : une seule phrase, en tête.
-const OwnDoubt = ({ items, own }: { items: (Reference & { doubts?: Doubt[] })[]; own: string }) => <Doubts doubts={items.flatMap((item) => item.doubts ?? []).filter((doubt) => doubt.id === own).slice(0, 1)} />;
+const OwnDoubt = ({ items, own }: { items: (Reference | { doubts: Doubt[] })[]; own: string }) => <Doubts doubts={items.flatMap((item) => "doubts" in item ? item.doubts : []).filter((doubt) => doubt.id === own).slice(0, 1)} />;
 
 // Chaque lien ouvre la pièce qui l'atteste. Une même personne morale se déduit du numéro SIREN affiché.
 function Links({ items, own }: { items: (Reference | ProvenLink | FormerLink | Succession)[]; own: string }) {
@@ -89,9 +89,28 @@ function Authorities({ items, own }: { items: Authority[]; own: string }) {
   </>);
 }
 
+// « Créé », « Remplacé par la direction B » : ce qu’un texte a changé à ce service.
+const changes: Record<string, [string, string]> = { "création": ["Créé", ""], suppression: ["Supprimé", ""], remplacement: ["A remplacé", "Remplacé par"], "rattachement par texte": ["Rattaché à", ""] };
+
+function Moves({ items, own }: { items: Move[]; own: string }) {
+  return (<>
+    <OwnDoubt items={items} own={own} />
+    <ul className="hierarchy">
+      {items.map((move) => (
+        <li key={`${move.proof} ${move.newer}`}>
+          {changes[move.kind][move.newer ? 0 : 1]}{move.other && <> <Link className="text-link" href={`/organisations/${move.other.id}`} prefetch={false}>{move.other.name}</Link></>}
+          {move.effective ? ` le ${showDay(move.on)}` : `, par un texte publié le ${showDay(move.on)}`}
+          <Doubts doubts={move.doubts.filter((doubt) => doubt.id !== own)} />
+          <p className="proof-links"><FileText size={15} aria-hidden="true" /><Link className="text-link" href={`/preuves/${move.proof}`} prefetch={false}>{move.act}</Link></p>
+        </li>
+      ))}
+    </ul>
+  </>);
+}
+
 export default async function OrganizationPage(props: Props) {
   const { organization, page } = await read(props);
-  const { id, name, kind, siren, association, parents, children, formerParents, formerChildren, formerNames, replaces, replacedBy, under, over, listed, episodes, total } = organization;
+  const { id, name, kind, siren, association, parents, children, formerParents, formerChildren, formerNames, replaces, replacedBy, under, over, moves, listed, episodes, total } = organization;
   const [declared, served, awarded, won, accounts, brussels, meetings, hearings, diaries, group] = page === 1 ? await Promise.all([
     readCore<Lobbies>(`organismes/${id}/lobbying?limite=3`), readCore<Lobbies>(`organismes/${id}/lobbying?role=client&limite=3`),
     readCore<Contracts>(`organismes/${id}/marches?limite=3`), readCore<Contracts>(`organismes/${id}/marches?role=titulaire&limite=3`),
@@ -207,13 +226,14 @@ export default async function OrganizationPage(props: Props) {
         <p><Link className="text-link" href={`/chemin?de=${id}`} prefetch={false}>Trouver le chemin vers une autre fiche</Link></p>
           <ReportError path={`/organisations/${id}`} />
         </div>
-        {(parents.length + children.length + formerParents.length + formerChildren.length + formerNames.length + replaces.length + replacedBy.length + under.length + over.length > 0 || names.length > 0 || organization.sameLegalUnit.length > 0 || (group && group.parents.length + group.children.length > 0)) && (
+        {(parents.length + children.length + formerParents.length + formerChildren.length + formerNames.length + replaces.length + replacedBy.length + under.length + over.length + moves.length > 0 || names.length > 0 || organization.sameLegalUnit.length > 0 || (group && group.parents.length + group.children.length > 0)) && (
           <aside className="profile-sidebar" aria-label="Organisation">
             {formerNames.length > 0 && <><h2>Anciens noms</h2><ul className="hierarchy">{formerNames.map((former) => <li key={former.until}>{former.name}<p className="note">{former.from ? `Du ${showDay(former.from)} au ${showDay(former.until)}` : `Jusqu’au ${showDay(former.until)}`}</p><p className="proof-links"><FileText size={15} aria-hidden="true" /><Link className="text-link" href={`/preuves/${former.id}`} prefetch={false}>Pièce<span className="visually-hidden"> : {former.name}</span></Link></p></li>)}</ul><p className="note"><a className="text-link" href={`https://annuaire-entreprises.data.gouv.fr/entreprise/${siren}`} rel="noreferrer">Base SIRENE, Insee</a></p></>}
             {replacedBy.length > 0 && <><h2>Remplacée par</h2><Links items={replacedBy} own={id} /></>}
             {replaces.length > 0 && <><h2>Remplace</h2><Links items={replaces} own={id} /></>}
             {parents.length > 0 && <><h2>Rattaché à</h2><Links items={parents} own={id} /></>}
             {children.length > 0 && <><h2>Services rattachés ({children.length})</h2><Links items={children} own={id} /></>}
+            {moves.length > 0 && <><h2>Créations, fusions et rattachements</h2><Moves items={moves} own={id} /></>}
             {under.length > 0 && <><h2>Sous l’autorité de</h2><Authorities items={under} own={id} /></>}
             {over.length > 0 && <><h2>Administrations sous son autorité ({over.length})</h2><Authorities items={over} own={id} /></>}
             {formerParents.length > 0 && <><h2>Auparavant rattaché à</h2><Links items={formerParents} own={id} /></>}

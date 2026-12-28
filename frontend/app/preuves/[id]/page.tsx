@@ -9,7 +9,8 @@ import { capital, explain, extracts, isId, readCore, showDate, showDay, showPeri
 export const metadata = { title: "Pièce", robots: { index: false } };
 
 // Du premier organisme vers le second.
-const verbs: Record<string, string> = { rattachement: "dépend de", classement: "est classé dans", "ministère": "dépend du", succession: "a remplacé", groupe: "a ses comptes consolidés par", "autorité": "est placé sous l’autorité de" };
+const verbs: Record<string, string> = { rattachement: "dépend de", classement: "est classé dans", "ministère": "dépend du", succession: "a remplacé", groupe: "a ses comptes consolidés par", "autorité": "est placé sous l’autorité de",
+  "création": "est créé", suppression: "est supprimé", remplacement: "remplace", "rattachement par texte": "est rattaché à" };
 
 export default async function ProofPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -49,7 +50,7 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
           <p>
             <Link className="text-link" href={`/organisations/${statement.from.id}`} prefetch={false}>{statement.from.name}</Link>{" "}
             <strong>{verbs[statement.kind] ?? statement.kind}</strong>{" "}
-            <Link className="text-link" href={`/organisations/${statement.to.id}`} prefetch={false}>{statement.to.name}</Link>
+            {statement.to.id !== statement.from.id && <Link className="text-link" href={`/organisations/${statement.to.id}`} prefetch={false}>{statement.to.name}</Link>}
             {statement.start && `, le ${showDay(statement.start)}`}.
           </p>
         )}

@@ -60,6 +60,35 @@ public sealed class ApiTests
         }
     }
 
+    // Un texte d'organisation ne donne que des noms : les deux services le disent, avec la raison et la pièce.
+    [Theory]
+    [InlineData("probable")]
+    [InlineData("établi")]
+    public async Task AServiceReplacedByAnotherSaysHowBothWereFound(string level)
+    {
+        await using var site = await Site.OpenAsync("1;Alix;Fictive;P1;Directrice;Service A;2020\n2;Jean;Exemple;P2;Chef;Service B;2019");
+        await using var db = await site.Fixture.Database.Source.OpenConnectionAsync();
+        var (proof, newer, older) = await db.QuerySingleAsync<(Guid, Guid, Guid)>("""
+            WITH move AS (INSERT INTO core.claim (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, kind, org_id, other_org_id, title,
+                    starts_raw, starts_on, starts_precision, attributes)
+                SELECT gen_random_uuid(), 'essai', 'texte', 'texte', a.document_id, 'ligne 9', 'Le service A remplace le service B.', a.first_seen, a.last_seen, 'remplacement', a.id, b.id, 'Service A',
+                    '2021-03-01', '2021-03-01', 'day', '{"publié_le":"2021-02-20","acte":"Décret du 19 février 2021","texte":"T1","effet":"oui"}'
+                FROM core.org_mention a, core.org_mention b WHERE a.label = 'Service A' AND b.label = 'Service B' RETURNING id)
+            SELECT move.id, (SELECT id FROM live.org WHERE name = 'Service A'), (SELECT id FROM live.org WHERE name = 'Service B') FROM move
+            """);
+        await site.Fixture.BuildAsync();
+        await db.ExecuteAsync("UPDATE live.org_member SET level = @level, reasons = ARRAY['même nom']", new { level });
+        foreach (var (card, other, isNewer) in new[] { (newer, older, true), (older, newer, false) })
+        {
+            var move = Assert.Single((await site.GetAsync($"organismes/{card}")).GetProperty("data").GetProperty("moves").EnumerateArray());
+            Assert.Equal(("remplacement", isNewer, other, "2021-03-01", true, proof), (move.GetProperty("kind").GetString(), move.GetProperty("newer").GetBoolean(),
+                move.GetProperty("other").GetProperty("id").GetGuid(), move.GetProperty("on").GetString(), move.GetProperty("effective").GetBoolean(), move.GetProperty("proof").GetGuid()));
+            Assert.Equal(level == "probable" ? ["Service A : même nom", "Service B : même nom"] : [],
+                move.GetProperty("doubts").EnumerateArray().Select(d => $"{d.GetProperty("name")} : {d.GetProperty("reasons")[0]}"));
+        }
+        Assert.Equal(level, (await site.GetAsync($"preuves/{proof}")).GetProperty("data").GetProperty("proof").GetProperty("level").GetString());
+    }
+
     // Un décret ne donne que des noms : la fiche, les liens, le chemin et la pièce le disent tous, avec la raison.
     [Theory]
     [InlineData("probable")]
@@ -537,7 +566,8 @@ public sealed class ApiTests
             UPDATE live.org_member SET level = 'établi';
             UPDATE live.episode SET kind = 'activité professionnelle', starts_on = '2000-01-01', ends_on = '2004-01-01', first_seen = '2000-01-01', last_seen = '2000-01-01' WHERE title = 'Directrice';
             UPDATE live.episode SET kind = 'activité professionnelle', starts_on = @hired::date, ends_on = NULL, first_seen = '2024-01-01', last_seen = '2024-01-01' WHERE title = 'Consultante';
-            INSERT INTO live.edge (id, kind, from_kind, from_id, to_kind, to_id, label, ends_on, claim_id) SELECT id, 'secteur passé', 'organisme', id, 'organisme', id, 'public', '2010-02-25', id FROM live.org WHERE name = 'Société B'
+            INSERT INTO live.edge (id, kind, from_kind, from_id, to_kind, to_id, label, ends_on, claim_id, source, record_key, document_id, locator, excerpt)
+                SELECT id, 'secteur passé', 'organisme', id, 'organisme', id, 'public', '2010-02-25', id, 'sirene-historique', 'secteur', id, '', '' FROM live.org WHERE name = 'Société B'
             """, new { hired });
         Assert.Equal(passages, (await site.GetAsync("passages")).GetProperty("data").GetProperty("total").GetInt64());
     }
