@@ -26,6 +26,10 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
     public long? Employers { get; init; }
     public long? Classified { get; init; }
 
+    // Les associations citées comme employeur ou comme cliente, et celles qui ont un numéro officiel.
+    public long? Associations { get; init; }
+    public long? Numbered { get; init; }
+
     // Les textes que cite la dernière édition de l'annuaire, personne par personne, et ceux dont l'acte lu est sur la même fiche.
     public long? Cited { get; init; }
     public long? Joined { get; init; }
@@ -68,7 +72,8 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
             SELECT count(*) FROM (SELECT v.episode_id FROM {schema}.episode_evidence v LEFT JOIN core.claim c ON c.id = v.claim_id
                 GROUP BY v.episode_id HAVING bool_and(coalesce(c.attributes->>'mesure' = '{JorfCited.Kind}', false))) e
             """, commandTimeout: 0, cancellationToken: token));
-        return new(volumes, people, organizations, episodes, names == 0 ? 0 : Math.Round((double)people / names, 3), precision) { Unidentified = unidentified, Delegated = delegated, Links = links, Employers = employers, Classified = classified, Cited = cited, Joined = joined };
+        var (associations, numbered) = await Sources.Associations.CountAsync(db, schema, token);
+        return new(volumes, people, organizations, episodes, names == 0 ? 0 : Math.Round((double)people / names, 3), precision) { Unidentified = unidentified, Delegated = delegated, Links = links, Employers = employers, Classified = classified, Associations = associations, Numbered = numbered, Cited = cited, Joined = joined };
     }
 
     internal string[] Problems(Measures? previous)

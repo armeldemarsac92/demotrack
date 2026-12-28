@@ -47,6 +47,12 @@ Un seul lecteur ouvre l'équipe et les biographies de l'Élysée, les notices de
 
 Une phrase qui parle de naissance est retirée avant la lecture, comme un âge. Le flux de Bercy ne rend que les communiqués que son moteur de recherche trouve : il n'est pas complet. L'équipe de l'Élysée est donnée sans date de début.
 
+## Conseil des ministres
+
+L'Élysée publie le compte rendu de chaque Conseil des ministres. Le connecteur n'en lit que les mesures individuelles : nominations, renouvellements et fins de fonctions. Une annonce rejoint la nomination du Journal officiel quand les deux disent la même fonction au même moment. Sinon, elle reste marquée « annoncée ».
+
+La page des actualités ne montre que les dernières semaines. Les comptes rendus plus anciens sont lus à leur adresse, depuis novembre 2022 : avant, le site ne les donne plus à cette adresse. Les mesures écrites sans nom, comme « diverses mesures d'ordre individuel concernant des officiers généraux », ne donnent rien.
+
 ## Auditions à l'Assemblée
 
 - Les personnes entendues viennent de l'ordre du jour des réunions de commission, depuis juin 2017. Il est lu par des motifs, sans LLM.
@@ -54,6 +60,16 @@ Une phrase qui parle de naissance est retirée avant la lecture, comme un âge. 
 - Une personne nommée sans fonction ni organisme n'est pas reprise, ni une victime ou un proche.
 - Un ordre du jour qui dit seulement « des représentants de la CFDT » ne nomme personne : l'organisme n'est pas relevé.
 - Le lien mène au compte rendu officiel quand l'Assemblée en publie un, soit pour moins d'une audition sur deux.
+
+## Agendas publics
+
+- L'Élysée publie une page par mois depuis mai 2017. Le mois en cours, le suivant et les deux précédents sont relevés chaque jour. Les ministères de l'Éducation nationale et de la Recherche publient un fichier.
+- Un rendez-vous de l'Élysée n'a pas de numéro : son jour, son heure et son rang le désignent. Un objet corrigé garde ses deux écritures. Une heure corrigée donne deux rendez-vous, et le premier est signalé absent de la nouvelle édition.
+- Les personnes sont lues par des motifs, sans LLM, et seulement si leur fonction est écrite. Mesuré le 28 décembre 2026 : 50 noms tirés au hasard, 50 justes. Une fonction écrite avant le nom (« le Premier ministre de Suède, M. X ») n'est pas lue. Le titulaire de l'agenda de l'Élysée n'est pas nommé par la page : il n'est pas ajouté.
+- Dans le fichier de la Recherche, 1 390 lignes de l'agenda de Sylvie Retailleau sont vides. Elles sont comptées comme rejets.
+- Le fichier de la Recherche mélange heure de Paris et heure UTC : aucune heure n'en est reprise. 312 journées entières y sont datées de la veille au soir, elles sont remises à leur jour.
+- Matignon, l'Intérieur, l'Éducation et Bercy refusent la lecture automatique de leur page d'agenda (réponse 403, 28 décembre 2026). Elle n'est pas contournée.
+- L'archive d'AgendaDeMinistre.fr (2020 à 2022, CC BY) n'est pas lue : elle vient d'un tiers et ses fichiers ont une forme par ministre.
 
 ## Sources étudiées
 

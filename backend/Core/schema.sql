@@ -156,6 +156,12 @@ CREATE INDEX IF NOT EXISTS participation_activity ON core.participation (activit
 CREATE INDEX IF NOT EXISTS participation_person_role ON core.participation (person_id, role) WHERE person_id IS NOT NULL;
 DROP INDEX IF EXISTS core.participation_person;
 CREATE INDEX IF NOT EXISTS participation_org ON core.participation (org_id) WHERE org_id IS NOT NULL;
+-- Relire un document remplace ses lignes, table par table.
+CREATE INDEX IF NOT EXISTS person_mention_document ON core.person_mention (document_id);
+CREATE INDEX IF NOT EXISTS org_mention_document ON core.org_mention (document_id);
+CREATE INDEX IF NOT EXISTS claim_document ON core.claim (document_id);
+CREATE INDEX IF NOT EXISTS activity_document ON core.activity (document_id);
+CREATE INDEX IF NOT EXISTS participation_document ON core.participation (document_id);
 
 CREATE TABLE IF NOT EXISTS core.llm_answer (
     input_sha256   text NOT NULL,

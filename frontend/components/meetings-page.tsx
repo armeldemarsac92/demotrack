@@ -19,7 +19,7 @@ async function read({ params, searchParams }: MeetingsProps, nature: Nature) {
 }
 
 export async function describe(props: MeetingsProps, nature: Nature) {
-  return { title: `${nature === "auditions" ? "Auditions" : "Rencontres"} : ${(await read(props, nature)).meetings.name}`, robots: { index: false } };
+  return { title: `${{ auditions: "Auditions", rencontres: "Rencontres", agendas: "Agendas publics" }[nature]} : ${(await read(props, nature)).meetings.name}`, robots: { index: false } };
 }
 
 export async function MeetingsPage({ props, nature }: { props: MeetingsProps; nature: Nature }) {
@@ -30,9 +30,9 @@ export async function MeetingsPage({ props, nature }: { props: MeetingsProps; na
       <header className="page-heading">
         <div className="overline"><Handshake size={18} aria-hidden="true" /> {words.title}</div>
         <h1>{meetings.name}</h1>
-        <p>Publiées {words.source}. <Link className="text-link" href={`/${kind === "personnes" ? "personnes" : "organisations"}/${id}`} prefetch={false}>Voir la fiche</Link></p>
+        <p>{nature === "agendas" ? "Publiés" : "Publiées"} {words.source}. <Link className="text-link" href={`/${kind === "personnes" ? "personnes" : "organisations"}/${id}`} prefetch={false}>Voir la fiche</Link></p>
       </header>
-      {meetings.items.length > 0 ? <MeetingRows items={meetings.items} about={id} nature={nature} /> : <p className="empty">Aucune {words.one} dans cette liste.</p>}
+      {meetings.items.length > 0 ? <MeetingRows items={meetings.items} about={id} nature={nature} /> : <p className="empty">{nature === "agendas" ? "Aucun" : "Aucune"} {words.one} dans cette liste.</p>}
       <Pager page={page} pages={Math.ceil(meetings.total / SIZE)} href={(to) => `/${nature}/${kind}/${id}?page=${to}`} />
       <FilesRead files={meetings.files} />
     </div>
