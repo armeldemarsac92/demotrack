@@ -21,7 +21,7 @@ internal static class Groups
         var rows = (await db.QueryAsync<Row>(new CommandDefinition($"""
             SELECT * FROM (SELECT DISTINCT ON (e.from_id = @id, o.id) e.from_id = @id AS parent, o.id, o.name, e.starts_on AS since, (c.attributes->>'{Groupes.Updated}')::date AS declared,
                 c.attributes->>'{Groupes.Direct}' = 'ultime' AS head, c.id AS proof,
-                CASE WHEN e.last_seen < (SELECT max(published_on) FROM core.document WHERE source = '{Groupes.Id}' AND reader_version IS NOT NULL) THEN e.last_seen END AS "left"
+                CASE WHEN e.last_seen < (SELECT max(last_seen) FROM {Database.Live}.edge WHERE kind = '{Groupes.Kind}') THEN e.last_seen END AS "left"
             FROM {Database.Live}.edge e JOIN core.claim c ON c.id = e.claim_id JOIN {Database.Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
             WHERE e.kind = '{Groupes.Kind}' AND @id IN (e.from_id, e.to_id)
             ORDER BY e.from_id = @id, o.id, e.last_seen DESC, c.id) seen ORDER BY parent, "left" DESC NULLS FIRST, name, id

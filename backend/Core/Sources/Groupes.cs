@@ -10,7 +10,7 @@ namespace Demotrack.Core.Sources;
 // Un fichier donne les liens, un autre les noms des trois millions d'inscrits. Seuls les liens entre sociétés, et leurs deux noms, sont conservés.
 internal sealed class Groupes : Source
 {
-    internal const string Id = "groupes", Kind = Claim.Grouping, Updated = "déclaré_le", Direct = "lien";
+    internal const string Kind = Claim.Grouping, Updated = "déclaré_le", Direct = "lien";
     private const string Link = "lien", Company = "société", None = "";
     private static readonly string[] Companies = ["GENERAL", "FUND"];
     // Les deux registres français du commerce : leur numéro est un SIREN.
@@ -19,7 +19,7 @@ internal sealed class Groupes : Source
 
     private string names = "";
 
-    internal override string Name => Id;
+    internal override string Name => "groupes";
     internal override string License => "CC0 1.0 · GLEIF, registre mondial des identifiants d'entités juridiques (LEI)";
     internal override TimeSpan Every => TimeSpan.FromDays(7);
     internal override int ReaderVersion => 1;

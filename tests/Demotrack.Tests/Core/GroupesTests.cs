@@ -57,7 +57,7 @@ public sealed class GroupesTests
     // Un registre d'une ligne par lien : « fille;mère ».
     private sealed class Registry(string url, DateOnly on) : Source
     {
-        internal override string Name => Groupes.Id;
+        internal override string Name => "groupes";
         internal override string License => "CC0 1.0";
         internal override int ReaderVersion => 1;
         internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) => Task.FromResult<IReadOnlyList<RemoteFile>>([new("registre", url, on)]);
@@ -90,13 +90,18 @@ public sealed class GroupesTests
         await DeliverAsync("Fille Quatre;Autre Mere\nFille Cinq;Mere Neuve", 15);
         Assert.Equal(["Mere Fictive|2026-12-08"], await ShownAsync("Fille Trois", g => g.Parents));
 
-        async Task DeliverAsync(string content, int day)
+        // Une édition lue dont le calcul n'est pas encore en ligne ne change rien aux fiches.
+        await DeliverAsync("Fille Quatre;Autre Mere\nFille Cinq;Mere Neuve", 22, build: false);
+        Assert.Equal(["Autre Mere|"], await ShownAsync("Fille Quatre", g => g.Parents));
+
+        async Task DeliverAsync(string content, int day, bool build = true)
         {
             var source = new Registry($"https://exemple.test/groupes/{day}", new(2026, 12, day));
             fixture.Web.Pages[$"https://exemple.test/groupes/{day}"] = content;
             Assert.Null(Assert.Single(await fixture.FetchAsync(true, source)).Error);
             Assert.Null(Assert.Single(await fixture.ReadAsync(source)).Error);
-            await fixture.BuildAsync();
+            if (build)
+                await fixture.BuildAsync();
         }
 
         async Task<string[]> ShownAsync(string name, Func<CompaniesShown, CompanyShown[]> side)
