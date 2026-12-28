@@ -5,8 +5,8 @@ using Npgsql;
 
 namespace Demotrack.Core.Api;
 
-// Bill : le texte modifié, vide quand la source ne donne pas son titre.
-internal sealed record AmendmentShown(Guid Id, string Key, string Title, string? Place, DateShown? Date, string? Status, string Url, string? Bill, string? BillUrl)
+// Bill : le texte modifié, vide quand la source ne donne pas son titre. Url : la page officielle, si elle est connue.
+internal sealed record AmendmentShown(Guid Id, string Key, string Title, string? Place, DateShown? Date, string? Status, string? Url, string? Bill, string? BillUrl)
 {
     // Le jour de la décision, quand la source le donne.
     public DateOnly? Decided { get; init; }
@@ -23,7 +23,7 @@ internal sealed record FileRead(string Source, string License, DateOnly? Edition
 // Les amendements qu'une personne a déposés ou cosignés. Le Gouvernement signe en son nom : ses amendements n'ont pas d'auteur ici.
 internal static class Amendments
 {
-    private sealed record Row(long Authored, long Cosigned, Array? Documents, Guid? Id, string? Key, string Title, string? Place, string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision, string? Status, string Url, string? Bill, string? BillUrl, string? Decided, bool Under, string? Parent, string? ParentUrl);
+    private sealed record Row(long Authored, long Cosigned, Array? Documents, Guid? Id, string? Key, string Title, string? Place, string? StartsRaw, DateOnly? StartsOn, string? StartsPrecision, string? Status, string? Url, string? Bill, string? BillUrl, string? Decided, bool Under, string? Parent, string? ParentUrl);
 
     internal static async Task<AmendmentsShown?> ReadAsync(NpgsqlConnection db, Guid asked, bool cosigned, string? outcome, Wanted wanted, int page, int size, CancellationToken token)
     {
