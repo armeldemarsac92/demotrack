@@ -88,4 +88,14 @@ public sealed class EdgesTests
         await Withdrawals.WithdrawAsync(fixture.Database.Source, "essai", "1", "Demande reçue.", fixture.Clock.Now, default);
         Assert.Equal(["fonction ", "rattachement 9"], await fixture.ReadAsync<string>("SELECT kind || ' ' || coalesce(record_key, '') FROM live.edge ORDER BY 1"));
     }
+
+    // Une succession ne vaut que pour son année. Un groupe déclaré actif dure jusqu'à la dernière édition lue.
+    [Theory]
+    [InlineData("succession", "2018")]
+    [InlineData("groupe", "2018 2019 2020")]
+    public void AGroupLastsAsLongAsTheRegisterSaysSo(string kind, string years)
+    {
+        var link = new Fact(Guid.NewGuid(), "source", "1", kind, null, Service, null, Parent, null, "2018-05-01", new(2018, 5, 1), "day", null, null, null, new Dictionary<string, string>(), new(2020, 3, 1), new(2020, 3, 1));
+        Assert.Equal(years, string.Join(' ', Assert.Single(Edges.Build([], [], [link], id => id, _ => null)).Years));
+    }
 }
