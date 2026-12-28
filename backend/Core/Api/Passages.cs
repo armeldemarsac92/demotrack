@@ -19,9 +19,19 @@ internal static class Passages
 
     private const string Leave = @"e.kind = 'fonction' AND e.title ~* '\mdisponibilité\M'";
 
+    // Une fonction que son intitulé rattache au Gouvernement ou à l'État est exercée en leur nom, même auprès d'une société.
+    private const string Envoy = "e.kind = 'fonction' AND e.title ILIKE ANY ('{%commissaire%,%représentant%,%contrôle%,%controle%}') AND e.title ~* '\\m(gouvernement|[éÉe]tat)\\M'";
+
+    // Un siège dans un conseil, sans le présider ni diriger.
+    private const string Seat = """
+        e.kind = 'fonction' AND (e.title ILIKE '%conseil%' AND e.title ~* '\mconseils? (d.administration|de surveillance)\M' AND e.title !~* '^\W*(vice.)?(président|direct|secrétaire|chargé|conseill|agent)'
+            OR e.title ILIKE ANY ('{%censeur%,administrat%}') AND e.title ~* '^\W*(censeur|administrat(eur|rice))s?( (titulaire|suppléant|suppléante)s?)?\W*$')
+        """;
+
     // Un mandat ou une collaboration parlementaire est public, quel que soit l'organisme rapproché. Une nomination par l'État l'est aussi quand l'organisme n'est pas lu.
-    // Siéger au conseil d'un organisme, être membre d'un groupe ou détenir une part n'est pas un emploi.
+    // Siéger au conseil d'un organisme, même nommé par décret, être membre d'un groupe ou détenir une part n'est pas un emploi.
     // Seules comptent les personnes qui ont une fonction privée ou de représentant d'intérêts : les autres, presque toutes, n'ont pas pu passer d'un secteur à l'autre.
+    // OFFSET 0 écarte d'abord les autres personnes : les intitulés ne se lisent qu'ensuite.
     // Un suppléant qui n'a pas siégé n'a pas exercé. Une retraite ou une période sans emploi, parfois déclarée comme une activité, n'en est pas une.
     // Une mise en disponibilité ouvre une absence : la personne n'exerce plus dès ce jour, même si l'acte paraît plus tard.
     // Over : quand la fonction est sûrement finie, selon la précision de la date. Until : la fin écrite, sinon la dernière pièce qui dit la fonction exercée. Held : jusqu'où la personne exerçait déjà dans le même secteur. Public_until, private_until : jusqu'où elle a exercé dans chacun, parmi les fonctions commencées avant.
@@ -34,12 +44,13 @@ internal static class Passages
                 CASE WHEN {{Leave}} THEN coalesce(e.starts_on, e.ends_on, e.last_seen) ELSE coalesce(e.ends_on, e.last_seen) END AS until,
                 e.kind = 'représentation d''intérêts' AS lobbyist,
                 concat_ws(' ', e.title, o.name) AS text, e.level = 'probable' AS person_doubted, o.sector_level IS NOT DISTINCT FROM 'probable' AS sector_doubted,
-                CASE WHEN e.kind IN ('fonction gouvernementale', 'mandat', 'mandat électif', 'collaboration parlementaire') THEN 'public' WHEN e.kind = 'fonction' THEN coalesce(o.sector, 'public') ELSE o.sector END AS sector,
+                CASE WHEN e.kind IN ('fonction gouvernementale', 'mandat', 'mandat électif', 'collaboration parlementaire') OR {{Envoy}} THEN 'public' WHEN e.kind = 'fonction' THEN coalesce(o.sector, 'public') ELSE o.sector END AS sector,
                 CASE WHEN e.kind = 'fonction gouvernementale' THEN 'gouvernement' WHEN e.kind IN ('mandat', 'mandat électif') THEN 'mandat' WHEN e.kind = 'collaboration parlementaire' THEN 'parlement'
                     WHEN concat_ws(' ', e.title, o.name) ~* '\mcabinet\M' THEN 'cabinet' ELSE 'administration' END AS office
-            FROM {{Database.Live}}.episode e LEFT JOIN {{Database.Live}}.org o ON o.id = e.org_id
-            WHERE e.kind NOT IN ('fonction parlementaire', 'participation financière', 'direction', 'suppléance') AND (e.kind = 'fonction' OR e.title !~* '{{Idle}}')
-                AND e.person_id IN (SELECT x.person_id FROM {{Database.Live}}.episode x LEFT JOIN {{Database.Live}}.org y ON y.id = x.org_id WHERE y.sector = 'privé' OR x.kind = 'représentation d''intérêts')) s
+            FROM (SELECT * FROM {{Database.Live}}.episode WHERE kind NOT IN ('fonction parlementaire', 'participation financière', 'direction', 'suppléance')
+                    AND person_id IN (SELECT x.person_id FROM {{Database.Live}}.episode x LEFT JOIN {{Database.Live}}.org y ON y.id = x.org_id WHERE y.sector = 'privé' OR x.kind = 'représentation d''intérêts')
+                    OFFSET 0) e LEFT JOIN {{Database.Live}}.org o ON o.id = e.org_id
+            WHERE (e.kind = 'fonction' OR e.title !~* '{{Idle}}') AND ({{Seat}}) IS NOT TRUE) s
         WINDOW earlier AS (PARTITION BY person_id ORDER BY since RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE GROUP)
         """;
 
