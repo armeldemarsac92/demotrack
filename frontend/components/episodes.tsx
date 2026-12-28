@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowUpRight, ChevronDown, FileText } from "lucide-react";
-import { capital, explain, showDay, showPeriod, sourceNames, type Episode, type Proof } from "@/lib/core";
+import { capital, explain, showDate, showDay, showPeriod, sourceNames, type Episode, type Proof } from "@/lib/core";
 
 const states = { "en cours": "En cours", "à venir": "À venir", "terminée": "", "fin inconnue": "" };
 const natures: Record<string, string> = {
@@ -71,6 +71,12 @@ function Doubt({ episode }: { episode: Episode }) {
   return <p className="doubt"><strong>Probablement la même personne.</strong>{reasons && ` ${capital(explain(reasons))}.`}</p>;
 }
 
+// Un parcours publié et un acte officiel ne donnent pas la même date : l'acte l'emporte.
+function Overruled({ episode }: { episode: Episode }) {
+  if (!episode.overruled) return null;
+  return <p className="doubt"><strong>Le Journal officiel donne une autre date de début : {showDate(episode.overruled)}.</strong> C’est elle qui fait foi. Celle-ci n’est que déclarée dans un parcours publié.</p>;
+}
+
 // L'organisme cité par son seul nom : la fiche ouverte est sans doute la bonne, et la raison est dite.
 export function OrganizationDoubt({ episode }: { episode: Episode }) {
   if (!episode.organizationReasons) return null;
@@ -99,6 +105,7 @@ export function CareerStep({ episode }: { episode: Episode }) {
       {episode.employer && <p>Auprès de <Link className="text-link" href={`/personnes/${episode.employer.id}`} prefetch={false}>{episode.employer.name}</Link></p>}
       <EmployerDoubt episode={episode} />
       <p className="episode-period">{showPeriod(episode)}</p>
+      <Overruled episode={episode} />
       <Doubt episode={episode} />
       <Proofs episode={episode} />
     </li>
@@ -119,6 +126,7 @@ export function EpisodeRows({ episodes, people = false, note }: { episodes: Epis
           {note && <p>{note(episode)}</p>}
           <OrganizationDoubt episode={episode} />
           <EmployerDoubt episode={episode} />
+          <Overruled episode={episode} />
           <Doubt episode={episode} />
           <p className="proof-links">
             <FileText size={15} aria-hidden="true" />

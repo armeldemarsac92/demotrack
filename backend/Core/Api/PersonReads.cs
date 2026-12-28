@@ -50,7 +50,7 @@ internal static class PersonReads
             [.. homonyms.Select(h => new HomonymShown(h.Id, h.Name, latest.GetValueOrDefault(h.Id)))], votes, amendments, questions, speeches, works, presences, colleagues,
             [.. recusals.Select(r => new RecusalShown(r.Id, r.Title, r.Office, r.Text, Reads.Date(r.StartsRaw, r.StartsOn, r.StartsPrecision),
                 Reads.Date(r.EndsRaw, r.EndsOn, r.EndsPrecision), r.Ended, r.Repeal, r.Url, r.Missing, [.. doubts[r.Id]]))],
-            await Reads.EpisodesAsync(db, "WHERE e.person_id = @id ORDER BY coalesce(e.starts_on, e.last_seen) DESC, e.title, e.id", new { id }, token));
+            Declared.Settle(await Reads.EpisodesAsync(db, "WHERE e.person_id = @id ORDER BY coalesce(e.starts_on, e.last_seen) DESC, e.title, e.id", new { id }, token)));
 
         static string Any(params string[] roles) => $"""
             EXISTS (SELECT FROM core.participation t WHERE t.person_id = ANY (ARRAY(SELECT mention_id FROM {Live}.person_member WHERE person_id = @id))

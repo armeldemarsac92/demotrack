@@ -87,7 +87,8 @@ internal static class Reads
                 OrganizationReasons = Why(proofs[r.Id].Select(p => (p.OrgLevel, p.OrgReasons))), EmployerReasons = Why(proofs[r.Id].Select(p => (p.EmployerLevel, p.EmployerReasons))),
                 // Sans nomination publiée, la fiche dit ce qui montre la personne à ce poste.
                 Situations = proofs[r.Id].Any() && proofs[r.Id].All(p => p.Delegated) ? ["connu par une délégation de signature"]
-                    : [.. proofs[r.Id].Select(p => p.Situation).OfType<string>().Distinct(), .. proofs[r.Id].Any() && proofs[r.Id].All(p => p.Announced) ? ["annoncée"] : Array.Empty<string>()]
+                    : [.. proofs[r.Id].Select(p => p.Situation).OfType<string>().Distinct(), .. proofs[r.Id].Any() && proofs[r.Id].All(p => p.Announced) ? ["annoncée"] : Array.Empty<string>(),
+                        .. Declared.Only(proofs[r.Id].Select(p => p.Shown)) ? [Declared.Situation] : Array.Empty<string>()]
             })];
 
         static string[]? Why(IEnumerable<(string? Level, Array? Reasons)> cited) => cited.Any(c => c.Level == "établi") ? null : (string[]?)cited.FirstOrDefault(c => c.Level is not null).Reasons;
