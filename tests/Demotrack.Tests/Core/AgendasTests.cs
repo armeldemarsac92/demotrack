@@ -65,6 +65,10 @@ public sealed class AgendasTests
         fixture.Clock.Now = fixture.Clock.Now.AddDays(1);
         await DeliverAsync(Line("10h00", "Entretien annulé avec Alix Fictive, Directrice générale de l'Agence de l'essai."));
 
+        // L'entretien annulé ne relie personne, et son ancienne écriture non plus. Un second calcul ne change rien.
+        Assert.Empty(await fixture.ReadAsync<string>("SELECT kind FROM live.edge WHERE from_kind = 'personne' AND activity_id IS NOT NULL"));
+        await fixture.BuildAsync();
+
         await using var db = await fixture.Database.Source.OpenConnectionAsync();
         var presidency = Assert.Single(await fixture.ReadAsync<Guid>("SELECT id FROM live.org WHERE name = 'Présidence de la République'"));
         var shown = (await Meetings.ReadAsync(db, presidency, "org", Meetings.Diaries, 1, 50, default))!;

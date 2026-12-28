@@ -58,7 +58,7 @@ internal sealed partial class Agendas : Source
             var excerpt = $"{entry.Day}{(entry.Time is null ? "" : $", {entry.Time}")}. {entry.Subject}";
             var activity = new Activity(entry.Key, entry.Locator, excerpt, Kind, entry.Subject)
             {
-                Starts = SourceDate.Parse(entry.Day), Details = Attributes((RencontresCommission.Service, institution), (Hour, entry.Time), (Type, entry.Type), ("page", entry.Page))
+                Starts = SourceDate.Parse(entry.Day), Status = Dropped().IsMatch(entry.Subject) ? Activity.Cancelled : null, Details = Attributes((RencontresCommission.Service, institution), (Hour, entry.Time), (Type, entry.Type), (Activity.Versions, "gardées"), ("page", entry.Page))
             };
             yield return activity;
             yield return new Participation($"{entry.Key}:{host.Key}", entry.Locator, excerpt, activity, Host) { Org = host };
@@ -156,6 +156,9 @@ internal sealed partial class Agendas : Source
 
     [GeneratedRegex(@"\s+", Options)]
     private static partial Regex Spaces();
+
+    [GeneratedRegex(@"\A\W*(?:\w+\W+){0,2}annulée?\b|\bannulée?\W*\z", Options | RegexOptions.IgnoreCase)]
+    private static partial Regex Dropped();
 
     // Un nom sans civilité n'est lu que si une fonction le suit.
     [GeneratedRegex("""

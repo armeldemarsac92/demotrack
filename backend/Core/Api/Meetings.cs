@@ -41,7 +41,7 @@ internal static class Meetings
                 SELECT activity_id FROM core.participation
                 WHERE {table}_id = ANY (ARRAY(SELECT mention_id FROM {Database.Live}.{table}_member WHERE {table}_id = @id))
                     AND role IN (@person, @organization, @body) AND {Ballots.Published})
-                AND NOT (@corrected AND EXISTS (SELECT FROM core.activity n WHERE n.source = a.source AND n.record_key = a.record_key AND n.{Ballots.Published} AND (n.last_seen, n.id) > (a.last_seen, a.id)))
+                AND NOT (@corrected AND EXISTS (SELECT FROM (SELECT * FROM core.activity WHERE {Ballots.Published}) n WHERE n.source = a.source AND n.record_key = a.record_key AND (n.last_seen, n.since_build, a.id) > (a.last_seen, a.since_build, n.id)))
             ORDER BY a.starts_on DESC, a.record_key
             LIMIT @size OFFSET @skip
             """, new { id, size, skip = (long)(page - 1) * size, kind = nature.Kind, person = nature.Person, organization = nature.Organization, body = nature.Body, corrected = nature.Corrected }, cancellationToken: token))).ToArray();
@@ -63,8 +63,8 @@ internal static class Meetings
             ORDER BY p.name, p.id
             """, new { activities }, cancellationToken: token))).ToLookup(h => h.Activity, h => new HostShown(h.Id, h.Name, h.Office));
         var before = (await db.QueryAsync<(Guid Activity, Guid Id, string Subject, DateOnly Seen)>(new CommandDefinition($"""
-            SELECT a.id, o.id, o.title, o.last_seen FROM core.activity a JOIN core.activity o ON o.source = a.source AND o.record_key = a.record_key AND o.id <> a.id
-            WHERE @corrected AND a.id = ANY (@activities) AND o.{Ballots.Published} ORDER BY o.last_seen DESC, o.id
+            SELECT a.id, o.id, o.title, o.last_seen FROM core.activity a JOIN (SELECT * FROM core.activity WHERE {Ballots.Published}) o ON o.source = a.source AND o.record_key = a.record_key AND o.id <> a.id
+            WHERE @corrected AND a.id = ANY (@activities) ORDER BY o.last_seen DESC, o.id
             """, new { activities, corrected = nature.Corrected }, cancellationToken: token))).ToLookup(b => b.Activity, b => new WrittenBefore(b.Id, b.Subject, b.Seen));
         var doubts = await Doubts.ReadAsync(db, activities, guests.SelectMany(g => g).Select(g => g.Id).Concat(hosts.SelectMany(h => h).Select(h => h.Id)), token);
         var name = await db.QuerySingleAsync<string>(new CommandDefinition($"SELECT name FROM {Database.Live}.{table} WHERE id = @id", new { id }, cancellationToken: token));

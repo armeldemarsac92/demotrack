@@ -115,6 +115,8 @@ internal sealed record Activity(string Key, string Locator, string Excerpt, stri
 {
     // L'état d'une activité que sa source a annulée : elle ne compte plus.
     internal const string Cancelled = "annulé";
+    // La source corrige ses lignes après coup, et ses écritures successives sont toutes gardées.
+    internal const string Versions = "versions";
 
     internal SourceDate? Starts { get; init; }
     internal SourceDate? Ends { get; init; }

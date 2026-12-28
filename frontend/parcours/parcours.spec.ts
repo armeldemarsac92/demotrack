@@ -502,6 +502,16 @@ test("un organisme absent de la dernière édition du registre européen est sig
   await fitsTheScreen(page);
 });
 
+test("qui a rencontré le Président, à quelle heure et avec quelle pièce", async ({ page }) => {
+  await search(page, "retailleau", /Bruno RETAILLEAU/i);
+  const diary = page.getByRole("region", { name: "Agendas publics" });
+  await expect(diary.getByRole("heading", { name: "Entretien avec Bruno Retailleau, ministre de l’Intérieur." })).toBeVisible();
+  await expect(diary.getByText("21 octobre 2024, 10h00, Présidence de la République")).toBeVisible();
+  await fitsTheScreen(page);
+  await diary.getByRole("link", { name: /^Pièce/ }).first().click();
+  await expect(page.locator('a[href="https://www.elysee.fr/agenda-octobre-2024"]').first()).toBeVisible();
+});
+
 test("passer d'une filiale à sa société mère, avec la date et la pièce", async ({ page }) => {
   await search(page, "totalenergies petrochemicals", /PETROCHEMICALS/i);
   const links = page.getByRole("complementary", { name: "Organisation" });
