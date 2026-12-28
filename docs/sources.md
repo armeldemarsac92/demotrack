@@ -42,6 +42,12 @@ Les élus, les textes, les votes, les questions, les interventions et les amende
 - Un lien vers une administration n'est pas repris : le registre place des communes et des hôpitaux sous la Présidence de la République.
 - Le fichier complet pèse 500 Mo. Seuls les liens et les noms des sociétés liées sont conservés.
 
+## Notices et communiqués officiels
+
+Un seul lecteur ouvre l'équipe et les biographies de l'Élysée, les notices des ministres de la Transition écologique et les communiqués de nomination de Bercy. Le LLM relève les fonctions. Chaque valeur doit figurer dans la page, et une date sur la ligne citée.
+
+Une phrase qui parle de naissance est retirée avant la lecture, comme un âge. Le flux de Bercy ne rend que les communiqués que son moteur de recherche trouve : il n'est pas complet. L'équipe de l'Élysée est donnée sans date de début.
+
 ## Conseil des ministres
 
 L'Élysée publie le compte rendu de chaque Conseil des ministres. Le connecteur n'en lit que les mesures individuelles : nominations, renouvellements et fins de fonctions. Une annonce rejoint la nomination du Journal officiel quand les deux disent la même fonction au même moment. Sinon, elle reste marquée « annoncée ».
