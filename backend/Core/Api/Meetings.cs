@@ -34,7 +34,7 @@ internal static class Meetings
                 coalesce(a.details->>'{RencontresCommission.Service}', (SELECT min(o.name) FROM core.participation b JOIN {Database.Live}.org_member k ON k.mention_id = b.org_id
                     JOIN {Database.Live}.org o ON o.id = k.org_id WHERE b.activity_id = a.parent_id AND b.role = @body), '') AS service, a.details->>'{RencontresCommission.Place}' AS place, a.details->>'{RencontresCommission.Others}' AS others,
                 a.document_id AS document, a.details->>'{Agendas.Hour}' AS hour,
-                CASE WHEN @corrected THEN (SELECT min((n.fetched_at AT TIME ZONE 'UTC')::date) FROM core.document d JOIN core.document n ON n.source = d.source AND n.external_id = d.external_id
+                CASE WHEN @corrected THEN (SELECT min((n.fetched_at AT TIME ZONE 'UTC')::date) FROM core.document d JOIN core.document n ON n.source = d.source AND n.external_id = d.external_id AND n.reader_version IS NOT NULL
                     WHERE d.id = a.document_id AND (n.fetched_at AT TIME ZONE 'UTC')::date > a.last_seen) END AS "left", count(*) OVER () AS total
             FROM core.activity a
             WHERE a.kind = @kind AND a.id IN (
