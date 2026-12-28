@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Doubts } from "@/components/doubts";
-import { showDate, type Meetings } from "@/lib/core";
+import { showDate, showDay, type Meetings } from "@/lib/core";
 
 // Les fonctions les plus fréquentes, en français. Les autres restent telles que la Commission les écrit.
 const offices: Record<string, string> = {
@@ -16,7 +16,7 @@ const offices: Record<string, string> = {
 };
 
 // nature : la fin de l’adresse, dans l’API comme sur le site.
-export type Nature = "rencontres" | "auditions";
+export type Nature = "rencontres" | "auditions" | "agendas";
 export const natures = {
   rencontres: {
     title: "Rencontres à la Commission européenne", one: "rencontre", every: "toutes les rencontres", self: "Pour la Commission, au titre de", people: "Pour la Commission", received: "Reçus", others: "Autres organismes reçus",
@@ -25,6 +25,10 @@ export const natures = {
   auditions: {
     title: "Auditions à l’Assemblée nationale", one: "audition", every: "toutes les auditions", self: "Au titre de", people: "Personnes entendues", received: "Organismes représentés", others: "Autres organismes représentés",
     source: "dans l’ordre du jour des commissions depuis juin 2017",
+  },
+  agendas: {
+    title: "Agendas publics", one: "rendez-vous", every: "tous les rendez-vous", self: "Au titre de", people: "Personnes nommées", received: "Organismes cités", others: "Organismes cités",
+    source: "dans l’agenda de l’Élysée depuis mai 2017, ou dans celui des ministères de l’Éducation nationale et de la Recherche",
   },
 };
 
@@ -40,7 +44,7 @@ export function MeetingRows({ items, about, nature }: { items: Meetings["items"]
         return (
           <li key={item.id}>
             <h3>{item.subject}</h3>
-            <p className="note">{[item.date && showDate(item.date), item.service].filter(Boolean).join(", ")}{item.place && ` · ${item.place}`}</p>
+            <p className="note">{[item.date && showDate(item.date), item.hour, item.service].filter(Boolean).join(", ")}{item.place && ` · ${item.place}`}</p>
             {self?.office && <p>{words.self} : {offices[self.office] ?? self.office}</p>}
             {hosts.length > 0 && (
               <p>{self ? "Avec" : words.people} : {hosts.map((host, i) => (
@@ -52,6 +56,10 @@ export function MeetingRows({ items, about, nature }: { items: Meetings["items"]
                 <span key={guest.id}>{i > 0 && ", "}<Link className="text-link" href={`/organisations/${guest.id}`} prefetch={false}>{guest.name}</Link>{probable(guest.id)}</span>
               ))}{guests.length > 0 && item.others.length > 0 && ", "}{item.others.join(", ")}</p>
             )}
+            {item.before.map((old) => (
+              <p className="note" key={old.id}>Écrit autrement jusqu’au {showDay(old.seen)} : « {old.subject} » <Link className="text-link" href={`/preuves/${old.id}`} prefetch={false}>Pièce<span className="visually-hidden"> de l’ancienne écriture : {old.subject}</span></Link></p>
+            ))}
+            {item.left && <p className="note">Absent de l’édition du {showDay(item.left)}. La source ne dit pas pourquoi.</p>}
             <Doubts doubts={item.doubts} />
             <p><Link className="text-link" href={`/preuves/${item.id}`} prefetch={false}>Pièce<span className="visually-hidden"> : {item.subject}</span></Link></p>
           </li>
@@ -68,7 +76,7 @@ export function MeetingsSection({ meetings, kind, id, nature }: { meetings: Meet
   return (
     <section className="profile-section" aria-labelledby={nature}>
       <h2 id={nature}>{words.title}</h2>
-      <p>{meetings.total.toLocaleString("fr-FR")} {words.one}{meetings.total > 1 && "s"} publiée{meetings.total > 1 && "s"} {words.source}.</p>
+      <p>{meetings.total.toLocaleString("fr-FR")} {words.one}{meetings.total > 1 && !words.one.endsWith("s") && "s"} publiée{meetings.total > 1 && "s"} {words.source}.</p>
       <MeetingRows items={meetings.items} about={id} nature={nature} />
       {meetings.total > meetings.items.length && <p><Link className="text-link" href={`/${nature}/${kind}/${id}`} prefetch={false}>Voir {words.every}</Link></p>}
     </section>

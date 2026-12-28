@@ -1,0 +1,71 @@
+<main>
+<section>
+<div class="banner--table bg-white is-open" id="d-241021">
+ <ul class="list-table">
+ <li>
+ <div class="list-table__content">
+ <div class="list-table__details">
+ <span class="list-table__hour">10h00</span>
+ <span class="list-table__type c-red">Entretien</span> </div>
+ <div class="m-b-n">Entretien avec Bruno Retailleau, ministre de l’Intérieur.</div>
+ </div>
+ </li>
+ <li>
+ <div class="list-table__content">
+ <div class="list-table__details">
+ <span class="list-table__hour">11h15</span>
+ <span class="list-table__type c-red">Entretien</span> </div>
+ <div class="m-b-n">Entretien téléphonique avec Benyamin Netanyahou, Premier ministre de l’État d’Israël.</div>
+ </div>
+ <ul class="list-table__links">
+ <li>
+ <a href="https://www.elysee.fr/emmanuel-macron/2024/10/21/entretien-telephonique-avec-benyamin-netanyahou-premier-ministre-de-letat-disrael-10">
+ Entretien téléphonique avec Benyamin Netanyahou, Premier ministre de l’État d’Israël.
+ </a>
+ </li>
+ </ul>
+ </li>
+ <li>
+ <div class="list-table__content">
+ <div class="list-table__details">
+ <span class="list-table__hour">12h00</span>
+ <span class="list-table__type c-red">Entretien</span> </div>
+ <div class="m-b-n">Entretien avec Michel Barnier, Premier ministre.</div>
+ </div>
+ </li>
+ <li>
+ <div class="list-table__content">
+ <div class="list-table__details">
+ <span class="list-table__hour">13h00</span>
+ <span class="list-table__type c-red">Entretien</span> </div>
+ <div class="m-b-n">Déjeuner avec Antonio Costa, Président-élu du Conseil européen.</div>
+ </div>
+ </li>
+ <li>
+ <div class="list-table__content">
+ <div class="list-table__details">
+ <span class="list-table__hour">16h00</span>
+ <span class="list-table__type c-red">Entretien</span> </div>
+ <div class="m-b-n">Entretien avec José Raúl Mulino, Président de la République du Panama.</div>
+ </div>
+ <ul class="list-table__links">
+ <li>
+ <a href="https://www.elysee.fr/emmanuel-macron/2024/10/21/entretien-avec-le-president-du-panama-jose-raul-mulino">
+ Entretien avec José Raul Mulino, Président de la République du Panama.
+ </a>
+ </li>
+ </ul>
+ </li>
+ <li>
+ <div class="list-table__content">
+ <div class="list-table__details">
+ <span class="list-table__hour">20h00</span>
+ <span class="list-table__type c-red">Entretien</span> </div>
+ <div class="m-b-n">Dîner avec les entreprises françaises, importateurs et distributeurs étrangers en marge du Salon International de l’Alimentation.</div>
+ </div>
+ </li>
+ </ul>
+ </div>
+ </div>
+ </section>
+</main>
