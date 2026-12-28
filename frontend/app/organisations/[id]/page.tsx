@@ -9,7 +9,7 @@ import { FilesRead } from "@/components/files";
 import { ContractRows, ContractYears } from "@/components/contracts";
 import { BrusselsSection } from "@/components/brussels";
 import { Clients, LobbyMeans, LobbyRows, LobbyYears } from "@/components/lobbying";
-import { History, successors } from "@/components/history";
+import { continuedAs, History, successors } from "@/components/history";
 import { MeetingsSection } from "@/components/meetings";
 import { ReportError } from "@/components/report";
 import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Doubt, type Link as ProvenLink, type Contracts, type Lobbies, type Authority, type Organization, type Reference, type Succession, type Accounts, type Brussels, type Meetings, type Company, type Group } from "@/lib/core";
@@ -114,6 +114,7 @@ export default async function OrganizationPage(props: Props) {
     readCore<Group>(`organismes/${id}/groupe`),
   ]) : [];
   const today = await currentOf(organization);
+  const continued = continuedAs(organization);
   const current = episodes.filter(isActive);
   const past = episodes.filter((e) => !isActive(e));
   // Deux écritures qui ne diffèrent que par la casse ou les accents n'apprennent rien.
@@ -148,6 +149,9 @@ export default async function OrganizationPage(props: Props) {
         <p className="explain">Cet organisme a été remplacé. Aujourd’hui : {today.map((next, i) => (
           <Fragment key={next.id}>{i > 0 && ", "}<Link className="text-link" href={`/organisations/${next.id}`} prefetch={false}>{next.name}</Link></Fragment>
         ))}.</p>
+      )}
+      {today.length === 0 && continued && (
+        <p className="explain">Dans l’annuaire de l’administration, le numéro de ce service est aujourd’hui celui de : <Link className="text-link" href={`/organisations/${continued.id}`} prefetch={false}>{continued.name}</Link>.</p>
       )}
       <div className="profile-columns">
         <div>

@@ -11,6 +11,8 @@ internal sealed record FormerLink(Guid Id, string Name, Guid[] Proofs, DateOnly 
 internal sealed record Registered(Guid Id, string Number, DateOnly? Created, DateOnly? Closed);
 internal sealed record FormerName(Guid Id, string Name, DateOnly? From, DateOnly Until);
 internal sealed record Succession(Guid Id, string Name, Guid[] Proofs, DateOnly On);
+// Un nom que l'annuaire a donné à ce service. Organization : la fiche qui le porte, quand ce n'est pas celle-ci. Id : la mention qui ouvre sa pièce.
+internal sealed record ListedName(Guid Id, string Name, Reference? Organization, DateOnly From, DateOnly To);
 // Proofs : les mentions qui donnent la première et la dernière date.
 internal sealed record Presence(DateOnly From, DateOnly To, bool Current, Guid[] Proofs);
 
@@ -52,7 +54,7 @@ internal sealed record MoveShown(string Kind, bool Newer, Reference? Other, Date
 internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? SectorLevel, string? SectorReason,
     Guid? SectorProof, string? Siren, string? SirenLevel, Guid? SirenProof, Reference[] SameLegalUnit, bool Identified, bool Overridden, string[] Names,
     LinkShown[] Parents, LinkShown[] Children, FormerLink[] FormerParents, FormerLink[] FormerChildren, Registered? Association,
-    FormerName[] FormerNames, Succession[] Replaces, Succession[] ReplacedBy, Authority[] Under, Authority[] Over, MoveShown[] Moves, Presence? Listed, long Total, EpisodeShown[] Episodes);
+    FormerName[] FormerNames, Succession[] Replaces, Succession[] ReplacedBy, Authority[] Under, Authority[] Over, MoveShown[] Moves, Presence? Listed, ListedName[] ListedNames, long Total, EpisodeShown[] Episodes);
 // File et Sha256 : le fichier lu, que le repère situe. Son empreinte prouve qu'il n'a pas changé.
 // Elle atteste une fonction, un lien entre deux organismes, un changement de nom ou l'inscription d'une association.
 internal sealed record EvidenceShown(ProofShown Proof, string File, string Sha256, EpisodeShown? Episode, StatementShown? Statement)

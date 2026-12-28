@@ -9,10 +9,14 @@ type Happening = { on: string; when: string; what: string; other?: Reference; pr
 const doubtsOf = (item: object) => ("doubts" in item ? (item.doubts as Doubt[]) : []);
 
 // Ce qui est daté dans la vie d’un organisme, du plus ancien au plus récent. Rien n’est déduit : sans date, le fait reste dans les autres rubriques.
-export function historyOf({ formerNames, replaces, replacedBy, formerParents, moves }: Organization): Happening[] {
+export function historyOf({ formerNames, replaces, replacedBy, formerParents, moves, listedNames }: Organization): Happening[] {
   // Deux fiches reliées par un texte et par SIRENE ne donnent qu’une ligne : celle du texte, qui cite son article.
   const told = new Set(moves.filter((move) => move.kind === "remplacement").map((move) => move.other?.id));
   return [
+    ...listedNames.map((listed) => ({
+      on: listed.from, when: listed.from === listed.to ? `Dans l’annuaire du ${showDay(listed.from)}` : `Dans l’annuaire, du ${showDay(listed.from)} au ${showDay(listed.to)}`,
+      what: listed.organization?.name === listed.name ? "Porte le nom" : `Porte le nom « ${listed.name} »${listed.organization ? ", sur la fiche" : ""}`, other: listed.organization ?? undefined, proofs: [listed.id], doubts: [],
+    })),
     ...formerNames.map((former) => ({
       on: former.until, when: former.from ? `Du ${showDay(former.from)} au ${showDay(former.until)}` : `Jusqu’au ${showDay(former.until)}`,
       what: `Porte le nom « ${former.name} »`, proofs: [former.id], doubts: [],
@@ -36,6 +40,7 @@ export function History({ organization }: { organization: Organization }) {
     <section className="profile-section" aria-labelledby="histoire">
       <h2 id="histoire">Histoire</h2>
       <p>Noms, tutelles et remplacements datés par une pièce, du plus ancien au plus récent. Un changement sans pièce lue ici n’y figure pas.</p>
+      {organization.listedNames.length > 0 && <p className="note">L’annuaire de l’administration garde le même numéro à un service qui change de nom. Il arrive aussi qu’il donne ce numéro à un autre service.</p>}
       <Doubts doubts={own} />
       <ol className="timeline">
         {items.map((item) => (
@@ -57,3 +62,7 @@ export function History({ organization }: { organization: Organization }) {
 // Les successeurs directs. Plusieurs : l’organisme a été divisé, le visiteur choisit.
 export const successors = ({ replacedBy, moves }: Organization): Reference[] =>
   [...new Map([...replacedBy, ...moves.filter((move) => move.kind === "remplacement" && !move.newer).flatMap((move) => move.other ?? [])].map(({ id, name }) => [id, { id, name }])).values()];
+
+// La fiche qui porte aujourd’hui le numéro de ce service dans l’annuaire, sous un autre nom.
+export const continuedAs = ({ listedNames }: Organization): Reference | null =>
+  listedNames.toSorted((a, b) => a.to.localeCompare(b.to)).at(-1)?.organization ?? null;
