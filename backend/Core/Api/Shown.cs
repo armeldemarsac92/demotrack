@@ -46,10 +46,13 @@ internal sealed record RecusalShown(Guid Id, string Title, string Office, string
     Guid? Repeal, string Url, string? Missing, Doubt[] Doubts);
 // Une administration placée sous l'autorité d'un ministre, et chaque décret qui le dit.
 internal sealed record Authority(Guid Id, string Name, Succession[] Acts, Doubt[] Doubts);
+// Ce qu'un texte a changé à cet organisme : création, suppression, remplacement ou rattachement. Newer : cet organisme est le nouveau service, ou celui qui est rattaché.
+// Effective : On est la date d'effet écrite dans le texte. Sinon c'est celle de sa publication.
+internal sealed record MoveShown(string Kind, bool Newer, Reference? Other, DateOnly On, bool Effective, string Act, Guid Proof, Doubt[] Doubts);
 internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? SectorLevel, string? SectorReason,
     Guid? SectorProof, string? Siren, string? SirenLevel, Guid? SirenProof, Reference[] SameLegalUnit, bool Identified, bool Overridden, string[] Names,
     LinkShown[] Parents, LinkShown[] Children, FormerLink[] FormerParents, FormerLink[] FormerChildren, Registered? Association,
-    FormerName[] FormerNames, Succession[] Replaces, Succession[] ReplacedBy, Authority[] Under, Authority[] Over, Presence? Listed, long Total, EpisodeShown[] Episodes);
+    FormerName[] FormerNames, Succession[] Replaces, Succession[] ReplacedBy, Authority[] Under, Authority[] Over, MoveShown[] Moves, Presence? Listed, long Total, EpisodeShown[] Episodes);
 // File et Sha256 : le fichier lu, que le repère situe. Son empreinte prouve qu'il n'a pas changé.
 // Elle atteste une fonction, un lien entre deux organismes, un changement de nom ou l'inscription d'une association.
 internal sealed record EvidenceShown(ProofShown Proof, string File, string Sha256, EpisodeShown? Episode, StatementShown? Statement)

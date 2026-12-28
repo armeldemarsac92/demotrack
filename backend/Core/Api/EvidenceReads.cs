@@ -32,7 +32,8 @@ internal static class EvidenceReads
             SELECT d.url AS file, d.sha256, e.source, c.attributes->>'page' AS page, d.license, d.published_on AS editionOn,
                 (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn,
                 e.locator, e.excerpt, e.kind, e.from_id AS fromId, a.name AS "from", e.to_id AS toId, b.name AS "to",
-                e.starts_on AS startsOn, e.ends_on AS endsOn, e.label, c.attributes->>'nom_suivant' AS next
+                CASE WHEN c.attributes->>'{JorfMoves.Written}' IS DISTINCT FROM 'non' THEN e.starts_on END AS startsOn,
+                e.ends_on AS endsOn, e.label, c.attributes->>'nom_suivant' AS next
             FROM {Live}.edge e JOIN core.document d ON d.id = e.document_id JOIN {Live}.org a ON a.id = e.from_id JOIN {Live}.org b ON b.id = e.to_id
             LEFT JOIN core.claim c ON c.id = e.claim_id WHERE e.claim_id = @id ORDER BY e.id LIMIT 1
             """, new { id }, cancellationToken: token));

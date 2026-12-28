@@ -21,7 +21,7 @@ internal sealed partial class Jorf : Source
 
     internal override string Name => "jorf";
     internal override string License => "Licence ouverte 2.0 · Journal officiel, Légifrance / DILA";
-    internal override int ReaderVersion => 19;
+    internal override int ReaderVersion => 20;
     internal override bool Sendable => true;
     internal override bool Asks => true;
     internal override string? Keeping => $"SELECT ((details->>'correction')::jsonb || jsonb_build_object('Document', document_id))::text FROM core.activity WHERE source = 'jorf' AND kind = '{JorfCorrection.Kind}' UNION ALL {JorfCited.Asking}";
@@ -89,9 +89,16 @@ internal sealed partial class Jorf : Source
             };
         if (!JorfActs.NamesSomeone(act.Attribute("nature")?.Value, title, lines))
         {
-            var other = new JorfArticle(id, textId, title, Nor(), Known(act.Attribute("date_signature")?.Value), published, lines);
-            foreach (var row in JorfDelegations.Is(title) ? JorfCited.ReadDelegations(other, lines, cited[textId]) : JorfCited.Read(other, lines, cited[textId]))
+            var text = new JorfArticle(id, textId, title, Nor(), Known(act.Attribute("date_signature")?.Value), published, lines);
+            foreach (var row in JorfDelegations.Is(title) ? JorfCited.ReadDelegations(text, lines, cited[textId]) : JorfCited.Read(text, lines, cited[textId]))
                 yield return row;
+            // Un texte d'organisation ne nomme personne : chaque article n'est envoyé qu'une fois.
+            if (act.Attribute("nature")?.Value is "DECRET" or "ARRETE" && JorfMoves.Concerns(title, lines) && JorfMoves.Ask(title, lines, text.Year) is { Count: > 0 } questions)
+                yield return new ToRead($"{id}:organisation", id, text.Year, title, lines)
+                {
+                    Scope = "organisation, ", Questions = questions,
+                    Rows = answers => JorfMoves.Write(text, answers.SelectMany(answer => JorfMoves.Check(title, lines, text.Year, answer)))
+                };
             yield break;
         }
 

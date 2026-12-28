@@ -73,9 +73,16 @@ internal static class OrganizationReads
                 JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
             WHERE e.kind = '{JorfPowers.Kind}' AND @id IN (e.from_id, e.to_id) ORDER BY 4 DESC, o.name, o.id, e.claim_id
             """, new { id }, cancellationToken: token))).ToArray();
+        var moves = (await db.QueryAsync<(string Kind, bool Newer, Guid Id, string Name, DateOnly On, bool Effective, string Act, Guid Proof)>(new CommandDefinition($"""
+            SELECT e.kind, e.from_id = @id, o.id, o.name, e.starts_on, c.attributes->>'{JorfMoves.Written}' = 'oui', c.attributes->>'acte', e.claim_id
+            FROM {Live}.edge e JOIN core.claim c ON c.id = e.claim_id
+                JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
+            WHERE e.kind = ANY (@kinds) AND (e.from_id = @id OR e.to_id = @id AND e.kind = '{JorfMoves.Replacement}')
+            ORDER BY e.starts_on DESC, e.kind, o.name, e.claim_id
+            """, new { id, kinds = JorfMoves.Kinds }, cancellationToken: token))).ToArray();
         // Les organismes que les pièces d'un lien ne désignent que par leur nom le rendent probable.
-        var doubts = await Doubts.ReadAsync(db, links.SelectMany(l => (Guid[])l.Proofs).Concat(authorities.Select(a => a.Proof)),
-            links.Select(l => l.Id).Concat(authorities.Select(a => a.Id)).Append(id), token);
+        var doubts = await Doubts.ReadAsync(db, links.SelectMany(l => (Guid[])l.Proofs).Concat(authorities.Select(a => a.Proof)).Concat(moves.Select(m => m.Proof)),
+            links.Select(l => l.Id).Concat(authorities.Select(a => a.Id)).Concat(moves.Select(m => m.Id)).Append(id), token);
         // Le répertoire des associations, quand un seul numéro est rattaché.
         var associations = (await db.QueryAsync<Registered>(new CommandDefinition(
             $"{Registrations} WHERE k.org_id = @id AND k.source = 'associations' {LatestEdition} LIMIT 2", new { id }, cancellationToken: token))).ToArray();
@@ -101,6 +108,7 @@ internal static class OrganizationReads
             org.Siren, org.Siren is null ? null : org.Deduced ? "probable" : "établi", sirenProof, [.. same.Select(s => new Reference(s.Id, s.Name))],
             org.Identified, org.Overridden, (string[]?)org.Names ?? [], Links(true), Links(false), Former(true), Former(false), association, [.. renamings],
             Successors(true), Successors(false), Powers(true), Powers(false),
+            [.. moves.Select(m => new MoveShown(m.Kind, m.Newer, m.Id == id ? null : new(m.Id, m.Name), m.On, m.Effective, m.Act, m.Proof, [.. doubts[m.Proof]]))],
             listed is ({ } from, { } to, var current, { } first, { } last) ? new(from, to, current, [.. new[] { first, last }.Distinct()]) : null, org.Total,
             await Reads.EpisodesAsync(db, $"""
                 WHERE e.org_id = @id ORDER BY s.state NOT IN ('en cours', 'à venir'),
