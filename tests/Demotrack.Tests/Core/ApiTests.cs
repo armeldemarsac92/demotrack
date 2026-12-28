@@ -249,6 +249,39 @@ public sealed class ApiTests
         Assert.NotEmpty((await site.GetAsync($"recherche?type=organisme&q={Uri.EscapeDataString("Service A")}")).GetProperty("data").EnumerateArray());
     }
 
+    // L'annuaire garde le numéro d'un ministère renommé : ses noms se suivent, même quand ils sont sur deux fiches.
+    [Fact]
+    public async Task ARenamedServiceKeepsItsDirectoryNumber()
+    {
+        await using var site = await Site.OpenAsync(Content);
+        await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+            await db.ExecuteAsync("""
+                UPDATE core.org_mention SET source = 'dila', identifiers = '[{"authority": "dila", "value": "7"}]', first_seen = '2017-06-10', last_seen = '2020-07-01' WHERE label = 'Service A';
+                INSERT INTO core.org_mention (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, label, identifiers)
+                    SELECT '00000000-0000-0000-0000-0000000000c3', source, '7', 'plus tard', document_id, locator, excerpt, '2023-01-01', '2024-01-01', label, identifiers FROM core.org_mention WHERE label = 'Service A' LIMIT 1;
+                INSERT INTO live.org_member (mention_id, source, record_key, org_id, label, level, reasons)
+                    SELECT '00000000-0000-0000-0000-0000000000c3', 'dila', '7', org_id, label, 'établi', '{}' FROM live.org_member WHERE label = 'Service A' LIMIT 1;
+                INSERT INTO core.org_mention (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, label, identifiers)
+                    SELECT '00000000-0000-0000-0000-0000000000c4', source, '7', 'encore après', document_id, locator, excerpt, '2024-02-01', '2025-01-01', label, identifiers FROM core.org_mention WHERE label = 'Service A' LIMIT 1;
+                INSERT INTO live.org_member (mention_id, source, record_key, org_id, label, level, reasons)
+                    SELECT '00000000-0000-0000-0000-0000000000c4', 'dila', '7', org_id, label, 'établi', '{}' FROM live.org_member WHERE label = 'Service A' LIMIT 1;
+                UPDATE live.org_member SET source = 'dila' WHERE label = 'Service A';
+                INSERT INTO core.org_mention (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, label, identifiers)
+                    SELECT '00000000-0000-0000-0000-0000000000c2', source, 'x-7', content_hash, document_id, locator, excerpt, '2020-08-05', '2022-05-04', 'Service B',
+                        '[{"authority": "dila", "value": "x-7"}, {"authority": "dila", "value": "7"}]' FROM core.org_mention WHERE label = 'Service A' LIMIT 1;
+                INSERT INTO live.org (id, name, identified) VALUES ('00000000-0000-0000-0000-0000000000b2', 'Service B', true);
+                INSERT INTO live.org_member (mention_id, source, record_key, org_id, label, level, reasons)
+                    VALUES ('00000000-0000-0000-0000-0000000000c2', 'dila', 'x-7', '00000000-0000-0000-0000-0000000000b2', 'Service B', 'établi', '{}');
+                """);
+        var id = (await site.GetAsync($"recherche?type=organisme&q={Uri.EscapeDataString("Service A")}")).GetProperty("data")[0].GetProperty("id").GetString();
+        var names = (await site.GetAsync($"organismes/{id}")).GetProperty("data").GetProperty("listedNames").EnumerateArray().ToArray();
+        Assert.Equal(["Service A 2017-06-10 2020-07-01 ici", "Service B 2020-08-05 2022-05-04 Service B", "Service A 2023-01-01 2025-01-01 ici"], names.Select(n => string.Join(' ', n.GetProperty("name"), n.GetProperty("from"), n.GetProperty("to"),
+            n.GetProperty("organization") is { ValueKind: System.Text.Json.JsonValueKind.Object } other ? other.GetProperty("name") : "ici")));
+        // Une période que donnent plusieurs éditions garde la pièce de son début et celle de sa fin.
+        Assert.Equal(["00000000-0000-0000-0000-0000000000c3", "00000000-0000-0000-0000-0000000000c4"], names[2].GetProperty("proofs").EnumerateArray().Select(p => p.GetString()));
+        Assert.Equal("Service B", (await site.GetAsync($"preuves/{names[1].GetProperty("proofs")[0].GetString()}")).GetProperty("data").GetProperty("listing").GetProperty("label").GetString());
+    }
+
     // Le numéro SIREN et la présence dans l'annuaire ouvrent chacun leur pièce. Une simple citation n'en est pas une.
     [Fact]
     public async Task TheSirenAndTheDirectoryDatesOpenTheirProof()
