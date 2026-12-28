@@ -466,6 +466,17 @@ test("voir auprès de quel ministre un conseiller a travaillé, d'après sa sign
   await expect(page.getByRole("link", { name: /Owen CHARTIER/i }).first()).toBeVisible();
 });
 
+test("voir une nomination annoncée au Conseil des ministres, sans décret relié", async ({ page }) => {
+  await search(page, "gwenola chambon", /Gwenola CHAMBON/i);
+  await expect(page.getByText("Annoncée", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(/Philharmonie de Paris/).first()).toBeVisible();
+  await fitsTheScreen(page);
+  const step = page.locator("details").filter({ hasText: "Conseil des ministres" }).first();
+  await step.locator("summary").click();
+  await step.getByRole("link", { name: "Détail de la pièce" }).first().click();
+  await expect(page.getByRole("link", { name: "Page officielle" })).toHaveAttribute("href", /elysee\.fr\/emmanuel-macron\/2026\/12\/17\//);
+});
+
 test("un poste connu par une seule délégation de signature est signalé, sans date de début", async ({ page }) => {
   await search(page, "camille tubiana", /Camille Tubiana/i);
   const post = page.locator("li").filter({ has: page.getByRole("heading", { name: "Directrice du cabinet", exact: true }) });
@@ -500,6 +511,16 @@ test("un organisme absent de la dernière édition du registre européen est sig
   const meetings = page.getByRole("region", { name: "Rencontres à la Commission européenne" });
   await expect(meetings.getByText("DuckDuckGo, Inc., Ecosia")).toBeVisible();
   await fitsTheScreen(page);
+});
+
+test("qui a rencontré le Président, à quelle heure et avec quelle pièce", async ({ page }) => {
+  await search(page, "retailleau", /Bruno RETAILLEAU/i);
+  const diary = page.getByRole("region", { name: "Agendas publics" });
+  await expect(diary.getByRole("heading", { name: "Entretien avec Bruno Retailleau, ministre de l’Intérieur." })).toBeVisible();
+  await expect(diary.getByText("21 octobre 2024, 10h00, Présidence de la République")).toBeVisible();
+  await fitsTheScreen(page);
+  await diary.getByRole("link", { name: /^Pièce/ }).first().click();
+  await expect(page.locator('a[href="https://www.elysee.fr/agenda-octobre-2024"]').first()).toBeVisible();
 });
 
 test("passer d'une filiale à sa société mère, avec la date et la pièce", async ({ page }) => {

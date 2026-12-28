@@ -67,8 +67,8 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
             // Une activité corrigée remplace la précédente et tout ce qui s'y rattache. L'ancienne part quand la version en ligne, bientôt la précédente, ne la montre plus.
             // Ce travail passe avant les renommages : le site n'attend pas pendant qu'il dure.
             await db.ExecuteAsync(new CommandDefinition("""
-                UPDATE core.participation SET until_build = @id WHERE activity_id IN (SELECT id FROM replaced);
-                UPDATE core.activity SET until_build = @id WHERE id IN (SELECT id FROM replaced);
+                UPDATE core.participation SET until_build = @id WHERE activity_id IN (SELECT id FROM replaced WHERE NOT kept);
+                UPDATE core.activity SET until_build = @id WHERE id IN (SELECT id FROM replaced WHERE NOT kept);
                 CREATE TEMP TABLE gone ON COMMIT DROP AS SELECT id FROM core.activity WHERE until_build <= (SELECT id FROM core.build WHERE state = 'publié');
                 ANALYZE gone;
                 DELETE FROM core.participation WHERE activity_id IN (SELECT id FROM gone);

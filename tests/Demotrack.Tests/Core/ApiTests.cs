@@ -490,6 +490,21 @@ public sealed class ApiTests
         async Task<JsonElement[]> WorkplacesAsync() => [.. (await site.GetAsync($"personnes/{id}/collegues")).GetProperty("data").GetProperty("workplaces").EnumerateArray()];
     }
 
+    // La nomination reste « annoncée » tant qu'aucun décret n'y est réuni (#447).
+    [Fact]
+    public async Task WithoutADecreeTheAppointmentStaysAnnounced()
+    {
+        await using var site = await Site.OpenAsync("1;Alix;Fictive;P1;Directrice;Service A;2020");
+        var id = (await site.Fixture.ReadAsync<Guid>("SELECT id FROM live.person")).Single();
+        Assert.Empty(await SituationsAsync());
+        await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+            await db.ExecuteAsync("""UPDATE core.claim SET attributes = attributes || '{"annonce": "oui"}'""");
+        Assert.Equal(["annoncée"], await SituationsAsync());
+
+        async Task<string[]> SituationsAsync() => [.. (await site.GetAsync($"personnes/{id}")).GetProperty("data").GetProperty("episodes").EnumerateArray()
+            .SelectMany(e => e.GetProperty("situations").EnumerateArray()).Select(s => s.GetString()!)];
+    }
+
     // L'arrêté de mise en disponibilité paraît après sa date d'effet : la personne était déjà partie (#448).
     [Fact]
     public async Task ALeaveFollowedByAPrivateJobIsAPassage()
@@ -678,6 +693,23 @@ public sealed class ApiTests
         var card = (await site.GetAsync($"personnes/{id}")).GetProperty("data");
         Assert.Equal("même ministère +1,5", card.GetProperty("episodes")[0].GetProperty("proofs")[0].GetProperty("reasons")[0].GetString());
         Assert.Equal("Chef", card.GetProperty("homonyms")[0].GetProperty("latest").GetProperty("title").GetString());
+    }
+
+    // Un organisme compte s'il est associatif, et cité comme employeur. Un SIREN lui donne un numéro.
+    [Fact]
+    public async Task TheShareOfNumberedAssociationsIsMeasured()
+    {
+        await using var site = await Site.OpenAsync(Content);
+        await using var db = await site.Fixture.Database.Source.OpenConnectionAsync();
+        Assert.Equal((0, 0), await Associations.CountAsync(db, "live", default));
+        await db.ExecuteAsync("""
+            UPDATE live.org SET sector = 'associatif', siren = NULL;
+            UPDATE live.episode SET kind = 'fonction';
+            UPDATE live.episode SET kind = 'direction' WHERE org_id = (SELECT org_id FROM live.episode WHERE org_id IS NOT NULL ORDER BY 1 LIMIT 1)
+            """);
+        Assert.Equal((1, 0), await Associations.CountAsync(db, "live", default));
+        await db.ExecuteAsync("UPDATE live.org SET siren = '123456782' WHERE id = (SELECT org_id FROM live.episode WHERE kind = 'direction' LIMIT 1)");
+        Assert.Equal((1, 1), await Associations.CountAsync(db, "live", default));
     }
 
     // L'acte ne nomme pas le ministre : sa signature le fait, et elle ne donne qu'un nom.
