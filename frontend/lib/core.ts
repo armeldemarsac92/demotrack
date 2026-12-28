@@ -114,7 +114,7 @@ export type Meetings = {
   items: {
     id: string; subject: string; date: PartialDate | null; service: string; place: string | null; guests: Reference[]; others: string[];
     hosts: { id: string; name: string; office: string | null }[]; doubts: Doubt[];
-    hour: string | null; before: { id: string; subject: string; seen: string }[]; left: string | null;
+    hour: string | null; before: { id: string; subject: string; seen: string }[]; left: string | null; kind: string; until: PartialDate | null;
   }[];
 };
 export type Lobbies = {
@@ -222,6 +222,9 @@ export const sourceNames: Record<string, string> = {
   "senat-interventions": "Comptes rendus du Sénat",
   "senat-questions": "Questions des sénateurs",
   jorf: "Journal officiel",
+  biographies: "Équipe et biographies de l’Élysée",
+  "ecologie-biographies": "Notices des ministres de la Transition écologique",
+  "bercy-biographies": "Communiqués de nomination de Bercy",
   rne: "Répertoire national des élus",
 };
 

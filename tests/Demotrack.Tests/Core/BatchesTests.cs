@@ -87,11 +87,15 @@ public sealed partial class BatchesTests
         await Sectors.AskAsync(fixture.Database.Source, provider, fixture.Clock, default);
         await fixture.BuildAsync();
         Assert.Equal(["associatif probable"], await fixture.ReadAsync<string>("SELECT sector || ' ' || sector_level FROM live.org"));
-        // Le Journal officiel cite le même organisme par une personne nommée « Exemple », et d'autres organismes : la réponse sert encore, et rien d'autre n'est demandé.
+        // Le Journal officiel cite le même organisme par une personne nommée « Exemple », et un autre organisme : la réponse sert encore, et seul le nouveau nom est demandé (#748).
         await fixture.DeliverAsync("jorf", new(2026, 12, 2), "1;Jean;Exemple;;Directeur;EXEMPLE;2021-01-01\n2;Paul;Test;;Directeur;Autre organisme;2021-01-01");
-        Assert.Equal(0, (await Sectors.AskAsync(fixture.Database.Source, provider, fixture.Clock, default)).Sent);
+        Assert.Equal(1, (await Sectors.AskAsync(fixture.Database.Source, provider, fixture.Clock, default)).Sent);
         await fixture.BuildAsync();
         Assert.Equal(["associatif"], await fixture.ReadAsync<string>("SELECT sector FROM live.org WHERE sector IS NOT NULL"));
+        provider.Answer("Autre organisme", """{"choix":"privé"}""");
+        await Sectors.AskAsync(fixture.Database.Source, provider, fixture.Clock, default);
+        await fixture.BuildAsync();
+        Assert.Equal(["associatif", "privé"], await fixture.ReadAsync<string>("SELECT sector FROM live.org ORDER BY sector"));
     }
 
     [Fact]

@@ -16,7 +16,7 @@ internal static class Server
         Telemetry.Configure(builder, "demotrack");
         var configuration = builder.Configuration;
         builder.Services.AddSingleton<IHostedService>(services => new Night(database, FileStore.Open(configuration), Fetcher.Client(configuration), sources,
-            clock, configuration.GetValue("Demotrack:Night", new TimeOnly(3, 0)), services.GetRequiredService<ILogger<Night>>()) { Pairs = Golden.Read(configuration), Checked = Attachments.Read(configuration), Expected = Appointments.Read(configuration), Llm = OpenAi.Create(Fetcher.Client(configuration), configuration) });
+            clock, configuration.GetValue("Demotrack:Night", new TimeOnly(3, 0)), services.GetRequiredService<ILogger<Night>>()) { Pairs = Golden.Read(configuration, "Golden", "paires-journal-officiel.md"), Checked = Golden.Read(configuration, "Attachments", "rattachements-organismes.md"), Expected = Golden.Read(configuration, "Appointments", "nominations.csv"), Llm = OpenAi.Create(Fetcher.Client(configuration), configuration) });
         var app = builder.Build();
         app.MapGet("/api/etat", (CancellationToken token) => StateAsync(database, token));
         app.MapGet("/api/passages", (string? sens, string? type, string? niveau, string? q, int? de, int? a, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
@@ -50,8 +50,8 @@ internal static class Server
         app.MapGet("/api/organismes/{id:guid}/lobbying", (Guid id, string? role, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
             (db, token) => Lobby.ReadAsync(db, id, role == Lobbying.Client, Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
         app.MapGet("/api/organismes/{id:guid}/registre-europeen", (Guid id, HttpContext http) => AnswerAsync(database, http, (db, token) => Brussels.ReadAsync(db, id, token)));
-        app.MapGet("/api/{kind:regex(^(personnes|organismes)$)}/{id:guid}/{nature:regex(^(rencontres|auditions|agendas)$)}", (string kind, Guid id, string nature, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
-            (db, token) => Meetings.ReadAsync(db, id, kind == "personnes" ? "person" : "org", nature switch { "auditions" => Meetings.Hearings, "agendas" => Meetings.Diaries, _ => Meetings.Commission }, Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
+        app.MapGet("/api/{kind:regex(^(personnes|organismes)$)}/{id:guid}/{nature:regex(^(rencontres|auditions|agendas|contacts)$)}", (string kind, Guid id, string nature, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
+            (db, token) => Meetings.ReadAsync(db, id, kind == "personnes" ? "person" : "org", nature switch { "auditions" => Meetings.Hearings, "agendas" => Meetings.Diaries, "contacts" => Meetings.All, _ => Meetings.Commission }, Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
         app.MapGet("/api/organismes/{id:guid}/marches", (Guid id, string? role, int? page, int? limite, HttpContext http) => AnswerAsync(database, http,
             (db, token) => Contracts.ReadAsync(db, id, role == Marches.Holder, Math.Clamp(page ?? 1, 1, 10_000), Math.Clamp(limite ?? 50, 1, 50), token)));
         app.MapGet("/api/organismes/{id:guid}", (Guid id, int? page, HttpContext http) => AnswerAsync(database, http,

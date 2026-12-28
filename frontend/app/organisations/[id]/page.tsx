@@ -10,7 +10,7 @@ import { ContractRows, ContractYears } from "@/components/contracts";
 import { BrusselsSection } from "@/components/brussels";
 import { Clients, LobbyMeans, LobbyRows, LobbyYears } from "@/components/lobbying";
 import { continuedAs, History, successors } from "@/components/history";
-import { MeetingsSection } from "@/components/meetings";
+import { ContactsLink, MeetingsSection } from "@/components/meetings";
 import { ReportError } from "@/components/report";
 import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Doubt, type Link as ProvenLink, type Contracts, type Lobbies, type Authority, type Organization, type Reference, type Succession, type Accounts, type Brussels, type Meetings, type Company, type Group } from "@/lib/core";
 
@@ -202,6 +202,7 @@ export default async function OrganizationPage(props: Props) {
           {hearings && <MeetingsSection meetings={hearings} kind="organismes" id={id} nature="auditions" />}
           {meetings && <MeetingsSection meetings={meetings} kind="organismes" id={id} nature="rencontres" />}
           {diaries && <MeetingsSection meetings={diaries} kind="organismes" id={id} nature="agendas" />}
+          <ContactsLink kind="organismes" id={id} shown={[meetings?.total, hearings?.total, diaries?.total, (declared?.declared ?? 0) + (declared?.served ?? 0)].filter(Boolean).length > 1} />
           {awarded && won && awarded.awarded + won.won > 0 && (
             <section className="profile-section" aria-labelledby="marches">
               <h2 id="marches">Marchés publics</h2>

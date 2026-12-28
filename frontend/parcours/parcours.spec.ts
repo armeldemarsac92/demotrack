@@ -536,6 +536,16 @@ test("qui a rencontré le Président, à quelle heure et avec quelle pièce", as
   await expect(page.locator('a[href="https://www.elysee.fr/agenda-octobre-2024"]').first()).toBeVisible();
 });
 
+test("les rencontres, auditions et actions de lobbying d'un organisme sur une même page datée", async ({ page }) => {
+  await search(page, "engie", /^ENGIE/i);
+  await page.getByRole("link", { name: "Voir rencontres, auditions et lobbying dans l’ordre des dates" }).click();
+  await expect(page.getByText("Leur proximité ne prouve aucun lien entre eux.")).toBeVisible();
+  await expect(page.getByText(/^Rencontre à la Commission européenne, 22 janvier 2025/)).toBeVisible();
+  await expect(page.getByText(/^Action de lobbying déclarée, exercice du/).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Pièce/ }).first()).toBeVisible();
+  await fitsTheScreen(page);
+});
+
 test("passer d'une filiale à sa société mère, avec la date et la pièce", async ({ page }) => {
   await search(page, "totalenergies petrochemicals", /PETROCHEMICALS/i);
   const links = page.getByRole("complementary", { name: "Organisation" });
