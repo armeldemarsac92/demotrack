@@ -30,8 +30,13 @@ internal static partial class JorfRows
     internal static IEnumerable<Row> Write(JorfArticle article, IEnumerable<JorfMeasure> measures, JorfCorrection[]? corrections = null)
     {
         var (seen, signed) = (new Dictionary<(int, string), int>(), false);
-        foreach (var measure in measures.Where(m => m.Family is not null))
+        foreach (var read in measures.Where(m => m.Family is not null))
         {
+            var measure = read with
+            {
+                Quality = Addresses.Free(read.Quality), Previous = Addresses.Free(read.Previous), Place = Addresses.Free(read.Place),
+                Title = Addresses.Cleaned(read.Title), Organization = Addresses.Cleaned(read.Organization)
+            };
             var name = measure.Given is null ? measure.Family! : $"{measure.Given} {measure.Family}";
             // La clé ne dépend que de la place du nom : une nouvelle lecture du même article la garde.
             var place = (measure.Line, Names.Label(name));

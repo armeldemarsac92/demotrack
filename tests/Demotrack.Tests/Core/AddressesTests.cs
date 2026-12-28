@@ -16,6 +16,16 @@ public sealed class AddressesTests
     [InlineData("exerce 9, rue Essai à compter du 1er avril 2013", "exerce à compter du 1er avril 2013")]
     public void AnAddressLeavesTheExcerpt(string written, string kept) => Assert.Equal(kept, Addresses.Without(written));
 
+    // Ce que le modèle a lu dans la ligne : la qualité, le lieu, la fonction précédente.
+    [Theory]
+    [InlineData("Le Grand Essai, 86600 Ville-sur-Vonne", null)]
+    [InlineData("86600 Ville-sur-Vonne", null)]
+    [InlineData("182, rue de l'Essai", null)]
+    [InlineData("directrice de l'Institut de l'essai, 12, rue Fictive, 75012 Paris", null)]
+    [InlineData("professeur au collège de l'Essai", "professeur au collège de l'Essai")]
+    [InlineData(null, null)]
+    public void AValueWithAnAddressIsLeftOut(string? read, string? kept) => Assert.Equal(kept, Addresses.Free(read));
+
     [Theory]
     [InlineData("1208 Villa (Paul), médecine générale à Nancy")]
     [InlineData("Mme Fictive, attachée principale, demeurant suppléante")]
