@@ -20,6 +20,8 @@ internal sealed record ProofShown(Guid Id, string Source, string Url, bool Exact
 {
     // Pourquoi cette pièce est rattachée à cette personne, quand ce n'est que probable.
     public string[]? Reasons { get; init; }
+    // La signature du ministre qui compose son cabinet : le texte de la nomination ne le nomme pas.
+    public string? Signature { get; init; }
 }
 
 // State : en cours, terminée, à venir ou fin inconnue. FirstSeen et SeenOn : la première et la dernière date où une pièce dit la fonction exercée.
@@ -28,6 +30,8 @@ internal sealed record EpisodeShown(Guid Id, string Kind, string Title, Referenc
 {
     // Pourquoi l'organisme cité est rattaché à cette fiche, quand ce n'est que probable : souvent son seul nom.
     public string[]? OrganizationReasons { get; init; }
+    // Pourquoi le ministre ou l'élu servi est rattaché à cette fiche, quand ce n'est que probable.
+    public string[]? EmployerReasons { get; init; }
     // Disponibilité, détachement, réintégration, maintien, intérim ou retraite, d'après les actes.
     public string[] Situations { get; init; } = [];
 }
@@ -35,7 +39,7 @@ internal sealed record EpisodeShown(Guid Id, string Kind, string Title, Referenc
 internal sealed record MatchShown(string Source, string Name, string Level, string[] Reasons);
 internal sealed record HomonymShown(Guid Id, string Name, EpisodeShown? Latest);
 internal sealed record PersonShown(Guid Id, string Name, string GivenNames, string FamilyName, string? UsageName, string Level, bool Overridden,
-    MatchShown[] Matches, HomonymShown[] Homonyms, bool Votes, bool Amendments, bool Questions, bool Presences, bool Colleagues,
+    MatchShown[] Matches, HomonymShown[] Homonyms, bool Votes, bool Amendments, bool Questions, bool Speeches, bool Works, bool Presences, bool Colleagues,
     RecusalShown[] Recusals, EpisodeShown[] Episodes);
 // Un sujet dont un ministre s'est écarté par décret. Ended : le décret qui y a mis fin. Repeal : sa pièce.
 internal sealed record RecusalShown(Guid Id, string Title, string Office, string Text, DateShown? Signed, DateShown? End, string? Ended,
