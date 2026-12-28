@@ -12,6 +12,8 @@ internal sealed record OrganizationCard(string Name, string? Kind, string? Siren
     // Plusieurs organismes d'un répertoire portent ce nom.
     internal bool Ambiguous { get; init; }
     internal Organization[] Candidates { get; init; } = [];
+    // Un nom commun : « cabinet », « territoires ».
+    internal bool Common { get; init; }
 
     // Les noms qu'aucune autre source n'identifie : combien le répertoire en rattache.
     internal static Lookup Count(IEnumerable<OrganizationCard> cards)
@@ -96,6 +98,9 @@ internal static class Organizations
         foreach (var (first, second) in Known(overrides.Joined))
             Join([first, second], "décision manuelle", true);
         var names = mentions.Take(cited).Select(m => OrgNames.Read(m.Label) is var name && m.Attributes.TryGetValue(Seat, out var seat) ? name with { Place = name.Place ?? seat.ToLowerInvariant() } : name).ToArray();
+        var common = OrgNames.CommonWords(mentions.Zip(names, (m, name) => (Mention: m, Name: name)).Where(m => m.Mention.Attributes.ContainsKey("ministère")).Select(m => (m.Name, m.Mention.Label)));
+        for (var i = 0; i < cited; i++)
+            names[i] = names[i] with { Common = names[i].Form is null && !Official(mentions[i]) && common.Contains(names[i].Key) };
         // La première autorité est la plus précise : deux services au même SIREN restent deux fiches. Elle a pu renuméroter le même organisme.
         foreach (var same in Enumerable.Range(0, cited).SelectMany(i => mentions[i].Identifiers.TakeWhile(n => n.Authority == mentions[i].Identifiers[0].Authority).Select(n => (Number: n, i))).GroupBy(n => n.Number, n => n.i))
         {
@@ -120,7 +125,7 @@ internal static class Organizations
             if (names[i].Place is null && Territory(mentions[i]) is { Count: > 0 } territory && answers[names[i].Key].ToArray() is { Length: > 1 } homonyms && Distinct(Preferred(homonyms)) > 1
                 && homonyms.Where(a => territory.Any(t => mentions[a].Attributes.GetValueOrDefault(t.Key) == t.Value)).ToArray() is var near && Distinct(near) == 1)
                 names[i] = names[i] with { Place = near.Select(a => mentions[a].Attributes.GetValueOrDefault("departement")).First(d => d is not null) };
-        foreach (var same in Enumerable.Range(0, cited).GroupBy(i => (Key: acronyms.GetValueOrDefault(names[i].Key, names[i].Key), names[i].Place)).Where(g => g.Key.Key.Length > 0)
+        foreach (var same in Enumerable.Range(0, cited).GroupBy(i => (Key: acronyms.GetValueOrDefault(names[i].Key, names[i].Key), names[i].Place, names[i].Common)).Where(g => g.Key.Key.Length > 0)
             .SelectMany(g => g.Where(i => names[i].Form is not null).GroupBy(i => names[i].Form).Count() > 1 ? g.GroupBy(i => names[i].Form).Select(f => f.ToArray()) : [[.. g]]))
         {
             var reason = same.Select(i => Names.Label(mentions[i].Label)).Distinct().Count() == 1 ? "même libellé" : "même nom, écrit autrement";
@@ -141,7 +146,7 @@ internal static class Organizations
                 && identified.GroupBy(g => mentions[g[0]].Kind).All(kind => kind.Count() == 1))
                 Join([.. groups.OrderByDescending(g => Official(mentions[g[0]])).SelectMany(g => g)], reason, false);
             // Un numéro absent du répertoire des communes n'en est pas un : « 75000 » n'est pas Paris.
-            if (identified.All(g => mentions[g[0]].Identifiers[0] is { Authority: "insee:COMM" } number && numbers[number].All(i => i < cited)))
+            if (!same.Any(i => names[i].Common) && identified.All(g => mentions[g[0]].Identifiers[0] is { Authority: "insee:COMM" } number && numbers[number].All(i => i < cited)))
                 Identify([.. same]);
         }
         // Le même numéro sous le même nom. Un numéro qui a changé de nom ne prouve rien.
@@ -224,7 +229,7 @@ internal static class Organizations
             bool Named(int i) => mentions[i].Identifiers is [{ Authority: Registration }, ..] && members.Any(m => Official(mentions[m]));
             return new(shown.Label, shown.Kind, sirens is [var siren] ? siren : null, members.Any(i => Official(mentions[i])),
                 [.. members.Order().Select(i => new OrganizationMember(mentions[i], !mentions[i].Attributes.ContainsKey(Guessed) && !Named(i) && (members.Count == 1 || established[i] || mentions[i].Identifiers.Length > 0),
-                    [.. new[] { Named(i) ? "rattaché par le nom, sans numéro officiel commun" : reasons[i], mentions[i].Attributes.TryGetValue(Guessed, out var origin) ? $"déduit de la {origin}" : null }.OfType<string>()]))]) { Ambiguous = members.Any(ambiguous.ContainsKey), Candidates = [.. members.SelectMany(i => ambiguous.GetValueOrDefault(i, []))] };
+                    [.. new[] { Named(i) ? "rattaché par le nom, sans numéro officiel commun" : reasons[i], mentions[i].Attributes.TryGetValue(Guessed, out var origin) ? $"déduit de la {origin}" : null }.OfType<string>()]))]) { Common = members.All(i => i < cited && names[i].Common), Ambiguous = members.Any(ambiguous.ContainsKey), Candidates = [.. members.SelectMany(i => ambiguous.GetValueOrDefault(i, []))] };
         }
     }
 }

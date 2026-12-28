@@ -35,8 +35,6 @@ internal sealed class Score(Func<string, string, double> frequency, int distinct
     private const string SameCorps = "même corps", SameOrganization = "même organisme";
     private readonly Weights weights = weights ?? new();
 
-    internal static double Probability(double score) => 1 / (1 + Math.Exp(-score));
-
     internal double Total(Candidate a, Candidate b) => Explain(a, b).Sum(c => c.Weight);
 
     // Vide si les deux mentions n'ont aucun nom commun ni proche.

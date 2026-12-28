@@ -13,9 +13,8 @@ internal sealed record OrgName(string Key, string? Form, string? Acronym, string
     internal bool Explains => Acronym is not null && Key.Contains(' ') && OrgNames.IsAcronym(Acronym, Long);
     internal required string Long { get; init; }
 
-    // Deux formes différentes désignent deux organismes : « SCI Durand » n'est pas « SARL Durand ».
-    // Un lieu précisé d'un seul côté ne suffit pas : il y a beaucoup de collèges Jean Moulin.
-    internal bool Allows(OrgName other) => Key == other.Key && Place == other.Place && (Form is null || other.Form is null || Form == other.Form);
+    // Un nom propre prend une majuscule. « Train » ou « cabinet », que les actes écrivent surtout sans majuscule, ne désignent aucun organisme précis.
+    internal bool Common { get; init; }
 }
 
 internal static partial class OrgNames
@@ -62,6 +61,10 @@ internal static partial class OrgNames
         "gie" => nature.StartsWith("62", StringComparison.Ordinal),
         _ => true
     };
+
+    // Un mot tout en capitales ne dit rien.
+    internal static HashSet<string> CommonWords(IEnumerable<(OrgName Name, string Label)> acts) => [.. acts.Where(a => !a.Name.Key.Contains(' ') && a.Label.Any(char.IsLower))
+        .GroupBy(a => a.Name.Key, a => a.Label.Any(char.IsUpper)).Where(g => g.Count(proper => !proper) > g.Count(proper => proper)).Select(g => g.Key)];
 
     // Les sigles que les libellés expliquent eux-mêmes : « Agence française de développement (AFD) ». Un sigle à deux sens n'en a aucun.
     internal static IReadOnlyDictionary<string, string> Acronyms(IEnumerable<OrgName> names) =>
