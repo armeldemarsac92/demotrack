@@ -62,6 +62,7 @@ function Companies({ items }: { items: Company[] }) {
       {items.map((item) => (
         <li key={item.id}>
           <Link className="text-link" href={`/organisations/${item.id}`} prefetch={false}>{item.name}</Link>
+          {item.left && <p><span className="tag">Absent de la dernière édition</span> Vu pour la dernière fois au registre le {showDay(item.left)}. Aucune pièce ne dit quand le lien a pris fin.</p>}
           <p className="note">{item.since && `Depuis le ${showDay(item.since)}. `}{item.declared && `Déclaré le ${showDay(item.declared)}.`}</p>
           <p className="proof-links"><FileText size={15} aria-hidden="true" /><Proofs ids={[item.proof]} about={item.name} /></p>
         </li>
@@ -217,7 +218,7 @@ export default async function OrganizationPage(props: Props) {
             {formerParents.length > 0 && <><h2>Auparavant rattaché à</h2><Links items={formerParents} own={id} /></>}
             {formerChildren.length > 0 && <><h2>Anciens services ({formerChildren.length})</h2><Links items={formerChildren} own={id} /></>}
             {group && group.parents.length > 0 && <><h2>{group.parents[0].head ? "Tête du groupe" : "Société mère"}</h2><Companies items={group.parents} /></>}
-            {group && group.children.length > 0 && <><h2>Filiales connues ici ({group.children.length})</h2><Companies items={group.children} /></>}
+            {group && group.children.length > 0 && <><h2>Filiales connues ici ({group.children.filter((child) => !child.left).length})</h2><Companies items={group.children} /></>}
             {organization.sameLegalUnit.length > 0 && <><h2>Même personne morale</h2><Links items={organization.sameLegalUnit} own={id} /></>}
             {names.length > 0 && <><h2>Autres écritures</h2><ul className="hierarchy">{names.map((other) => <li key={other}>{other}</li>)}</ul></>}
           </aside>

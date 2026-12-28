@@ -72,6 +72,17 @@ public sealed class SchemaTests
         Assert.Empty(files.SelectMany(file => ForbiddenReferences(File.ReadAllText(file)).Select(found => $"{Path.GetFileName(file)} : {found}")));
     }
 
+    [Fact]
+    public void TheLinksNeverNameASource()
+    {
+        // Les classes qui lisent une source, prises dans leur dossier : une source nouvelle est refusée sans toucher à ce test.
+        var readers = Directory.GetFiles(Path.Combine(Root(), "backend", "Core", "Sources"), "*.cs").SelectMany(f => Regex.Matches(File.ReadAllText(f), @"\b(?:class|record|enum|struct)\s+([A-Z]\w+)")).Select(m => m.Groups[1].Value).ToHashSet();
+        Assert.Contains("Groupes", readers);
+        var code = File.ReadAllText(Path.Combine(Root(), "backend", "Core", "Build", "Edges.cs"));
+        Assert.DoesNotContain("Sources", code, StringComparison.Ordinal);
+        Assert.DoesNotContain(Regex.Matches(code, @"\b([A-Z]\w+)\."), m => readers.Contains(m.Groups[1].Value));
+    }
+
     [Theory]
     [InlineData("using Demotrack.Canonical;", true)]
     [InlineData("using Demotrack.Canonical.Ingestion;", true)]
