@@ -48,6 +48,22 @@ public sealed class SchemaTests
             """));
     }
 
+    // Sans index, relire 8 593 fichiers parcourait cinq tables entières à chaque fois : sept heures.
+    [Theory]
+    [InlineData("person_mention")]
+    [InlineData("org_mention")]
+    [InlineData("claim")]
+    [InlineData("activity")]
+    [InlineData("participation")]
+    public async Task TheRowsOfADocumentAreFoundWithoutReadingTheWholeTable(string table)
+    {
+        await using var database = await CoreDatabase.CreateAsync();
+        await using var db = await database.Source.OpenConnectionAsync();
+        // Une table vide se parcourt toujours : l'index n'est choisi que si le parcours complet est écarté.
+        var plan = await db.QueryAsync<string>($"SET enable_seqscan = off; EXPLAIN DELETE FROM core.{table} WHERE document_id = '00000000-0000-0000-0000-000000000000'");
+        Assert.Contains($"{table}_document", string.Join('\n', plan), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void TheCoreNeverRefersToTheOldEngine()
     {
