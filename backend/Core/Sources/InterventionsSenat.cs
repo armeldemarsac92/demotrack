@@ -27,7 +27,7 @@ internal sealed class InterventionsSenat : Source
     internal override string License => "Licence ouverte du Sénat (data.senat.fr/licence) · Sénat";
     internal override TimeSpan Every => TimeSpan.FromDays(7);
     internal override TimeSpan Pause => TimeSpan.FromMilliseconds(500);
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 2;
 
     internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
     {
