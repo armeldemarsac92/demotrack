@@ -91,7 +91,7 @@ public sealed class GroupesTests
         Assert.Equal(["Mere Fictive|2026-12-08"], await ShownAsync("Fille Trois", g => g.Parents));
 
         // Une édition lue dont le calcul n'est pas encore en ligne ne change rien aux fiches.
-        await DeliverAsync("Fille Quatre;Autre Mere\nFille Cinq;Mere Neuve", 22, build: false);
+        await DeliverAsync("Fille Quatre;Autre Mere\nFille Six;Mere Neuve", 22, build: false);
         Assert.Equal(["Autre Mere|"], await ShownAsync("Fille Quatre", g => g.Parents));
 
         async Task DeliverAsync(string content, int day, bool build = true)
