@@ -34,6 +34,8 @@ internal sealed record EpisodeShown(Guid Id, string Kind, string Title, Referenc
     public string[]? EmployerReasons { get; init; }
     // Disponibilité, détachement, réintégration, maintien, intérim ou retraite, d'après les actes. « Annoncée » : aucun décret relié.
     public string[] Situations { get; init; } = [];
+    // Le début que donne un acte officiel, quand il contredit une date seulement déclarée.
+    public DateShown? Overruled { get; init; }
 }
 
 internal sealed record MatchShown(string Source, string Name, string Level, string[] Reasons);
