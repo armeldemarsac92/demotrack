@@ -14,9 +14,6 @@ internal sealed record Appointments(int Expected, int Found, IReadOnlyDictionary
     // Chaque numéro compte autant : une seule longue liste ne décide pas du résultat.
     internal double Mean => ByIssue.Values.Average();
 
-    internal static string? Read(IConfiguration configuration) =>
-        (configuration["Demotrack:Appointments"] ?? "tests/golden/nominations.csv") is var path && File.Exists(path) ? File.ReadAllText(path) : null;
-
     // Une ligne : numéro;article;personne;mesure;fonction;lien. La première porte les titres.
     internal static Appointment[] Parse(string text) => [.. text.Split('\n', StringSplitOptions.RemoveEmptyEntries).Skip(1)
         .Select(line => line.TrimEnd('\r').Split(';')).Select(c => new Appointment(c[0], c[1], c[2], c[3] == "fin", c[4]))];

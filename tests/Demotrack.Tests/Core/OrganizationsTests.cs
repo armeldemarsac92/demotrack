@@ -42,6 +42,17 @@ public sealed class OrganizationsTests
         Assert.Single(Build(Of("Office national des forêts", "AGR"), Of("Office national des forêts", "DEV"), Mention("Office national des forêts", "service", ("dila", "a"))));
     }
 
+    // « L'arme du train » n'est pas la société LE TRAIN, mais « La Poste » écrite une fois sans majuscule reste La Poste.
+    [Fact]
+    public void AWordTheActsWriteWithoutACapitalNamesNoCompany()
+    {
+        static Organization Act(string label) => Mention(label) with { Attributes = new Dictionary<string, string> { ["ministère"] = "ARM" } };
+        var cards = Build(Mention("LE TRAIN", null, ("siren", "881964241")), Act("train"), Act("TRAIN"), Mention("Spl des territoires"), Act("territoires"),
+            Mention("LA POSTE", null, ("siren", "356000000")), Act("La Poste"), Act("la Poste"), Act("poste"));
+        Assert.Equal(["LA POSTE 4 False", "LE TRAIN 1 False", "Spl des territoires 1 False", "TRAIN 2 True", "territoires 1 True"],
+            cards.Select(c => $"{c.Name} {c.Members.Length} {c.Common}").Order(StringComparer.Ordinal));
+    }
+
     [Theory]
     [InlineData("SDIS 01", "SDIS 02", 2)]
     [InlineData("Commission mixte paritaire : loi de finances pour 2025", "Commission mixte paritaire : loi de finances pour 2026", 2)]

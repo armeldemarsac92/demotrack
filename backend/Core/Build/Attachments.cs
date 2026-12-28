@@ -12,9 +12,6 @@ internal sealed partial record Attachments(int Cases, int Answered, int Unsure, 
 {
     internal const double Threshold = 0.95;
 
-    internal static string? Read(IConfiguration configuration) =>
-        (configuration["Demotrack:Attachments"] ?? "tests/golden/rattachements-organismes.md") is var path && File.Exists(path) ? File.ReadAllText(path) : null;
-
     internal static CheckedAttachment[] Parse(string text) => [.. text.Split("\n## Rattachement ").Skip(1).Select(part =>
     {
         var keys = Keys().Match(part).Groups;
