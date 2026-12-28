@@ -109,7 +109,7 @@ export type Meetings = {
   items: {
     id: string; subject: string; date: PartialDate | null; service: string; place: string | null; guests: Reference[]; others: string[];
     hosts: { id: string; name: string; office: string | null }[]; doubts: Doubt[];
-    hour: string | null; before: { id: string; subject: string; seen: string }[]; left: string | null;
+    hour: string | null; before: { id: string; subject: string; seen: string }[]; left: string | null; kind: string; until: PartialDate | null;
   }[];
 };
 export type Lobbies = {
