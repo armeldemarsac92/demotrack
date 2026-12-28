@@ -1,8 +1,10 @@
 using System.IO.Compression;
 using System.Text.Json;
+using Dapper;
 using Demotrack.Core.Build;
 using Demotrack.Core.Collect;
 using Demotrack.Core.Reading;
+using Npgsql;
 
 namespace Demotrack.Core.Sources;
 
@@ -17,6 +19,13 @@ internal sealed class Associations : Source
     internal override string License => "Licence ouverte · Répertoire national des associations, ministère de l'Intérieur";
     internal override TimeSpan Every => TimeSpan.FromDays(7);
     internal override int ReaderVersion => 2;
+    // Combien d'associations sont citées comme employeur ou comme cliente, et combien ont un numéro RNA ou SIREN.
+    internal static Task<(long Cited, long Numbered)> CountAsync(NpgsqlConnection db, string schema, CancellationToken token) => db.QuerySingleAsync<(long, long)>(new CommandDefinition($"""
+        SELECT count(*), count(*) FILTER (WHERE o.siren IS NOT NULL OR EXISTS (SELECT FROM {schema}.org_member k JOIN core.org_mention m ON m.id = k.mention_id WHERE k.org_id = o.id AND m.source = 'associations'))
+        FROM {schema}.org o WHERE o.sector = 'associatif' AND (EXISTS (SELECT FROM {schema}.episode e WHERE e.org_id = o.id AND e.kind IN ('activité professionnelle', 'conseil', 'direction'))
+            OR EXISTS (SELECT FROM {schema}.org_member k JOIN core.participation t ON t.org_id = k.mention_id WHERE k.org_id = o.id AND t.role = '{Lobbying.Client}'))
+        """, commandTimeout: 0, cancellationToken: token));
+
     internal override string Keeping => $"SELECT DISTINCT label FROM core.org_mention WHERE {Organizations.Unidentified}";
 
     internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)

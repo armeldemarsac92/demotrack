@@ -6,41 +6,96 @@ using Demotrack.Core.Reading;
 
 namespace Demotrack.Core.Sources;
 
-// Les rapports et les propositions de résolution du Parlement européen depuis 2019. Leur titre dit sur quoi porte un vote.
-internal sealed class TextesEuropeens : Source
+// Les rapports et les propositions de résolution du Parlement européen depuis 2019, les avis de ses commissions, et qui les a portés. Leur titre dit sur quoi porte un vote.
+// Les listes d'amendements sont relevées ici ; leur contenu est lu par AmendementsEuropeens.
+internal sealed partial class TextesEuropeens : Source
 {
     internal const string Kind = "texte européen";
-    // Le Parlement refuse les adresses trop longues.
-    private const int AtOnce = 50;
+    internal const string Rapporteur = "rapporteur au Parlement européen", Opinion = "rapporteur pour avis", Mover = "auteur de la proposition de résolution";
+    // Le Parlement refuse une adresse trop longue : le numéro d'une liste d'amendements l'est plus que celui d'un texte.
+    private const int AtOnce = 50, ListsAtOnce = 20;
 
     internal override string Name => "parlement-europeen-textes";
     internal override string License => "CC BY 4.0 · Parlement européen";
     internal override TimeSpan Every => TimeSpan.FromDays(7);
     internal override TimeSpan Pause => TimeSpan.FromSeconds(1);
-    internal override int ReaderVersion => 1;
+    internal override string Keeping => VotesEuropeens.Members;
+    // Pas de LLM ici : les fichiers ne sont relus que si la liste des élus change.
+    internal override bool Asks => true;
+    internal override int ReaderVersion => 2;
 
     internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
     {
         var files = new List<RemoteFile>();
         await foreach (var (year, documents) in VotesEuropeens.YearsAsync(client, "plenary-documents", "identifier", token))
-            files.AddRange(documents.Select(d => Text(d, "identifier")).OfType<string>().Where(id => !id.StartsWith('Q')).Order(StringComparer.Ordinal).Chunk(AtOnce)
-                .Select((ids, i) => new RemoteFile($"textes-{year}-{i + 1}", $"{VotesEuropeens.Api}plenary-documents/{string.Join(',', ids)}{VotesEuropeens.Format}&language=fr", Archived: ids.Length == AtOnce)));
+            files.AddRange(Files($"textes-{year}", "plenary-documents", documents.Select(d => Text(d, "identifier")).OfType<string>().Where(id => !id.StartsWith('Q')).Order(StringComparer.Ordinal), AtOnce));
+        files.AddRange(Files("avis", "committee-documents", (await NumbersAsync("committee-documents", "limit=20000")).Where(id => id.Contains("-AD-")).OrderBy(Paper), AtOnce));
+        var lists = await NumbersAsync("documents", "limit=100000&work-type=AMENDMENT_LIST");
+        files.AddRange(Files("listes-commissions", "documents", lists.Where(id => Committee().IsMatch(id)).OrderBy(Paper), ListsAtOnce));
+        foreach (var year in lists.Select(id => (Id: id, Filed: Plenary().Match(id))).Where(l => l.Filed.Success).GroupBy(l => l.Filed.Groups[1].Value).OrderBy(g => g.Key, StringComparer.Ordinal))
+            files.AddRange(Files($"listes-{year.Key}", "documents", year.Select(l => l.Id).Order(StringComparer.Ordinal), ListsAtOnce));
         return files;
+
+        async Task<string[]> NumbersAsync(string path, string query)
+        {
+            using var json = JsonDocument.Parse(await client.GetStringAsync($"{VotesEuropeens.Api}{path}{VotesEuropeens.Format}&offset=0&{query}", token));
+            return [.. Items(json.RootElement, "data").Select(d => Text(d.Item, "identifier")).OfType<string>()];
+        }
+
+        // « ENVI-AM-776926 » : le numéro de document croît avec le temps.
+        static int Paper(string id) => int.TryParse(id[(id.LastIndexOf('-') + 1)..], out var number) ? number : 0;
+        static IEnumerable<RemoteFile> Files(string name, string path, IEnumerable<string> ids, int size) => ids.Chunk(size)
+            .Select((part, i) => new RemoteFile($"{name}-{i + 1}", $"{VotesEuropeens.Api}{path}/{string.Join(',', part)}{VotesEuropeens.Format}&language=fr", Archived: part.Length == size));
     }
 
     internal override IEnumerable<Row> Read(Stream content, Edition edition)
     {
         using var json = JsonDocument.Parse(content);
+        var members = new VotesEuropeens.Mentions(edition.Kept);
         foreach (var (document, i) in Items(json.RootElement, "data"))
         {
             var place = $"$.data[{i}]";
             var title = document.TryGetProperty("title_dcterms", out var titles) ? Text(titles, "fr") : null;
+            var type = VotesEuropeens.Last(Text(document, "work_type"));
+            if (type == "AMENDMENT_LIST")
+            {
+                yield return Listed(document, place, title);
+                continue;
+            }
             // Une proposition commune n'a pas de numéro usuel dans ce fichier : « RC-9-2023-0123 » se cite « RC-B9-0123/2023 ».
-            var number = Text(document, "label") ?? (Text(document, "identifier")?.Split('-') is ["RC", var term, var year, var order] ? $"RC-B{term}-{order}/{year}" : null);
-            yield return number is not { } label || title is null ? new Rejection(place, place, "texte sans numéro ou sans titre français")
-                : new Activity(label, place, $"{label}. {title}", Kind, title) { Starts = SourceDate.Parse(Text(document, "document_date")), Details = Attributes(("numéro", label)) };
+            var id = Text(document, "identifier");
+            var number = Text(document, "label") ?? (id?.Split('-') is ["RC", var term, var year, var order] ? $"RC-B{term}-{order}/{year}" : null);
+            if (number is not { } label || title is null)
+            {
+                yield return new Rejection(place, place, "texte sans numéro ou sans titre français");
+                continue;
+            }
+            var activity = new Activity(label, place, $"{label}. {title}", Kind, title)
+            {
+                Starts = SourceDate.Parse(Text(document, "document_date")), Details = Attributes(("numéro", label), ("page", id is null ? null : VotesEuropeens.Page(id)))
+            };
+            yield return activity;
+            var role = type switch { "REPORT_PLENARY" => Rapporteur, "OPINION_PARLIAMENTARY_COMMITTEE" => Opinion, _ => Mover };
+            foreach (var row in members.Taking(VotesEuropeens.Authors(document), activity, place, role))
+                yield return row;
         }
     }
+
+    private static Row Listed(JsonElement list, string place, string? title)
+    {
+        var id = VotesEuropeens.Last(Text(list, "id"))!;
+        var file = Items(list, "is_realized_by").SelectMany(e => Items(e.Item, "is_embodied_by")).Select(m => Text(m.Item, "is_exemplified_by")).FirstOrDefault(f => f?.EndsWith("_fr.docx", StringComparison.Ordinal) is true);
+        if (file is null)
+            return new Rejection(id, place, "liste d'amendements sans document français");
+        var url = "https://data.europarl.europa.eu/" + file;
+        return new Activity(id, place, title ?? id, AmendementsEuropeens.List, title ?? id) { Details = Attributes((AmendementsEuropeens.File, url), ("page", Path.ChangeExtension(url, ".pdf"))) };
+    }
+
+    // Les textes déposés avant juillet 2019 sont de la législature précédente.
+    [GeneratedRegex(@"^(?:A|B|RC)-(?:9|\d\d)-(\d{4})-\d+-AM-")]
+    private static partial Regex Plenary();
+    [GeneratedRegex(@"^[A-Z0-9]+-AM-\d+$")]
+    private static partial Regex Committee();
 }
 
 // Les séances plénières du Parlement européen : présents, excusés et votes par appel nominal depuis janvier 2019.
@@ -61,9 +116,12 @@ internal sealed partial class VotesEuropeens : Source
     internal override TimeSpan Pause => TimeSpan.FromSeconds(1);
     internal override int ReaderVersion => 2;
 
-    // Les numéros des élus de France, et le titre de chaque texte voté.
+    // Les numéros des élus de France.
+    internal const string Members = "SELECT i->>'value' FROM core.person_mention m, jsonb_array_elements(m.identifiers) i WHERE m.source = 'parlement-europeen' AND i->>'authority' = 'europarl'";
+
+    // Et le titre de chaque texte voté.
     internal override string Keeping => $"""
-        SELECT i->>'value' FROM core.person_mention m, jsonb_array_elements(m.identifiers) i WHERE m.source = 'parlement-europeen' AND i->>'authority' = 'europarl'
+        {Members}
         UNION SELECT record_key || '|' || title FROM core.activity WHERE kind = '{TextesEuropeens.Kind}'
         """;
 
@@ -72,8 +130,13 @@ internal sealed partial class VotesEuropeens : Source
     {
         for (var year = First; year <= DateTime.UtcNow.Year; year++)
         {
-            if (await client.GetStringAsync($"{Api}{path}{Format}&year={year}&offset=0&limit=5000", token) is not { Length: > 0 } text)
-                continue;
+            var text = await client.GetStringAsync($"{Api}{path}{Format}&year={year}&offset=0&limit=20000", token);
+            // Rien encore en début d'année. Pour une année passée, c'est une panne : la passer sous silence perdrait l'année.
+            if (text.Length == 0)
+                if (year == DateTime.UtcNow.Year)
+                    continue;
+                else
+                    throw new InvalidDataException($"{path} : réponse vide pour {year}.");
             using var json = JsonDocument.Parse(text);
             if (Items(json.RootElement, "data").Select(i => i.Item).Where(i => Text(i, id)?.Contains($"-{year}-", StringComparison.Ordinal) is true).ToArray() is { Length: > 0 } items)
                 yield return (year, items);
@@ -181,7 +244,38 @@ internal sealed partial class VotesEuropeens : Source
     // En 2019, le jour d'une séance est écrit dans un autre champ, avec l'heure.
     private static string? Day(JsonElement item) => Text(item, "activity_date") ?? (item.TryGetProperty("eli-dl:activity_date", out var date) && Text(date, "@value") is { Length: >= 10 } value ? value[..10] : null);
 
-    private static string? Last(string? path) => path?[(path.LastIndexOf('/') + 1)..];
+    internal static string? Last(string? path) => path?[(path.LastIndexOf('/') + 1)..];
+
+    internal static string Page(string id) => $"https://www.europarl.europa.eu/doceo/document/{id}_FR.html";
+
+    // Le rôle est une valeur ou une liste, selon les années.
+    internal static string[] Roles(JsonElement participation) => [.. Strings(participation, "participation_role").Append(Text(participation, "participation_role") ?? "").Select(r => Last(r)!)];
+
+    // Qui a porté un texte. Un rapporteur fictif suit le texte pour son groupe, il ne l'écrit pas.
+    internal static string[] Authors(JsonElement work) =>
+        [.. Strings(work, "creator").Concat(Items(work, "workHadParticipation").Where(p => !Roles(p.Item).Any(r => r.Contains("SHADOW"))).SelectMany(p => Strings(p.Item, "had_participant_person")))
+            .Where(p => p.StartsWith("person/", StringComparison.Ordinal)).Select(p => Last(p)!).Distinct()];
+
+    // Les élus gardés d'un fichier : une mention sans nom, reliée par son numéro, puis ce à quoi elle prend part.
+    internal sealed class Mentions(IEnumerable<string> kept)
+    {
+        private readonly HashSet<string> _kept = [.. kept];
+        private readonly Dictionary<string, PersonMention> _seen = new(StringComparer.Ordinal);
+
+        // Written : le nom que porte la pièce, quand elle ne donne pas le numéro de l'élu.
+        internal IEnumerable<Row> Taking(IEnumerable<string> numbers, Activity activity, string place, string role, string? written = null)
+        {
+            foreach (var number in numbers.Where(_kept.Contains))
+            {
+                if (!_seen.TryGetValue(number, out var member))
+                {
+                    _seen.Add(number, member = new(number, place, written ?? number, "", "", "") { Identifiers = [new("europarl", number)] });
+                    yield return member;
+                }
+                yield return new Participation($"{activity.Key}:{number}", place, $"{written ?? $"Eurodéputé n° {number}"} : {role}", activity, role) { Person = member };
+            }
+        }
+    }
 
     [GeneratedRegex(@"\b(?:RC-)?[A-Z]\d+-\d{4}/\d{4}\b")]
     private static partial Regex Reference();

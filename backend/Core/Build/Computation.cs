@@ -135,7 +135,7 @@ internal sealed class Computation(NpgsqlConnection db, NpgsqlTransaction transac
         bool Known(Guid? mention) => mention is not { } id || orgs.ContainsKey(id);
     }
 
-    // Laisse dans la table « replaced » les versions remplacées : la publication les retire.
+    // Laisse dans la table « replaced » les versions remplacées : la publication les retire, sauf si la source les garde. Aucune ne crée de lien.
     internal async Task ActivitiesAsync(long id)
     {
         // Sans statistiques sur les rattachements, PostgreSQL met des minutes au lieu de secondes.
@@ -144,9 +144,9 @@ internal sealed class Computation(NpgsqlConnection db, NpgsqlTransaction transac
         // Entre deux fichiers encore en vigueur, l'emporte le dernier dans l'ordre des noms : l'année 2026 après 2024.
         await RunAsync($"""
             DROP TABLE IF EXISTS pg_temp.replaced;
-            CREATE TEMP TABLE replaced AS SELECT id FROM (
-                SELECT a.id, row_number() OVER (PARTITION BY a.source, a.record_key
-                    ORDER BY CASE WHEN d.latest THEN 'infinity' ELSE a.last_seen END DESC, d.external_id DESC, a.since_build DESC, a.id) AS rank
+            CREATE TEMP TABLE replaced AS SELECT id, kept FROM (
+                SELECT a.id, a.details->>'{Activity.Versions}' IS NOT NULL AS kept, row_number() OVER (PARTITION BY a.source, a.record_key
+                    ORDER BY CASE WHEN d.latest THEN 'infinity' ELSE a.last_seen END DESC, d.external_id DESC, a.last_seen DESC, a.since_build DESC, a.id) AS rank
                 FROM (SELECT source, record_key FROM core.activity GROUP BY 1, 2 HAVING count(*) > 1) twice
                 JOIN core.activity a USING (source, record_key)
                 JOIN (SELECT id, external_id, published_on IS NOT DISTINCT FROM max(published_on) OVER (PARTITION BY source, external_id) AS latest FROM core.document) d

@@ -21,7 +21,7 @@ internal sealed class FakeWeb : HttpMessageHandler
         return Pages.TryGetValue(url, out var body)
             ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) }
             : Files.TryGetValue(url, out var bytes) ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) }
-            : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            : new HttpResponseMessage(url.EndsWith("/introuvable", StringComparison.Ordinal) ? HttpStatusCode.NotFound : HttpStatusCode.ServiceUnavailable);
     }
 }
 

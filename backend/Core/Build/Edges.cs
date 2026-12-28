@@ -76,6 +76,9 @@ internal static class Edges
             GROUP BY kind, from_kind, from_id, to_kind, to_id) g JOIN core.activity a ON a.id = g.latest;
         """;
 
+    // D'un conseiller ou d'un collaborateur vers l'élu ou le ministre qu'il sert.
+    internal const string WorksFor = "travaille pour";
+
     // org : la fiche de chaque mention d'organisme. siren : la fiche de ce numéro, si une seule le porte.
     internal static Edge[] Build(IEnumerable<(Fact Fact, Guid Card)> renamings, IEnumerable<Episode> episodes, IEnumerable<Fact> facts,
         Func<Guid, Guid> org, Func<string, Guid?> siren)
@@ -86,7 +89,7 @@ internal static class Edges
         return
         [
             .. held.Where(e => e.Org is not null).Select(e => Of(e, e.Kind, false, e.Org!.Value)),
-            .. held.Where(e => e.Other is { } other && other != e.Person).Select(e => Of(e, "travaille pour", true, e.Other!.Value)),
+            .. held.Where(e => e.Other is { } other && other != e.Person).Select(e => Of(e, WorksFor, true, e.Other!.Value)),
             // Un ancien nom relie une fiche à elle-même : il se publie, se prouve et se retire comme les autres liens.
             .. renamings.Select(r => new Edge(Ids.From("lien", r.Fact.Id.ToString(), r.Card.ToString()), r.Fact.Kind, false, r.Card, false, r.Card, r.Fact.Title,
                 r.Fact.StartsOn, r.Fact.EndsOn, null, r.Fact, [])),
@@ -110,10 +113,10 @@ internal static class Edges
             var (known, first) = (new HashSet<int>(), true);
             foreach (var (f, from, to) in same.OrderByDescending(f => f.Fact.LastSeen).ThenBy(f => f.Fact.Id))
             {
-                // Un fait daté sans fin, comme une succession, ne vaut que pour son année.
+                // Un fait daté sans fin, comme une succession, ne vaut que pour son année. Un groupe dure tant que le registre le dit.
                 // Un décret sans date d'effet vaut pour l'année où il paraît, pas pour celle de l'archive qui le contient.
                 var on = f.StartsOn ?? SourceDate.Parse(f.Attributes.GetValueOrDefault("publié_le"))?.Value;
-                var years = Years(on, f.EndsOn, f.FirstSeen, f.LastSeen, on is not null).Where(known.Add).ToArray();
+                var years = Years(on, f.EndsOn, f.FirstSeen, f.LastSeen, on is not null && f.Kind != Claim.Grouping).Where(known.Add).ToArray();
                 string[] act = f.Attributes.GetValueOrDefault("texte") is { } text ? [text] : [];
                 var id = first ? Ids.From(["lien", f.Kind, from.ToString(), to.ToString(), .. act]) : Ids.From("lien", f.Id.ToString(), from.ToString(), to.ToString());
                 if (first || years.Length > 0)

@@ -12,7 +12,7 @@ import { Clients, LobbyMeans, LobbyRows, LobbyYears } from "@/components/lobbyin
 import { History, successors } from "@/components/history";
 import { MeetingsSection } from "@/components/meetings";
 import { ReportError } from "@/components/report";
-import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Doubt, type Link as ProvenLink, type Contracts, type Lobbies, type Authority, type Organization, type Reference, type Succession, type Accounts, type Brussels, type Meetings } from "@/lib/core";
+import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Doubt, type Link as ProvenLink, type Contracts, type Lobbies, type Authority, type Organization, type Reference, type Succession, type Accounts, type Brussels, type Meetings, type Company, type Group } from "@/lib/core";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string | string[] }> };
 
@@ -56,6 +56,22 @@ function Links({ items, own }: { items: (Reference | ProvenLink | FormerLink | S
   </>);
 }
 
+// La société mère ou les filiales, d’après la déclaration de chaque filiale.
+function Companies({ items }: { items: Company[] }) {
+  return (
+    <ul className="hierarchy">
+      {items.map((item) => (
+        <li key={item.id}>
+          <Link className="text-link" href={`/organisations/${item.id}`} prefetch={false}>{item.name}</Link>
+          {item.left && <p><span className="tag">Absent de la dernière édition</span> Vu pour la dernière fois au registre le {showDay(item.left)}. Aucune pièce ne dit quand le lien a pris fin.</p>}
+          <p className="note">{item.since && `Depuis le ${showDay(item.since)}. `}{item.declared && `Déclaré le ${showDay(item.declared)}.`}</p>
+          <p className="proof-links"><FileText size={15} aria-hidden="true" /><Proofs ids={[item.proof]} about={item.name} /></p>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 // Ce que disent les décrets d’attributions, du plus récent au plus ancien.
 function Authorities({ items, own }: { items: Authority[]; own: string }) {
   return (<>
@@ -91,10 +107,11 @@ async function currentOf(organization: Organization) {
 export default async function OrganizationPage(props: Props) {
   const { organization, page } = await read(props);
   const { id, name, kind, siren, association, parents, children, formerChildren, under, over, listed, episodes, total } = organization;
-  const [declared, served, awarded, won, accounts, brussels, meetings, hearings] = page === 1 ? await Promise.all([
+  const [declared, served, awarded, won, accounts, brussels, meetings, hearings, diaries, group] = page === 1 ? await Promise.all([
     readCore<Lobbies>(`organismes/${id}/lobbying?limite=3`), readCore<Lobbies>(`organismes/${id}/lobbying?role=client&limite=3`),
     readCore<Contracts>(`organismes/${id}/marches?limite=3`), readCore<Contracts>(`organismes/${id}/marches?role=titulaire&limite=3`),
-    readCore<Accounts>(`organismes/${id}/comptes`), readCore<Brussels>(`organismes/${id}/registre-europeen`), readCore<Meetings>(`organismes/${id}/rencontres?limite=3`), readCore<Meetings>(`organismes/${id}/auditions?limite=3`),
+    readCore<Accounts>(`organismes/${id}/comptes`), readCore<Brussels>(`organismes/${id}/registre-europeen`), readCore<Meetings>(`organismes/${id}/rencontres?limite=3`), readCore<Meetings>(`organismes/${id}/auditions?limite=3`), readCore<Meetings>(`organismes/${id}/agendas?limite=3`),
+    readCore<Group>(`organismes/${id}/groupe`),
   ]) : [];
   const today = await currentOf(organization);
   const current = episodes.filter(isActive);
@@ -180,6 +197,7 @@ export default async function OrganizationPage(props: Props) {
           {brussels && <BrusselsSection brussels={brussels} />}
           {hearings && <MeetingsSection meetings={hearings} kind="organismes" id={id} nature="auditions" />}
           {meetings && <MeetingsSection meetings={meetings} kind="organismes" id={id} nature="rencontres" />}
+          {diaries && <MeetingsSection meetings={diaries} kind="organismes" id={id} nature="agendas" />}
           {awarded && won && awarded.awarded + won.won > 0 && (
             <section className="profile-section" aria-labelledby="marches">
               <h2 id="marches">Marchés publics</h2>
@@ -210,13 +228,15 @@ export default async function OrganizationPage(props: Props) {
         <p><Link className="text-link" href={`/chemin?de=${id}`} prefetch={false}>Trouver le chemin vers une autre fiche</Link></p>
           <ReportError path={`/organisations/${id}`} />
         </div>
-        {(parents.length + children.length + formerChildren.length + under.length + over.length > 0 || names.length > 0 || organization.sameLegalUnit.length > 0) && (
+        {(parents.length + children.length + formerChildren.length + under.length + over.length > 0 || names.length > 0 || organization.sameLegalUnit.length > 0 || (group && group.parents.length + group.children.length > 0)) && (
           <aside className="profile-sidebar" aria-label="Organisation">
             {parents.length > 0 && <><h2>Rattaché à</h2><Links items={parents} own={id} /></>}
             {children.length > 0 && <><h2>Services rattachés ({children.length})</h2><Links items={children} own={id} /></>}
             {under.length > 0 && <><h2>Sous l’autorité de</h2><Authorities items={under} own={id} /></>}
             {over.length > 0 && <><h2>Administrations sous son autorité ({over.length})</h2><Authorities items={over} own={id} /></>}
             {formerChildren.length > 0 && <><h2>Anciens services ({formerChildren.length})</h2><Links items={formerChildren} own={id} /></>}
+            {group && group.parents.length > 0 && <><h2>{group.parents[0].head ? "Tête du groupe" : "Société mère"}</h2><Companies items={group.parents} /></>}
+            {group && group.children.length > 0 && <><h2>Filiales connues ici ({group.children.filter((child) => !child.left).length})</h2><Companies items={group.children} /></>}
             {organization.sameLegalUnit.length > 0 && <><h2>Même personne morale</h2><Links items={organization.sameLegalUnit} own={id} /></>}
             {names.length > 0 && <><h2>Autres écritures</h2><ul className="hierarchy">{names.map((other) => <li key={other}>{other}</li>)}</ul></>}
           </aside>

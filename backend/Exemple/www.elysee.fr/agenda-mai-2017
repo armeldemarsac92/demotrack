@@ -1,0 +1,44 @@
+<main>
+<section>
+<div class="banner--table bg-white is-open" id="d-170514">
+ <ul class="list-table">
+ <li>
+ <div class="list-table__content">
+ <div class="list-table__details">
+ <span class="list-table__hour">10h00</span>
+ </div>
+ <div class="m-b-n">Passation de pouvoir et cérémonie d&#039;investiture</div>
+ </div>
+ <ul class="list-table__links">
+ <li>
+ <a href="https://www.elysee.fr/emmanuel-macron/2017/05/15/discours-d-investiture-du-president-de-la-republique">
+ Discours d&#039;investiture du président de la République
+ </a>
+ </li>
+ <li>
+ <a href="https://www.elysee.fr/emmanuel-macron/2017/05/15/ceremonie-d-installation-a-l-elysee">
+ Cérémonie d&#039;installation à l&#039;Elysée
+ </a>
+ </li>
+ </ul>
+ </li>
+ <li>
+ <div class="list-table__content">
+ <div class="list-table__details">
+ <span class="list-table__hour">12h00</span>
+ </div>
+ <div class="m-b-n">Cérémonie à l&#039;hôtel de Ville de Paris</div>
+ </div>
+ <ul class="list-table__links">
+ <li>
+ <a href="https://www.elysee.fr/emmanuel-macron/2017/05/15/ceremonie-a-l-hotel-de-ville-de-paris">
+ Cérémonie à l&#039;hôtel de Ville de Paris
+ </a>
+ </li>
+ </ul>
+ </li>
+ </ul>
+ </div>
+ </div>
+ </section>
+</main>

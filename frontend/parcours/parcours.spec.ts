@@ -426,7 +426,34 @@ test("voir comment une eurodéputée a voté, le compte de tous les votants, et 
   await fitsTheScreen(page);
   await page.goBack();
   await page.getByRole("link", { name: "Présences" }).click();
-  await expect(page.getByText("1 présent, 0 excusé, 0 absent")).toBeVisible();
+  await expect(page.getByText("2 présent, 0 excusé, 0 absent")).toBeVisible();
+});
+
+test("ce qu'une eurodéputée a porté : rapports, interventions et question", async ({ page }) => {
+  await search(page, "loiseau", /Nathalie LOISEAU/i);
+  const tabs = page.getByRole("navigation", { name: "Rubriques de la fiche" });
+  await tabs.getByRole("link", { name: "Travaux au Parlement européen" }).click();
+  await expect(page.getByRole("link", { name: "Rapports (1)" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("link", { name: /relations politiques entre l’Union européenne et la Syrie/ }).first()).toHaveAttribute("href", "https://www.europarl.europa.eu/doceo/document/A-10-2026-0278_FR.html");
+  await fitsTheScreen(page);
+  await page.getByRole("link", { name: "Interventions (3)" }).click();
+  await expect(page.getByRole("link", { name: /Escalade des frappes russes/ }).first()).toHaveAttribute("href", /CRE-10-2026-10-20-INT-2-00\d\d-0000_FR\.html$/);
+  await tabs.getByRole("link", { name: "Questions" }).click();
+  await expect(page.getByRole("heading", { name: "Questions aux institutions européennes" })).toBeVisible();
+  await expect(page.getByText(/^Réponse le/)).toBeVisible();
+  await fitsTheScreen(page);
+});
+
+test("ce qu'un élu a dit en séance : un extrait, et le lien vers le passage du compte rendu", async ({ page }) => {
+  await search(page, "retailleau", /Bruno Retailleau/i);
+  await page.getByRole("link", { name: "Interventions" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "Interventions en séance (3)" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Situation à Mayotte/ })).toHaveAttribute("href", "https://www.assemblee-nationale.fr/dyn/17/comptes-rendus/seance/CRSANR5L17S2025O1N002#3513161");
+  await expect(page.getByRole("link", { name: /^Expression des groupes sur la situation politique/ })).toHaveAttribute("href", "https://www.senat.fr/seances/s202407/s20240718/s20240718_mono.html#int31");
+  await expect(page.getByText(/^…de mal-développement et aussi sur le plan sanitaire/)).toBeVisible();
+  await page.getByLabel("Sujet").fill("mayotte");
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "Interventions en séance (1)" })).toBeVisible();
 });
 
 test("voir auprès de quel ministre un conseiller a travaillé, d'après sa signature", async ({ page }) => {
@@ -437,6 +464,17 @@ test("voir auprès de quel ministre un conseiller a travaillé, d'après sa sign
   await expect(page.getByRole("heading", { level: 1, name: /Elisabeth Moreno/i })).toBeVisible();
   await page.getByRole("link", { name: "Voir les fiches reliées" }).click();
   await expect(page.getByRole("link", { name: /Owen CHARTIER/i }).first()).toBeVisible();
+});
+
+test("voir une nomination annoncée au Conseil des ministres, sans décret relié", async ({ page }) => {
+  await search(page, "gwenola chambon", /Gwenola CHAMBON/i);
+  await expect(page.getByText("Annoncée", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(/Philharmonie de Paris/).first()).toBeVisible();
+  await fitsTheScreen(page);
+  const step = page.locator("details").filter({ hasText: "Conseil des ministres" }).first();
+  await step.locator("summary").click();
+  await step.getByRole("link", { name: "Détail de la pièce" }).first().click();
+  await expect(page.getByRole("link", { name: "Page officielle" })).toHaveAttribute("href", /elysee\.fr\/emmanuel-macron\/2026\/12\/17\//);
 });
 
 test("un poste connu par une seule délégation de signature est signalé, sans date de début", async ({ page }) => {
@@ -472,6 +510,29 @@ test("un organisme absent de la dernière édition du registre européen est sig
   await expect(page.getByRole("region", { name: "Lobbying à Bruxelles" }).getByText("Vu pour la dernière fois au registre le 30 juin 2026.", { exact: false })).toBeVisible();
   const meetings = page.getByRole("region", { name: "Rencontres à la Commission européenne" });
   await expect(meetings.getByText("DuckDuckGo, Inc., Ecosia")).toBeVisible();
+  await fitsTheScreen(page);
+});
+
+test("qui a rencontré le Président, à quelle heure et avec quelle pièce", async ({ page }) => {
+  await search(page, "retailleau", /Bruno RETAILLEAU/i);
+  const diary = page.getByRole("region", { name: "Agendas publics" });
+  await expect(diary.getByRole("heading", { name: "Entretien avec Bruno Retailleau, ministre de l’Intérieur." })).toBeVisible();
+  await expect(diary.getByText("21 octobre 2024, 10h00, Présidence de la République")).toBeVisible();
+  await fitsTheScreen(page);
+  await diary.getByRole("link", { name: /^Pièce/ }).first().click();
+  await expect(page.locator('a[href="https://www.elysee.fr/agenda-octobre-2024"]').first()).toBeVisible();
+});
+
+test("passer d'une filiale à sa société mère, avec la date et la pièce", async ({ page }) => {
+  await search(page, "totalenergies petrochemicals", /PETROCHEMICALS/i);
+  const links = page.getByRole("complementary", { name: "Organisation" });
+  await expect(links.getByRole("heading", { name: "Société mère" })).toBeVisible();
+  await links.getByRole("link", { name: "Pièce : TotalEnergies SE" }).click();
+  await expect(page.getByText("a ses comptes consolidés par")).toBeVisible();
+  await expect(page.locator('a[href="https://search.gleif.org/#/record/529900V5RP61YY24YV05"]').first()).toBeVisible();
+  await page.goBack();
+  await links.getByRole("link", { name: /^TotalEnergies SE$/i }).click();
+  await expect(links.getByRole("heading", { name: "Filiales connues ici (1)" })).toBeVisible();
   await fitsTheScreen(page);
 });
 
