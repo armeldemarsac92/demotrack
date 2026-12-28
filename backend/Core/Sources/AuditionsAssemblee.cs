@@ -232,7 +232,7 @@ internal static partial class AuditionsAssemblee
         (?:(?:[Cc]o-?|[Vv]ice[\s-]|[Aa]ncien(?:ne)?\s|[Pp]remi(?:er|ère)s?\s|[Hh]aute?\s|[Ss]ous-)*(?:[Pp]résiden|[Dd]irect(?:eu|ric)|[Ss]ecrétaire|[Mm]inistre|[Cc]hef|[Cc]hief|[Cc]onseill|[Rr]esponsable|[Dd]élégué|[Mm]embre|[Aa]dministrat[er]|[Pp]rofesseur
         |[Aa]mbassad(?:eu|ri)|[Pp]orte-|[Cc]hargé|[Cc]oordinat(?:eu|ri)|[Ii]nspect(?:eu|ri)|[Cc]ommissaire|[Cc]ontrôleu|[Gg]ouverneu|[Mm]aire\b|[Pp]réf[eè]te?\b|[Ff]ondat(?:eu|ri)|[Gg]érant|[Aa]vocat|[Ee]xpert|[Mm]édecin|[Mm]édiat(?:eu|ri)|[Éé]conomiste
         |[Cc]hercheu|[Tt]résori|[Rr]eprésentant|[Rr]ect(?:eu|ri)|[Ff]onctionnaire|[Gg]énérale?\b|[Dd]éfenseure?\sdes|[Dd]oyen|[Ss]énat(?:eu|ri)|[Dd]éputé|[Mm]anager|[Aa]djoint|[Hh]istorien|[Ss]ociologue|[Mm]agistrat|[Pp]rocureu|[Jj]uge\b
-        |[Aa]ssocié|[Cc]onsult|[Ii]ngénieu|[Pp]sych|[Jj]ournalist|[Aa]ut(?:eu|ri)|[Rr]apporteu|[Rr]éférent|[Mm]a[iî]tre\sde|[Gg]arde\sdes|DGA?\b|PDG\b|CEO\b))
+        |[Aa]ssocié|[Cc]onsult|[Ii]ngénieu|[Pp]sych|[Jj]ournalist|[Aa]ut(?:eu|ri)|[Rr]apporteu|[Rr]éférent|[Mm]a[iî]tre\sde|[Gg]arde\sdes|[Cc]hanceli|[Pp]lénipotentiaire|[Rr]oi\b|[Rr]eine\b|[Pp]rince(?:sse)?\b|[ÉéEe]mir\b|[Ss]ultan\b|DGA?\b|P\.?D\.?G\b|CEO\b))
         """;
     private const string Institution = """
         (?:association|amicale|f[ée]d[ée]ration|conf[ée]d[ée]ration|syndicats?|intersyndicale|union|fondation|conseil|comité|commissariat|institut\w*|université|école|agence|(?:haute\ )?autorité|cour|chambre|région|collectivité|ville

@@ -12,6 +12,7 @@ public sealed class AgendasTests
     [Theory]
     [InlineData("Entretien avec Alix Fictive, Directrice générale de l'Agence de l'essai (AE).", "|Alix|Fictive|Directrice générale de l'Agence de l'essai")]
     [InlineData("Entretien avec Mme Anne ESSAI, ministre de la Culture, et M. Jean EXEMPLE, ministre du Travail.", "Mme|Anne|ESSAI|ministre de la Culture", "M.|Jean|EXEMPLE|ministre du Travail")]
+    [InlineData("Dîner avec Mme Anne ESSAI, Chancelière de la République de l'essai.", "Mme|Anne|ESSAI|Chancelière de la République de l'essai")]
     [InlineData("Entretien avec le Premier ministre.")]
     [InlineData("Entretien avec Alix Fictive.")]
     [InlineData("Rencontre avec Alix Fictive, mère d'une victime.")]

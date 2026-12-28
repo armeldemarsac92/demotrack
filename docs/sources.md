@@ -53,7 +53,7 @@ Les élus, les textes, les votes, les questions, les interventions et les amende
 
 - L'Élysée publie une page par mois depuis mai 2017. Le mois en cours, le suivant et les deux précédents sont relevés chaque jour. Les ministères de l'Éducation nationale et de la Recherche publient un fichier.
 - Un rendez-vous de l'Élysée n'a pas de numéro : son jour, son heure et son rang le désignent. Un objet corrigé garde ses deux écritures. Une heure corrigée donne deux rendez-vous, et le premier est signalé absent de la nouvelle édition.
-- Les personnes sont lues par des motifs, sans LLM, et seulement si leur fonction est écrite. Le titulaire de l'agenda de l'Élysée n'est pas nommé par la page : il n'est pas ajouté.
+- Les personnes sont lues par des motifs, sans LLM, et seulement si leur fonction est écrite. Mesuré le 28 décembre 2026 : 50 noms tirés au hasard, 50 justes. Une fonction écrite avant le nom (« le Premier ministre de Suède, M. X ») n'est pas lue. Le titulaire de l'agenda de l'Élysée n'est pas nommé par la page : il n'est pas ajouté.
 - Dans le fichier de la Recherche, 1 390 lignes de l'agenda de Sylvie Retailleau sont vides. Elles sont comptées comme rejets.
 - Le fichier de la Recherche mélange heure de Paris et heure UTC : aucune heure n'en est reprise. 312 journées entières y sont datées de la veille au soir, elles sont remises à leur jour.
 - Matignon, l'Intérieur, l'Éducation et Bercy refusent la lecture automatique de leur page d'agenda (réponse 403, 28 décembre 2026). Elle n'est pas contournée.
