@@ -27,6 +27,11 @@ public sealed class AddressesTests
     public void AValueWithAnAddressIsLeftOut(string? read, string? kept) => Assert.Equal(kept, Addresses.Free(read));
 
     [Theory]
+    [InlineData("6, hameau de l'Essai", null)]
+    [InlineData("mission de réalisation du 12, rue de l'Essai", "mission de réalisation du 12, rue de l'Essai")]
+    public void AnAddressAloneIsNoOrganisation(string read, string? kept) => Assert.Equal(kept, Addresses.Named(read));
+
+    [Theory]
     [InlineData("1208 Villa (Paul), médecine générale à Nancy")]
     [InlineData("Mme Fictive, attachée principale, demeurant suppléante")]
     [InlineData("3631 Mme Demeurant (Alix), médecine générale à Nancy")]

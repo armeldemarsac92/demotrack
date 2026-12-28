@@ -20,7 +20,8 @@ internal static partial class Addresses
     // Une valeur lue dans la ligne. Une adresse y suit parfois un lieu-dit, que rien ne signale : la valeur entière est alors écartée.
     internal static string? Free(string? value) => value is null || Without($", {value}").Length < value.Length + 2 ? null : value;
 
-    internal static string? Cleaned(string? value) => value is not null && Without(value).Trim(' ', ',') is { Length: > 0 } rest ? rest : null;
+    // Un organisme peut porter le nom d'une rue : « mission du 12, rue de l'Essai ». Seule une adresse nue n'en est pas un.
+    internal static string? Named(string? label) => label is null || Without(label).Trim(' ', ',').Length == 0 ? null : label;
 
     [GeneratedRegex(@"\s*,?\s*(?:" + Living + @"(?:\s*,?\s*(?:au\s+)?" + Street + Place + @"|\s*,?\s*(?:au\s+)?\d{5}\s+" + Town + @")?|" + Street + Place + @"|,\s*(?:[FD]-)?\d{5}\s+" + Town + @"(?=\s*(?:[,;.()»>-]|\z)))", RegexOptions.CultureInvariant)]
     private static partial Regex Written();

@@ -35,7 +35,7 @@ internal static partial class JorfRows
             var measure = read with
             {
                 Quality = Addresses.Free(read.Quality), Previous = Addresses.Free(read.Previous), Place = Addresses.Free(read.Place),
-                Title = Addresses.Cleaned(read.Title), Organization = Addresses.Cleaned(read.Organization)
+                Organization = Addresses.Named(read.Organization)
             };
             var name = measure.Given is null ? measure.Family! : $"{measure.Given} {measure.Family}";
             // La clé ne dépend que de la place du nom : une nouvelle lecture du même article la garde.
