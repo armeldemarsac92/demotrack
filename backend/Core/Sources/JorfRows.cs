@@ -68,7 +68,7 @@ internal static partial class JorfRows
             yield return Fact(key, locator, excerpt, article.Published, article.Page);
             // Les deux pièces : l'acte, et le rectificatif qui change cette ligne.
             foreach (var (correction, change) in (corrections ?? []).SelectMany(c => c.Changes.Select(change => (c, change))).Where(c => Correct(article.Lines[measure.Line], c.change) != article.Lines[measure.Line]).Take(1))
-                yield return Fact($"{correction.Id}:{key}", correction.Id, change[2], correction.Published, $"https://www.legifrance.gouv.fr/jorf/article_jo/{correction.Id}") with { Document = correction.Document };
+                yield return Fact($"{correction.Id}:{key}", correction.Id, Addresses.Without(change[2]), correction.Published, $"https://www.legifrance.gouv.fr/jorf/article_jo/{correction.Id}") with { Document = correction.Document };
 
             Claim Fact(string key, string locator, string excerpt, string published, string page) => new(key, locator, excerpt, "fonction")
             {
@@ -125,7 +125,7 @@ internal static partial class JorfRows
         static string Trim(string text) => text.Trim(' ', '.', '…');
     }
 
-    internal static Activity Write(JorfCorrection correction, JorfArticle article) => new(correction.Id, correction.Id, string.Join(' ', article.Lines), JorfCorrection.Kind, article.Title)
+    internal static Activity Write(JorfCorrection correction, JorfArticle article) => new(correction.Id, correction.Id, Addresses.Without(string.Join(' ', article.Lines)), JorfCorrection.Kind, article.Title)
     {
         Starts = SourceDate.Parse(article.Published), Details = new Dictionary<string, string> { ["correction"] = JsonSerializer.Serialize(correction, Plain) }
     };

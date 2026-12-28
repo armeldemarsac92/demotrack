@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { CareerStep, EpisodeRows, Overridden } from "@/components/episodes";
 import { Recusals } from "@/components/recusals";
-import { MeetingsSection } from "@/components/meetings";
+import { ContactsLink, MeetingsSection } from "@/components/meetings";
 import { ReportError } from "@/components/report";
 import { readPerson, type PersonProps } from "@/lib/person";
 import { isActive, readCore, summarize, type Meetings } from "@/lib/core";
@@ -49,6 +49,7 @@ export default async function PersonPage(props: PersonProps) {
         {hearings && <MeetingsSection meetings={hearings} kind="personnes" id={person.id} nature="auditions" />}
         {meetings && <MeetingsSection meetings={meetings} kind="personnes" id={person.id} nature="rencontres" />}
         {diaries && <MeetingsSection meetings={diaries} kind="personnes" id={person.id} nature="agendas" />}
+        <ContactsLink kind="personnes" id={person.id} shown={[meetings, hearings, diaries].filter((list) => list?.total).length > 1} />
         {person.homonyms.length > 0 && (
           <section className="profile-section" aria-labelledby="homonymes">
             <h2 id="homonymes">Homonymes possibles</h2>
