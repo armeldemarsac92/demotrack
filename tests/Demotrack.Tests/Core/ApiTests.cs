@@ -600,9 +600,15 @@ public sealed class ApiTests
             UPDATE live.episode SET kind = 'activité professionnelle', starts_on = '2000-01-01', ends_on = '2004-01-01', first_seen = '2000-01-01', last_seen = '2000-01-01' WHERE title = 'Directrice';
             UPDATE live.episode SET kind = 'activité professionnelle', starts_on = @hired::date, ends_on = NULL, first_seen = '2024-01-01', last_seen = '2024-01-01' WHERE title = 'Consultante';
             INSERT INTO live.edge (id, kind, from_kind, from_id, to_kind, to_id, label, ends_on, claim_id, source, record_key, document_id, locator, excerpt)
-                SELECT id, 'secteur passé', 'organisme', id, 'organisme', id, 'public', '2010-02-25', id, 'sirene-historique', 'secteur', id, '', '' FROM live.org WHERE name = 'Société B'
+                SELECT id, 'secteur passé', 'organisme', id, 'organisme', id, 'public', '2010-02-25', id, 'sirene-historique', 'secteur', (SELECT id FROM core.document LIMIT 1), '', '' FROM live.org WHERE name = 'Société B'
             """, new { hired });
         Assert.Equal(passages, (await site.GetAsync("passages")).GetProperty("data").GetProperty("total").GetInt64());
+
+        // Sa pièce dit un changement de secteur, jamais un changement de nom.
+        var proof = (await site.GetAsync($"preuves/{await db.ExecuteScalarAsync<Guid>("SELECT claim_id FROM live.edge WHERE kind = 'secteur passé'")}")).GetProperty("data");
+        Assert.False(proof.TryGetProperty("renaming", out var renaming) && renaming.ValueKind != JsonValueKind.Null);
+        var former = proof.GetProperty("formerSector");
+        Assert.Equal(("Société B", "public", "2010-02-25"), (former.GetProperty("organization").GetProperty("name").GetString(), former.GetProperty("sector").GetString(), former.GetProperty("until").GetString()));
     }
 
     [Theory]
