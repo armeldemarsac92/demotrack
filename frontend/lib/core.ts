@@ -131,7 +131,7 @@ export type Contracts = {
 // name : le nom écrit dans le dépôt. closed : la clôture de l'exercice.
 export type Account = { id: string; name: string; closed: PartialDate; source: string; url: string; locator: string };
 // Head : la tête du groupe, quand la mère directe n'est pas déclarée.
-export type Company = { id: string; name: string; since: string | null; declared: string | null; head: boolean; proof: string };
+export type Company = { id: string; name: string; since: string | null; declared: string | null; head: boolean; proof: string; left: string | null };
 export type Group = { parents: Company[]; children: Company[] };
 export type Accounts = { items: Account[]; files: FileRead[] };
 // steps : vide quand aucun chemin n'est trouvé. total : les fonctions qui relient les deux fiches, episodes : les plus récentes.
