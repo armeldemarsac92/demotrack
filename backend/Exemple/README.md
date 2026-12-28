@@ -32,5 +32,8 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Tableaux du Sénat (`ODSEN_*.csv`) : les mêmes sept sénateurs, avec leurs mandats et leurs commissions.
 - Questions au Gouvernement : des députés de trois législatures, dont Dominique Voynet, et de deux sénateurs, sans leur texte.
 - Parlement européen : Nathalie Loiseau, sans date de naissance, coordonnées, parti national ni intergroupe, avec les organes où elle a siégé. La séance du 28 novembre 2019, deux votes par appel nominal et les titres des textes votés. Un rapport, une question, une liste d'amendements et trois interventions de Nathalie Loiseau, et un avis de commission. Du document des amendements, seul le texte est gardé, sans les propriétés du fichier.
+- Parlement européen : Nathalie Loiseau, sans date de naissance, coordonnées, parti national ni intergroupe, avec les organes où elle a siégé. La séance du 28 novembre 2019, deux votes par appel nominal et les titres des textes votés.
+- Conseil des ministres : les mesures individuelles du compte rendu du 17 décembre 2026.
 - Registre de transparence de l’Union européenne : Engie, un cabinet de conseil avec ses clients et une association belge, avec leurs personnes accréditées, sans adresse, téléphone ni texte libre. L’édition de juin 2026 montre Qwant, absent de la dernière.
 - Rencontres de la Commission européenne : trois rencontres d’Engie, dont celles avec Stéphane Séjourné et Thierry Breton, une de Qwant et une sans organisme français.
+- Agendas publics : deux jours de l'Élysée, dont l'entretien du 21 octobre 2024 avec Bruno Retailleau, et quelques rendez-vous de l'Éducation nationale et de la Recherche.
