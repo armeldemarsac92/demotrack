@@ -48,11 +48,11 @@ internal static class Sectors
         return Common(card.Candidates, false, "déduit du nom, comme tous les organismes de ce nom au répertoire") is { } same && same.Name == name ? same : new(name, false, "déduit du nom par un modèle de langage", null);
     }
 
-    // Le nom à classer, si son envoi est permis.
+    // Le nom à classer, si son envoi est permis. Le nom déclaré par un responsable passe avant celui du Journal officiel.
     internal static Question? Ask(OrganizationCard card)
     {
         var mentions = card.Members.Select(m => m.Mention).ToArray();
-        var labels = mentions.Where(m => m.Sendable).Select(m => m.Label).Distinct().Order(StringComparer.Ordinal).Take(MostLabels).ToArray();
+        var labels = mentions.Where(m => m.Sendable).GroupBy(m => m.Citing is null).OrderBy(g => g.Key).Take(1).SelectMany(g => g).Select(m => m.Label).Distinct().Order(StringComparer.Ordinal).Take(MostLabels).ToArray();
         return labels.Length == 0 || Organization.Names(mentions, labels) ? null
             : new(Version, Instructions, string.Join('\n', labels), Schema, 600) { Effort = "low" };
     }
