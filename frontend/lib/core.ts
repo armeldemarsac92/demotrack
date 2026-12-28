@@ -79,7 +79,7 @@ export type Votes = {
 // authored et cosigned : les totaux. items : une page de la liste demandée.
 export type Amendments = {
   name: string; authored: number; cosigned: number;
-  items: { id: string; key: string; title: string; place: string | null; date: PartialDate | null; status: string | null; url: string; bill: string | null; billUrl: string | null; decided: string | null; under: boolean; parent: string | null; parentUrl: string | null }[];
+  items: { id: string; key: string; title: string; place: string | null; date: PartialDate | null; status: string | null; url: string | null; bill: string | null; billUrl: string | null; decided: string | null; under: boolean; parent: string | null; parentUrl: string | null }[];
   files: FileRead[];
 };
 // days : le délai de la réponse, ou le temps écoulé sans réponse.
@@ -194,6 +194,7 @@ export const sourceNames: Record<string, string> = {
   "assemblee-scrutins": "Scrutins de l’Assemblée nationale",
   "assemblee-dossiers": "Dossiers législatifs (Assemblée nationale)",
   "assemblee-amendements": "Amendements de l’Assemblée nationale",
+  "assemblee-amendements-archives": "Amendements de l’Assemblée nationale, 2012-2024",
   senat: "Sénat",
   "senat-tableaux": "Sénat (tableaux des sénateurs)",
   "senat-scrutins": "Scrutins du Sénat",

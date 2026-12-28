@@ -18,6 +18,7 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Textes de loi : deux, dont la loi du 28 avril 2025 sur la sûreté dans les transports, présentée par Philippe Tabarot et rapportée par Nadine Bellurot.
 - Registre des déports : les deux décrets de Sébastien Lecornu, avec leur texte.
 - Amendements : trois, dont un du Gouvernement et un de Dominique Voynet, avec les textes qu'ils modifient.
+- Amendements de 2012 à 2024 : six, dont un du Gouvernement, deux de Marie-Arlette Carlotti et trois de Mathilde Panot, députée depuis 2017, présente avec ses seuls mandats.
 - Scrutins du Sénat : deux, dont un où le résultat et la liste des noms diffèrent d'une voix.
 - Conseillers régionaux : trois élus réels du Répertoire national, sans leur date de naissance, dont deux d'Île-de-France présents aussi dans la liste de la région.
 - Comptes rendus : une séance par législature à l'Assemblée depuis 2017, dont les questions au Gouvernement du 2 octobre 2024, et la séance du Sénat du 18 juillet 2024. Bruno Retailleau parle dans les deux chambres.

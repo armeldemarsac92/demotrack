@@ -58,7 +58,7 @@ internal sealed partial class AmendementsAssemblee : Source
     }
 
     // Un rapport ou un avis n'est pas amendé : seuls les textes sont gardés.
-    private static IEnumerable<Row> ReadBill(JsonElement document, string file)
+    internal static IEnumerable<Row> ReadBill(JsonElement document, string file)
     {
         if (Text(document, "uid") is not { } id || !Amended().IsMatch(id) || Assemblee.Child(document, "titres") is not { } titles || Text(titles, "titrePrincipal") is not { } title)
             yield break;
@@ -114,5 +114,5 @@ internal sealed partial class AmendementsAssemblee : Source
 
     // « PRJLANR5L17B0772 », « PIONANR5L17BTC2200 » : un texte de loi ou de résolution, et son numéro.
     [GeneratedRegex(@"^(?:PRJL|PION|PNRE)ANR5L\d+B(?:TC|TA)?(?<number>\d+)$")]
-    private static partial Regex Amended();
+    internal static partial Regex Amended();
 }

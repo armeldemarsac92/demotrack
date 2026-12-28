@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.Unicode;
 using AngleSharp.Dom;
 using AngleSharp.Html.Parser;
 using Demotrack.Core.Collect;
@@ -10,11 +11,11 @@ using Demotrack.Core.Reading;
 
 namespace Demotrack.Core.Sources;
 
-// Les comptes rendus des séances du Sénat depuis juin 2017. Ceux des commissions ne sont pas publiés en données ouvertes.
+// Les comptes rendus des séances du Sénat depuis le 18 mai 2004. Avant, le fichier ne désigne pas les orateurs. Ceux des commissions ne sont pas publiés en données ouvertes.
 // Le Sénat les réunit dans une archive de 550 Mo, refaite chaque nuit : seule la partie de chaque séance est demandée.
 internal sealed class InterventionsSenat : Source
 {
-    private const string Archive = "https://data.senat.fr/data/debats/cri.zip", First = "cri/d20170620.xml";
+    private const string Archive = "https://data.senat.fr/data/debats/cri.zip", First = "cri/d20040518.xml";
     // Un compte rendu récent est d'abord provisoire.
     private const int Recent = 30;
     private const int Tail = 1 << 19;
@@ -77,12 +78,20 @@ internal sealed class InterventionsSenat : Source
 
     internal override IEnumerable<Row> Read(Stream content, Edition edition)
     {
-        // Le fichier annonce ISO-8859-1. Ses balises ne sont pas toutes fermées : c'est du HTML.
-        using var text = new StreamReader(content, Encoding.Latin1);
-        using var document = new HtmlParser().ParseDocument(text.ReadToEnd());
+        // Ses balises ne sont pas toutes fermées : c'est du HTML.
+        using var document = new HtmlParser().ParseDocument(Written(content));
         var day = edition.ExternalId;
         var page = $"https://www.senat.fr/seances/s{day[..6]}/s{day}/s{day}_mono.html";
         return [.. Speeches.Write($"senat-{day}", $"d{day}.xml", SourceDate.Parse($"{day[..4]}-{day[4..6]}-{day[6..]}")!, "senat", ReadSpeeches(document, page), [])];
+    }
+
+    // Le fichier annonce ISO-8859-1, mais les plus anciens sont en UTF-8.
+    private static string Written(Stream content)
+    {
+        using var copy = new MemoryStream();
+        content.CopyTo(copy);
+        var bytes = copy.ToArray();
+        return (Utf8.IsValid(bytes) ? Encoding.UTF8 : Encoding.Latin1).GetString(bytes);
     }
 
     private static IEnumerable<Speech> ReadSpeeches(IDocument document, string page)
@@ -94,7 +103,7 @@ internal sealed class InterventionsSenat : Source
                 case "cri:titres1":
                     // La présidence change au milieu d'un débat, sans changer de sujet.
                     if (element.GetAttribute("libelle") is { } title && !title.StartsWith("présidence", StringComparison.OrdinalIgnoreCase))
-                        (topic, subject, part) = (element.GetAttribute("parid") ?? "", Speeches.Clean(title), null);
+                        (topic, subject, part) = (element.GetAttribute("parid") ?? "", Speeches.Clean(title.Replace('_', ' ')), null);
                     break;
                 case "cri:titres2" or "cri:titres3":
                     if (Speeches.Clean(element.TextContent) is { Length: > 0 and <= 200 } heading)
