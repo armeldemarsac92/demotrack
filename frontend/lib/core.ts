@@ -39,7 +39,7 @@ export type Authority = { id: string; name: string; acts: Succession[]; doubts: 
 // Ce qu'un texte du Journal officiel a changé à un service. newer : la fiche est le nouveau service, ou celui qui est rattaché. effective : la date d'effet est écrite, sinon c'est celle de la publication.
 export type Move = { kind: string; newer: boolean; other: Reference | null; on: string; effective: boolean; act: string; proof: string; doubts: Doubt[] };
 // Un nom que l'annuaire a donné à ce service. organization : la fiche qui le porte, quand ce n'est pas celle-ci. id : la pièce.
-export type ListedName = { id: string; name: string; organization: Reference | null; from: string; to: string };
+export type ListedName = { proofs: string[]; name: string; organization: Reference | null; from: string; to: string };
 export type Organization = {
   id: string; name: string; kind: string | null; sector: string | null; sectorLevel: Level | null; sectorReason: string | null; sectorProof: string | null; siren: string | null; sirenLevel: Level | null; sirenProof: string | null; sameLegalUnit: Reference[]; identified: boolean; overridden: boolean; names: string[];
   parents: Link[]; children: Link[]; formerParents: FormerLink[]; formerChildren: FormerLink[]; association: { id: string; number: string; created: string | null; closed: string | null } | null; formerNames: { id: string; name: string; from: string | null; until: string }[]; replaces: Succession[]; replacedBy: Succession[];

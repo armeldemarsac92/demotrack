@@ -15,7 +15,7 @@ export function historyOf({ formerNames, replaces, replacedBy, formerParents, mo
   return [
     ...listedNames.map((listed) => ({
       on: listed.from, when: listed.from === listed.to ? `Dans l’annuaire du ${showDay(listed.from)}` : `Dans l’annuaire, du ${showDay(listed.from)} au ${showDay(listed.to)}`,
-      what: listed.organization?.name === listed.name ? "Porte le nom" : `Porte le nom « ${listed.name} »${listed.organization ? ", sur la fiche" : ""}`, other: listed.organization ?? undefined, proofs: [listed.id], doubts: [],
+      what: listed.organization?.name === listed.name ? "Porte le nom" : `Porte le nom « ${listed.name} »${listed.organization ? ", sur la fiche" : ""}`, other: listed.organization ?? undefined, proofs: listed.proofs, doubts: [],
     })),
     ...formerNames.map((former) => ({
       on: former.until, when: former.from ? `Du ${showDay(former.from)} au ${showDay(former.until)}` : `Jusqu’au ${showDay(former.until)}`,

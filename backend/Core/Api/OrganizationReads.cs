@@ -153,7 +153,7 @@ internal static class OrganizationReads
             var same = names.Count > 0 && names[^1].Organization == other && Names.Label(names[^1].Name) == Names.Label(row.Name) ? names[^1] : null;
             if (same is not null)
                 names.RemoveAt(names.Count - 1);
-            names.Add(new(row.Id, row.Name, other, same?.From ?? row.From, row.To));
+            names.Add(new(same is null ? [row.Id] : [same.Proofs[0], row.Id], row.Name, other, same?.From ?? row.From, row.To));
         }
         return names.Count > 1 ? [.. names] : [];
     }
