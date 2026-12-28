@@ -93,6 +93,7 @@ internal static partial class JorfPowers
 
     internal static string Cut(string text, string name)
     {
+        text = Addresses.Without(text);
         if (text.Length <= LongestExcerpt)
             return text;
         var start = Math.Clamp(text.IndexOf(name, StringComparison.OrdinalIgnoreCase) - LongestExcerpt / 3, 0, text.Length - LongestExcerpt);
