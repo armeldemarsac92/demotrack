@@ -52,7 +52,7 @@ internal static class Passages
                 CASE WHEN e.kind = 'fonction gouvernementale' THEN 'gouvernement' WHEN e.kind IN ('mandat', 'mandat électif') THEN 'mandat' WHEN e.kind = 'collaboration parlementaire' THEN 'parlement'
                     WHEN concat_ws(' ', e.title, o.name) ~* '\mcabinet\M' THEN 'cabinet' ELSE 'administration' END AS office
             FROM (SELECT * FROM {{Database.Live}}.episode WHERE kind NOT IN ('fonction parlementaire', 'participation financière', 'direction', 'suppléance')
-                    AND person_id IN (SELECT x.person_id FROM {{Database.Live}}.episode x LEFT JOIN {{Database.Live}}.org y ON y.id = x.org_id WHERE y.sector = 'privé' OR y.id IN (SELECT org_id FROM past WHERE sector = 'privé') OR x.kind = 'représentation d''intérêts')
+                    AND person_id IN (SELECT x.person_id FROM {{Database.Live}}.episode x LEFT JOIN {{Database.Live}}.org y ON y.id = x.org_id WHERE y.sector = 'privé' OR y.id = ANY (ARRAY(SELECT org_id FROM past WHERE sector = 'privé')) OR x.kind = 'représentation d''intérêts')
                     OFFSET 0) e LEFT JOIN {{Database.Live}}.org o ON o.id = e.org_id
                 LEFT JOIN LATERAL (SELECT sector FROM past WHERE org_id = e.org_id AND ends_on >= coalesce(e.starts_on, e.first_seen) ORDER BY ends_on LIMIT 1) p ON true
             WHERE (e.kind = 'fonction' OR e.title !~* '{{Idle}}') AND ({{Seat}}) IS NOT TRUE) s
