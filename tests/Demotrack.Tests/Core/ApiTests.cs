@@ -537,7 +537,7 @@ public sealed class ApiTests
             UPDATE live.org_member SET level = 'établi';
             UPDATE live.episode SET kind = 'activité professionnelle', starts_on = '2000-01-01', ends_on = '2004-01-01', first_seen = '2000-01-01', last_seen = '2000-01-01' WHERE title = 'Directrice';
             UPDATE live.episode SET kind = 'activité professionnelle', starts_on = @hired::date, ends_on = NULL, first_seen = '2024-01-01', last_seen = '2024-01-01' WHERE title = 'Consultante';
-            INSERT INTO live.edge (id, kind, from_kind, from_id, to_kind, to_id, label, ends_on) SELECT id, 'secteur passé', 'organisme', id, 'organisme', id, 'public', '2010-02-25' FROM live.org WHERE name = 'Société B'
+            INSERT INTO live.edge (id, kind, from_kind, from_id, to_kind, to_id, label, ends_on, claim_id) SELECT id, 'secteur passé', 'organisme', id, 'organisme', id, 'public', '2010-02-25', id FROM live.org WHERE name = 'Société B'
             """, new { hired });
         Assert.Equal(passages, (await site.GetAsync("passages")).GetProperty("data").GetProperty("total").GetInt64());
     }
