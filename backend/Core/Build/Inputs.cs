@@ -66,23 +66,36 @@ internal sealed record Inputs(IReadOnlyList<Person> People, IReadOnlyList<Organi
         var people = await ReadAsync(db, $"""
             SELECT m.id, m.source, record_key, raw_name, given_names, family_name, usage_name, civility, birth_raw, identifiers, attributes,
                 first_seen, {LastSeen} FROM core.person_mention {From}
-            """, r => new Person(r.GetGuid(0), Share(r.GetString(1), known), Share(r.GetString(2), known), Share(r.GetString(3), known), Share(r.GetString(4), known), Share(r.GetString(5), known), Text(r, 6, known),
-                Text(r, 7, known), Text(r, 8, known), Identifiers(r, 9, known), Attributes(r, 10, known), Date(r, 11)!.Value, Date(r, 12)!.Value), token);
-        var (sendable, declared) = (Registry.Sources.Where(s => s.Sendable).Select(s => s.Name).ToHashSet(), $"{{{string.Join(',', Registry.Sources.Where(s => s.Employers).Select(s => s.Name))}}}");
+            """,
+            r => new Person(r.GetGuid(0), Share(r.GetString(1), known), Share(r.GetString(2), known), Share(r.GetString(3), known),
+                Share(r.GetString(4), known), Share(r.GetString(5), known), Text(r, 6, known), Text(r, 7, known), Text(r, 8, known),
+                Identifiers(r, 9, known), Attributes(r, 10, known), Date(r, 11)!.Value, Date(r, 12)!.Value), token);
+        var sendable = Registry.Sources.Where(s => s.Sendable).Select(s => s.Name).ToHashSet();
+        var declared = $"{{{string.Join(',', Registry.Sources.Where(s => s.Employers).Select(s => s.Name))}}}";
         var organizations = await ReadAsync(db, $"""
             SELECT m.id, m.source, record_key, label, kind, identifiers, attributes, first_seen, {LastSeen}, (SELECT max(starts_on) FROM core.claim WHERE org_id = m.id),
                 CASE WHEN m.source = ANY ('{declared}') THEN ARRAY(SELECT DISTINCT n FROM core.claim c JOIN core.person_mention p ON p.id = c.person_id
                     CROSS JOIN unnest(ARRAY[p.family_name, p.usage_name]) n WHERE c.org_id = m.id AND n <> '' ORDER BY 1) END
                 FROM core.org_mention {From}
             """,
-            r => new Organization(r.GetGuid(0), Share(r.GetString(1), known), Share(r.GetString(2), known), Share(r.GetString(3), known), Text(r, 4, known), Identifiers(r, 5, known), Attributes(r, 6, known)) { FirstSeen = Date(r, 7)!.Value, LastSeen = Date(r, 8)!.Value, Held = Date(r, 9), Sendable = sendable.Contains(r.GetString(1)), Citing = r.IsDBNull(10) ? null : r.GetFieldValue<string[]>(10) }, token);
+            r => new Organization(r.GetGuid(0), Share(r.GetString(1), known), Share(r.GetString(2), known), Share(r.GetString(3), known), Text(r, 4, known),
+                Identifiers(r, 5, known), Attributes(r, 6, known))
+            {
+                FirstSeen = Date(r, 7)!.Value, LastSeen = Date(r, 8)!.Value, Held = Date(r, 9), Sendable = sendable.Contains(r.GetString(1)),
+                Citing = r.IsDBNull(10) ? null : r.GetFieldValue<string[]>(10)
+            }, token);
         var facts = await ReadAsync(db, $"""
             SELECT m.id, m.source, record_key, kind, person_id, org_id, other_person_id, other_org_id, title, starts_raw, starts_on, starts_precision,
                 ends_raw, ends_on, ends_precision, attributes, first_seen, {LastSeen}, document_id, locator, excerpt FROM core.claim {From}
-            """, r => new Fact(r.GetGuid(0), Share(r.GetString(1), known), Share(r.GetString(2), known), Share(r.GetString(3), known), Id(r, 4), Id(r, 5), Id(r, 6), Id(r, 7), Text(r, 8, known),
-                Text(r, 9, known), Date(r, 10), Text(r, 11, known), Text(r, 12, known), Date(r, 13), Text(r, 14, known), Attributes(r, 15, known), Date(r, 16)!.Value,
+            """,
+            r => new Fact(r.GetGuid(0), Share(r.GetString(1), known), Share(r.GetString(2), known), Share(r.GetString(3), known),
+                Id(r, 4), Id(r, 5), Id(r, 6), Id(r, 7), Text(r, 8, known), Text(r, 9, known),
+                Date(r, 10), Text(r, 11, known), Text(r, 12, known), Date(r, 13), Text(r, 14, known), Attributes(r, 15, known), Date(r, 16)!.Value,
                 Date(r, 17)!.Value) { Document = r.GetGuid(18), Locator = Share(r.GetString(19), known), Excerpt = r.GetString(20) }, token);
-        return new([.. people.Where(p => p.RawName != "")], [.. organizations.Where(o => o.Label != "")], facts) { Nameless = [.. people.Where(p => p.RawName == "")], NamelessOrganizations = [.. organizations.Where(o => o.Label == "")] };
+        return new([.. people.Where(p => p.RawName != "")], [.. organizations.Where(o => o.Label != "")], facts)
+        {
+            Nameless = [.. people.Where(p => p.RawName == "")], NamelessOrganizations = [.. organizations.Where(o => o.Label == "")]
+        };
     }
 
     private static async Task<List<T>> ReadAsync<T>(NpgsqlConnection db, string sql, Func<NpgsqlDataReader, T> map, CancellationToken token)
@@ -107,8 +120,10 @@ internal sealed record Inputs(IReadOnlyList<Person> People, IReadOnlyList<Organi
     private static Guid? Id(NpgsqlDataReader r, int i) => r.IsDBNull(i) ? null : r.GetGuid(i);
     private static DateOnly? Date(NpgsqlDataReader r, int i) => r.IsDBNull(i) ? null : r.GetFieldValue<DateOnly>(i);
     private static MentionIdentifier[] Identifiers(NpgsqlDataReader r, int i, HashSet<string> known) =>
-        [.. JsonSerializer.Deserialize<MentionIdentifier[]>(r.GetString(i), JsonSerializerOptions.Web)!.Select(n => new MentionIdentifier(Share(n.Authority, known), Share(n.Value, known)))];
+        [.. JsonSerializer.Deserialize<MentionIdentifier[]>(r.GetString(i), JsonSerializerOptions.Web)!
+            .Select(n => new MentionIdentifier(Share(n.Authority, known), Share(n.Value, known)))];
     private static readonly IReadOnlyDictionary<string, string> None = new Dictionary<string, string>();
     private static IReadOnlyDictionary<string, string> Attributes(NpgsqlDataReader r, int i, HashSet<string> known) =>
-        r.GetString(i) is var json && json == "{}" ? None : JsonSerializer.Deserialize<Dictionary<string, string>>(json)!.ToDictionary(a => Share(a.Key, known), a => Share(a.Value, known));
+        r.GetString(i) is var json && json == "{}" ? None
+            : JsonSerializer.Deserialize<Dictionary<string, string>>(json)!.ToDictionary(a => Share(a.Key, known), a => Share(a.Value, known));
 }

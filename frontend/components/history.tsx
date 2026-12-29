@@ -4,7 +4,7 @@ import { Doubts } from "@/components/doubts";
 import { showDay, type Doubt, type Organization, type Reference } from "@/lib/core";
 
 // on : le jour du fait, ou le dernier jour où on l’a constaté. proofs : les pièces qui l’attestent.
-type Happening = { on: string; when: string; what: string; other?: Reference; proofs: string[]; doubts: Doubt[] };
+type Happening = { on: string; when: string; what: string; other?: Reference; phrase?: string | null; proofs: string[]; doubts: Doubt[] };
 
 const doubtsOf = (item: object) => ("doubts" in item ? (item.doubts as Doubt[]) : []);
 
@@ -27,7 +27,7 @@ export function historyOf({ formerNames, replaces, replacedBy, formerParents, mo
     ...moves.map((move) => ({
       on: move.on, when: move.effective ? `Le ${showDay(move.on)}` : `Texte publié le ${showDay(move.on)}`,
       what: { "création": "Créé", suppression: "Supprimé", remplacement: move.newer ? "Remplace" : "Remplacé par", "rattachement par texte": "Rattaché à" }[move.kind] ?? move.kind,
-      other: move.other ?? undefined, proofs: [move.proof], doubts: move.doubts,
+      other: move.other ?? undefined, phrase: move.phrase, proofs: move.proofs, doubts: move.doubts,
     })),
   ].sort((a, b) => a.on.localeCompare(b.on));
 }
@@ -47,6 +47,7 @@ export function History({ organization }: { organization: Organization }) {
           <li key={`${item.proofs[0]} ${item.what} ${item.other?.id ?? ""}`}>
             <p className="note">{item.when}</p>
             <p>{item.what}{item.other && <> <Link className="text-link" href={`/organisations/${item.other.id}`} prefetch={false}>{item.other.name}</Link></>}</p>
+            {item.phrase && <p className="note">Le texte dit : « {item.phrase} ».</p>}
             <Doubts doubts={item.doubts.filter((doubt) => doubt.id !== organization.id)} />
             <p className="proof-links"><FileText size={15} aria-hidden="true" />{item.proofs.map((proof, i) => (
               <Link key={proof} className="text-link" href={`/preuves/${proof}`} prefetch={false}>Pièce{item.proofs.length > 1 && ` ${i + 1}`}<span className="visually-hidden"> : {item.what} {item.other?.name}</span></Link>
@@ -58,10 +59,6 @@ export function History({ organization }: { organization: Organization }) {
     </section>
   );
 }
-
-// Les successeurs directs. Plusieurs : l’organisme a été divisé, le visiteur choisit.
-export const successors = ({ replacedBy, moves }: Organization): Reference[] =>
-  [...new Map([...replacedBy, ...moves.filter((move) => move.kind === "remplacement" && !move.newer).flatMap((move) => move.other ?? [])].map(({ id, name }) => [id, { id, name }])).values()];
 
 // La fiche qui porte aujourd’hui le numéro de ce service dans l’annuaire, sous un autre nom.
 export const continuedAs = ({ listedNames }: Organization): Reference | null =>

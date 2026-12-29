@@ -12,10 +12,12 @@ export type Proof = {
   id: string; source: string; url: string; exact: boolean; license: string; editionOn: string | null; checkedOn: string;
   locator: string; excerpt: string; proves: string[]; level: Level; reasons: string[] | null; signature: string | null;
 };
+// Une date déclarée qu'un acte contredit. signed : l'acte n'a pas de date d'effet, act est sa signature. declared : la date écartée de la période, quand les deux pièces attestent la même fonction.
+export type Overruled = { side: "début" | "fin"; act: PartialDate; signed: boolean; declared: PartialDate | null };
 export type Episode = {
   id: string; kind: string; title: string; person: Reference; organization: Reference | null; employer: Reference | null;
   start: PartialDate | null; end: PartialDate | null; state: "en cours" | "terminée" | "à venir" | "fin inconnue";
-  firstSeen: string; seenOn: string; level: Level; proofs: Proof[]; organizationReasons: string[] | null; employerReasons: string[] | null; situations: string[]; overruled?: PartialDate | null;
+  firstSeen: string; seenOn: string; level: Level; proofs: Proof[]; organizationReasons: string[] | null; employerReasons: string[] | null; situations: string[]; overruled: Overruled[];
 };
 // Un sujet dont un ministre s'est écarté par décret. ended : le décret qui y a mis fin. missing : pourquoi l'article officiel manque.
 export type Recusal = { id: string; title: string; office: string; text: string; signed: PartialDate | null; end: PartialDate | null; ended: string | null; repeal: string | null; url: string; missing: string | null; doubts: Doubt[] };
@@ -36,8 +38,8 @@ export type Person = {
 };
 // Une administration sous l'autorité d'un ministre, avec chaque décret d'attributions. name : le titre du décret.
 export type Authority = { id: string; name: string; acts: Succession[]; doubts: Doubt[] };
-// Ce qu'un texte du Journal officiel a changé à un service. newer : la fiche est le nouveau service, ou celui qui est rattaché. effective : la date d'effet est écrite, sinon c'est celle de la publication.
-export type Move = { kind: string; newer: boolean; other: Reference | null; on: string; effective: boolean; act: string; proof: string; doubts: Doubt[] };
+// Ce qu'un texte du Journal officiel a changé à un service. newer : la fiche est le nouveau service, ou celui qui est rattaché. effective : la date d'effet est écrite, sinon c'est celle de la publication, et phrase est ce que le texte dit de son entrée en vigueur.
+export type Move = { kind: string; newer: boolean; other: Reference | null; on: string; effective: boolean; phrase: string | null; act: string; proofs: string[]; doubts: Doubt[] };
 // Un nom que l'annuaire a donné à ce service. organization : la fiche qui le porte, quand ce n'est pas celle-ci. id : la pièce.
 export type ListedName = { proofs: string[]; name: string; organization: Reference | null; from: string; to: string };
 export type Organization = {
@@ -220,6 +222,7 @@ export const sourceNames: Record<string, string> = {
   "assemblee-reunions": "Réunions de l’Assemblée",
   "assemblee-questions": "Questions des députés",
   "assemblee-interventions": "Comptes rendus de l’Assemblée",
+  "assemblee-debats": "Comptes rendus de l’Assemblée au Journal officiel, 2011-2022",
   "senat-interventions": "Comptes rendus du Sénat",
   "senat-questions": "Questions des sénateurs",
   jorf: "Journal officiel",

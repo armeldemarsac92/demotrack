@@ -12,7 +12,8 @@ internal static partial class Notices
     private const int Margin = 365;
 
     // Name : prénom et nom de la fiche, dans toutes ses écritures.
-    internal static Episode[] Confirm(IReadOnlyList<Episode> episodes, IEnumerable<Fact> facts, Func<Guid, string?> siren, Func<Guid, IEnumerable<(string Given, string Family)>> names)
+    internal static Episode[] Confirm(IReadOnlyList<Episode> episodes, IEnumerable<Fact> facts, Func<Guid, string?> siren,
+        Func<Guid, IEnumerable<(string Given, string Family)>> names)
     {
         var notices = facts.Where(f => f.Kind == Kind).Select(f => (Fact: f, On: DateOnly.ParseExact(f.Attributes["publié_le"], "yyyy-MM-dd"), Parts: Parts(f.Excerpt)))
             .OrderBy(n => n.On).ThenBy(n => n.Fact.Id).ToLookup(n => n.Fact.Attributes["siren"]);
@@ -26,7 +27,8 @@ internal static partial class Notices
             // La première et la dernière suffisent.
             return found is [] ? episode : episode with
             {
-                Proofs = [.. episode.Proofs, .. new[] { found[0], found[^1] }.DistinctBy(n => n.Fact.Id).Select(n => new Proof(n.Fact with { Excerpt = n.Part! }, ["personne", "organisme"], true))]
+                Proofs = [.. episode.Proofs, .. new[] { found[0], found[^1] }.DistinctBy(n => n.Fact.Id)
+                    .Select(n => new Proof(n.Fact with { Excerpt = n.Part! }, ["personne", "organisme"], true))]
             };
         })];
     }

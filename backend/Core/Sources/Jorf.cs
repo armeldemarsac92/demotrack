@@ -90,6 +90,8 @@ internal sealed partial class Jorf : Source
         if (!JorfActs.NamesSomeone(act.Attribute("nature")?.Value, title, lines))
         {
             var text = new JorfArticle(id, textId, title, Nor(), Known(act.Attribute("date_signature")?.Value), published, lines);
+            if (JorfMoves.ReadEffect(text) is { } effect)
+                yield return effect;
             foreach (var row in JorfDelegations.Is(title) ? JorfCited.ReadDelegations(text, lines, cited[textId]) : JorfCited.Read(text, lines, cited[textId]))
                 yield return row;
             // Un texte d'organisation ne nomme personne : chaque article n'est envoyé qu'une fois.
