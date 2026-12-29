@@ -165,7 +165,7 @@ internal static partial class JorfMoves
     private static partial Regex Listing();
 
     // Tout le texte, à une seule date : ni « l'article 2 du présent décret », ni « à l'exception de l'article 18 ».
-    [GeneratedRegex(@"(?<!\barticles?\b[^.;]{0,80})(?:\b(?:L['’]ensemble des dispositions|Les dispositions|Les mesures) du présent (?:décret|arrêté)|\b[Ll]e présent (?:décret|arrêté)|\bprésent (?:décret|arrêté), qui(?: sera publié au Journal officiel de la République française et)?) (?:entre(?:nt|ra|ront)?|prend(?:ra|ront)?|prennent) (?:en vigueur|effet) (?:(?:le|au|à compter du) (?<date>[0-9]{1,2}(?:er)? \p{L}+ [0-9]{4})(?=\s*(?:[.;]|\z|et sera publié))|(?!(?:le|au|à compter du) [0-9])(?:[^.;]|\.(?!\s|\z)){5,300}(?=[.;]|\z))(?![^.]*\b(?:exception|sauf)\b)", Options)]
+    [GeneratedRegex(@"(?<!\barticles?\b[^.;]{0,80})(?:\b(?:L['’]ensemble des dispositions|Les dispositions|Les mesures) du présent (?:décret|arrêté)|\b[Ll]e présent (?:décret|arrêté)|\bprésent (?:décret|arrêté), qui(?: sera publié au Journal officiel de la République française et)?) (?:entre(?:nt|ra|ront)?|prend(?:ra|ront)?|prennent) (?:en vigueur|effet),? (?:(?:le|au|à compter du) (?<date>[0-9]{1,2}(?:er)? \p{L}+ [0-9]{4})(?=\s*(?:[.;]|\z|et sera publié))|(?!(?:le|au|à compter du) [0-9])(?:[^.;]|\.(?!\s|\z)){5,300}(?=[.;]|\z))(?![^.]*\b(?:exception|sauf)\b)", Options)]
     private static partial Regex TakesEffect();
 
     [GeneratedRegex(@"\A(?:l[ae]s? |l['’]|une? |des )", Options)]

@@ -78,10 +78,10 @@ internal static class OrganizationReads
                 v.id, CASE WHEN v.day IS NULL THEN v.phrase END
             FROM {Live}.edge e JOIN core.claim c ON c.id = e.claim_id
                 JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
-                -- Un autre article du même texte dit quand il prend effet. Deux réponses différentes n'en donnent aucune.
-                LEFT JOIN LATERAL (SELECT min(a.starts_on) AS day, min(a.id::text)::uuid AS id, min(a.details->>'{JorfMoves.Phrase}') AS phrase FROM core.activity a
-                    WHERE a.kind = '{JorfMoves.Effect}' AND a.details->>'{JorfMoves.EffectOf}' = c.attributes->>'texte' AND a.{Ballots.Published}
-                    HAVING count(DISTINCT coalesce(a.starts_on::text, a.details->>'{JorfMoves.Phrase}')) = 1) v ON c.attributes->>'{JorfMoves.Written}' = 'non'
+                -- Un autre article du même texte dit quand il prend effet. Deux réponses différentes ne donnent pas de date : la première phrase est montrée.
+                LEFT JOIN LATERAL (SELECT CASE WHEN count(DISTINCT coalesce(a.starts_on::text, a.details->>'{JorfMoves.Phrase}')) = 1 THEN min(a.starts_on) END AS day,
+                        (array_agg(a.id ORDER BY a.record_key, a.id))[1] AS id, (array_agg(a.details->>'{JorfMoves.Phrase}' ORDER BY a.record_key, a.id))[1] AS phrase FROM core.activity a
+                    WHERE a.kind = '{JorfMoves.Effect}' AND a.details->>'{JorfMoves.EffectOf}' = c.attributes->>'texte' AND a.{Ballots.Published}) v ON c.attributes->>'{JorfMoves.Written}' = 'non'
             WHERE e.kind = ANY (@kinds) AND (e.from_id = @id OR e.to_id = @id AND e.kind = '{JorfMoves.Replacement}')
             ORDER BY 5 DESC, e.kind, o.name, e.claim_id
             """, new { id, kinds = JorfMoves.Kinds }, cancellationToken: token))).ToArray();

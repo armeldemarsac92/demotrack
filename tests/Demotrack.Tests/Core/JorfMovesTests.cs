@@ -55,6 +55,7 @@ public sealed class JorfMovesTests
     [InlineData("Les dispositions du présent décret entrent en vigueur le 1er avril 2021.", true, "2021-04-01")]
     [InlineData("Le directeur général des finances publiques est chargé de l'exécution du présent arrêté, qui sera publié au Journal officiel de la République française et prendra effet au 1er janvier 2016.", true, "2016-01-01")]
     [InlineData("Les dispositions du présent décret prennent effet dans chaque région à la date de nomination du directeur régional de l'environnement, de l'aménagement et du logement et au plus tard le 1er janvier 2011.", true, null)]
+    [InlineData("I. ― Les dispositions du présent décret prennent effet, dans chaque région, à la date de nomination du directeur régional et au plus tard le 1er juillet 2010.", true, null)]
     [InlineData("Les dispositions des articles 3 et 4 du présent décret entrent en vigueur à compter du 1er janvier 2019.", false, null)]
     [InlineData("Les dispositions de l'article 1er du présent arrêté entrent en vigueur à compter du 1er janvier 2021.", false, null)]
     [InlineData("Les dispositions du présent décret entrent en vigueur au 1er janvier 2015, à l'exception de son article 18 qui entre en vigueur à la date de publication du présent décret.", false, null)]
