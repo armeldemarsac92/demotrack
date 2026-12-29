@@ -25,7 +25,8 @@ internal static class Withdrawals
             """, new { source, key, reason, now }, transaction, cancellationToken: token));
         // Un lien ou un rôle compte toutes ses activités : sans celle-ci, il est à recalculer. La clé retirée est celle de la participation, de l'activité ou de la personne citée.
         var links = await db.ExecuteAsync(new CommandDefinition($"""
-            CREATE TEMP TABLE withdrawn ON COMMIT DROP AS SELECT DISTINCT a.kind, coalesce(p.person_id, o.org_id) AS card FROM core.participation t JOIN core.activity a ON a.id = t.activity_id
+            CREATE TEMP TABLE withdrawn ON COMMIT DROP AS SELECT DISTINCT a.kind, coalesce(p.person_id, o.org_id) AS card
+                FROM core.participation t JOIN core.activity a ON a.id = t.activity_id
                 LEFT JOIN {Database.Live}.person_member p ON p.mention_id = t.person_id LEFT JOIN {Database.Live}.org_member o ON o.mention_id = t.org_id
                 WHERE {Withdrawn} OR t.activity_id IN (SELECT id FROM core.activity t WHERE {Withdrawn})
                     OR t.person_id IN (SELECT id FROM core.person_mention t WHERE {Withdrawn}) OR t.org_id IN (SELECT id FROM core.org_mention t WHERE {Withdrawn});
@@ -75,7 +76,8 @@ internal static class Withdrawals
             """);
         var removed = await ExecuteAsync($"""
             -- Une activité partagée s'efface aussi avec la participation de l'un des deux : sa clé commence par celle de l'activité.
-            DELETE FROM {schema}.edge t WHERE {Withdrawn} OR activity_id IS NOT NULL AND EXISTS (SELECT FROM core.withdrawal w WHERE w.source = t.source AND starts_with(w.record_key, t.record_key || ':'));
+            DELETE FROM {schema}.edge t WHERE {Withdrawn} OR activity_id IS NOT NULL
+                AND EXISTS (SELECT FROM core.withdrawal w WHERE w.source = t.source AND starts_with(w.record_key, t.record_key || ':'));
             DELETE FROM {schema}.edge e USING {schema}.org_member t WHERE t.org_id IN (e.from_id, e.to_id) AND e.activity_id IS NOT NULL AND {Withdrawn};
             -- Un renvoi entre homonymes, ou une activité partagée, repose sur toutes les mentions des deux fiches : le prochain calcul le rétablit s'il tient encore.
             DELETE FROM {schema}.edge e USING {schema}.person_member t WHERE t.person_id IN (e.from_id, e.to_id)
@@ -84,13 +86,18 @@ internal static class Withdrawals
             DELETE FROM {schema}.person_member t WHERE {Withdrawn};
             DELETE FROM {schema}.org_member t WHERE {Withdrawn};
             """);
-        await ExecuteAsync($"UPDATE {schema}.org SET sector = NULL, sector_level = NULL, sector_reason = NULL, sector_proof = NULL WHERE NOT EXISTS (SELECT FROM core.org_mention WHERE id = sector_proof) AND sector_proof IS NOT NULL");
+        await ExecuteAsync($"""
+            UPDATE {schema}.org SET sector = NULL, sector_level = NULL, sector_reason = NULL, sector_proof = NULL
+            WHERE NOT EXISTS (SELECT FROM core.org_mention WHERE id = sector_proof) AND sector_proof IS NOT NULL
+            """);
         if (removed > 0)
             await ExecuteAsync($"""
                 -- Une mention sans nom, un vote par exemple, ne suffit pas à garder une fiche.
                 CREATE TEMP TABLE emptied ON COMMIT DROP AS
-                    SELECT id FROM {schema}.person p WHERE NOT EXISTS (SELECT FROM {schema}.person_member k WHERE k.person_id = p.id AND NOT EXISTS (SELECT FROM core.person_mention WHERE id = k.mention_id AND raw_name = ''))
-                    UNION ALL SELECT id FROM {schema}.org o WHERE NOT EXISTS (SELECT FROM {schema}.org_member k WHERE k.org_id = o.id AND NOT EXISTS (SELECT FROM core.org_mention WHERE id = k.mention_id AND label = ''));
+                    SELECT id FROM {schema}.person p WHERE NOT EXISTS (SELECT FROM {schema}.person_member k WHERE k.person_id = p.id
+                        AND NOT EXISTS (SELECT FROM core.person_mention WHERE id = k.mention_id AND raw_name = ''))
+                    UNION ALL SELECT id FROM {schema}.org o WHERE NOT EXISTS (SELECT FROM {schema}.org_member k WHERE k.org_id = o.id
+                        AND NOT EXISTS (SELECT FROM core.org_mention WHERE id = k.mention_id AND label = ''));
                 CREATE TEMP TABLE unproven ON COMMIT DROP AS SELECT id FROM {schema}.episode e
                     WHERE NOT EXISTS (SELECT FROM {schema}.episode_evidence WHERE episode_id = e.id)
                         OR person_id IN (SELECT id FROM emptied) OR org_id IN (SELECT id FROM emptied);
