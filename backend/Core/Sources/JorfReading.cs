@@ -61,12 +61,14 @@ internal static partial class JorfReading
                 text.Add($"Intertitre : {heading}");
             var size = 0;
             var end = start;
-            for (; end < lines.Count && end - start < MostLines && (end == start || size + lines[end].Length <= MostCharacters); end++)
+            while (end < lines.Count && end - start < MostLines && (end == start || size + lines[end].Length <= MostCharacters))
+                size += lines[end++].Length;
+            end = BeforeACutRow(lines, start, end);
+            foreach (var at in Enumerable.Range(start, end - start))
             {
-                text.Add($"{end + 1}| {lines[end]}");
-                size += lines[end].Length;
-                if (lines[end].EndsWith(':'))
-                    heading = lines[end];
+                text.Add($"{at + 1}| {lines[at]}");
+                if (lines[at].EndsWith(':'))
+                    heading = lines[at];
             }
             var input = string.Join('\n', text);
             if (JorfActs.CitesSomeone(title, lines.Skip(start).Take(end - start)))
@@ -74,6 +76,15 @@ internal static partial class JorfReading
             start = end;
         }
         return questions;
+    }
+
+    // Un tableau tient chaque personne sur plusieurs lignes : son nom, puis son administration et sa ville. Coupée au milieu, la suivante prendrait les siennes.
+    private static int BeforeACutRow(IReadOnlyList<string> lines, int start, int end)
+    {
+        if (end == lines.Count || Enumerable.Range(start, end - start).Where(i => JorfActs.IsOnlyAName(lines[i])).TakeLast(3).ToArray() is not [var first, var second, var last])
+            return end;
+        var row = last - second;
+        return second - first == row && last + row > end && last > start ? last : end;
     }
 
     // Chaque valeur doit figurer dans le texte envoyé. Sinon elle est effacée, et le reste de la ligne demeure.

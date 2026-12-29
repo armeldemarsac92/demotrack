@@ -53,6 +53,28 @@ public sealed class JorfReadingTests
         Assert.Equal(questions[1].Sha256, JorfReading.Ask(Title, ["Sont nommés conseillers :", .. Enumerable.Range(1, 60).Select(i => $"M. Fictif numéro {i} ;")], 2003)[1].Sha256);
     }
 
+    // La forme de l'arrêté du 30 juillet 2025 (JORFTEXT000052010121), aux noms changés : le nom, l'administration et la ville, une ligne chacun.
+    [Fact]
+    public void ARowOfAListIsNeverCutAndEveryPassageOfNamesIsSent()
+    {
+        var names = Enumerable.Range(0, 100).Select(i => $"FICTIVE Alix{(char)('a' + i % 26)}{(char)('a' + i / 26)}").ToArray();
+        var questions = JorfReading.Ask("Arrêté du 30 juillet 2025 portant affectation d'élèves", ["Sont affectés :", .. names.SelectMany(n => new[] { n, "Ministère de l'intérieur", "Paris" })], 2025);
+        var sent = questions.Select(q => q.Input.Split('\n').Where(l => l.Contains('|')).Select(l => l.Split("| ")[1]).ToArray()).ToArray();
+        Assert.Equal(names, sent.SelectMany(l => l).Where(l => l.StartsWith("FICTIVE", StringComparison.Ordinal)));
+        Assert.All(sent.Skip(1), passage => Assert.StartsWith("FICTIVE", passage[0]));
+    }
+
+    [Theory]
+    [InlineData("FICTIVE Alix", true)]
+    [InlineData("DE LA FICTION-TEST Anne-Lise", true)]
+    [InlineData("Alix FICTIVE", true)]
+    [InlineData("Mme FICTIVE (Alix, Bo)", true)]
+    [InlineData("Conseil d'Etat", false)]
+    [InlineData("Ministère de la culture", false)]
+    [InlineData("Paris", false)]
+    [InlineData("MINISTÈRE DE LA CULTURE", false)]
+    public void AListIsRecognizedByItsNames(string line, bool name) => Assert.Equal(name, JorfActs.IsOnlyAName(line));
+
     [Fact]
     public void AValueAbsentFromTheTextIsErasedAndTheRestIsKept()
     {
