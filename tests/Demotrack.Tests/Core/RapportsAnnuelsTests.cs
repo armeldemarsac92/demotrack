@@ -62,6 +62,8 @@ public sealed class RapportsAnnuelsTests
         // Deux passages qui se recouvrent rendent deux fois la même fonction : elle n'est gardée qu'une fois.
         var rows = Read(text).Rows([answer, answer]).ToArray();
         Assert.Single(rows.OfType<PersonMention>());
+        // L'extrait dit de qui parle une ligne qui ne la nomme pas.
+        Assert.Equal("Rapport annuel de FICTIF SA, Alix Fictive : • Administratrice d'Essai Énergie", rows.OfType<Claim>().First().Excerpt);
         Assert.Equal([("Administratrice", null, null, null), ("Présidente", "mai 2021", "octobre 2023", null), ("Membre du conseil", null, "expirés", "fin de fonctions")],
             rows.OfType<Claim>().Select(c => (c.Title, c.Starts?.Raw, c.Ends?.Raw, c.Attributes.GetValueOrDefault("mesure"))));
     }

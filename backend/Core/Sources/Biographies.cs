@@ -96,7 +96,7 @@ internal abstract partial class Biographies : Source
             var name = $"{given} {family}";
             var key = $"{notice.Key}:{Ids.From(Names.Label(name)):N}";
             var locator = $"{notice.Key}, ligne {line + 1}";
-            var excerpt = Excerpt(notice, line, family);
+            var excerpt = Excerpt(notice, line, name, family);
             if (!people.TryGetValue(key, out var person))
             {
                 people.Add(key, person = new PersonMention(key, locator, excerpt, name, given, family) { Civility = Value("civilite") is "M." or "M" or "Mme" ? Value("civilite")!.TrimEnd('.') is "M" ? "M." : "Mme" : null });
@@ -124,11 +124,11 @@ internal abstract partial class Biographies : Source
     }
 
     // La ligne citée, précédée de ce qui dit de qui elle parle.
-    private static string Excerpt(Notice notice, int line, string family)
+    private static string Excerpt(Notice notice, int line, string name, string family)
     {
         var text = notice.Lines[line];
         if (!text.Contains(family, StringComparison.OrdinalIgnoreCase))
-            text = $"{notice.Title} : {text}";
+            text = $"{notice.Title}{(notice.Title.Contains(family, StringComparison.OrdinalIgnoreCase) ? "" : $", {name}")} : {text}";
         return text.Length > LongestExcerpt ? text[..LongestExcerpt] + " …" : text;
     }
 
