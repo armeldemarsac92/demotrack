@@ -19,6 +19,24 @@ internal sealed partial class AmendementsArchives : Source
         ["AN"] = "AN", ["PO59051"] = "CION_LOIS", ["PO419610"] = "CION-ECO", ["PO420120"] = "CION-SOC", ["PO59048"] = "CION_FIN", ["PO419865"] = "CION-DVP", ["PO419604"] = "CION-CEDU", ["PO59047"] = "CION_AFETR", ["PO59046"] = "CION_DEF"
     };
 
+    // Les noms de colonnes d'avant le 4 janvier 2027, et leur équivalent. Les fichiers déjà gardés les portent encore.
+    private static readonly Dictionary<string, string> Former = new()
+    {
+        ["auid"] = "id_amendement",
+        ["number"] = "numero_amendement",
+        ["text_ref"] = "id_texte_legislatif",
+        ["author_type"] = "type_auteur",
+        ["article_designation"] = "designation_article",
+        ["signer_auid"] = "id_depute_premier_signataire",
+        ["filing_date"] = "date_depot",
+        ["fate"] = "sort_amendement",
+        ["state_label"] = "libelle_etat",
+        ["parent_auid"] = "id_amendement_parent",
+        ["sort_date"] = "date_sort",
+        ["legislature_number"] = "legislature",
+        ["examining_body"] = "organe_examen",
+    };
+
     internal override string Name => "assemblee-amendements-archives";
     internal override string License => "Licence ouverte 2.0 · Eutyn, d'après l'Assemblée nationale";
     internal override TimeSpan Every => TimeSpan.FromDays(30);
@@ -52,24 +70,24 @@ internal sealed partial class AmendementsArchives : Source
     private static IEnumerable<Row> ReadAmendments(Stream content)
     {
         using var csv = new TextFieldParser(content, Encoding.UTF8) { Delimiters = [","], HasFieldsEnclosedInQuotes = true };
-        var columns = (csv.ReadFields() ?? []).Select((name, i) => (Name: name.TrimStart('\ufeff'), i)).ToDictionary(c => c.Name, c => c.i);
+        var columns = (csv.ReadFields() ?? []).Select((name, i) => (Name: name.TrimStart('\ufeff'), i)).Select(c => (Name: Former.GetValueOrDefault(c.Name, c.Name), c.i)).ToDictionary(c => c.Name, c => c.i);
         var authors = new Dictionary<string, PersonMention>(StringComparer.Ordinal);
         for (var line = 2; csv.ReadFields() is { } fields; line++)
         {
             string? Cell(string name) => fields[columns[name]].Trim() is { Length: > 0 } value ? value : null;
             var locator = $"ligne {line}";
-            if (Cell("auid") is not { } id || Cell("number") is not { } number || Cell("text_ref") is not { } bill || Cell("author_type") is not { } signer)
+            if (Cell("id_amendement") is not { } id || Cell("numero_amendement") is not { } number || Cell("id_texte_legislatif") is not { } bill || Cell("type_auteur") is not { } signer)
             {
                 yield return new Rejection(locator, locator, "amendement sans numéro, sans texte ou sans auteur");
                 continue;
             }
-            var place = Cell("article_designation");
-            var actor = signer == "Gouvernement" ? null : Cell("signer_auid");
+            var place = Cell("designation_article");
+            var actor = signer == "Gouvernement" ? null : Cell("id_depute_premier_signataire");
             var activity = new Activity(id, locator, $"Amendement n° {number}{(place is null ? "" : $", {place}")}", AmendementsAssemblee.Kind, $"Amendement n° {number}")
             {
-                Starts = SourceDate.Parse(Cell("filing_date")), Status = Cell("fate") ?? Cell("state_label"),
-                Details = Attributes((AmendementsAssemblee.BillKey, bill), (AmendementsAssemblee.ParentKey, Cell("parent_auid")), (AmendementsAssemblee.Decided, Cell("sort_date")), ("article", place), ("déposé_par", signer),
-                    (AmendementsAssemblee.Signed, actor), ("page", Page(Cell("legislature_number"), bill, Cell("examining_body"), number)))
+                Starts = SourceDate.Parse(Cell("date_depot")), Status = Cell("sort_amendement") ?? Cell("libelle_etat"),
+                Details = Attributes((AmendementsAssemblee.BillKey, bill), (AmendementsAssemblee.ParentKey, Cell("id_amendement_parent")), (AmendementsAssemblee.Decided, Cell("date_sort")), ("article", place), ("déposé_par", signer),
+                    (AmendementsAssemblee.Signed, actor), ("page", Page(Cell("legislature"), bill, Cell("organe_examen"), number)))
             };
             yield return activity;
             if (actor is null)
