@@ -43,6 +43,40 @@ public sealed class MatcherTests
             Organizations = organization is null ? [] : [organization], Identifiers = identifier is null ? [] : [new("matricule", identifier)]
         };
 
+    // Sans autre indice, le nom seul laisserait chaque mention sur sa fiche.
+    [Fact]
+    public void TheSameOfficeStartedOnTheSameDayJoinsTwoPieces()
+    {
+        const string Office = "directeur general finances publiques 2024-03-04";
+        var (announced, signed) = (Starting(1, "annonce", Office), Starting(2, "décret", Office));
+        var card = Assert.Single(Run(-1, announced, signed).Cards);
+        Assert.All(card, m => Assert.Equal(["même fonction, commencée le même jour"], m.Reasons));
+        // Un autre jour, une autre fonction ou la même pièce ne prouvent rien.
+        Assert.Equal(2, Run(-1, announced, Starting(2, "décret", "directeur general finances publiques 2024-03-05")).Cards.Length);
+        Assert.Equal(2, Run(-1, announced, Starting(2, "décret", "directeur general douanes 2024-03-04")).Cards.Length);
+        Assert.Equal(2, Run(-1, announced, Starting(2, "annonce", Office)).Cards.Length);
+        // Une naissance différente interdit toujours la fusion.
+        Assert.Equal(2, Run(-1, announced with { Birth = new(1960, 1, 1) }, signed with { Birth = new(1970, 1, 1) }).Cards.Length);
+        // La pièce cite deux personnes de ce nom : rien ne dit laquelle est l'autre.
+        Assert.Equal(3, Run(-1, announced, signed, Starting(3, "décret", Office)).Cards.Length);
+    }
+
+    private static Candidate Starting(int id, string piece, string office) => Mention(id) with { Starts = [new(office, piece)] };
+
+    // Le nom de la fonction compte au moins trois mots, et son jour est connu.
+    [Theory]
+    [InlineData("Directrice générale des finances publiques", "day", 1)]
+    [InlineData("Directrice générale", "day", 0)]
+    [InlineData("Directrice générale des finances publiques", "month", 0)]
+    public void OnlyAPreciseOfficeWithItsDayIsKept(string title, string precision, int expected)
+    {
+        var none = new Dictionary<string, string>();
+        var (person, day) = (Guid.NewGuid(), new DateOnly(2024, 3, 4));
+        var inputs = new Inputs([new(person, "source", "clé", "Anne MARTIN", "Anne", "MARTIN", null, null, null, [], none, day, day)], [],
+            [new(Guid.NewGuid(), "source", "clé", "nomination", person, null, null, null, title, null, day, precision, null, null, null, none, day, day)]);
+        Assert.Equal(expected, Assert.Single(Candidate.Prepare(inputs)).Starts.Count);
+    }
+
     // Un seul nom dans la base : le score du nom vaut -ln(1,03 × fréquence).
     private static Matching Run(double nameScore, params Candidate[] mentions) => Matcher.Run(mentions, (_, _) => Math.Exp(-nameScore) / 1.03, None);
 
