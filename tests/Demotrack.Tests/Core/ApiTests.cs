@@ -82,11 +82,34 @@ public sealed class ApiTests
         {
             var move = Assert.Single((await site.GetAsync($"organismes/{card}")).GetProperty("data").GetProperty("moves").EnumerateArray());
             Assert.Equal(("remplacement", isNewer, other, "2021-03-01", true, proof), (move.GetProperty("kind").GetString(), move.GetProperty("newer").GetBoolean(),
-                move.GetProperty("other").GetProperty("id").GetGuid(), move.GetProperty("on").GetString(), move.GetProperty("effective").GetBoolean(), move.GetProperty("proof").GetGuid()));
+                move.GetProperty("other").GetProperty("id").GetGuid(), move.GetProperty("on").GetString(), move.GetProperty("effective").GetBoolean(), Assert.Single(move.GetProperty("proofs").EnumerateArray()).GetGuid()));
             Assert.Equal(level == "probable" ? ["Service A : même nom", "Service B : même nom"] : [],
                 move.GetProperty("doubts").EnumerateArray().Select(d => $"{d.GetProperty("name")} : {d.GetProperty("reasons")[0]}"));
         }
         Assert.Equal(level, (await site.GetAsync($"preuves/{proof}")).GetProperty("data").GetProperty("proof").GetProperty("level").GetString());
+    }
+
+    // Le décret change le service dans un article, et dit dans un autre quand il prend effet.
+    [Theory]
+    [InlineData("2021-04-01", null, "2021-04-01", true)]
+    [InlineData(null, "Le présent décret prend effet à la nomination du directeur", "2020-12-10", false)]
+    public async Task AReorganizationTakesTheDateThatAnotherArticleGives(string? day, string? phrase, string on, bool effective)
+    {
+        await using var site = await Site.OpenAsync("1;Alix;Fictive;P1;Directrice;Service A;2020");
+        await using var db = await site.Fixture.Database.Source.OpenConnectionAsync();
+        var (proof, other) = await db.QuerySingleAsync<(Guid, Guid)>("""
+            WITH move AS (INSERT INTO core.claim (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, kind, org_id, title, starts_raw, starts_on, starts_precision, attributes)
+                SELECT gen_random_uuid(), 'essai', 'texte', 'texte', document_id, 'ligne 9', 'Il est créé un service A.', first_seen, last_seen, 'création', id, 'Service A',
+                    '2020-12-10', '2020-12-10', 'day', '{"publié_le":"2020-12-10","acte":"Décret fictif","texte":"T1","effet":"non"}' FROM core.org_mention WHERE label = 'Service A' RETURNING id),
+            effect AS (INSERT INTO core.activity (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, kind, title, starts_raw, starts_on, starts_precision, details, since_build)
+                SELECT gen_random_uuid(), 'essai', 'T1:vigueur', 'T1', document_id, 'ligne 10', 'phrase', first_seen, last_seen, 'entrée en vigueur', 'Décret fictif', @day::text, @day::date, CASE WHEN @day::text IS NOT NULL THEN 'day' END,
+                    jsonb_build_object('texte', 'T1', 'phrase', coalesce(@phrase, 'le 1er avril 2021')), 1 FROM core.org_mention WHERE label = 'Service A' RETURNING id)
+            SELECT move.id, effect.id FROM move, effect
+            """, new { day, phrase });
+        await site.Fixture.BuildAsync();
+        var move = Assert.Single((await site.GetAsync($"organismes/{await db.ExecuteScalarAsync<Guid>("SELECT id FROM live.org WHERE name = 'Service A'")}")).GetProperty("data").GetProperty("moves").EnumerateArray());
+        Assert.Equal((on, effective, phrase), (move.GetProperty("on").GetString(), move.GetProperty("effective").GetBoolean(), move.GetProperty("phrase").GetString()));
+        Assert.Equal([proof, other], move.GetProperty("proofs").EnumerateArray().Select(p => p.GetGuid()));
     }
 
     // Un décret ne donne que des noms : la fiche, les liens, le chemin et la pièce le disent tous, avec la raison.

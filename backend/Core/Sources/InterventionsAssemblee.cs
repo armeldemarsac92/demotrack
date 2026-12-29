@@ -51,7 +51,7 @@ internal static class Speeches
     internal static string Clean(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 }
 
-// Les comptes rendus des séances de l'Assemblée depuis juin 2017. Les commissions n'y sont pas : l'Assemblée ne publie pas leurs comptes rendus en données ouvertes.
+// Les comptes rendus des séances de l'Assemblée depuis juin 2022. Avant, son serveur coupe le fichier : la DILA les publie (DebatsAssemblee). Les commissions n'y sont pas : l'Assemblée ne publie pas leurs comptes rendus en données ouvertes.
 internal sealed class InterventionsAssemblee : Source
 {
     private static readonly XNamespace Space = "http://schemas.assemblee-nationale.fr/referentiel";
@@ -61,7 +61,7 @@ internal sealed class InterventionsAssemblee : Source
     internal override int ReaderVersion => 2;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) =>
-        Task.FromResult<IReadOnlyList<RemoteFile>>([.. new[] { "17", "16", "15" }.Select(l =>
+        Task.FromResult<IReadOnlyList<RemoteFile>>([.. new[] { "17", "16" }.Select(l =>
             new RemoteFile(l, $"https://data.assemblee-nationale.fr/static/openData/repository/{l}/vp/syceronbrut/syseron.xml.zip", Archived: l != "17"))]);
 
     internal override DateOnly? PublishedOn(Stream content)

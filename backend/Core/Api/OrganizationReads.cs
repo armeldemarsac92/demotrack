@@ -73,12 +73,17 @@ internal static class OrganizationReads
                 JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
             WHERE e.kind = '{JorfPowers.Kind}' AND @id IN (e.from_id, e.to_id) ORDER BY 4 DESC, o.name, o.id, e.claim_id
             """, new { id }, cancellationToken: token))).ToArray();
-        var moves = (await db.QueryAsync<(string Kind, bool Newer, Guid Id, string Name, DateOnly On, bool Effective, string Act, Guid Proof)>(new CommandDefinition($"""
-            SELECT e.kind, e.from_id = @id, o.id, o.name, e.starts_on, c.attributes->>'{JorfMoves.Written}' = 'oui', c.attributes->>'acte', e.claim_id
+        var moves = (await db.QueryAsync<(string Kind, bool Newer, Guid Id, string Name, DateOnly On, bool Effective, string Act, Guid Proof, Guid? Effect, string? Phrase)>(new CommandDefinition($"""
+            SELECT e.kind, e.from_id = @id, o.id, o.name, coalesce(v.day, e.starts_on), v.day IS NOT NULL OR c.attributes->>'{JorfMoves.Written}' = 'oui', c.attributes->>'acte', e.claim_id,
+                v.id, CASE WHEN v.day IS NULL THEN v.phrase END
             FROM {Live}.edge e JOIN core.claim c ON c.id = e.claim_id
                 JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
+                -- Un autre article du même texte dit quand il prend effet. Deux réponses différentes ne donnent pas de date : la première phrase est montrée.
+                LEFT JOIN LATERAL (SELECT CASE WHEN count(DISTINCT coalesce(a.starts_on::text, a.details->>'{JorfMoves.Phrase}')) = 1 THEN min(a.starts_on) END AS day,
+                        (array_agg(a.id ORDER BY a.record_key, a.id))[1] AS id, (array_agg(a.details->>'{JorfMoves.Phrase}' ORDER BY a.record_key, a.id))[1] AS phrase FROM core.activity a
+                    WHERE a.kind = '{JorfMoves.Effect}' AND a.details->>'{JorfMoves.EffectOf}' = c.attributes->>'texte' AND a.{Ballots.Published}) v ON c.attributes->>'{JorfMoves.Written}' = 'non'
             WHERE e.kind = ANY (@kinds) AND (e.from_id = @id OR e.to_id = @id AND e.kind = '{JorfMoves.Replacement}')
-            ORDER BY e.starts_on DESC, e.kind, o.name, e.claim_id
+            ORDER BY 5 DESC, e.kind, o.name, e.claim_id
             """, new { id, kinds = JorfMoves.Kinds }, cancellationToken: token))).ToArray();
         // Les organismes que les pièces d'un lien ne désignent que par leur nom le rendent probable.
         var doubts = await Doubts.ReadAsync(db, links.SelectMany(l => (Guid[])l.Proofs).Concat(authorities.Select(a => a.Proof)).Concat(moves.Select(m => m.Proof)),
@@ -109,7 +114,7 @@ internal static class OrganizationReads
             org.Siren, org.Siren is null ? null : org.Deduced ? "probable" : "établi", sirenProof, [.. same.Select(s => new Reference(s.Id, s.Name))],
             org.Identified, org.Overridden, (string[]?)org.Names ?? [], Links(true), Links(false), Former(true), Former(false), association, [.. renamings],
             Successors(true), Successors(false), Powers(true), Powers(false),
-            [.. moves.Select(m => new MoveShown(m.Kind, m.Newer, m.Id == id ? null : new(m.Id, m.Name), m.On, m.Effective, m.Act, m.Proof, [.. doubts[m.Proof]]))],
+            [.. moves.Select(m => new MoveShown(m.Kind, m.Newer, m.Id == id ? null : new(m.Id, m.Name), m.On, m.Effective, m.Phrase, m.Act, [.. new[] { m.Proof, m.Effect }.OfType<Guid>()], [.. doubts[m.Proof]]))],
             listed is ({ } from, { } to, var current, { } first, { } last) ? new(from, to, current, [.. new[] { first, last }.Distinct()]) : null, listedNames, org.Total,
             await Reads.EpisodesAsync(db, $"""
                 WHERE e.org_id = @id ORDER BY s.state NOT IN ('en cours', 'à venir'),

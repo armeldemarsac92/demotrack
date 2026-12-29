@@ -50,6 +50,27 @@ public sealed class JorfMovesTests
         Assert.Same(claim.Org, rows[0]);
     }
 
+    // Les phrases sont celles de vrais décrets : DREETS, DREAL, puis des textes qui ne visent qu'une partie d'eux-mêmes.
+    [Theory]
+    [InlineData("Les dispositions du présent décret entrent en vigueur le 1er avril 2021.", true, "2021-04-01")]
+    [InlineData("Le directeur général des finances publiques est chargé de l'exécution du présent arrêté, qui sera publié au Journal officiel de la République française et prendra effet au 1er janvier 2016.", true, "2016-01-01")]
+    [InlineData("Les dispositions du présent décret prennent effet dans chaque région à la date de nomination du directeur régional de l'environnement, de l'aménagement et du logement et au plus tard le 1er janvier 2011.", true, null)]
+    [InlineData("I. ― Les dispositions du présent décret prennent effet, dans chaque région, à la date de nomination du directeur régional et au plus tard le 1er juillet 2010.", true, null)]
+    [InlineData("Les dispositions des articles 3 et 4 du présent décret entrent en vigueur à compter du 1er janvier 2019.", false, null)]
+    [InlineData("Les dispositions de l'article 1er du présent arrêté entrent en vigueur à compter du 1er janvier 2021.", false, null)]
+    [InlineData("Les dispositions du présent décret entrent en vigueur au 1er janvier 2015, à l'exception de son article 18 qui entre en vigueur à la date de publication du présent décret.", false, null)]
+    [InlineData("L'expérimentation est conduite pendant trois ans à compter de l'entrée en vigueur du présent arrêté.", false, null)]
+    public void AnotherArticleSaysWhenTheWholeTextTakesEffect(string line, bool said, string? day)
+    {
+        var effect = JorfMoves.ReadEffect(new("JORFARTI9", "JORFTEXT1", "Décret relatif à l'organisation des directions régionales", null, null, "2020-12-10", ["Un autre alinéa.", line]));
+        Assert.Equal(said, effect is not null);
+        Assert.Equal(day, effect?.Starts?.Value?.ToString("yyyy-MM-dd"));
+        if (effect is null)
+            return;
+        Assert.Contains(effect.Details[JorfMoves.Phrase], line, StringComparison.Ordinal);
+        Assert.Equal(("JORFTEXT1", "JORFARTI9, alinéa 2"), (effect.Details[JorfMoves.EffectOf], effect.Locator));
+    }
+
     private static JorfMove[] Check(string title, string[] lines, params (string Kind, string Service, string? Other, string? Date)[] answers) =>
         [.. JorfMoves.Check(title, lines, 2008, JsonSerializer.SerializeToElement(new { changements = answers.Select(a => new { ligne = 1, relation = a.Kind, service = a.Service, autre = a.Other, date = a.Date }) }))];
 }

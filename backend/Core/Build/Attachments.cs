@@ -16,7 +16,8 @@ internal sealed partial record Attachments(int Cases, int Answered, int Unsure, 
     {
         var keys = Keys().Match(part).Groups;
         var ticked = Golden.Ticked().Matches(part).Select(m => m.Groups[1].Value).ToArray();
-        return new CheckedAttachment(keys[1].Value, keys[2].Value, keys[3].Value, keys[4].Value, ticked.Length == 1, ticked switch { ["juste"] => true, ["faux"] => false, _ => null });
+        return new CheckedAttachment(keys[1].Value, keys[2].Value, keys[3].Value, keys[4].Value, ticked.Length == 1,
+            ticked switch { ["juste"] => true, ["faux"] => false, _ => null });
     })];
 
     // Vide tant qu'aucune réponse n'est remplie. Un rattachement juste que le programme ne fait plus compte comme une erreur. Un faux qu'il ne fait plus reste à revérifier.

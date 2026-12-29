@@ -21,7 +21,8 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Amendements de 2012 à 2024 : six, dont un du Gouvernement, deux de Marie-Arlette Carlotti et trois de Mathilde Panot, députée depuis 2017, présente avec ses seuls mandats.
 - Scrutins du Sénat : deux, dont un où le résultat et la liste des noms diffèrent d'une voix.
 - Conseillers régionaux : trois élus réels du Répertoire national, sans leur date de naissance, dont deux d'Île-de-France présents aussi dans la liste de la région.
-- Comptes rendus : une séance par législature à l'Assemblée depuis 2017, dont les questions au Gouvernement du 2 octobre 2024, et la séance du Sénat du 18 juillet 2024. Bruno Retailleau parle dans les deux chambres.
+- Comptes rendus de 2011 à 2022, publiés par la DILA : l'article 36 de la loi sur les mobilités, le 14 juin 2019, où parle Mathilde Panot. Les autres années sont vides.
+- Comptes rendus : une séance par législature à l'Assemblée depuis 2022, dont les questions au Gouvernement du 2 octobre 2024, et la séance du Sénat du 18 juillet 2024. Bruno Retailleau parle dans les deux chambres.
 - Amendements du Sénat : quatre, dont un de Bruno Retailleau et un de Nadine Bellurot, sans leur texte.
 - Répertoire du lobbying : quatre déclarants, dont Engie, avec une fiche d'activité au plus et leurs dépenses déclarées, sans leurs coordonnées. Anthony Escurat y figure, et son passage dans un cabinet est au Journal officiel.
 - Un cinquième déclarant, TotalEnergies Petrochemicals France, avec son seul nom et son numéro : le registre mondial des entités le relie à TotalEnergies SE.
