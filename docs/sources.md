@@ -52,6 +52,7 @@ Une phrase qui parle de naissance est retirée avant la lecture, comme un âge. 
 
 La DILA republie le document d'enregistrement universel des sociétés cotées. Le connecteur lit le dernier rapport de 24 groupes : ceux où l'État est actionnaire et ceux qui emploient d'anciens responsables. Il en tire les administrateurs et les dirigeants, avec leur parcours, leurs mandats en cours et leurs mandats expirés.
 
+- Ces rapports complètent la fiche d'une personne déjà suivie. Quelqu'un qu'aucune autre source ne cite n'a pas de fiche.
 - Seul le texte du rapport est gardé. Les dates de naissance et les âges sont retirés dès le téléchargement, comme tout jour précis vieux de plus de trente ans.
 - Le connecteur repère les pages où les mandats sont les plus nombreux. Le LLM ne lit que celles-là, par passages qui se recouvrent.
 - Un mandat classé parmi les mandats expirés, sans date, est affiché comme terminé, sans date de fin.

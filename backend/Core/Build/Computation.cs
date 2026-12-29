@@ -22,9 +22,8 @@ internal sealed class Computation(NpgsqlConnection db, NpgsqlTransaction transac
     private readonly HashSet<Guid> touched = overrides.Touched();
     private readonly Dictionary<Guid, Person> mentions = inputs.People.ToDictionary(p => p.Id);
 
-    internal async Task<PeopleBuilt> PeopleAsync(Candidate[] candidates, Rarity rarity)
+    internal async Task<PeopleBuilt> PeopleAsync(Matching matching)
     {
-        var matching = Matcher.Run(candidates, rarity.Of, overrides);
         var (ids, redirects) = Addresses.Assign([.. matching.Cards.Select(card => card.Select(m => m.Mention).ToArray())], await Yesterday.LoadAsync(db, "person", token));
         var people = new PeopleBuilt(matching.Cards, ids);
         await WriteAsync("person", ["id", "name", "given_names", "family_name", "usage_name", "level", "overridden"], people.Cards.Select((card, i) =>

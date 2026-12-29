@@ -29,6 +29,9 @@ internal abstract class Source
     // Ses organismes sont des employeurs déclarés : le nom du déclarant ne part jamais au LLM.
     internal virtual bool Employers => false;
 
+    // Faux : ses personnes n'ont une fiche que si une autre source les cite.
+    internal virtual bool CreatesPeople => true;
+
     // Le temps laissé au producteur avant chaque requête.
     internal virtual TimeSpan Pause => TimeSpan.Zero;
 

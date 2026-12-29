@@ -47,6 +47,7 @@ internal sealed partial class RapportsAnnuels : Biographies
     internal override string Name => "rapports-annuels";
     internal override string License => "Licence ouverte 2.0 · DILA, info-financiere.gouv.fr";
     internal override TimeSpan Every => TimeSpan.FromDays(30);
+    internal override bool CreatesPeople => false;
     private protected override (string Version, string Instructions) Asking => (Version, Instructions);
     private protected override int Folded => 2;
 
