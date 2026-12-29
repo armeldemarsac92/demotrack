@@ -1,0 +1,89 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+
+const detail = (page: Page) => page.getByRole("complementary", { name: "Fiche choisie" });
+const nodes = (page: Page) => page.locator(".explorer .node");
+
+async function start(page: Page, query = "larcher", name = /G.rard Larcher/i) {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Explorer", exact: true }).click();
+  await page.getByRole("searchbox", { name: "Chercher une fiche de départ" }).fill(query);
+  await page.getByRole("button", { name: "Chercher" }).click();
+  await page.getByRole("region", { name: "Résultats" }).getByRole("link", { name }).first().click();
+  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+  await expect(nodes(page).first()).toBeVisible();
+}
+
+test("ouvrir deux fiches de suite dans le graphe, puis la pièce d’un lien", async ({ page }) => {
+  await start(page);
+  // La fiche la plus proche d'un bord peut sortir d'un petit écran : tout voir d'abord.
+  await page.getByRole("button", { name: "Tout voir" }).click();
+  await page.getByRole("button", { name: "Sénat, organisme", exact: true }).click();
+  await expect(detail(page).getByRole("heading", { level: 2, name: "Sénat", exact: true })).toBeVisible();
+  const before = await nodes(page).count();
+  await detail(page).getByRole("link", { name: "Ouvrir ses liens" }).click();
+  await expect(page).toHaveURL(/ouvert=/);
+  await expect.poll(() => nodes(page).count()).toBeGreaterThan(before);
+  // L'adresse suffit à retrouver le graphe, et le retour referme la fiche.
+  const [address, after] = [page.url(), await nodes(page).count()];
+  await page.reload();
+  await expect(nodes(page)).toHaveCount(after);
+  await page.goBack();
+  await expect(nodes(page)).toHaveCount(before);
+  await page.goto(address);
+  await detail(page).getByRole("link", { name: /^Pièce/ }).first().click();
+  await expect(page).toHaveURL(/\/preuves\//);
+  await expect(page.getByRole("link", { name: /officiel/ }).first()).toBeVisible();
+});
+
+test("parcourir le graphe au clavier", async ({ page }) => {
+  await start(page);
+  const chosen = page.locator(".explorer .node[tabindex='0']");
+  await expect(chosen).toHaveCount(1);
+  await chosen.focus();
+  const first = await chosen.getAttribute("data-id");
+  for (const key of ["ArrowUp", "ArrowLeft", "ArrowRight", "ArrowDown"]) {
+    await page.keyboard.press(key);
+    if (await chosen.getAttribute("data-id") !== first) break;
+  }
+  await expect(page.locator(".explorer .node:focus")).toHaveAttribute("aria-pressed", "true");
+  expect(await chosen.getAttribute("data-id")).not.toBe(first);
+  await detail(page).getByRole("link", { name: "Ouvrir ses liens" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/ouvert=/);
+  await detail(page).getByRole("link", { name: /^Pièce/ }).first().focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/preuves\//);
+});
+
+test("filtrer le graphe et relier deux fiches", async ({ page }) => {
+  await start(page);
+  await page.getByRole("searchbox", { name: "Relier à une autre fiche" }).fill("voynet");
+  await page.getByRole("button", { name: "Chercher" }).click();
+  await page.getByRole("region", { name: "Résultats" }).getByRole("link", { name: /Dominique Voynet/ }).click();
+  await expect(page).toHaveURL(/vers=/);
+  await expect(page.getByRole("button", { name: "Dominique Voynet, personne", exact: true })).toBeAttached();
+  await expect(page.locator(".explorer .edge.route")).toHaveCount(4);
+  const all = await nodes(page).count();
+  await page.getByRole("link", { name: "Marchés et groupes" }).click();
+  await expect(page).toHaveURL(/famille=argent/);
+  await expect(page.getByText(/^Aucun chemin en quatre liens au plus/)).toBeVisible();
+  expect(await nodes(page).count()).toBeLessThan(all);
+  await page.getByRole("link", { name: "Tous les liens" }).click();
+  await expect(nodes(page)).toHaveCount(all);
+  await page.getByText("Choisir les années et les types de lien").click();
+  await page.getByRole("spinbutton", { name: "À" }).fill("1960");
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await expect(nodes(page)).toHaveCount(1);
+});
+
+test("le graphe existe aussi en liste, sans défaut d’accessibilité connu", async ({ page }) => {
+  await page.goto("/explorer");
+  expect((await new AxeBuilder({ page }).analyze()).violations.map(({ id }) => id)).toEqual([]);
+  await start(page);
+  const linked = await nodes(page).count() - 1;
+  await page.locator("details").evaluateAll((all) => all.forEach((one) => one.setAttribute("open", "")));
+  await expect(page.getByRole("region", { name: /G.rard Larcher/i }).locator("ul.hierarchy > li")).toHaveCount(linked);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+  expect((await new AxeBuilder({ page }).analyze()).violations.map(({ id, nodes: [one] }) => `${id} ${one.html.slice(0, 160)}`)).toEqual([]);
+});

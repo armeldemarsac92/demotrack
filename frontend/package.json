@@ -13,6 +13,7 @@
   "dependencies": {
     "@fontsource-variable/instrument-sans": "^5.2.6",
     "@fontsource/instrument-serif": "^5.2.7",
+    "d3-force": "^3.0.1",
     "lucide-react": "^0.555.0",
     "next": "16.5.0",
     "react": "^19.2.0",
@@ -21,6 +22,7 @@
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.66.1",
+    "@types/d3-force": "^3.0.10",
     "@types/node": "^22",
     "@types/react": "^19",
     "@types/react-dom": "^19",

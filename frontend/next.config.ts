@@ -10,7 +10,7 @@ const config: NextConfig = {
   redirects: async () => [
     ["/personnes/:id/(carriere|collaborations|collaborations-declarees|decisions)", "/personnes/:id"],
     ["/organisations/:id/fonctions", "/organisations/:id"],
-    ["/(annuaire|explorer|personnes)", "/recherche"],
+    ["/(annuaire|personnes)", "/recherche"],
     ["/recherche/(collaborations|employeurs-communs)", "/recherche"],
     ["/scrutins", "/recherche"],
     ["/scrutins/(assemblee|senat)/:path*", "/recherche"],
