@@ -46,7 +46,8 @@ internal sealed partial record Candidate(Guid Id)
             var years = facts[person.Id].SelectMany(f => new[] { f.StartsOn?.Year, f.EndsOn?.Year, Year(f.Attributes, "signé_le") })
                 .Append(Year(person.Attributes, "déposée_le")).OfType<int>().ToArray();
             var quality = person.Attributes.GetValueOrDefault("qualité");
-            var previous = person.Attributes.GetValueOrDefault("fonction_précédente") ?? quality;
+            // La qualité d'une personne nommée est ce qu'elle quitte. Celle d'un signataire est ce qu'il est : elle compte déjà comme sa fonction.
+            var previous = person.Attributes.GetValueOrDefault("fonction_précédente") ?? (person.Attributes.ContainsKey(HeldOffice) ? null : quality);
             return new Candidate(person.Id)
             {
                 Name = Names.Read(person.GivenNames, person.FamilyName),

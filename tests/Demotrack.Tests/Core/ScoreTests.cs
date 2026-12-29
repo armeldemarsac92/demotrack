@@ -51,13 +51,15 @@ public sealed class ScoreTests
     public void AnOfficeHeldByTheSignerCountsLikeAFact()
     {
         Person Signer(string key, string office, string body) => new(Ids.From(key), "test", key, "Alix FICTIVE", "Alix", "FICTIVE", null, null, null, [],
-            new Dictionary<string, string> { [Candidate.HeldOffice] = office, [Candidate.HeldAt] = body }, default, default);
+            new Dictionary<string, string> { ["qualité"] = office, [Candidate.HeldOffice] = office, [Candidate.HeldAt] = body }, default, default);
         var minister = new Person(Ids.From("décret"), "test", "décret", "Alix FICTIVE", "Alix", "FICTIVE", null, null, null, [], new Dictionary<string, string>(), default, default);
         var ministry = new Organization(Ids.From("ministère"), "test", "ministère", "Ministère de la culture", null, [], new Dictionary<string, string>());
         var named = new Fact(Ids.From("fait"), "test", "fait", "fonction", minister.Id, ministry.Id, null, null, "ministre de la culture", null, null, null, null, null, null, new Dictionary<string, string>(), default, default);
         var people = Candidate.Prepare(new([minister, Signer("A", "ministre de la culture", "Ministère de la culture"), Signer("B", "ministre de la culture", "Ministère de la culture")], [ministry], [named]));
         var score = new Score((_, _) => 1.0 / 29126, 29126);
         Assert.All([(0, 1), (0, 2), (1, 2)], pair => Assert.True(score.Total(people[pair.Item1], people[pair.Item2]) > 2.2));
+        // La fonction tenue n'est pas aussi une fonction précédente : elle ne compte qu'une fois.
+        Assert.All(people, person => Assert.Null(person.PreviousOffice));
     }
 
     [Fact]
