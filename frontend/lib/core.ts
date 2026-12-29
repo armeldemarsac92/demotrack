@@ -220,6 +220,7 @@ export const sourceNames: Record<string, string> = {
   "assemblee-reunions": "Réunions de l’Assemblée",
   "assemblee-questions": "Questions des députés",
   "assemblee-interventions": "Comptes rendus de l’Assemblée",
+  "assemblee-debats": "Comptes rendus de l’Assemblée au Journal officiel, 2011-2022",
   "senat-interventions": "Comptes rendus du Sénat",
   "senat-questions": "Questions des sénateurs",
   jorf: "Journal officiel",
