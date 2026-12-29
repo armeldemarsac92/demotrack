@@ -55,9 +55,9 @@ public sealed class RapportsAnnuelsTests
         var text = string.Join('\n', RapportsAnnuels.Extract(Page, 2026).Concat(Enumerable.Repeat("Mandats", 3)));
         var answer = JsonElement.Parse("""
             {"fonctions":[
-              {"ligne":7,"civilite":null,"prenoms":"Alix","nom":"Fictive","fonction":"Administratrice","organisme":"Essai Énergie","organisme_deduit":null,"debut":null,"fin":null},
-              {"ligne":9,"civilite":null,"prenoms":"Alix","nom":"Fictive","fonction":"Présidente","organisme":"Office d'essai","organisme_deduit":null,"debut":"mai 2021","fin":"octobre 2023"},
-              {"ligne":11,"civilite":null,"prenoms":"Alix","nom":"Fictive","fonction":"Membre du conseil","organisme":"Fictif SA","organisme_deduit":null,"debut":null,"fin":"expirés"}]}
+              {"ligne":5,"civilite":null,"prenoms":"Alix","nom":"Fictive","fonction":"Administratrice","organisme":"Essai Énergie","organisme_deduit":null,"debut":null,"fin":null},
+              {"ligne":7,"civilite":null,"prenoms":"Alix","nom":"Fictive","fonction":"Présidente","organisme":"Office d'essai","organisme_deduit":null,"debut":"mai 2021","fin":"octobre 2023"},
+              {"ligne":9,"civilite":null,"prenoms":"Alix","nom":"Fictive","fonction":"Membre du conseil","organisme":"Fictif SA","organisme_deduit":null,"debut":null,"fin":"expirés"}]}
             """);
         // Deux passages qui se recouvrent rendent deux fois la même fonction : elle n'est gardée qu'une fois.
         var rows = Read(text).Rows([answer, answer]).ToArray();
