@@ -84,7 +84,10 @@ internal abstract partial class Biographies : Source
         var agreed = $" {JorfReading.Agreed(string.Join(' ', notice.Lines))} ";
         var people = new Dictionary<string, PersonMention>();
         var seen = new HashSet<string>();
-        foreach (var item in answers.SelectMany(a => a.GetProperty("fonctions").EnumerateArray()))
+        // Deux passages qui se recouvrent rendent la même fonction, parfois avec l'organisme écrit autrement : le premier l'emporte.
+        // Dans une même réponse, « administrateur de A et de B » fait deux mandats.
+        var before = new Dictionary<string, int>();
+        foreach (var (item, passage) in answers.SelectMany((a, passage) => a.GetProperty("fonctions").EnumerateArray().Select(item => (item, passage))))
         {
             var line = item.GetProperty("ligne").GetInt32() - 1;
             if (line < 0 || line >= notice.Lines.Count || Text("nom", whole) is not { } family || Text("prenoms", whole) is not { } given || Said("fonction", 3) is not { } title)
@@ -102,12 +105,14 @@ internal abstract partial class Biographies : Source
                 people.Add(key, person = new PersonMention(key, locator, excerpt, name, given, family) { Civility = Value("civilite") is "M." or "M" or "Mme" ? Value("civilite")!.TrimEnd('.') is "M" ? "M." : "Mme" : null });
                 yield return person;
             }
-            var place = $"{key}:{Ids.From($"{line + 1}", Names.Label(title), starts?.Raw ?? "", ends?.Raw ?? ""):N}";
-            if (!seen.Add(place))
-                continue;
             var organization = Said("organisme", 1);
             var portfolio = organization is null ? JorfPowers.Portfolio(title) : null;
             var label = organization ?? portfolio ?? (Value("organisme_deduit") is { } deduced && JorfReading.Proven(deduced, whole) ? deduced : null);
+            var held = string.Join('|', key, line + 1, Names.Label(title), starts?.Raw, ends?.Raw);
+            var place = $"{key}:{Ids.From($"{line + 1}", Names.Label(title), starts?.Raw ?? "", ends?.Raw ?? "", Names.Label(label ?? "")):N}";
+            before.TryAdd(held, passage);
+            if (before[held] != passage || !seen.Add(place))
+                continue;
             var org = label is null ? null : new OrgMention(place, locator, excerpt, label) { Attributes = Attributes((Organizations.Guessed, organization is null ? "fonction" : null)) };
             if (org is not null)
                 yield return org;

@@ -68,6 +68,17 @@ public sealed class RapportsAnnuelsTests
             rows.OfType<Claim>().Select(c => (c.Title, c.Starts?.Raw, c.Ends?.Raw, c.Attributes.GetValueOrDefault("mesure"))));
     }
 
+    // « Sous-préfète dans l'Isère et dans le Nord » : deux fonctions. Le passage suivant, qui écrit l'organisme autrement, n'en ajoute pas.
+    [Fact]
+    public void OneOfficeInTwoBodiesIsTwoOffices()
+    {
+        static JsonElement Answer(params string[] bodies) => JsonSerializer.SerializeToElement(new { fonctions = bodies.Select(b =>
+            new { ligne = 2, civilite = "Mme", prenoms = "Alix", nom = "Fictive", fonction = "Administratrice", organisme = b, organisme_deduit = (string?)null, debut = "2021", fin = (string?)null }) });
+        var rows = Read("Mandats en cours de Mme Alix Fictive : administratrice d'Essai Énergie et de Fictif Santé depuis 2021\nMandats en cours")
+            .Rows([Answer("Essai Énergie", "Fictif Santé", "Fictif Santé"), Answer("Énergie")]);
+        Assert.Equal(["Essai Énergie", "Fictif Santé"], rows.OfType<Claim>().Select(c => c.Org?.Label));
+    }
+
     private static ToRead Read(string text) => Assert.IsType<ToRead>(Assert.Single(new RapportsAnnuels().Read(new MemoryStream(Encoding.UTF8.GetBytes(text)),
         new Edition("FICTIF SA 2026", "https://exemple.test/rapport.zip", new DateOnly(2026, 3, 12)))));
 }
