@@ -34,6 +34,18 @@ public sealed class JorfCabinetTests
         Assert.Equal(("ministre de la culture", "Ministère de la culture"), (held[Demotrack.Core.Build.Candidate.HeldOffice], held[Demotrack.Core.Build.Candidate.HeldAt]));
     }
 
+    // « Cabinet du ministre » : la fiche du texte dit de quel ministère, comme celle de l'arrêté du 19 juillet 1999 (ECOP9900448A).
+    [Fact]
+    public void AShortTitleTakesItsMinistryFromTheRecord()
+    {
+        var version = Version("Arrêté du 19 juillet 1999 portant nomination au cabinet du ministre", "Fait à Paris, le 19 juillet 1999. Paul Test")
+            .Replace("<META_SPEC>", "<META_SPEC><META_TEXTE_CHRONICLE><NOR>ECOP9900448A</NOR></META_TEXTE_CHRONICLE>", StringComparison.Ordinal)
+            .Replace("</TITREFULL>", "</TITREFULL><MINISTERE>MINISTERE DE L'ECONOMIE, DES FINANCES ET DE L'INDUSTRIE</MINISTERE>", StringComparison.Ordinal);
+        var held = JorfCabinet.Signature(XElement.Parse(version))!.Value.Minister.Attributes;
+        Assert.Equal((null, "MINISTERE DE L'ECONOMIE, DES FINANCES ET DE L'INDUSTRIE", "ECO"),
+            (held.GetValueOrDefault(Demotrack.Core.Build.Candidate.HeldOffice), held[Demotrack.Core.Build.Candidate.HeldAt], held["ministère"]));
+    }
+
     [Fact]
     public void AnAdviserWorksForTheMinisterWhoSigned()
     {
