@@ -36,4 +36,16 @@ public sealed class OperateursTests
         // Une catégorie n'a pas de SIREN.
         Assert.Single(rows.OfType<OrgMention>(), o => o.Identifiers.Any(i => i.Authority == "siren"));
     }
+
+    // SIRENE donne le même nom aux 26 Crous : seule la commune du siège les distingue. Un nom isolé reste entier.
+    [Fact]
+    public void ANameRepeatedInSeveralTownsKeepsItsTownAside()
+    {
+        string Line(string name) => $"Réseau;{name};EPA;\"Mission\n231 – Vie étudiante\"\n";
+        var text = "Opérateur;Membre;Statut;Programme\n" + Line("CENTRE REGIONAL OEUVRES - LYON") + Line("CENTRE REGIONAL OEUVRES - NANCY - METZ") + Line("CENTRE REGIONAL OEUVRES - CLERMONT FERRAND")
+            + Line("INSTITUT D'ETUDES - BORDEAUX") + Line("UNIVERSITE DE L'ESSAI - établissement exéprimental");
+        using var content = new MemoryStream(System.Text.CodePagesEncodingProvider.Instance.GetEncoding(1252)!.GetBytes(text));
+        var names = new Operateurs().Read(content, new("liste-2026", "https://exemple.test", new(2026, 1, 13))).OfType<OrgMention>().Where(o => o.Attributes.ContainsKey("statut")).Select(o => o.Label);
+        Assert.Equal(["CENTRE REGIONAL OEUVRES (Lyon)", "CENTRE REGIONAL OEUVRES (Nancy - Metz)", "CENTRE REGIONAL OEUVRES (Clermont Ferrand)", "INSTITUT D'ETUDES - BORDEAUX", "UNIVERSITE DE L'ESSAI"], names);
+    }
 }

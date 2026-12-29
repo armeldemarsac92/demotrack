@@ -46,6 +46,16 @@ internal sealed class Groups
         LinkBy(c => c.Record is null ? [] : [c.Record], _ => "même enregistrement de la source");
         LinkBy(c => c.Name is null ? [] : c.Acts.SelectMany(act => c.Name.Families.Select(f => $"{act} {c.Name.First} {f.Key}")),
             key => $"même nom dans le texte officiel {key.Split(' ')[0].Replace('_', ' ')}");
+        LinkByStart();
+
+        // Deux personnes du même nom citées par une seule pièce : rien ne dit laquelle est dans l'autre pièce.
+        void LinkByStart()
+        {
+            foreach (var same in candidates.SelectMany((c, i) => c.Name is null ? [] : c.Starts.SelectMany(s =>
+                    c.Name.Families.Select(f => (Key: $"{c.Name.First} {f.Key} {s.Office}", s.Piece, Mention: i)))).GroupBy(s => s.Key))
+                if (same.ToLookup(s => s.Piece, s => of[s.Mention]) is { Count: > 1 } pieces && pieces.All(p => p.Distinct().Count() == 1))
+                    Link([.. same.Select(s => s.Mention).Distinct()], "même fonction, commencée le même jour");
+        }
 
         void LinkBy(Func<Candidate, IEnumerable<string>> keys, Func<string, string> reason)
         {

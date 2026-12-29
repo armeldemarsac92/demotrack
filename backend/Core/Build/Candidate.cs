@@ -3,6 +3,9 @@ using Demotrack.Core.Reading;
 
 namespace Demotrack.Core.Build;
 
+// Le début d'une fonction : son nom et son jour, et la pièce qui le dit.
+internal sealed record Start(string Office, string Piece);
+
 // Une mention prête à rapprocher : des attributs et des identifiants, sans le nom de la source.
 internal sealed partial record Candidate(Guid Id)
 {
@@ -21,6 +24,8 @@ internal sealed partial record Candidate(Guid Id)
     internal string? Ministry { get; init; }
     internal IReadOnlyList<string> Organizations { get; init; } = [];
     internal IReadOnlyList<string> Offices { get; init; } = [];
+    // Ses fonctions au nom précis dont le jour de début est connu, et la pièce qui le dit.
+    internal IReadOnlyList<Start> Starts { get; init; } = [];
     // Les mots de ses fonctions et de leurs organismes. Le plus rare que deux mentions partagent dit si elles parlent du même métier.
     internal IReadOnlyList<string> Words { get; init; } = [];
     // La fonction occupée jusque-là, quand la mention la cite.
@@ -60,6 +65,9 @@ internal sealed partial record Candidate(Guid Id)
                 Corps = ReadCorps(person.Attributes.GetValueOrDefault("grade")) ?? (ReadCorps(quality) is { } read && corps.Contains(read) ? read : null),
                 Ministry = person.Attributes.GetValueOrDefault("ministère"),
                 Organizations = held, Offices = offices,
+                Starts = [.. facts[person.Id].Where(f => f.Title is not null && f.StartsPrecision == "day").Select(f => (f, Office: Office(f.Title!)))
+                    .Where(f => f.Office.Count(c => c == ' ') >= PreciseWords - 1)
+                    .Select(f => new Start($"{f.Office} {f.f.StartsOn:yyyy-MM-dd}", person.Attributes.GetValueOrDefault("texte") ?? f.f.Document.ToString())).Distinct()],
                 Words = [.. offices.Concat(held.Select(Singular)).SelectMany(t => t.Split(' ')).Where(w => w.Length > 2 && !w.Any(char.IsDigit)).Distinct().Select(Share)],
                 PreviousOffice = previous is null ? null : Office(previous),
                 FirstYear = years.Length == 0 ? null : years.Min(), LastYear = years.Length == 0 ? null : years.Max()
@@ -76,6 +84,9 @@ internal sealed partial record Candidate(Guid Id)
             return copy;
         }
     }
+
+    // « Directeur général » se dit dans bien des organismes. À trois mots, la fonction désigne un poste.
+    private const int PreciseWords = 3;
 
     private static int? Year(IReadOnlyDictionary<string, string> attributes, string name) => SourceDate.Parse(attributes.GetValueOrDefault(name))?.Value?.Year;
 
