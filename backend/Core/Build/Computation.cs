@@ -68,9 +68,12 @@ internal sealed class Computation(NpgsqlConnection db, NpgsqlTransaction transac
         }));
         await WriteAsync("org_redirect", ["old_id", "org_id"], redirects.Select(r => new object?[] { r.Old, r.Card }));
         await WriteAsync("org_member", ["mention_id", "source", "record_key", "org_id", "label", "level", "reasons"],
-            cards.SelectMany((card, i) => card.Members.Select(m => new object?[] { m.Mention.Id, m.Mention.Source, m.Mention.Key, ids[i], m.Mention.Label, Level(m.Established), m.Reasons }))
-                .Concat(built.Followers.Select(f => new object?[] { f.Mention.Id, f.Mention.Source, f.Mention.Key, ids[f.Card], f.Mention.Label, Level(true), new[] { f.Reason } })));
+            cards.SelectMany((card, i) => card.Members.Select(m => Attached(m.Mention, i, m.Established, m.Reasons)))
+                .Concat(built.Followers.Select(f => Attached(f.Mention, f.Card, true, [f.Reason]))));
         return built;
+
+        object?[] Attached(Organization mention, int card, bool established, string[] reasons) =>
+            [mention.Id, mention.Source, mention.Key, ids[card], mention.Label, Level(established), reasons];
     }
 
     internal async Task<Episode[]> EpisodesAsync(Candidate[] candidates, PeopleBuilt people, OrganizationsBuilt organizations)

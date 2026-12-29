@@ -177,7 +177,7 @@ Ne jamais écrire une règle pour un scénario particulier. Un cas mal traité s
 ## Budget de complexité
 
 - 25 tables au plus, toutes sources comprises. Aucune fonction, aucun déclencheur SQL. Aucune vue construite sur une autre vue.
-- 3 000 lignes de C# au plus pour rapprocher, construire et publier.
+- Le code qui rapproche, construit et publie se découpe par responsabilité : 180 caractères au plus par ligne, 80 lignes au plus par méthode. Aucun plafond sur le nombre de lignes : la modularité, les fonctionnalités et les principes SOLID priment (Armel, 29 décembre 2026).
 - Un nouveau connecteur : un fichier, et un test sur un extrait réel de la source.
 - Documentation : `README.md`, `AGENTS.md`, `BACKLOG.md` et les documents gardés plus bas. Aucun journal de qualification.
 

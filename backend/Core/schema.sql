@@ -148,6 +148,7 @@ CREATE INDEX IF NOT EXISTS activity_parent ON core.activity (parent_id) WHERE pa
 -- Les scrutins d'un dossier, les amendements d'un texte, les textes d'un dossier du Sénat.
 CREATE INDEX IF NOT EXISTS activity_dossier ON core.activity ((details->>'dossier')) WHERE details->>'dossier' IS NOT NULL;
 CREATE INDEX IF NOT EXISTS activity_text ON core.activity ((details->>'texte')) WHERE kind = 'amendement';
+CREATE INDEX IF NOT EXISTS activity_effect ON core.activity ((details->>'texte')) WHERE kind = 'entrée en vigueur';
 CREATE INDEX IF NOT EXISTS activity_page ON core.activity ((details->>'page')) WHERE kind = 'texte';
 -- Les mentions qui portent un numéro officiel : une sur quatre.
 CREATE INDEX IF NOT EXISTS org_mention_numbered ON core.org_mention (id) WHERE identifiers <> '[]';

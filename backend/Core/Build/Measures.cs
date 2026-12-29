@@ -55,25 +55,34 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
                 ORDER BY source, external_id, published_on DESC NULLS LAST, checked_at DESC, id) latest
             GROUP BY source ORDER BY source
             """, cancellationToken: token))).ToDictionary(v => v.Source, v => v.Rows);
-        var (people, names, organizations, unidentified, episodes, links, employers, classified) = await db.QuerySingleAsync<(long, long, long, long, long, long, long, long)>(new CommandDefinition($"""
+        var (people, names, organizations, unidentified, episodes, links, employers, classified) = await CountAsync<(long, long, long, long, long, long, long, long)>($"""
             SELECT (SELECT count(*) FROM {schema}.person),
                 (SELECT count(DISTINCT lower(public.unaccent(split_part(given_names, ' ', 1) || ' ' || family_name))) FROM {schema}.person),
-                (SELECT count(*) FROM {schema}.org), (SELECT count(*) FROM {schema}.org WHERE NOT identified), (SELECT count(*) FROM {schema}.episode), (SELECT count(*) FROM {schema}.edge),
+                (SELECT count(*) FROM {schema}.org), (SELECT count(*) FROM {schema}.org WHERE NOT identified),
+                (SELECT count(*) FROM {schema}.episode), (SELECT count(*) FROM {schema}.edge),
                 count(DISTINCT o.id), count(DISTINCT o.id) FILTER (WHERE o.sector IS NOT NULL)
                 FROM {schema}.episode e JOIN {schema}.org o ON o.id = e.org_id WHERE e.kind IN ('activité professionnelle', 'conseil', 'direction')
                     AND EXISTS (SELECT FROM {schema}.episode_evidence v WHERE v.episode_id = e.id AND v.source = '{Hatvp.Declarations}')
-            """, commandTimeout: 0, cancellationToken: token));
-        var (cited, joined) = await db.QuerySingleAsync<(long, long)>(new CommandDefinition($"""
-            SELECT count(*), count(*) FILTER (WHERE EXISTS (SELECT FROM {schema}.person_member c JOIN {schema}.person_member a ON a.person_id = c.person_id JOIN core.person_mention p ON p.id = a.mention_id
+            """);
+        var (cited, joined) = await CountAsync<(long, long)>($"""
+            SELECT count(*), count(*) FILTER (WHERE EXISTS (SELECT FROM {schema}.person_member c JOIN {schema}.person_member a ON a.person_id = c.person_id
+                    JOIN core.person_mention p ON p.id = a.mention_id
                 WHERE c.mention_id = m.id AND p.attributes->>'texte' = t))
-            FROM core.person_mention m, regexp_split_to_table(m.attributes->>'textes_cités', ' ') t WHERE m.source = '{Dila.Directory}' AND m.last_seen = (SELECT max(last_seen) FROM core.person_mention WHERE source = '{Dila.Directory}')
-            """, commandTimeout: 0, cancellationToken: token));
-        var delegated = await db.ExecuteScalarAsync<long>(new CommandDefinition($"""
+            FROM core.person_mention m, regexp_split_to_table(m.attributes->>'textes_cités', ' ') t
+                WHERE m.source = '{Dila.Directory}' AND m.last_seen = (SELECT max(last_seen) FROM core.person_mention WHERE source = '{Dila.Directory}')
+            """);
+        var delegated = await CountAsync<long>($"""
             SELECT count(*) FROM (SELECT v.episode_id FROM {schema}.episode_evidence v LEFT JOIN core.claim c ON c.id = v.claim_id
                 GROUP BY v.episode_id HAVING bool_and(coalesce(c.attributes->>'mesure' = '{JorfCited.Kind}', false))) e
-            """, commandTimeout: 0, cancellationToken: token));
+            """);
         var (associations, numbered) = await Sources.Associations.CountAsync(db, schema, token);
-        return new(volumes, people, organizations, episodes, names == 0 ? 0 : Math.Round((double)people / names, 3), precision) { Unidentified = unidentified, Delegated = delegated, Links = links, Employers = employers, Classified = classified, Associations = associations, Numbered = numbered, Cited = cited, Joined = joined };
+        return new(volumes, people, organizations, episodes, names == 0 ? 0 : Math.Round((double)people / names, 3), precision)
+        {
+            Unidentified = unidentified, Delegated = delegated, Links = links, Employers = employers, Classified = classified,
+            Associations = associations, Numbered = numbered, Cited = cited, Joined = joined
+        };
+
+        Task<T> CountAsync<T>(string sql) where T : struct => db.QuerySingleAsync<T>(new CommandDefinition(sql, commandTimeout: 0, cancellationToken: token));
     }
 
     internal string[] Problems(Measures? previous)
@@ -95,8 +104,13 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
         Line("Organismes", Organizations, previous?.Organizations);
         Line("Organismes non identifiés", Unidentified ?? 0, previous?.Unidentified);
         if (Names is { } found && found.Linked + found.Ambiguous + found.Unknown is > 0 and var all)
-            foreach (var (part, now, before) in new[] { ("rattachés", found.Linked, previous?.Names?.Linked), ("ambigus", found.Ambiguous, previous?.Names?.Ambiguous), ("introuvables", found.Unknown, previous?.Names?.Unknown) })
-                Line($"  noms {part} ({(double)now / all:P1})", now, before);
+        {
+            Share("rattachés", found.Linked, previous?.Names?.Linked);
+            Share("ambigus", found.Ambiguous, previous?.Names?.Ambiguous);
+            Share("introuvables", found.Unknown, previous?.Names?.Unknown);
+
+            void Share(string part, long now, long? before) => Line($"  noms {part} ({(double)now / all:P1})", now, before);
+        }
         if (Employers is > 0 and var declared)
             Line($"Secteur connu ({(double)(Classified ?? 0) / declared:P1})", Classified ?? 0, previous?.Classified);
         if (Cited is > 0 and var references)
@@ -109,10 +123,12 @@ internal sealed record Measures(IReadOnlyDictionary<string, long> Volumes, long 
         text.AppendLine($"{"Précision",-28}{Matching?.Value.ToString("P2") ?? "non mesurée",12}   avant : {previous?.Matching?.Value.ToString("P2") ?? "—"}");
         text.AppendLine($"{"Rappel",-28}{Matching?.Recall.ToString("P1") ?? "non mesuré",12}   avant : {previous?.Matching?.Recall.ToString("P1") ?? "—"}");
         if (Attached is { } attached)
-            text.AppendLine($"{"Rattachements justes",-28}{attached.Share?.ToString("P1") ?? "—",12}   {attached.Answered} réponses sur {attached.Cases}, dont {attached.Unsure} sans avis"
+            text.AppendLine($"{"Rattachements justes",-28}{attached.Share?.ToString("P1") ?? "—",12}   "
+                + $"{attached.Answered} réponses sur {attached.Cases}, dont {attached.Unsure} sans avis"
                 + (attached.Share < Attachments.Threshold ? $". SOUS LE SEUIL DE {Attachments.Threshold:P0} : ne rien publier de nouveau sur les employeurs" : ""));
         if (Manual is { } manual)
-            text.AppendLine($"{"Précision manuelle",-28}{manual.Precision?.ToString("P1") ?? "—",12}   {manual.Answered} réponses sur {manual.Pairs}, dont {manual.Unsure} sans avis");
+            text.AppendLine($"{"Précision manuelle",-28}{manual.Precision?.ToString("P1") ?? "—",12}   "
+                + $"{manual.Answered} réponses sur {manual.Pairs}, dont {manual.Unsure} sans avis");
         if (Appointments is { } acts)
             text.AppendLine($"{"Nominations retrouvées",-28}{acts.Recall.ToString("P1"),12}   {acts.Found} sur {acts.Expected}, moyenne par numéro : {acts.Mean:P1}");
         text.AppendLine($"{"Durée",-28}{duration.ToString(@"hh\:mm\:ss"),12}");
