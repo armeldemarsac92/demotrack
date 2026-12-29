@@ -73,8 +73,13 @@ function Doubt({ episode }: { episode: Episode }) {
 
 // Un parcours publié et un acte officiel ne donnent pas la même date : l'acte l'emporte.
 function Overruled({ episode }: { episode: Episode }) {
-  if (!episode.overruled) return null;
-  return <p className="doubt"><strong>Le Journal officiel donne une autre date de début : {showDate(episode.overruled)}.</strong> C’est elle qui fait foi. Celle-ci n’est que déclarée dans un parcours publié.</p>;
+  return episode.overruled.map(({ side, act, signed, declared }) => (
+    <p className="doubt" key={side}>
+      <strong>{signed ? `L’acte du Journal officiel, signé ${showDate(act, "le ")}, ne va pas avec la date de ${side} déclarée.` : `Le Journal officiel donne une autre date de ${side} : ${showDate(act)}.`}</strong>
+      {signed ? " Il ne donne pas de date d’effet, mais c’est lui qui fait foi." : " C’est elle qui fait foi."}
+      {declared ? ` Un parcours publié déclare : ${showDate(declared)}.` : " Celle-ci n’est que déclarée dans un parcours publié."}
+    </p>
+  ));
 }
 
 // L'organisme cité par son seul nom : la fiche ouverte est sans doute la bonne, et la raison est dite.

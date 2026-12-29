@@ -24,6 +24,9 @@ internal sealed record JorfCorrection(string Id, string Act, string? Signed, str
 // Des mesures lues aux lignes de la base, quelle que soit la façon de les lire.
 internal static partial class JorfRows
 {
+    // Ce qu'un acte fait d'une fonction : attribut « mesure ».
+    internal const string Appointment = "nomination", Departure = "fin de fonctions";
+
     private const int LongestExcerpt = 600;
     private static readonly JsonSerializerOptions Plain = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -73,7 +76,7 @@ internal static partial class JorfRows
             Claim Fact(string key, string locator, string excerpt, string published, string page) => new(key, locator, excerpt, "fonction")
             {
                 Person = person, Org = organization, OtherPerson = minister, Title = measure.Title, Starts = measure.End ? null : date, Ends = measure.End ? date : null,
-                Attributes = Attributes(("mesure", measure.End ? "fin de fonctions" : "nomination"), (JorfSituations.Name, situation),
+                Attributes = Attributes(("mesure", measure.End ? Departure : Appointment), (JorfSituations.Name, situation),
                     ("acte", article.Title), ("texte", article.TextId), ("signé_le", article.Signed), ("publié_le", published), ("page", page))
             };
         }

@@ -6,7 +6,7 @@ const doubt = (id: string): Doubt => ({ id, name: `Service ${id}`, reasons: ["mÃ
 const service = (id: string, next: string | null, doubts: Doubt[], certain = false) => ({
   id,
   replacedBy: next && certain ? [{ id: next, name: `Service ${next}`, on: "2020-01-01", proofs: [] }] : [],
-  moves: next ? [{ kind: "remplacement", newer: false, other: { id: next, name: `Service ${next}` }, on: "2020-01-01", effective: true, act: "", proof: "", doubts }] : [],
+  moves: next ? [{ kind: "remplacement", newer: false, other: { id: next, name: `Service ${next}` }, on: "2020-01-01", effective: true, phrase: null, act: "", proofs: [], doubts }] : [],
 }) satisfies Pick<Organization, "id" | "replacedBy" | "moves">;
 
 const today = (...services: ReturnType<typeof service>[]) => currentOf(services[0], async (id) => services.find((one) => one.id === id) ?? null);
