@@ -44,12 +44,14 @@ export function LinkLine({ link, names, kind = false, unit = "lien" }: { link: L
 
 function Tie({ step, tie }: { step: Path["steps"][number]; tie: Path["steps"][number]["ties"][number] }) {
   // Un service dépend du suivant. Un organisme remplacé précède celui qui le remplace.
-  const replaced = tie.kind === "succession";
+  const replaced = tie.kind === "succession" || tie.kind === "remplacement";
+  // Un texte d’organisation ne dit pas toujours quand il prend effet : sa date est alors celle de sa publication.
+  const when = tie.kind === "remplacement" || tie.kind === "rattachement par texte" ? "Publication ou effet le" : "Le";
   const [first, second] = tie.upward !== replaced ? [step.from, step.to] : [step.to, step.from];
   return (
     <li>
       <strong>{first.name}</strong> {replaced ? "a été remplacé par" : "dépend de"} <strong>{second.name}</strong>
-      <p className="note">{tie.on ? `Le ${showDay(tie.on)}` : tie.seenOn ? `Attesté au ${showDay(tie.seenOn)}` : "Date non publiée"}{tie.doubts.length > 0 && <>, <strong>probable</strong></>}</p>
+      <p className="note">{tie.on ? `${when} ${showDay(tie.on)}` : tie.seenOn ? `Attesté au ${showDay(tie.seenOn)}` : "Date non publiée"}{tie.doubts.length > 0 && <>, <strong>probable</strong></>}</p>
       <Doubts doubts={tie.doubts} />
       <p className="proof-links"><FileText size={15} aria-hidden="true" /><Link className="text-link" href={`/preuves/${tie.proof}`} prefetch={false}>Pièce<span className="visually-hidden"> : {first.name} et {second.name}</span></Link></p>
     </li>

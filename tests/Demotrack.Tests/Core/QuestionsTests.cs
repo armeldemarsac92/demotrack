@@ -36,6 +36,16 @@ public sealed class QuestionsTests
         Assert.Equal((question.Starts!.Value, "question au Gouvernement"), (question.Ends!.Value, question.Details["type"]));
     }
 
+    // De 2012 à 2017, un seul fichier réunit toutes les questions.
+    [Fact]
+    public void TheQuestionsOfTheFourteenthTermAreInOneFile()
+    {
+        const string list = """{ "questionsGvt": { "question": [{ "uid": "QANR5L14QG2449", "identifiant": { "numero": "2449", "legislature": "14" }, "type": "QG", "indexationAN": { "rubrique": "ville", "analyses": { "analyse": ["a", "b"] } }, "auteur": { "identite": { "acteurRef": "PA590034" } }, "textesReponse": { "texteReponse": { "infoJO": { "dateJO": "2014-12-10" } } } }] } }""";
+        var rows = new QuestionsAssemblee().Read(Extrait.ZipOf("Questions_gouvernement_XIV.json", list), On).ToArray();
+        Assert.Equal(("QANR5L14QG2449", "a, b", new DateOnly(2014, 12, 10)), rows.OfType<Activity>().Select(a => (a.Key, a.Title, a.Starts!.Value!.Value)).Single());
+        Assert.Equal("PA590034", Assert.Single(rows.OfType<Participation>()).Person!.Key);
+    }
+
     // De 2017 à 2022, le fichier écrit « ANALYSE » et des dates « 19/05/2020 ».
     [Fact]
     public void TheOlderFormatIsReadToo()

@@ -15,7 +15,7 @@ export type Proof = {
 export type Episode = {
   id: string; kind: string; title: string; person: Reference; organization: Reference | null; employer: Reference | null;
   start: PartialDate | null; end: PartialDate | null; state: "en cours" | "terminée" | "à venir" | "fin inconnue";
-  firstSeen: string; seenOn: string; level: Level; proofs: Proof[]; organizationReasons: string[] | null; employerReasons: string[] | null; situations: string[];
+  firstSeen: string; seenOn: string; level: Level; proofs: Proof[]; organizationReasons: string[] | null; employerReasons: string[] | null; situations: string[]; overruled?: PartialDate | null;
 };
 // Un sujet dont un ministre s'est écarté par décret. ended : le décret qui y a mis fin. missing : pourquoi l'article officiel manque.
 export type Recusal = { id: string; title: string; office: string; text: string; signed: PartialDate | null; end: PartialDate | null; ended: string | null; repeal: string | null; url: string; missing: string | null; doubts: Doubt[] };
@@ -36,16 +36,22 @@ export type Person = {
 };
 // Une administration sous l'autorité d'un ministre, avec chaque décret d'attributions. name : le titre du décret.
 export type Authority = { id: string; name: string; acts: Succession[]; doubts: Doubt[] };
+// Ce qu'un texte du Journal officiel a changé à un service. newer : la fiche est le nouveau service, ou celui qui est rattaché. effective : la date d'effet est écrite, sinon c'est celle de la publication.
+export type Move = { kind: string; newer: boolean; other: Reference | null; on: string; effective: boolean; act: string; proof: string; doubts: Doubt[] };
+// Un nom que l'annuaire a donné à ce service. organization : la fiche qui le porte, quand ce n'est pas celle-ci. id : la pièce.
+export type ListedName = { proofs: string[]; name: string; organization: Reference | null; from: string; to: string };
 export type Organization = {
   id: string; name: string; kind: string | null; sector: string | null; sectorLevel: Level | null; sectorReason: string | null; sectorProof: string | null; siren: string | null; sirenLevel: Level | null; sirenProof: string | null; sameLegalUnit: Reference[]; identified: boolean; overridden: boolean; names: string[];
   parents: Link[]; children: Link[]; formerParents: FormerLink[]; formerChildren: FormerLink[]; association: { id: string; number: string; created: string | null; closed: string | null } | null; formerNames: { id: string; name: string; from: string | null; until: string }[]; replaces: Succession[]; replacedBy: Succession[];
-  under: Authority[]; over: Authority[];
-  listed: { from: string; to: string; current: boolean; proofs: string[] } | null; total: number; episodes: Episode[];
+  under: Authority[]; over: Authority[]; moves: Move[];
+  listed: { from: string; to: string; current: boolean; proofs: string[] } | null;
+  listedNames: ListedName[]; total: number; episodes: Episode[];
 };
 export type Evidence = {
   proof: Proof; file: string; sha256: string; episode: Episode | null;
   statement: { kind: string; from: Reference; to: Reference; start: string | null; doubts: Doubt[] } | null;
   renaming: { name: string; next: string; until: string } | null;
+  formerSector?: { organization: Reference; sector: string; until: string } | null;
   registration: { organization: { id: string; name: string }; association: { number: string; created: string | null; closed: string | null } } | null;
   listing: { organization: Reference; label: string; siren: string | null; from: string; to: string; first: { on: string; file: string; sha256: string } | null; namesake: boolean } | null;
   activity: { id: string; kind: string; title: string; date: PartialDate | null; person: Reference | null; role: string | null } | null;
@@ -79,7 +85,7 @@ export type Votes = {
 // authored et cosigned : les totaux. items : une page de la liste demandée.
 export type Amendments = {
   name: string; authored: number; cosigned: number;
-  items: { id: string; key: string; title: string; place: string | null; date: PartialDate | null; status: string | null; url: string; bill: string | null; billUrl: string | null; decided: string | null; under: boolean; parent: string | null; parentUrl: string | null }[];
+  items: { id: string; key: string; title: string; place: string | null; date: PartialDate | null; status: string | null; url: string | null; bill: string | null; billUrl: string | null; decided: string | null; under: boolean; parent: string | null; parentUrl: string | null }[];
   files: FileRead[];
 };
 // days : le délai de la réponse, ou le temps écoulé sans réponse.
@@ -109,7 +115,7 @@ export type Meetings = {
   items: {
     id: string; subject: string; date: PartialDate | null; service: string; place: string | null; guests: Reference[]; others: string[];
     hosts: { id: string; name: string; office: string | null }[]; doubts: Doubt[];
-    hour: string | null; before: { id: string; subject: string; seen: string }[]; left: string | null;
+    hour: string | null; before: { id: string; subject: string; seen: string }[]; left: string | null; kind: string; until: PartialDate | null;
   }[];
 };
 export type Lobbies = {
@@ -196,6 +202,7 @@ export const sourceNames: Record<string, string> = {
   "assemblee-scrutins": "Scrutins de l’Assemblée nationale",
   "assemblee-dossiers": "Dossiers législatifs (Assemblée nationale)",
   "assemblee-amendements": "Amendements de l’Assemblée nationale",
+  "assemblee-amendements-archives": "Amendements de l’Assemblée nationale, 2012-2024",
   senat: "Sénat",
   "senat-tableaux": "Sénat (tableaux des sénateurs)",
   "senat-scrutins": "Scrutins du Sénat",
@@ -213,9 +220,13 @@ export const sourceNames: Record<string, string> = {
   "assemblee-reunions": "Réunions de l’Assemblée",
   "assemblee-questions": "Questions des députés",
   "assemblee-interventions": "Comptes rendus de l’Assemblée",
+  "assemblee-debats": "Comptes rendus de l’Assemblée au Journal officiel, 2011-2022",
   "senat-interventions": "Comptes rendus du Sénat",
   "senat-questions": "Questions des sénateurs",
   jorf: "Journal officiel",
+  biographies: "Équipe et biographies de l’Élysée",
+  "ecologie-biographies": "Notices des ministres de la Transition écologique",
+  "bercy-biographies": "Communiqués de nomination de Bercy",
   rne: "Répertoire national des élus",
 };
 

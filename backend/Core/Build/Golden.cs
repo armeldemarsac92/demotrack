@@ -10,8 +10,9 @@ internal sealed record GoldenPair(string First, string Second, bool Answered, bo
 // La mesure manuelle : ce que le programme a décidé pour les paires de tests/golden.
 internal sealed partial record Golden(int Pairs, int Answered, int Unsure, int Missing, double? Precision, double? Recall)
 {
-    internal static string? Read(IConfiguration configuration) =>
-        (configuration["Demotrack:Golden"] ?? "tests/golden/paires-journal-officiel.md") is var path && File.Exists(path) ? File.ReadAllText(path) : null;
+    // Un fichier de réponses tranchées à la main, quand il est là.
+    internal static string? Read(IConfiguration configuration, string key, string usual) =>
+        (configuration[$"Demotrack:{key}"] ?? $"tests/golden/{usual}") is var path && File.Exists(path) ? File.ReadAllText(path) : null;
 
     // Une réponse est une seule case cochée.
     internal static GoldenPair[] Parse(string text) => [.. text.Split("\n## Paire ").Skip(1).Select(pair =>

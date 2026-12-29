@@ -60,6 +60,35 @@ public sealed class ApiTests
         }
     }
 
+    // Un texte d'organisation ne donne que des noms : les deux services le disent, avec la raison et la pièce.
+    [Theory]
+    [InlineData("probable")]
+    [InlineData("établi")]
+    public async Task AServiceReplacedByAnotherSaysHowBothWereFound(string level)
+    {
+        await using var site = await Site.OpenAsync("1;Alix;Fictive;P1;Directrice;Service A;2020\n2;Jean;Exemple;P2;Chef;Service B;2019");
+        await using var db = await site.Fixture.Database.Source.OpenConnectionAsync();
+        var (proof, newer, older) = await db.QuerySingleAsync<(Guid, Guid, Guid)>("""
+            WITH move AS (INSERT INTO core.claim (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, kind, org_id, other_org_id, title,
+                    starts_raw, starts_on, starts_precision, attributes)
+                SELECT gen_random_uuid(), 'essai', 'texte', 'texte', a.document_id, 'ligne 9', 'Le service A remplace le service B.', a.first_seen, a.last_seen, 'remplacement', a.id, b.id, 'Service A',
+                    '2021-03-01', '2021-03-01', 'day', '{"publié_le":"2021-02-20","acte":"Décret du 19 février 2021","texte":"T1","effet":"oui"}'
+                FROM core.org_mention a, core.org_mention b WHERE a.label = 'Service A' AND b.label = 'Service B' RETURNING id)
+            SELECT move.id, (SELECT id FROM live.org WHERE name = 'Service A'), (SELECT id FROM live.org WHERE name = 'Service B') FROM move
+            """);
+        await site.Fixture.BuildAsync();
+        await db.ExecuteAsync("UPDATE live.org_member SET level = @level, reasons = ARRAY['même nom']", new { level });
+        foreach (var (card, other, isNewer) in new[] { (newer, older, true), (older, newer, false) })
+        {
+            var move = Assert.Single((await site.GetAsync($"organismes/{card}")).GetProperty("data").GetProperty("moves").EnumerateArray());
+            Assert.Equal(("remplacement", isNewer, other, "2021-03-01", true, proof), (move.GetProperty("kind").GetString(), move.GetProperty("newer").GetBoolean(),
+                move.GetProperty("other").GetProperty("id").GetGuid(), move.GetProperty("on").GetString(), move.GetProperty("effective").GetBoolean(), move.GetProperty("proof").GetGuid()));
+            Assert.Equal(level == "probable" ? ["Service A : même nom", "Service B : même nom"] : [],
+                move.GetProperty("doubts").EnumerateArray().Select(d => $"{d.GetProperty("name")} : {d.GetProperty("reasons")[0]}"));
+        }
+        Assert.Equal(level, (await site.GetAsync($"preuves/{proof}")).GetProperty("data").GetProperty("proof").GetProperty("level").GetString());
+    }
+
     // Un décret ne donne que des noms : la fiche, les liens, le chemin et la pièce le disent tous, avec la raison.
     [Theory]
     [InlineData("probable")]
@@ -218,6 +247,39 @@ public sealed class ApiTests
         Assert.Equal(HttpStatusCode.NotFound, (await site.Client.GetAsync($"preuves/{former.GetProperty("id").GetString()}")).StatusCode);
         Assert.Empty((await site.GetAsync("recherche?type=organisme&q=bureau")).GetProperty("data").EnumerateArray());
         Assert.NotEmpty((await site.GetAsync($"recherche?type=organisme&q={Uri.EscapeDataString("Service A")}")).GetProperty("data").EnumerateArray());
+    }
+
+    // L'annuaire garde le numéro d'un ministère renommé : ses noms se suivent, même quand ils sont sur deux fiches.
+    [Fact]
+    public async Task ARenamedServiceKeepsItsDirectoryNumber()
+    {
+        await using var site = await Site.OpenAsync(Content);
+        await using (var db = await site.Fixture.Database.Source.OpenConnectionAsync())
+            await db.ExecuteAsync("""
+                UPDATE core.org_mention SET source = 'dila', identifiers = '[{"authority": "dila", "value": "7"}]', first_seen = '2017-06-10', last_seen = '2020-07-01' WHERE label = 'Service A';
+                INSERT INTO core.org_mention (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, label, identifiers)
+                    SELECT '00000000-0000-0000-0000-0000000000c3', source, '7', 'plus tard', document_id, locator, excerpt, '2023-01-01', '2024-01-01', label, identifiers FROM core.org_mention WHERE label = 'Service A' LIMIT 1;
+                INSERT INTO live.org_member (mention_id, source, record_key, org_id, label, level, reasons)
+                    SELECT '00000000-0000-0000-0000-0000000000c3', 'dila', '7', org_id, label, 'établi', '{}' FROM live.org_member WHERE label = 'Service A' LIMIT 1;
+                INSERT INTO core.org_mention (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, label, identifiers)
+                    SELECT '00000000-0000-0000-0000-0000000000c4', source, '7', 'encore après', document_id, locator, excerpt, '2024-02-01', '2025-01-01', label, identifiers FROM core.org_mention WHERE label = 'Service A' LIMIT 1;
+                INSERT INTO live.org_member (mention_id, source, record_key, org_id, label, level, reasons)
+                    SELECT '00000000-0000-0000-0000-0000000000c4', 'dila', '7', org_id, label, 'établi', '{}' FROM live.org_member WHERE label = 'Service A' LIMIT 1;
+                UPDATE live.org_member SET source = 'dila' WHERE label = 'Service A';
+                INSERT INTO core.org_mention (id, source, record_key, content_hash, document_id, locator, excerpt, first_seen, last_seen, label, identifiers)
+                    SELECT '00000000-0000-0000-0000-0000000000c2', source, 'x-7', content_hash, document_id, locator, excerpt, '2020-08-05', '2022-05-04', 'Service B',
+                        '[{"authority": "dila", "value": "x-7"}, {"authority": "dila", "value": "7"}]' FROM core.org_mention WHERE label = 'Service A' LIMIT 1;
+                INSERT INTO live.org (id, name, identified) VALUES ('00000000-0000-0000-0000-0000000000b2', 'Service B', true);
+                INSERT INTO live.org_member (mention_id, source, record_key, org_id, label, level, reasons)
+                    VALUES ('00000000-0000-0000-0000-0000000000c2', 'dila', 'x-7', '00000000-0000-0000-0000-0000000000b2', 'Service B', 'établi', '{}');
+                """);
+        var id = (await site.GetAsync($"recherche?type=organisme&q={Uri.EscapeDataString("Service A")}")).GetProperty("data")[0].GetProperty("id").GetString();
+        var names = (await site.GetAsync($"organismes/{id}")).GetProperty("data").GetProperty("listedNames").EnumerateArray().ToArray();
+        Assert.Equal(["Service A 2017-06-10 2020-07-01 ici", "Service B 2020-08-05 2022-05-04 Service B", "Service A 2023-01-01 2025-01-01 ici"], names.Select(n => string.Join(' ', n.GetProperty("name"), n.GetProperty("from"), n.GetProperty("to"),
+            n.GetProperty("organization") is { ValueKind: System.Text.Json.JsonValueKind.Object } other ? other.GetProperty("name") : "ici")));
+        // Une période que donnent plusieurs éditions garde la pièce de son début et celle de sa fin.
+        Assert.Equal(["00000000-0000-0000-0000-0000000000c3", "00000000-0000-0000-0000-0000000000c4"], names[2].GetProperty("proofs").EnumerateArray().Select(p => p.GetString()));
+        Assert.Equal("Service B", (await site.GetAsync($"preuves/{names[1].GetProperty("proofs")[0].GetString()}")).GetProperty("data").GetProperty("listing").GetProperty("label").GetString());
     }
 
     // Le numéro SIREN et la présence dans l'annuaire ouvrent chacun leur pièce. Une simple citation n'en est pas une.
@@ -524,6 +586,31 @@ public sealed class ApiTests
         Assert.Empty(passage.GetProperty("after").GetProperty("situations").EnumerateArray());
     }
 
+    // La société était un établissement public jusqu'en mars 2010 : y entrer avant n'est pas partir dans le privé (#788).
+    [Theory]
+    [InlineData("2005-01-01", 0)]
+    [InlineData("2012-01-01", 1)]
+    public async Task TheSectorIsTheOneOfThatDay(string hired, int passages)
+    {
+        await using var site = await Site.OpenAsync("1;Alix;Fictive;P1;Directrice;Service A;2020\n2;Alix;Fictive;P1;Consultante;Société B;2020");
+        await using var db = await site.Fixture.Database.Source.OpenConnectionAsync();
+        await db.ExecuteAsync("""
+            UPDATE live.org SET sector = CASE name WHEN 'Service A' THEN 'public' ELSE 'privé' END, sector_level = 'établi';
+            UPDATE live.org_member SET level = 'établi';
+            UPDATE live.episode SET kind = 'activité professionnelle', starts_on = '2000-01-01', ends_on = '2004-01-01', first_seen = '2000-01-01', last_seen = '2000-01-01' WHERE title = 'Directrice';
+            UPDATE live.episode SET kind = 'activité professionnelle', starts_on = @hired::date, ends_on = NULL, first_seen = '2024-01-01', last_seen = '2024-01-01' WHERE title = 'Consultante';
+            INSERT INTO live.edge (id, kind, from_kind, from_id, to_kind, to_id, label, ends_on, claim_id, source, record_key, document_id, locator, excerpt)
+                SELECT id, 'secteur passé', 'organisme', id, 'organisme', id, 'public', '2010-02-25', id, 'sirene-historique', 'secteur', (SELECT id FROM core.document LIMIT 1), '', '' FROM live.org WHERE name = 'Société B'
+            """, new { hired });
+        Assert.Equal(passages, (await site.GetAsync("passages")).GetProperty("data").GetProperty("total").GetInt64());
+
+        // Sa pièce dit un changement de secteur, jamais un changement de nom.
+        var proof = (await site.GetAsync($"preuves/{await db.ExecuteScalarAsync<Guid>("SELECT claim_id FROM live.edge WHERE kind = 'secteur passé'")}")).GetProperty("data");
+        Assert.False(proof.TryGetProperty("renaming", out var renaming) && renaming.ValueKind != JsonValueKind.Null);
+        var former = proof.GetProperty("formerSector");
+        Assert.Equal(("Société B", "public", "2010-02-25"), (former.GetProperty("organization").GetProperty("name").GetString(), former.GetProperty("sector").GetString(), former.GetProperty("until").GetString()));
+    }
+
     [Theory]
     // La fonction publique, l'emploi privé, puis ce que la liste en dit : le délai et le niveau.
     [InlineData("2015-01-01", "2020-01-01", "2020-07-01", 6, "établi")]
@@ -574,6 +661,22 @@ public sealed class ApiTests
             await db.ExecuteAsync("UPDATE live.episode SET kind = @kind, title = @title WHERE title = 'Consultante'", new { kind, title });
             Assert.Equal(0, (await ListAsync("passages")).GetProperty("total").GetInt64());
             await db.ExecuteAsync("UPDATE live.episode SET kind = 'activité professionnelle', title = 'Consultante' WHERE title = @title", new { title });
+        }
+
+        // L'État nomme son représentant auprès d'une société, ou un membre de son conseil : ni l'un ni l'autre n'est parti dans le privé (#787).
+        foreach (var title in new[] { "commissaire du Gouvernement", "Représentante de l’État au conseil d’administration", "contrôle économique et financier de l'Etat", "membre suppléant du conseil d'administration", "représentant du ministre au conseil de surveillance", "censeur", "administratrice titulaire" })
+        {
+            await db.ExecuteAsync("UPDATE live.episode SET kind = 'fonction', title = @title WHERE title = 'Consultante'", new { title });
+            Assert.Equal(0, (await ListAsync("passages")).GetProperty("total").GetInt64());
+            await db.ExecuteAsync("UPDATE live.episode SET kind = 'activité professionnelle', title = 'Consultante' WHERE title = @title", new { title });
+        }
+
+        // Diriger la société, ou y être détaché dans un corps de l'État, reste un emploi.
+        foreach (var title in new[] { "président du conseil d'administration", "administratrice des postes et télécommunications" })
+        {
+            await db.ExecuteAsync("UPDATE live.episode SET title = @title WHERE title = 'Consultante'", new { title });
+            Assert.Equal(level is null ? 0 : 1, (await ListAsync("passages")).GetProperty("total").GetInt64());
+            await db.ExecuteAsync("UPDATE live.episode SET title = 'Consultante' WHERE title = @title", new { title });
         }
 
         // Le répertoire ne date pas les personnes : l'ordre reste inconnu.

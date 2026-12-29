@@ -68,9 +68,12 @@ internal sealed class Computation(NpgsqlConnection db, NpgsqlTransaction transac
         }));
         await WriteAsync("org_redirect", ["old_id", "org_id"], redirects.Select(r => new object?[] { r.Old, r.Card }));
         await WriteAsync("org_member", ["mention_id", "source", "record_key", "org_id", "label", "level", "reasons"],
-            cards.SelectMany((card, i) => card.Members.Select(m => new object?[] { m.Mention.Id, m.Mention.Source, m.Mention.Key, ids[i], m.Mention.Label, Level(m.Established), m.Reasons }))
-                .Concat(built.Followers.Select(f => new object?[] { f.Mention.Id, f.Mention.Source, f.Mention.Key, ids[f.Card], f.Mention.Label, Level(true), new[] { f.Reason } })));
+            cards.SelectMany((card, i) => card.Members.Select(m => Attached(m.Mention, i, m.Established, m.Reasons)))
+                .Concat(built.Followers.Select(f => Attached(f.Mention, f.Card, true, [f.Reason]))));
         return built;
+
+        object?[] Attached(Organization mention, int card, bool established, string[] reasons) =>
+            [mention.Id, mention.Source, mention.Key, ids[card], mention.Label, Level(established), reasons];
     }
 
     internal async Task<Episode[]> EpisodesAsync(Candidate[] candidates, PeopleBuilt people, OrganizationsBuilt organizations)
@@ -118,10 +121,10 @@ internal sealed class Computation(NpgsqlConnection db, NpgsqlTransaction transac
     {
         var orgs = Placement(organizations);
         var bySiren = organizations.Cards.Select((card, i) => (card.Siren, i)).Where(x => x.Siren is not null).ToLookup(x => x.Siren!, x => organizations.Ids[x.i]);
-        // L'ancien nom d'un numéro SIREN ne vaut que pour une fiche qui porte un nom proche.
-        var renamings = inputs.Facts.Where(f => f.Kind == Claim.Renaming).GroupBy(f => f.Attributes["siren"]).SelectMany(past =>
+        // L'ancien nom ou l'ancien secteur d'un numéro SIREN ne vaut que pour une fiche qui porte un nom proche.
+        var renamings = inputs.Facts.Where(f => f.Kind is Claim.Renaming or Claim.FormerSector).GroupBy(f => f.Attributes["siren"]).SelectMany(past =>
         {
-            var names = past.SelectMany(f => new[] { f.Title!, f.Attributes[Claim.NextName] }).ToArray();
+            var names = past.Select(f => f.Attributes[Claim.NextName]).Concat(past.Where(f => f.Kind == Claim.Renaming).Select(f => f.Title!)).ToArray();
             return bySiren[past.Key].Where(card => OrgNames.Shares(organizations.Writings[card], names)).SelectMany(card => past.Select(f => (Fact: f, Card: card)));
         }).ToArray();
         var facts = inputs.Facts.Where(f => Known(f.OrgId) && Known(f.OtherOrgId));
@@ -130,7 +133,7 @@ internal sealed class Computation(NpgsqlConnection db, NpgsqlTransaction transac
                 "claim_id", "source", "record_key", "document_id", "locator", "excerpt", "years"],
             edges.Select(e => new object?[] { e.Id, e.Kind, e.FromPerson ? "personne" : "organisme", e.From, e.ToPerson ? "personne" : "organisme", e.To, e.Label, e.Start, e.End,
                 e.Fact?.LastSeen, e.Episode, e.Fact?.Id, e.Fact?.Source, e.Fact?.Key, e.Fact?.Document, e.Fact?.Locator, e.Fact?.Excerpt, e.Years }));
-        return renamings;
+        return [.. renamings.Where(r => r.Fact.Kind == Claim.Renaming)];
 
         bool Known(Guid? mention) => mention is not { } id || orgs.ContainsKey(id);
     }

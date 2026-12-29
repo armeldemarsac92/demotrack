@@ -45,7 +45,7 @@ internal static partial class JorfReading
         items = Object([("ligne", new { type = "integer" }), ("mesure", new { type = "string", @enum = new[] { "nomination", "fin" } }), .. Texts.Select(t => (t, (object)new { type = new[] { "string", "null" } }))])
     })));
 
-    private static object Object(params (string Name, object Value)[] fields) =>
+    internal static object Object(params (string Name, object Value)[] fields) =>
         new { type = "object", properties = fields.ToDictionary(f => f.Name, f => f.Value), required = fields.Select(f => f.Name), additionalProperties = false };
 
     // Une longue liste est coupée en plusieurs questions. Chacune rappelle le titre et le dernier intertitre. Un morceau qui ne nomme personne n'est pas envoyé.
@@ -93,7 +93,7 @@ internal static partial class JorfReading
             var here = Plain(lines[line]);
             var organization = Said("organisme", 1);
             var deduced = organization is null ? Value("organisme_deduit") : null;
-            if (deduced is not null && !Proper().Matches(deduced).Select(m => Plain(m.Value)).ToArray().All(w => whole.Contains(w, StringComparison.Ordinal)))
+            if (deduced is not null && !Proven(deduced, whole))
                 deduced = null;
             yield return new(line, item.GetProperty("mesure").GetString() == "fin", Civility(), Text("prenoms", here), Text("nom", here), Said("qualite", 1),
                 Said("fonction", MostPassages), organization ?? deduced, deduced is not null, Text("lieu", whole), Text("date", whole), Said("fonction_precedente", 1));
@@ -108,6 +108,9 @@ internal static partial class JorfReading
         }
     }
 
+    // Un organisme déduit d'une fonction n'a pas de nom propre que le texte ignore.
+    internal static bool Proven(string deduced, string whole) => Proper().Matches(deduced).All(m => whole.Contains(Plain(m.Value), StringComparison.Ordinal));
+
     // Le modèle prend parfois une lettre à un autre alphabet : « FRANҪOIS » avec un Ç cyrillique. Le texte dit laquelle c'est.
     private static string AsWritten(string value, IReadOnlyList<string> lines) => !Foreign().IsMatch(value) ? value
         : lines.Select(line => Regex.Match(line, Foreign().Replace(Regex.Escape(value), @"\p{L}"), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)).FirstOrDefault(m => m.Success)?.Value ?? value;
@@ -116,7 +119,7 @@ internal static partial class JorfReading
     private static partial Regex Foreign();
 
     // Des mots entiers : « Amour » ne se lit pas dans « Amoura », ni « 1 mai » dans « 11 mai ».
-    private static bool Holds(string text, string value)
+    internal static bool Holds(string text, string value)
     {
         for (var at = text.IndexOf(value, StringComparison.Ordinal); at >= 0; at = text.IndexOf(value, at + 1, StringComparison.Ordinal))
             if ((at == 0 || !char.IsLetterOrDigit(text[at - 1])) && (at + value.Length == text.Length || !char.IsLetterOrDigit(text[at + value.Length])))
@@ -127,8 +130,10 @@ internal static partial class JorfReading
     // « Sont nommés membres titulaires : » devient « membre titulaire ». Une fonction se lit souvent en plusieurs endroits : le titre, l'intertitre et la ligne.
     private const int MostPassages = 3;
 
+    internal static bool Said(string value, string text, int passages) => Passages(Agreed(value).Split(' '), $" {Agreed(text)} ") <= passages;
+
     // En combien de passages du texte se lit cette valeur, aux accords près. Un seul mot absent suffit à l'écarter.
-    private static int Passages(string[] words, string text)
+    internal static int Passages(string[] words, string text)
     {
         var count = 0;
         for (var start = 0; start < words.Length; count++)
@@ -144,7 +149,7 @@ internal static partial class JorfReading
     }
 
     // Les mots sans leur accord en genre et en nombre : « directrices générales » et « directeur général » se valent.
-    private static string Agreed(string text) => string.Join(' ', Names.Label(text).Split(' ').Select(word => word.Length < 4 ? word : Endings().Replace(word, m =>
+    internal static string Agreed(string text) => string.Join(' ', Names.Label(text).Split(' ').Select(word => word.Length < 4 ? word : Endings().Replace(word, m =>
         m.Groups["eur"].Success ? "eur" : m.Groups["al"].Success ? "al" : m.Groups["er"].Success ? "er" : m.Groups["if"].Success ? "if" : m.Groups["n"].Success ? "n" : "")));
 
     [GeneratedRegex("(?:(?<eur>rice|eur|euse)s?|(?<al>aux|ales?|als?)|(?<er>eres?|ers?)|(?<if>ives?|ifs?)|(?<n>nnes?)|[esx]+)$")]
@@ -189,7 +194,7 @@ internal static partial class JorfReading
     private static partial Regex BornNear();
 
     // La casse, les espaces et les variantes d'apostrophe ou de tiret ne font pas une valeur inventée.
-    private static string Plain(string text) => Spaces().Replace(text.ToLowerInvariant().Replace('’', '\'').Replace('‑', '-').Replace('–', '-'), " ").Trim(' ', ',', ';', '.');
+    internal static string Plain(string text) => Spaces().Replace(text.ToLowerInvariant().Replace('’', '\'').Replace('‑', '-').Replace('–', '-'), " ").Trim(' ', ',', ';', '.');
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spaces();

@@ -12,14 +12,12 @@ internal sealed partial record Attachments(int Cases, int Answered, int Unsure, 
 {
     internal const double Threshold = 0.95;
 
-    internal static string? Read(IConfiguration configuration) =>
-        (configuration["Demotrack:Attachments"] ?? "tests/golden/rattachements-organismes.md") is var path && File.Exists(path) ? File.ReadAllText(path) : null;
-
     internal static CheckedAttachment[] Parse(string text) => [.. text.Split("\n## Rattachement ").Skip(1).Select(part =>
     {
         var keys = Keys().Match(part).Groups;
         var ticked = Golden.Ticked().Matches(part).Select(m => m.Groups[1].Value).ToArray();
-        return new CheckedAttachment(keys[1].Value, keys[2].Value, keys[3].Value, keys[4].Value, ticked.Length == 1, ticked switch { ["juste"] => true, ["faux"] => false, _ => null });
+        return new CheckedAttachment(keys[1].Value, keys[2].Value, keys[3].Value, keys[4].Value, ticked.Length == 1,
+            ticked switch { ["juste"] => true, ["faux"] => false, _ => null });
     })];
 
     // Vide tant qu'aucune réponse n'est remplie. Un rattachement juste que le programme ne fait plus compte comme une erreur. Un faux qu'il ne fait plus reste à revérifier.

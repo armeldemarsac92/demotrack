@@ -30,7 +30,8 @@ Les élus, les textes, les votes, les questions, les interventions et les amende
 
 ## Comptes rendus des séances
 
-- Les interventions en séance publique sont lues depuis juin 2017 au Sénat et depuis juin 2022 à l'Assemblée, dont le serveur coupe le fichier de la législature précédente. Aucune des deux chambres ne publie les comptes rendus de ses commissions en données ouvertes.
+- Les interventions en séance publique sont lues depuis mai 2004 au Sénat et depuis octobre 2011 à l'Assemblée. Jusqu'en juin 2022, elles viennent des comptes rendus que la DILA publie, car le serveur de l'Assemblée coupe son propre fichier. Ces comptes rendus lient chaque orateur à sa fiche officielle, sauf les ministres et quelques députés. Un orateur sans lien prend le numéro que le même nom a ailleurs dans le fichier, s'il n'y en a qu'un. Sinon, ses propos sont écartés. Au Sénat, les comptes rendus d'avant mai 2004 ne désignent pas les orateurs.
+- Le serveur de l'Assemblée coupe aussi ses archives d'amendements (XIVe à XVIe législatures) et de questions écrites (XIVe). Les amendements sont lus dans la copie d'Eutyn, sous Licence ouverte 2.0 : l'auteur y garde son identifiant officiel, les cosignataires n'ont qu'un nom de famille et ne sont pas reliés. Les questions écrites de 2012 à 2017 ne sont pas lues : la DILA les publie aussi, mais avec le seul numéro de la question et le texte de la réponse, sans l'auteur. Aucune des deux chambres ne publie les comptes rendus de ses commissions en données ouvertes.
 - Une personne a une intervention par sujet et par séance : sa plus longue prise de parole, avec un extrait et le lien vers le passage. Une réponse à une question a son propre sujet. En dessous de 200 caractères, rien n'est gardé.
 - Le Sénat publie une seule archive de 550 Mo, refaite chaque nuit. Seule la partie de chaque séance est téléchargée. Les trente dernières séances sont relues chaque semaine.
 
@@ -40,6 +41,12 @@ Les élus, les textes, les votes, les questions, les interventions et les amende
 - Le registre ne couvre que les sociétés qui ont un LEI. Une société absente ou qui refuse de déclarer sa mère n'a pas de lien.
 - Un lien vers une administration n'est pas repris : le registre place des communes et des hôpitaux sous la Présidence de la République.
 - Le fichier complet pèse 500 Mo. Seuls les liens et les noms des sociétés liées sont conservés.
+
+## Notices et communiqués officiels
+
+Un seul lecteur ouvre l'équipe et les biographies de l'Élysée, les notices des ministres de la Transition écologique et les communiqués de nomination de Bercy. Le LLM relève les fonctions. Chaque valeur doit figurer dans la page, et une date sur la ligne citée.
+
+Une phrase qui parle de naissance est retirée avant la lecture, comme un âge. Le flux de Bercy ne rend que les communiqués que son moteur de recherche trouve : il n'est pas complet. L'équipe de l'Élysée est donnée sans date de début.
 
 ## Conseil des ministres
 

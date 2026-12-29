@@ -29,8 +29,8 @@ internal static class Paths
     internal const string Activity = "activité";
     private const int MostEpisodes = 3;
     private const int MostActivities = 3;
-    // Un homonyme et un ancien nom ne sont pas des liens.
-    private static readonly string Link = $"kind NOT IN ('homonyme possible', '{Claim.Renaming}')";
+    // Un homonyme n'est pas un lien. Un ancien nom, une création ou une suppression ne concernent qu'une fiche.
+    private const string Link = "kind <> 'homonyme possible' AND from_id <> to_id";
     // Écartés tant qu'on ne les demande pas. Un classement range des services dans une catégorie. Détenir des parts d'une même banque ne rapproche pas deux personnes.
     private static readonly string[] Loose = ["classement", "participation financière"];
     internal const string Chosen = "kind = ANY (@kinds) AND (@years::int[] IS NULL OR years && @years)";

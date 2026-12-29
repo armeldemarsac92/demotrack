@@ -94,8 +94,12 @@ internal sealed record Claim(string Key, string Locator, string Excerpt, string 
     internal const string Closing = "cessation";
     // Le type du lien entre une société et celle qui consolide ses comptes. Il dure tant que le registre le déclare.
     internal const string Grouping = "groupe";
+    // Le type du fait qui donne le secteur d'un organisme avant un changement de forme juridique.
+    internal const string FormerSector = "secteur passé";
     // Le type du fait qui donne l'ancien nom d'un organisme, et l'attribut qui dit le suivant.
     internal const string Renaming = "changement de nom", NextName = "nom_suivant";
+    // Un texte crée ou supprime l'organisme cité. « texte » : le numéro de ce texte.
+    internal const string Created = "création", Abolished = "suppression";
 
     internal PersonMention? Person { get; init; }
     internal OrgMention? Org { get; init; }
@@ -152,6 +156,8 @@ internal sealed record Participation(string Key, string Locator, string Excerpt,
 internal sealed record ToRead(string Key, string Locator, int Year, string Title, IReadOnlyList<string> Lines) : Row(Key, Locator, "")
 {
     internal const string Label = "à lire : ", Read = "lus : ", Unreadable = "illisibles : ", Waiting = "en attente";
+    // Devant chaque compte. Vide pour un acte qui nomme quelqu'un : seuls ceux-là entrent dans la mesure des actes lus.
+    internal string Scope { get; init; } = "";
     internal IReadOnlyList<Question> Questions { get; init; } = [];
     internal Func<IEnumerable<JsonElement>, IEnumerable<Row>> Rows { get; init; } = _ => [];
     internal IReadOnlyList<Row> Meanwhile { get; init; } = [];

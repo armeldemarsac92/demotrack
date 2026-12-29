@@ -13,9 +13,8 @@ internal sealed record OrgName(string Key, string? Form, string? Acronym, string
     internal bool Explains => Acronym is not null && Key.Contains(' ') && OrgNames.IsAcronym(Acronym, Long);
     internal required string Long { get; init; }
 
-    // Deux formes différentes désignent deux organismes : « SCI Durand » n'est pas « SARL Durand ».
-    // Un lieu précisé d'un seul côté ne suffit pas : il y a beaucoup de collèges Jean Moulin.
-    internal bool Allows(OrgName other) => Key == other.Key && Place == other.Place && (Form is null || other.Form is null || Form == other.Form);
+    // Un nom propre prend une majuscule. « Train » ou « cabinet », que les actes écrivent surtout sans majuscule, ne désignent aucun organisme précis.
+    internal bool Common { get; init; }
 }
 
 internal static partial class OrgNames
@@ -26,8 +25,10 @@ internal static partial class OrgNames
         ["st"] = "saint", ["ste"] = "sainte", ["cie"] = "compagnie", ["ets"] = "etablissement", ["etablissements"] = "etablissement",
         ["assoc"] = "association", ["asso"] = "association", ["ass"] = "association", ["dept"] = "departement", ["univ"] = "universite"
     };
-    private const string FormWords = @"S\.?A\.?S\.?U|S\.?A\.?S|S\.?A\.?R\.?L|S\.?A|S\.?C\.?I|S\.?N\.?C|E\.?U\.?R\.?L|S\.?C\.?P|S\.?E\.?L\.?A\.?R\.?L|SELAS|SCCV|SCEA|GAEC|EARL|SCOP|SCIC|SAEML|SAEM|SEML|SEM|SPLA|SPL|EPIC|GIE|GIP|asso?c?\.?"
-        + "|société anonyme|société par actions simplifiée|société à responsabilité limitée|société civile immobilière|société en nom collectif|société d['’]économie mixte|société publique locale|société européenne|société|association";
+    private const string FormWords = @"S\.?A\.?S\.?U|S\.?A\.?S|S\.?A\.?R\.?L|S\.?A|S\.?C\.?I|S\.?N\.?C|E\.?U\.?R\.?L|S\.?C\.?P|S\.?E\.?L\.?A\.?R\.?L"
+        + @"|SELAS|SCCV|SCEA|GAEC|EARL|SCOP|SCIC|SAEML|SAEM|SEML|SEM|SPLA|SPL|EPIC|GIE|GIP|asso?c?\.?"
+        + "|société anonyme|société par actions simplifiée|société à responsabilité limitée|société civile immobilière|société en nom collectif"
+        + "|société d['’]économie mixte|société publique locale|société européenne|société|association";
 
     internal static OrgName Read(string label)
     {
@@ -62,6 +63,10 @@ internal static partial class OrgNames
         "gie" => nature.StartsWith("62", StringComparison.Ordinal),
         _ => true
     };
+
+    // Un mot tout en capitales ne dit rien.
+    internal static HashSet<string> CommonWords(IEnumerable<(OrgName Name, string Label)> acts) => [.. acts.Where(a => !a.Name.Key.Contains(' ') && a.Label.Any(char.IsLower))
+        .GroupBy(a => a.Name.Key, a => a.Label.Any(char.IsUpper)).Where(g => g.Count(proper => !proper) > g.Count(proper => proper)).Select(g => g.Key)];
 
     // Les sigles que les libellés expliquent eux-mêmes : « Agence française de développement (AFD) ». Un sigle à deux sens n'en a aucun.
     internal static IReadOnlyDictionary<string, string> Acronyms(IEnumerable<OrgName> names) =>
@@ -110,7 +115,8 @@ internal static partial class OrgNames
     // « Mairie de Cabestany » et « Ville de Cabestany » : la commune de Cabestany.
     private static string Words(string text) => TownHall().Replace(Plain(text), "commune ");
 
-    private static string Plain(string text) => string.Join(' ', Spelled().Replace(Names.Label(text), m => m.Value.Replace(" ", "")).Split(' ').Where(w => w.Length > 0 && !Small.Contains(w)).Select(w => Short.GetValueOrDefault(w, w)));
+    private static string Plain(string text) => string.Join(' ', Spelled().Replace(Names.Label(text), m => m.Value.Replace(" ", "")).Split(' ')
+        .Where(w => w.Length > 0 && !Small.Contains(w)).Select(w => Short.GetValueOrDefault(w, w)));
 
     private static string? Family(string form) => Names.Label(form).Replace(" ", "") switch
     {
@@ -139,10 +145,13 @@ internal static partial class OrgNames
     [GeneratedRegex(@"\b(?:\p{L} ){2,}\p{L}\b")]
     private static partial Regex Spelled();
 
-    private const string Roles = @"(?<role>(?:vice[- ]?)?présidente?(?:[- ]directeur général|[- ]directrice générale)?|membre|(?:co-?)?g[ée]rante?|administrat(?:eur|rice)|direct(?:eur|rice)(?: général| générale)?|salariée?|retraitée?|représentante?|associée?|consultante?|enseignante?)";
+    private const string Roles = @"(?<role>(?:vice[- ]?)?présidente?(?:[- ]directeur général|[- ]directrice générale)?|membre|(?:co-?)?g[ée]rante?|administrat(?:eur|rice)"
+        + "|direct(?:eur|rice)(?: général| générale)?|salariée?|retraitée?|représentante?|associée?|consultante?|enseignante?)";
 
     // Après le poste, il faut un mot de liaison, une forme juridique ou un nom en capitales : « Gérant salarié » reste entier.
-    [GeneratedRegex(@"\A(?i:" + Roles + @")(?i:\s+(?:du conseil d['’ ]administration|du bureau|du CA|au CA))?(?i:\s*[-:.,]\s*|\s+(?:de l['’ ]|de la\s|du\s|des\s|d['’]|de\s|au sein d\S+\s|au\s|aux\s|à la\s|à l['’]|chez\s)\s*|\s+(?=(?:sarl|sas|sasu|sa|sem|spl|sci|eurl|gip|association|société)\b)|(?-i:\s+(?=\p{Lu}{2})))", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A(?i:" + Roles + @")(?i:\s+(?:du conseil d['’ ]administration|du bureau|du CA|au CA))?"
+        + @"(?i:\s*[-:.,]\s*|\s+(?:de l['’ ]|de la\s|du\s|des\s|d['’]|de\s|au sein d\S+\s|au\s|aux\s|à la\s|à l['’]|chez\s)\s*"
+        + @"|\s+(?=(?:sarl|sas|sasu|sa|sem|spl|sci|eurl|gip|association|société)\b)|(?-i:\s+(?=\p{Lu}{2})))", RegexOptions.CultureInvariant)]
     private static partial Regex RoleFirst();
 
     [GeneratedRegex(@"\s*[-,/:]\s*" + Roles + @"(?:\s*\([^)]*\))?\s*\z", Loose)]

@@ -32,14 +32,17 @@ internal static class EvidenceReads
             SELECT d.url AS file, d.sha256, e.source, c.attributes->>'page' AS page, d.license, d.published_on AS editionOn,
                 (d.checked_at AT TIME ZONE 'Europe/Paris')::date AS checkedOn,
                 e.locator, e.excerpt, e.kind, e.from_id AS fromId, a.name AS "from", e.to_id AS toId, b.name AS "to",
-                e.starts_on AS startsOn, e.ends_on AS endsOn, e.label, c.attributes->>'nom_suivant' AS next
+                CASE WHEN c.attributes->>'{JorfMoves.Written}' IS DISTINCT FROM 'non' THEN e.starts_on END AS startsOn,
+                e.ends_on AS endsOn, e.label, c.attributes->>'nom_suivant' AS next
             FROM {Live}.edge e JOIN core.document d ON d.id = e.document_id JOIN {Live}.org a ON a.id = e.from_id JOIN {Live}.org b ON b.id = e.to_id
             LEFT JOIN core.claim c ON c.id = e.claim_id WHERE e.claim_id = @id ORDER BY e.id LIMIT 1
             """, new { id }, cancellationToken: token));
         if (link is null)
             return await RegistrationAsync(db, id, token) ?? await ListingAsync(db, id, token) ?? await ActivityAsync(db, id, token);
         Doubt[] doubts = [.. (await Doubts.ReadAsync(db, [id], [link.FromId, link.ToId], token))[id]];
-        // Un ancien nom relie une fiche à elle-même.
+        // Un ancien secteur et un ancien nom relient une fiche à elle-même.
+        if (link.Kind == Claim.FormerSector)
+            return new(Proof(link, "ancien secteur"), link.File, link.Sha256, null, null) { FormerSector = new(new(link.FromId, link.From), link.Label!, link.EndsOn!.Value) };
         if (link.Next is { } next && link.FromId == link.ToId)
             return new(Proof(link, "ancien nom"), link.File, link.Sha256, null, null) { Renaming = new(link.Label!, next, link.EndsOn!.Value) };
         return new(Proof(link, "lien"), link.File, link.Sha256, null, new(link.Kind, new(link.FromId, link.From), new(link.ToId, link.To), link.StartsOn, doubts));

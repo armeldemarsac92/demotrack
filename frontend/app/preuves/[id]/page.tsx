@@ -9,13 +9,14 @@ import { capital, explain, extracts, isId, readCore, showDate, showDay, showPeri
 export const metadata = { title: "Pièce", robots: { index: false } };
 
 // Du premier organisme vers le second.
-const verbs: Record<string, string> = { rattachement: "dépend de", classement: "est classé dans", "ministère": "dépend du", succession: "a remplacé", groupe: "a ses comptes consolidés par", "autorité": "est placé sous l’autorité de" };
+const verbs: Record<string, string> = { rattachement: "dépend de", classement: "est classé dans", "ministère": "dépend du", succession: "a remplacé", groupe: "a ses comptes consolidés par", "autorité": "est placé sous l’autorité de",
+  "création": "est créé", suppression: "est supprimé", remplacement: "remplace", "rattachement par texte": "est rattaché à" };
 
 export default async function ProofPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const evidence = isId(id) ? await readCore<Evidence>(`preuves/${id}`) : null;
   if (!evidence) notFound();
-  const { proof, episode, statement, renaming, registration, listing, activity } = evidence;
+  const { proof, episode, statement, renaming, formerSector, registration, listing, activity } = evidence;
 
   return (
     <div className="frame standard-page narrow">
@@ -49,12 +50,17 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
           <p>
             <Link className="text-link" href={`/organisations/${statement.from.id}`} prefetch={false}>{statement.from.name}</Link>{" "}
             <strong>{verbs[statement.kind] ?? statement.kind}</strong>{" "}
-            <Link className="text-link" href={`/organisations/${statement.to.id}`} prefetch={false}>{statement.to.name}</Link>
+            {statement.to.id !== statement.from.id && <Link className="text-link" href={`/organisations/${statement.to.id}`} prefetch={false}>{statement.to.name}</Link>}
             {statement.start && `, le ${showDay(statement.start)}`}.
           </p>
         )}
         {statement && <Doubts doubts={statement.doubts} />}
         {renaming && <p>« {renaming.name} » est devenu <strong>{renaming.next}</strong> après le {showDay(renaming.until)}.</p>}
+        {formerSector && (
+          <p>
+            Jusqu’au {showDay(formerSector.until)}, le secteur de <Link className="text-link" href={`/organisations/${formerSector.organization.id}`} prefetch={false}>{formerSector.organization.name}</Link> était : <strong>{formerSector.sector}</strong>, d’après sa forme juridique.
+          </p>
+        )}
         {registration && (
           <p>
             Association n° {registration.association.number}{registration.association.created && `, créée le ${showDay(registration.association.created)}`}{registration.association.closed && `, dissoute le ${showDay(registration.association.closed)}`}.

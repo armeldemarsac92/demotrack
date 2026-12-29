@@ -11,6 +11,8 @@ internal sealed record FormerLink(Guid Id, string Name, Guid[] Proofs, DateOnly 
 internal sealed record Registered(Guid Id, string Number, DateOnly? Created, DateOnly? Closed);
 internal sealed record FormerName(Guid Id, string Name, DateOnly? From, DateOnly Until);
 internal sealed record Succession(Guid Id, string Name, Guid[] Proofs, DateOnly On);
+// Un nom que l'annuaire a donné à ce service. Organization : la fiche qui le porte, quand ce n'est pas celle-ci. Proofs : les mentions qui donnent la première et la dernière date.
+internal sealed record ListedName(Guid[] Proofs, string Name, Reference? Organization, DateOnly From, DateOnly To);
 // Proofs : les mentions qui donnent la première et la dernière date.
 internal sealed record Presence(DateOnly From, DateOnly To, bool Current, Guid[] Proofs);
 
@@ -34,6 +36,8 @@ internal sealed record EpisodeShown(Guid Id, string Kind, string Title, Referenc
     public string[]? EmployerReasons { get; init; }
     // Disponibilité, détachement, réintégration, maintien, intérim ou retraite, d'après les actes. « Annoncée » : aucun décret relié.
     public string[] Situations { get; init; } = [];
+    // Le début que donne un acte officiel, quand il contredit une date seulement déclarée.
+    public DateShown? Overruled { get; init; }
 }
 
 internal sealed record MatchShown(string Source, string Name, string Level, string[] Reasons);
@@ -46,15 +50,19 @@ internal sealed record RecusalShown(Guid Id, string Title, string Office, string
     Guid? Repeal, string Url, string? Missing, Doubt[] Doubts);
 // Une administration placée sous l'autorité d'un ministre, et chaque décret qui le dit.
 internal sealed record Authority(Guid Id, string Name, Succession[] Acts, Doubt[] Doubts);
+// Ce qu'un texte a changé à cet organisme : création, suppression, remplacement ou rattachement. Newer : cet organisme est le nouveau service, ou celui qui est rattaché.
+// Effective : On est la date d'effet écrite dans le texte. Sinon c'est celle de sa publication.
+internal sealed record MoveShown(string Kind, bool Newer, Reference? Other, DateOnly On, bool Effective, string Act, Guid Proof, Doubt[] Doubts);
 internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? SectorLevel, string? SectorReason,
     Guid? SectorProof, string? Siren, string? SirenLevel, Guid? SirenProof, Reference[] SameLegalUnit, bool Identified, bool Overridden, string[] Names,
     LinkShown[] Parents, LinkShown[] Children, FormerLink[] FormerParents, FormerLink[] FormerChildren, Registered? Association,
-    FormerName[] FormerNames, Succession[] Replaces, Succession[] ReplacedBy, Authority[] Under, Authority[] Over, Presence? Listed, long Total, EpisodeShown[] Episodes);
+    FormerName[] FormerNames, Succession[] Replaces, Succession[] ReplacedBy, Authority[] Under, Authority[] Over, MoveShown[] Moves, Presence? Listed, ListedName[] ListedNames, long Total, EpisodeShown[] Episodes);
 // File et Sha256 : le fichier lu, que le repère situe. Son empreinte prouve qu'il n'a pas changé.
 // Elle atteste une fonction, un lien entre deux organismes, un changement de nom ou l'inscription d'une association.
 internal sealed record EvidenceShown(ProofShown Proof, string File, string Sha256, EpisodeShown? Episode, StatementShown? Statement)
 {
     public RenamingShown? Renaming { get; init; }
+    public FormerSectorShown? FormerSector { get; init; }
     public RegistrationShown? Registration { get; init; }
     public ListingShown? Listing { get; init; }
     public ActivityShown? Activity { get; init; }
@@ -66,5 +74,6 @@ internal sealed record ActivityShown(Guid Id, string Kind, string Title, DateSho
 internal sealed record ListingShown(Reference Organization, string Label, string? Siren, DateOnly From, DateOnly To, EditionShown? First, bool Namesake);
 internal sealed record EditionShown(DateOnly On, string File, string Sha256);
 internal sealed record RegistrationShown(Reference Organization, Registered Association);
+internal sealed record FormerSectorShown(Reference Organization, string Sector, DateOnly Until);
 internal sealed record RenamingShown(string Name, string Next, DateOnly Until);
 internal sealed record StatementShown(string Kind, Reference From, Reference To, DateOnly? Start, Doubt[] Doubts);

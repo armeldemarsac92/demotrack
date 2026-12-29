@@ -9,7 +9,9 @@ import { FilesRead } from "@/components/files";
 import { ContractRows, ContractYears } from "@/components/contracts";
 import { BrusselsSection } from "@/components/brussels";
 import { Clients, LobbyMeans, LobbyRows, LobbyYears } from "@/components/lobbying";
-import { MeetingsSection } from "@/components/meetings";
+import { continuedAs, History } from "@/components/history";
+import { currentOf } from "@/lib/successors";
+import { ContactsLink, MeetingsSection } from "@/components/meetings";
 import { ReportError } from "@/components/report";
 import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Doubt, type Link as ProvenLink, type Contracts, type Lobbies, type Authority, type Organization, type Reference, type Succession, type Accounts, type Brussels, type Meetings, type Company, type Group } from "@/lib/core";
 
@@ -35,7 +37,7 @@ const Proofs = ({ ids, about }: { ids: string[]; about: string }) => ids.map((id
 ));
 
 // Ce qui rend cette fiche incertaine vaut pour toute la liste : une seule phrase, en tête.
-const OwnDoubt = ({ items, own }: { items: (Reference & { doubts?: Doubt[] })[]; own: string }) => <Doubts doubts={items.flatMap((item) => item.doubts ?? []).filter((doubt) => doubt.id === own).slice(0, 1)} />;
+const OwnDoubt = ({ items, own }: { items: (Reference | { doubts: Doubt[] })[]; own: string }) => <Doubts doubts={items.flatMap((item) => "doubts" in item ? item.doubts : []).filter((doubt) => doubt.id === own).slice(0, 1)} />;
 
 // Chaque lien ouvre la pièce qui l'atteste. Une même personne morale se déduit du numéro SIREN affiché.
 function Links({ items, own }: { items: (Reference | ProvenLink | FormerLink | Succession)[]; own: string }) {
@@ -91,13 +93,16 @@ function Authorities({ items, own }: { items: Authority[]; own: string }) {
 
 export default async function OrganizationPage(props: Props) {
   const { organization, page } = await read(props);
-  const { id, name, kind, siren, association, parents, children, formerParents, formerChildren, formerNames, replaces, replacedBy, under, over, listed, episodes, total } = organization;
+  const { id, name, kind, siren, association, parents, children, formerChildren, under, over, listed, episodes, total } = organization;
   const [declared, served, awarded, won, accounts, brussels, meetings, hearings, diaries, group] = page === 1 ? await Promise.all([
     readCore<Lobbies>(`organismes/${id}/lobbying?limite=3`), readCore<Lobbies>(`organismes/${id}/lobbying?role=client&limite=3`),
     readCore<Contracts>(`organismes/${id}/marches?limite=3`), readCore<Contracts>(`organismes/${id}/marches?role=titulaire&limite=3`),
     readCore<Accounts>(`organismes/${id}/comptes`), readCore<Brussels>(`organismes/${id}/registre-europeen`), readCore<Meetings>(`organismes/${id}/rencontres?limite=3`), readCore<Meetings>(`organismes/${id}/auditions?limite=3`), readCore<Meetings>(`organismes/${id}/agendas?limite=3`),
     readCore<Group>(`organismes/${id}/groupe`),
   ]) : [];
+  const today = await currentOf(organization, (next) => readCore<Organization>(`organismes/${next}`));
+  const doubtful = [...new Map(today.flatMap((next) => next.doubts).map((doubt) => [doubt.id, doubt])).values()];
+  const continued = continuedAs(organization);
   const current = episodes.filter(isActive);
   const past = episodes.filter((e) => !isActive(e));
   // Deux écritures qui ne diffèrent que par la casse ou les accents n'apprennent rien.
@@ -128,8 +133,18 @@ export default async function OrganizationPage(props: Props) {
         {!organization.identified && <p>Nom cité dans une déclaration ou un acte. Cet organisme n’est pas encore rattaché à un référentiel officiel.</p>}
       </header>
       {organization.overridden && <Overridden />}
+      {today.length > 0 && (<>
+        <p className="explain">Cet organisme a été remplacé. Aujourd’hui : {today.map((next, i) => (
+          <Fragment key={next.id}>{i > 0 && ", "}<Link className="text-link" href={`/organisations/${next.id}`} prefetch={false}>{next.name}</Link></Fragment>
+        ))}.</p>
+        <Doubts doubts={doubtful} />
+      </>)}
+      {today.length === 0 && continued && (
+        <p className="explain">Dans l’annuaire de l’administration, le numéro de ce service est aujourd’hui celui de : <Link className="text-link" href={`/organisations/${continued.id}`} prefetch={false}>{continued.name}</Link>.</p>
+      )}
       <div className="profile-columns">
         <div>
+          {page === 1 && <History organization={organization} />}
           {current.length > 0 && (
             <section className="profile-section" aria-labelledby="actuels">
               <h2 id="actuels">En fonction</h2>
@@ -176,6 +191,7 @@ export default async function OrganizationPage(props: Props) {
           {hearings && <MeetingsSection meetings={hearings} kind="organismes" id={id} nature="auditions" />}
           {meetings && <MeetingsSection meetings={meetings} kind="organismes" id={id} nature="rencontres" />}
           {diaries && <MeetingsSection meetings={diaries} kind="organismes" id={id} nature="agendas" />}
+          <ContactsLink kind="organismes" id={id} shown={[meetings?.total, hearings?.total, diaries?.total, (declared?.declared ?? 0) + (declared?.served ?? 0)].filter(Boolean).length > 1} />
           {awarded && won && awarded.awarded + won.won > 0 && (
             <section className="profile-section" aria-labelledby="marches">
               <h2 id="marches">Marchés publics</h2>
@@ -206,16 +222,12 @@ export default async function OrganizationPage(props: Props) {
         <p><Link className="text-link" href={`/chemin?de=${id}`} prefetch={false}>Trouver le chemin vers une autre fiche</Link></p>
           <ReportError path={`/organisations/${id}`} />
         </div>
-        {(parents.length + children.length + formerParents.length + formerChildren.length + formerNames.length + replaces.length + replacedBy.length + under.length + over.length > 0 || names.length > 0 || organization.sameLegalUnit.length > 0 || (group && group.parents.length + group.children.length > 0)) && (
+        {(parents.length + children.length + formerChildren.length + under.length + over.length > 0 || names.length > 0 || organization.sameLegalUnit.length > 0 || (group && group.parents.length + group.children.length > 0)) && (
           <aside className="profile-sidebar" aria-label="Organisation">
-            {formerNames.length > 0 && <><h2>Anciens noms</h2><ul className="hierarchy">{formerNames.map((former) => <li key={former.until}>{former.name}<p className="note">{former.from ? `Du ${showDay(former.from)} au ${showDay(former.until)}` : `Jusqu’au ${showDay(former.until)}`}</p><p className="proof-links"><FileText size={15} aria-hidden="true" /><Link className="text-link" href={`/preuves/${former.id}`} prefetch={false}>Pièce<span className="visually-hidden"> : {former.name}</span></Link></p></li>)}</ul><p className="note"><a className="text-link" href={`https://annuaire-entreprises.data.gouv.fr/entreprise/${siren}`} rel="noreferrer">Base SIRENE, Insee</a></p></>}
-            {replacedBy.length > 0 && <><h2>Remplacée par</h2><Links items={replacedBy} own={id} /></>}
-            {replaces.length > 0 && <><h2>Remplace</h2><Links items={replaces} own={id} /></>}
             {parents.length > 0 && <><h2>Rattaché à</h2><Links items={parents} own={id} /></>}
             {children.length > 0 && <><h2>Services rattachés ({children.length})</h2><Links items={children} own={id} /></>}
             {under.length > 0 && <><h2>Sous l’autorité de</h2><Authorities items={under} own={id} /></>}
             {over.length > 0 && <><h2>Administrations sous son autorité ({over.length})</h2><Authorities items={over} own={id} /></>}
-            {formerParents.length > 0 && <><h2>Auparavant rattaché à</h2><Links items={formerParents} own={id} /></>}
             {formerChildren.length > 0 && <><h2>Anciens services ({formerChildren.length})</h2><Links items={formerChildren} own={id} /></>}
             {group && group.parents.length > 0 && <><h2>{group.parents[0].head ? "Tête du groupe" : "Société mère"}</h2><Companies items={group.parents} /></>}
             {group && group.children.length > 0 && <><h2>Filiales connues ici ({group.children.filter((child) => !child.left).length})</h2><Companies items={group.children} /></>}

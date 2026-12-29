@@ -35,8 +35,6 @@ internal sealed class Score(Func<string, string, double> frequency, int distinct
     private const string SameCorps = "même corps", SameOrganization = "même organisme";
     private readonly Weights weights = weights ?? new();
 
-    internal static double Probability(double score) => 1 / (1 + Math.Exp(-score));
-
     internal double Total(Candidate a, Candidate b) => Explain(a, b).Sum(c => c.Weight);
 
     // Vide si les deux mentions n'ont aucun nom commun ni proche.
@@ -45,7 +43,8 @@ internal sealed class Score(Func<string, string, double> frequency, int distinct
         if (a.Name is null || b.Name is null || a.Name.First != b.Name.First)
             return [];
         var shared = a.Name.Families.Select(f => f.Key).Intersect(b.Name.Families.Select(f => f.Key)).ToArray();
-        var near = shared.Length > 0 ? [] : a.Name.Families.SelectMany(x => b.Name.Families.Select(y => (x, y, Kind: Names.Compare(x, y)))).Where(n => n.Kind != Closeness.None).OrderBy(n => n.Kind).ToArray();
+        var near = shared.Length > 0 ? [] : a.Name.Families.SelectMany(x => b.Name.Families.Select(y => (x, y, Kind: Names.Compare(x, y))))
+            .Where(n => n.Kind != Closeness.None).OrderBy(n => n.Kind).ToArray();
         if (shared.Length == 0 && near.Length == 0)
             return [];
         var share = shared.Length > 0 ? shared.Min(Share) : ShareNear(near[0].x, near[0].y);
@@ -54,13 +53,15 @@ internal sealed class Score(Func<string, string, double> frequency, int distinct
             clues.Add(near[0].Kind == Closeness.Compound ? new(Part, weights.Compound) : new(Typo, weights.Letter));
         Add(SameCorps, "corps différents", weights.Corps, Agree(a.Corps, b.Corps));
         Add("même ministère", "ministères différents", weights.Ministry, Agree(a.Ministry, b.Ministry));
-        Add(SameOrganization, "organismes différents", weights.Organization, a.Organizations.Count == 0 || b.Organizations.Count == 0 ? null : a.Organizations.Intersect(b.Organizations).Any());
+        Add(SameOrganization, "organismes différents", weights.Organization,
+            a.Organizations.Count == 0 || b.Organizations.Count == 0 ? null : a.Organizations.Intersect(b.Organizations).Any());
         Add("mêmes prénoms suivants", "prénoms suivants différents", weights.OtherNames, a.Name.Others.Count == 0 || b.Name.Others.Count == 0 ? null
             : a.Name.Others.Zip(b.Name.Others).All(pair => pair.First == pair.Second));
         Add("fonction précédente citée", "", weights.PreviousOffice, Follows(a, b) || Follows(b, a) ? true : null);
         // Le même corps ou le même organisme partage déjà ses mots : le signe ne compte qu'une fois, pour son poids le plus fort.
         if (words is not null && a.Words.Intersect(b.Words).Select(w => words.GetValueOrDefault(w)).Where(share => share > 0).DefaultIfEmpty(1).Min() is var rarest
-            && Math.Min(weights.Word.Most, Math.Log(weights.Word.Repeated / rarest)) - clues.Where(c => c.Text is SameCorps or SameOrganization).Sum(c => c.Weight) is > 0 and var telling)
+            && Math.Min(weights.Word.Most, Math.Log(weights.Word.Repeated / rarest))
+                - clues.Where(c => c.Text is SameCorps or SameOrganization).Sum(c => c.Weight) is > 0 and var telling)
             clues.Add(new(a.Offices.Intersect(b.Offices).Any() ? "même fonction" : "fonctions proches", telling));
         Add("même civilité", "civilités différentes", weights.Civility, Agree(a.Civility, b.Civility));
         Add("même naissance", "", weights.Birth, a.Birth is null || b.Birth is null ? null : a.Birth == b.Birth);
@@ -90,7 +91,8 @@ internal sealed class Score(Func<string, string, double> frequency, int distinct
 
     private static bool? Agree(string? a, string? b) => a is null || b is null ? null : a == b;
 
-    private static string Rate(double share) => share * 1e6 is >= 1 and var millions ? $"{millions.ToString("0", French)} personne{(millions >= 1.5 ? "s" : "")} sur un million" : "moins d'une personne sur un million";
+    private static string Rate(double share) => share * 1e6 is >= 1 and var millions
+        ? $"{millions.ToString("0", French)} personne{(millions >= 1.5 ? "s" : "")} sur un million" : "moins d'une personne sur un million";
 
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
 }

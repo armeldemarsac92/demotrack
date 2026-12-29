@@ -73,9 +73,16 @@ internal static class OrganizationReads
                 JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
             WHERE e.kind = '{JorfPowers.Kind}' AND @id IN (e.from_id, e.to_id) ORDER BY 4 DESC, o.name, o.id, e.claim_id
             """, new { id }, cancellationToken: token))).ToArray();
+        var moves = (await db.QueryAsync<(string Kind, bool Newer, Guid Id, string Name, DateOnly On, bool Effective, string Act, Guid Proof)>(new CommandDefinition($"""
+            SELECT e.kind, e.from_id = @id, o.id, o.name, e.starts_on, c.attributes->>'{JorfMoves.Written}' = 'oui', c.attributes->>'acte', e.claim_id
+            FROM {Live}.edge e JOIN core.claim c ON c.id = e.claim_id
+                JOIN {Live}.org o ON o.id = CASE WHEN e.from_id = @id THEN e.to_id ELSE e.from_id END
+            WHERE e.kind = ANY (@kinds) AND (e.from_id = @id OR e.to_id = @id AND e.kind = '{JorfMoves.Replacement}')
+            ORDER BY e.starts_on DESC, e.kind, o.name, e.claim_id
+            """, new { id, kinds = JorfMoves.Kinds }, cancellationToken: token))).ToArray();
         // Les organismes que les pièces d'un lien ne désignent que par leur nom le rendent probable.
-        var doubts = await Doubts.ReadAsync(db, links.SelectMany(l => (Guid[])l.Proofs).Concat(authorities.Select(a => a.Proof)),
-            links.Select(l => l.Id).Concat(authorities.Select(a => a.Id)).Append(id), token);
+        var doubts = await Doubts.ReadAsync(db, links.SelectMany(l => (Guid[])l.Proofs).Concat(authorities.Select(a => a.Proof)).Concat(moves.Select(m => m.Proof)),
+            links.Select(l => l.Id).Concat(authorities.Select(a => a.Id)).Concat(moves.Select(m => m.Id)).Append(id), token);
         // Le répertoire des associations, quand un seul numéro est rattaché.
         var associations = (await db.QueryAsync<Registered>(new CommandDefinition(
             $"{Registrations} WHERE k.org_id = @id AND k.source = 'associations' {LatestEdition} LIMIT 2", new { id }, cancellationToken: token))).ToArray();
@@ -90,6 +97,7 @@ internal static class OrganizationReads
             FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id
             WHERE k.org_id = @id AND {Numbered} AND jsonb_path_exists(m.identifiers, '$[*] ? (@.authority == "dila")')
             """, new { id }, cancellationToken: token));
+        var listedNames = listed.First is null ? [] : await ListedNamesAsync(db, id, token);
         var sirenProof = org.Siren is null ? null : await db.ExecuteScalarAsync<Guid?>(new CommandDefinition($"""
             SELECT m.id FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id
             WHERE k.org_id = @id AND k.label <> '' AND {Numbered} AND m.identifiers @> jsonb_build_array(jsonb_build_object('authority', 'siren', 'value', @Siren::text))
@@ -101,7 +109,8 @@ internal static class OrganizationReads
             org.Siren, org.Siren is null ? null : org.Deduced ? "probable" : "établi", sirenProof, [.. same.Select(s => new Reference(s.Id, s.Name))],
             org.Identified, org.Overridden, (string[]?)org.Names ?? [], Links(true), Links(false), Former(true), Former(false), association, [.. renamings],
             Successors(true), Successors(false), Powers(true), Powers(false),
-            listed is ({ } from, { } to, var current, { } first, { } last) ? new(from, to, current, [.. new[] { first, last }.Distinct()]) : null, org.Total,
+            [.. moves.Select(m => new MoveShown(m.Kind, m.Newer, m.Id == id ? null : new(m.Id, m.Name), m.On, m.Effective, m.Act, m.Proof, [.. doubts[m.Proof]]))],
+            listed is ({ } from, { } to, var current, { } first, { } last) ? new(from, to, current, [.. new[] { first, last }.Distinct()]) : null, listedNames, org.Total,
             await Reads.EpisodesAsync(db, $"""
                 WHERE e.org_id = @id ORDER BY s.state NOT IN ('en cours', 'à venir'),
                     CASE WHEN s.state IN ('en cours', 'à venir') THEN count(*) OVER (PARTITION BY s.state IN ('en cours', 'à venir'), lower(e.title)) END,
@@ -122,5 +131,30 @@ internal static class OrganizationReads
             .Where(l => !links.Any(x => x.Parent == parent && x.Current && x.Id == l.Key.Id))
             .Select(l => new FormerLink(l.Key.Id, l.Key.Name, [.. l.SelectMany(x => (Guid[])x.Proofs).Distinct()], l.Max(x => x.SeenOn),
                 Why(l.Select(x => (Guid[])x.Proofs)))).OrderByDescending(l => l.SeenOn)];
+    }
+
+    // L'annuaire garde le numéro d'un service qui change de nom. Chaque nom, du premier au dernier, avec les dates où il y figure. Vide quand il n'en a eu qu'un.
+    private static async Task<ListedName[]> ListedNamesAsync(NpgsqlConnection db, Guid id, CancellationToken token)
+    {
+        var numbers = (await db.QueryAsync<string>(new CommandDefinition($"""
+            SELECT DISTINCT jsonb_build_array(i)::text FROM {Live}.org_member k JOIN core.org_mention m ON m.id = k.mention_id, jsonb_array_elements(m.identifiers) i
+            WHERE k.org_id = @id AND k.source = 'dila' AND i->>'authority' = 'dila'
+            """, new { id }, cancellationToken: token))).ToArray();
+        var rows = await db.QueryAsync<(Guid Id, string Name, Guid OrgId, string Org, DateOnly From, DateOnly To)>(new CommandDefinition($"""
+            SELECT m.id, m.label, o.id, o.name, m.first_seen, m.last_seen
+            FROM core.org_mention m JOIN {Live}.org_member k ON k.mention_id = m.id JOIN {Live}.org o ON o.id = k.org_id
+            WHERE m.source = 'dila' AND m.label <> '' AND m.identifiers @> ANY (@numbers::jsonb[]) ORDER BY m.first_seen, m.last_seen, m.id
+            """, new { numbers }, cancellationToken: token));
+        // Deux éditions de suite au même nom ne font qu'une période. Un nom repris plus tard en ouvre une autre.
+        var names = new List<ListedName>();
+        foreach (var row in rows)
+        {
+            Reference? other = row.OrgId == id ? null : new(row.OrgId, row.Org);
+            var same = names.Count > 0 && names[^1].Organization == other && Names.Label(names[^1].Name) == Names.Label(row.Name) ? names[^1] : null;
+            if (same is not null)
+                names.RemoveAt(names.Count - 1);
+            names.Add(new(same is null ? [row.Id] : [same.Proofs[0], row.Id], row.Name, other, same?.From ?? row.From, row.To));
+        }
+        return names.Count > 1 ? [.. names] : [];
     }
 }
