@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Demotrack.Core.Api;
 
 internal sealed record DateShown(string? Raw, DateOnly On, string Precision);
@@ -24,7 +26,14 @@ internal sealed record ProofShown(Guid Id, string Source, string Url, bool Exact
     public string[]? Reasons { get; init; }
     // La signature du ministre qui compose son cabinet : le texte de la nomination ne le nomme pas.
     public string? Signature { get; init; }
+    // La signature d'un acte qui ne donne pas la date d'effet de la nomination, ou de la fin.
+    [JsonIgnore] public DateOnly? StartSigned { get; init; }
+    [JsonIgnore] public DateOnly? EndSigned { get; init; }
 }
+
+// Une date déclarée qu'un acte contredit. Side : début ou fin. Signed : l'acte n'a pas de date d'effet, Act est sa signature.
+// Declared : la date écartée, quand l'acte et le parcours attestent la même fonction. Sinon, elle est restée dans la période.
+internal sealed record OverruledShown(string Side, DateShown Act, bool Signed, DateShown? Declared);
 
 // State : en cours, terminée, à venir ou fin inconnue. FirstSeen et SeenOn : la première et la dernière date où une pièce dit la fonction exercée.
 internal sealed record EpisodeShown(Guid Id, string Kind, string Title, Reference Person, Reference? Organization, Reference? Employer,
@@ -36,8 +45,8 @@ internal sealed record EpisodeShown(Guid Id, string Kind, string Title, Referenc
     public string[]? EmployerReasons { get; init; }
     // Disponibilité, détachement, réintégration, maintien, intérim ou retraite, d'après les actes. « Annoncée » : aucun décret relié.
     public string[] Situations { get; init; } = [];
-    // Le début que donne un acte officiel, quand il contredit une date seulement déclarée.
-    public DateShown? Overruled { get; init; }
+    // Les dates que donne un acte officiel, quand elles contredisent celles d'un parcours publié.
+    public OverruledShown[] Overruled { get; init; } = [];
 }
 
 internal sealed record MatchShown(string Source, string Name, string Level, string[] Reasons);
