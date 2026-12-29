@@ -42,6 +42,18 @@ public sealed class OrganizationsTests
         Assert.Single(Build(Of("Office national des forêts", "AGR"), Of("Office national des forêts", "DEV"), Mention("Office national des forêts", "service", ("dila", "a"))));
     }
 
+    // Le lieu entre parenthèses, ou après un tiret : le même nom, si un répertoire le porte ainsi.
+    [Fact]
+    public void APlaceInBracketsIsPartOfAnOfficialName()
+    {
+        var bastia = Mention("Institut régional d'administration - Bastia", "service", ("dila", "a"));
+        var cards = Build(bastia, Mention("INSTITUT REGIONAL D'ADMINISTRATION (Bastia)"), Mention("Institut régional d'administration (Lyon)"), Mention("Institut régional d'administration"));
+        Assert.Equal([2, 1, 1], cards.Select(c => c.Members.Length).OrderDescending());
+        Assert.Equal(2, Assert.Single(cards, c => c.Identified).Members.Length);
+        // Sans répertoire, rien ne dit que ces deux noms n'en font qu'un.
+        Assert.Equal(2, Build(Mention("Institut régional d'administration - Bastia"), Mention("Institut régional d'administration (Bastia)")).Length);
+    }
+
     // « L'arme du train » n'est pas la société LE TRAIN, mais « La Poste » écrite une fois sans majuscule reste La Poste.
     [Fact]
     public void AWordTheActsWriteWithoutACapitalNamesNoCompany()
