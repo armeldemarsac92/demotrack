@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -15,7 +16,7 @@ internal sealed partial class Operateurs : Source
     internal override string Name => "operateurs";
     internal override string License => "Licence ouverte 2.0 · Direction du budget";
     internal override TimeSpan Every => TimeSpan.FromDays(30);
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 2;
 
     internal override Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token) => Task.FromResult<IReadOnlyList<RemoteFile>>(
     [
@@ -33,6 +34,8 @@ internal sealed partial class Operateurs : Source
         var number = 0;
         var lines = Cells(reader.ReadToEnd()).Skip(1).ToArray();
         var groups = lines.Where(l => l.Length > 1 && l[1].Length > 0).Select(l => l[0]).ToHashSet(StringComparer.Ordinal);
+        // « INSTITUT REGIONAL D'ADMINISTRATION - BASTIA » et « … - LILLE » : un même nom à plusieurs endroits, comme dans SIRENE.
+        var spread = lines.Where(l => l.Length > 1).Select(l => Located().Match(l[1])).Where(m => m.Success).GroupBy(m => m.Groups["name"].Value).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
         foreach (var cells in lines)
         {
             var locator = $"opérateur {++number}";
@@ -49,7 +52,9 @@ internal sealed partial class Operateurs : Source
                 continue;
             }
             var budget = Budgeted(match.Groups["number"].Value, match.Groups["name"].Value, locator, programme.ReplaceLineEndings(" · "));
-            var operatorOf = Named(name, locator, $"{name}, {status}, {programme.ReplaceLineEndings(" · ")}", null) with
+            var title = Located().Match(name) is { Success: true } local && spread.Contains(local.Groups["name"].Value)
+                ? $"{local.Groups["name"].Value} ({CultureInfo.GetCultureInfo("fr-FR").TextInfo.ToTitleCase(local.Groups["place"].Value.ToLowerInvariant())})" : Trial().Replace(name, "");
+            var operatorOf = Named(name, locator, $"{name}, {status}, {programme.ReplaceLineEndings(" · ")}", null, title) with
             {
                 Attributes = Attributes(("statut", status), ("categorie", member.Length > 0 ? group : null))
             };
@@ -104,8 +109,8 @@ internal sealed partial class Operateurs : Source
     internal const string Category = "catégorie d'opérateurs";
 
     // « ADEME - Agence de la transition écologique » : le sigle passe entre parenthèses, comme partout ailleurs.
-    private static OrgMention Named(string name, string locator, string excerpt, string? kind) =>
-        new(name, locator, excerpt, Acronym().Replace(string.Join(' ', name.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), m => $"{m.Groups[2]} ({m.Groups[1].Value.ToUpperInvariant()})")) { Kind = kind };
+    private static OrgMention Named(string name, string locator, string excerpt, string? kind, string? title = null) =>
+        new(name, locator, excerpt, Acronym().Replace(string.Join(' ', (title ?? name).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), m => $"{m.Groups[2]} ({m.Groups[1].Value.ToUpperInvariant()})")) { Kind = kind };
 
     // Un champ entre guillemets peut contenir un retour à la ligne.
     private static IEnumerable<string[]> Cells(string text)
@@ -129,6 +134,13 @@ internal sealed partial class Operateurs : Source
 
     [GeneratedRegex(@"\n(?<number>\d+) [–-] (?<name>.+)$")]
     private static partial Regex Programme();
+
+    [GeneratedRegex(@"^(?<name>(?:(?! - ).){12,}) - (?<place>[\p{Lu}][\p{Lu}' -]+)$")]
+    private static partial Regex Located();
+
+    // Un statut provisoire, que le nom officiel ne porte pas. La faute est dans la liste.
+    [GeneratedRegex(@"\s+-\s+établissement(?: public)? ex(?:pér|épr)imental$", RegexOptions.IgnoreCase)]
+    private static partial Regex Trial();
 
     [GeneratedRegex(@"^(?=\S*\p{Lu}\S*\p{Lu})(\S{2,12}) [–-] (.{8,})$")]
     private static partial Regex Acronym();

@@ -15,7 +15,7 @@ internal sealed class Entreprises : LookupSource
     internal override string License => "Licence ouverte 2.0";
     // Sept requêtes par seconde au plus.
     internal override TimeSpan Pause => TimeSpan.FromMilliseconds(150);
-    internal override int ReaderVersion => 3;
+    internal override int ReaderVersion => 4;
 
     internal override IEnumerable<RemoteFile> Lookups(IEnumerable<string> labels) =>
         from asked in labels.Select(l => OrgNames.Read(l).Asked).Distinct().Order(StringComparer.Ordinal)
@@ -30,6 +30,15 @@ internal sealed class Entreprises : LookupSource
 
     // Seules les personnes morales diffusibles qui portent exactement le nom demandé, au lieu demandé.
     internal override IEnumerable<Row> Read(Stream content, Edition edition)
+    {
+        var found = Named(content, edition).ToArray();
+        // Un organisme public ouvert, seul à porter ce nom parmi les premières réponses : sur 60 noms lus en entier, un seul en cachait un autre, une société fermée.
+        if (found.Where(m => m.Attributes.GetValueOrDefault("etat") == "A").ToArray() is [var only] && only.Attributes["nature_juridique"][0] is '4' or '7')
+            found = [.. found.Select(m => m with { Attributes = m.Attributes.Where(a => a.Key != Organizations.Partial).ToDictionary() })];
+        return found;
+    }
+
+    private static IEnumerable<OrgMention> Named(Stream content, Edition edition)
     {
         using var json = JsonDocument.Parse(content);
         var total = json.RootElement.GetProperty("total_results").GetInt32();

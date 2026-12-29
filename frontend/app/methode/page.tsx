@@ -68,7 +68,7 @@ const periods: [string, [string, string][]][] = [
     ["Amendements", "Depuis juillet 2012. Jusqu’en juin 2024, seul l’auteur est relié à sa fiche, pas les cosignataires."],
     ["Questions", "Depuis juillet 2012 pour les questions orales, depuis juillet 2017 pour les questions écrites. L’Assemblée publie les questions écrites plus anciennes, mais son serveur coupe le fichier avant la fin."],
     ["Réunions", "Depuis juin 2017. Le fichier annoncé pour la législature précédente ne contient que des réunions de juin 2017 à décembre 2018."],
-    ["Interventions en séance", "Depuis juin 2022. L’Assemblée publie aussi celles de 2017 à 2022, mais son serveur coupe le fichier avant la fin."]
+    ["Interventions en séance", "Depuis octobre 2011. Avant juin 2022, elles viennent du Journal officiel, sans les propos des ministres, ni parfois ceux d’un député : le fichier ne donne pas leur numéro."]
   ]],
   ["Sénat", [
     ["Votes", "Depuis octobre 2006."],

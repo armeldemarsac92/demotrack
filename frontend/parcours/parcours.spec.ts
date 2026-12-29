@@ -172,6 +172,7 @@ test("les amendements d'une députée élue en 2017, avant juillet 2024", async 
   await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible();
   await page.goto("/methode#sources");
   await expect(page.getByRole("heading", { name: "L’activité des parlementaires, depuis quand ?" })).toBeVisible();
+  await expect(page.getByText(/^Depuis octobre 2011\. Avant juin 2022, .* sans les propos des ministres/)).toBeVisible();
 });
 
 test("les amendements d'une députée, filtrés, avec leur page officielle", async ({ page }) => {
@@ -461,6 +462,7 @@ test("ce qu'un élu a dit en séance : un extrait, et le lien vers le passage du
   await search(page, "retailleau", /Bruno Retailleau/i);
   await page.getByRole("link", { name: "Interventions" }).click();
   await expect(page.getByRole("heading", { level: 2, name: "Interventions en séance (3)" })).toBeVisible();
+  await expect(page.getByText(/à l’Assemblée depuis octobre 2011 .* Avant juin 2022, .* numéro officiel des ministres/)).toBeVisible();
   await expect(page.getByRole("link", { name: /^Situation à Mayotte/ })).toHaveAttribute("href", "https://www.assemblee-nationale.fr/dyn/17/comptes-rendus/seance/CRSANR5L17S2025O1N002#3513161");
   await expect(page.getByRole("link", { name: /^Expression des groupes sur la situation politique/ })).toHaveAttribute("href", "https://www.senat.fr/seances/s202407/s20240718/s20240718_mono.html#int31");
   await expect(page.getByText(/^…de mal-développement et aussi sur le plan sanitaire/)).toBeVisible();
