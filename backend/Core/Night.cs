@@ -78,12 +78,17 @@ internal sealed class Night(NpgsqlDataSource database, FileStore files, HttpClie
             {
                 logger.LogError(failure, "Les questions au LLM ont échoué.");
             }
-        await new Builder(database, files, clock) { Report = report => logger.LogInformation("{Report}", report), Pairs = Pairs, Checked = Checked, Expected = Expected }.RunAsync(token);
+        var builder = new Builder(database, files, clock)
+        {
+            Report = report => logger.LogInformation("{Report}", report), Pairs = Pairs, Checked = Checked, Expected = Expected
+        };
+        await builder.RunAsync(token);
         logger.LogInformation("Nuit terminée en {Duration}.", watch.Elapsed);
     }
 
     // Relève les réponses, relit les textes qui les attendaient, puis demande ce qui manque : les organismes, puis les textes.
-    internal static async Task<Asked[]> AskAsync(NpgsqlDataSource database, FileStore files, IEnumerable<Source> sources, IBatchProvider llm, TimeProvider clock, CancellationToken token)
+    internal static async Task<Asked[]> AskAsync(NpgsqlDataSource database, FileStore files, IEnumerable<Source> sources, IBatchProvider llm, TimeProvider clock,
+        CancellationToken token)
     {
         var batches = new Batches(database, llm, clock);
         await batches.CollectAsync(token);

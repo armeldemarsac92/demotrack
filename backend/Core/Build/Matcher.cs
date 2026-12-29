@@ -53,12 +53,14 @@ internal static class Matcher
                         byName.Add((name.First, family.Key), root);
 
         // Un nom proche ne suffit pas : sans autre indice, il relierait de proche en proche des milliers de noms.
-        var byNearKey = candidates.SelectMany((c, i) => c.Name is null ? [] : c.Name.Families.SelectMany(f => Names.NearKeys(f)).Distinct().Select(key => (Key: (c.Name.First, key), i)))
+        var byNearKey = candidates.SelectMany((c, i) => c.Name is null ? []
+                : c.Name.Families.SelectMany(f => Names.NearKeys(f)).Distinct().Select(key => (Key: (c.Name.First, key), i)))
             .GroupBy(k => k.Key, k => k.i);
         foreach (var close in byNearKey.Select(g => g.ToArray()).Where(g => g.Length > 1))
             for (var x = 0; x < close.Length; x++)
                 for (var y = x + 1; y < close.Length; y++)
-                    if (Find(groups.Members(close[x])[0]) is var a && Find(groups.Members(close[y])[0]) is var b && a != b && score.Total(candidates[close[x]], candidates[close[y]]) > 0)
+                    if (Find(groups.Members(close[x])[0]) is var a && Find(groups.Members(close[y])[0]) is var b && a != b
+                        && score.Total(candidates[close[x]], candidates[close[y]]) > 0)
                         parent[a] = b;
         return roots.GroupBy(Find).Where(b => b.Count() > 1).Select(b => b.ToArray());
 

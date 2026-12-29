@@ -11,7 +11,8 @@ internal sealed record GoldenPair(string First, string Second, bool Answered, bo
 internal sealed partial record Golden(int Pairs, int Answered, int Unsure, int Missing, double? Precision, double? Recall)
 {
     // Un fichier de réponses tranchées à la main, quand il est là.
-    internal static string? Read(IConfiguration configuration, string key, string usual) => (configuration[$"Demotrack:{key}"] ?? $"tests/golden/{usual}") is var path && File.Exists(path) ? File.ReadAllText(path) : null;
+    internal static string? Read(IConfiguration configuration, string key, string usual) =>
+        (configuration[$"Demotrack:{key}"] ?? $"tests/golden/{usual}") is var path && File.Exists(path) ? File.ReadAllText(path) : null;
 
     // Une réponse est une seule case cochée.
     internal static GoldenPair[] Parse(string text) => [.. text.Split("\n## Paire ").Skip(1).Select(pair =>
