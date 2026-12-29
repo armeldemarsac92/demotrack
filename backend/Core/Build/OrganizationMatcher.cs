@@ -51,6 +51,10 @@ internal sealed class OrganizationMatcher
             ? name with { Place = name.Place ?? seat.ToLowerInvariant() } : name).ToArray();
         var common = OrgNames.CommonWords(mentions.Zip(read, (m, name) => (Mention: m, Name: name)).Where(m => m.Mention.Attributes.ContainsKey(Ministry))
             .Select(m => (m.Name, m.Mention.Label)));
+        // Le lieu entre parenthèses fait partie du nom quand un organisme officiel le porte ainsi.
+        var official = read.Where((name, i) => name.Place is null && IsOfficial(mentions[i])).Select(name => name.Key).ToHashSet();
+        read = [.. read.Select((name, i) => name.Located is { } located && !mentions[i].Attributes.ContainsKey(Seat) && official.Contains(located)
+            ? name with { Key = located, Place = null } : name)];
         return [.. read.Select((name, i) => name with { Common = name.Form is null && !IsOfficial(mentions[i]) && common.Contains(name.Key) })];
     }
 

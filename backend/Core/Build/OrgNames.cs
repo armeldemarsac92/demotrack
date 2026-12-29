@@ -9,6 +9,9 @@ internal sealed record OrgName(string Key, string? Form, string? Acronym, string
     // La question à poser à un répertoire : le nom, et le lieu s'il est précisé.
     internal string Asked => Place is null ? Key : $"{Key}|{Place}";
 
+    // « Institut régional d'administration (Bastia) » s'écrit aussi « Institut régional d'administration - Bastia ».
+    internal string? Located => Place is null || Place.Any(char.IsDigit) ? null : $"{Key} {OrgNames.Words(Place)}";
+
     // Le nom que ce sigle abrège, forme comprise : « société nationale des chemins de fer français ».
     internal bool Explains => Acronym is not null && Key.Contains(' ') && OrgNames.IsAcronym(Acronym, Long);
     internal required string Long { get; init; }
@@ -113,7 +116,7 @@ internal static partial class OrgNames
     }
 
     // « Mairie de Cabestany » et « Ville de Cabestany » : la commune de Cabestany.
-    private static string Words(string text) => TownHall().Replace(Plain(text), "commune ");
+    internal static string Words(string text) => TownHall().Replace(Plain(text), "commune ");
 
     private static string Plain(string text) => string.Join(' ', Spelled().Replace(Names.Label(text), m => m.Value.Replace(" ", "")).Split(' ')
         .Where(w => w.Length > 0 && !Small.Contains(w)).Select(w => Short.GetValueOrDefault(w, w)));
