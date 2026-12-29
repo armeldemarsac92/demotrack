@@ -19,7 +19,7 @@ internal sealed record Notice(string Key, string Page, string Title, DateOnly? P
 internal abstract partial class Biographies : Source
 {
     // À changer avec la consigne ou le format : les notices sont alors relues.
-    internal const string Version = "notice-1";
+    private const string Version = "notice-1";
     private const int LongestExcerpt = 600;
 
     private const string Instructions = """
@@ -45,11 +45,23 @@ internal abstract partial class Biographies : Source
 
     internal override TimeSpan Every => TimeSpan.FromDays(7);
     internal override TimeSpan Pause => TimeSpan.FromSeconds(1);
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 2;
     internal override bool Sendable => true;
     internal override bool Asks => true;
 
+    // Un texte d'une autre forme a sa propre consigne.
+    private protected virtual (string Version, string Instructions) Asking => (Version, Instructions);
+
+    // Le nombre de lignes voisines où une date peut se trouver, quand le texte coupe ses phrases.
+    private protected virtual int Folded => 0;
+
     private protected abstract IEnumerable<Notice> Open(string content, Edition edition);
+
+    // Les textes envoyés pour une notice, dont chaque ligne garde son numéro. Un seul suffit à une page.
+    private protected virtual IEnumerable<string> Inputs(Notice notice) => [Numbered(notice, 0, notice.Lines.Count)];
+
+    private protected static string Numbered(Notice notice, int from, int to) =>
+        string.Join('\n', notice.Lines.Take(to).Select((line, i) => $"{i + 1}| {line}").Skip(from));
 
     internal sealed override IEnumerable<Row> Read(Stream content, Edition edition)
     {
@@ -57,29 +69,30 @@ internal abstract partial class Biographies : Source
         foreach (var opened in Open(reader.ReadToEnd(), edition))
         {
             var notice = opened with { Lines = WithoutBirth(opened.Lines) };
-            var input = string.Join('\n', notice.Lines.Select((line, i) => $"{i + 1}| {line}"));
             yield return new ToRead(notice.Key, notice.Key, (notice.Published ?? edition.Date).Year, notice.Title, notice.Lines)
             {
-                Questions = [new(Version, Instructions, input, Schema, 1_500 + 2 * input.Length) { Effort = "low" }],
-                Rows = answers => Write(notice, answers.Single())
+                Questions = [.. Inputs(notice).Select(input => new Question(Asking.Version, Asking.Instructions, input, Schema, 1_500 + 2 * input.Length) { Effort = "low" })],
+                Rows = answers => Write(notice, answers)
             };
         }
     }
 
     // Chaque valeur doit figurer dans la notice, et une date sur la ligne citée. Sinon elle est effacée, et le reste de la fonction demeure.
-    private static IEnumerable<Row> Write(Notice notice, JsonElement answer)
+    private IEnumerable<Row> Write(Notice notice, IEnumerable<JsonElement> answers)
     {
         var whole = JorfReading.Plain(string.Join(' ', notice.Lines));
         var agreed = $" {JorfReading.Agreed(string.Join(' ', notice.Lines))} ";
         var people = new Dictionary<string, PersonMention>();
         var seen = new HashSet<string>();
-        foreach (var item in answer.GetProperty("fonctions").EnumerateArray())
+        foreach (var item in answers.SelectMany(a => a.GetProperty("fonctions").EnumerateArray()))
         {
             var line = item.GetProperty("ligne").GetInt32() - 1;
             if (line < 0 || line >= notice.Lines.Count || Text("nom", whole) is not { } family || Text("prenoms", whole) is not { } given || Said("fonction", 3) is not { } title)
                 continue;
-            var here = JorfReading.Plain(notice.Lines[line]);
-            var (starts, ends) = (Date(Text("debut", here)), Date(Text("fin", here)));
+            var here = JorfReading.Plain(string.Join(' ', notice.Lines.Skip(line - Folded).Take(Math.Min(line, Folded) + 1 + Folded)));
+            // « Mandats expirés » : la page dit que la fonction est finie, sans dire quand.
+            var over = Text("fin", whole) is { } said && !said.Any(char.IsDigit) ? said : null;
+            var (starts, ends) = (Date(Text("debut", here)), Date(over ?? Text("fin", here)));
             var name = $"{given} {family}";
             var key = $"{notice.Key}:{Ids.From(Names.Label(name)):N}";
             var locator = $"{notice.Key}, ligne {line + 1}";
@@ -101,7 +114,7 @@ internal abstract partial class Biographies : Source
             yield return new Claim(place, locator, excerpt, "fonction")
             {
                 Person = person, Org = org, Title = title, Starts = starts, Ends = ends,
-                Attributes = Attributes(("notice", notice.Title), ("publié_le", notice.Published?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)), ("page", notice.Page))
+                Attributes = Attributes(("mesure", over is null ? null : "fin de fonctions"), ("notice", notice.Title), ("publié_le", notice.Published?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)), ("page", notice.Page))
             };
 
             string? Value(string field) => item.GetProperty(field).GetString()?.Trim(' ', ',', ';') is { Length: > 0 } value ? value : null;

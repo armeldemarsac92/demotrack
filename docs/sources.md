@@ -48,6 +48,15 @@ Un seul lecteur ouvre l'équipe et les biographies de l'Élysée, les notices de
 
 Une phrase qui parle de naissance est retirée avant la lecture, comme un âge. Le flux de Bercy ne rend que les communiqués que son moteur de recherche trouve : il n'est pas complet. L'équipe de l'Élysée est donnée sans date de début.
 
+## Rapports annuels des grands groupes
+
+La DILA republie le document d'enregistrement universel des sociétés cotées. Le connecteur lit le dernier rapport de 24 groupes : ceux où l'État est actionnaire et ceux qui emploient d'anciens responsables. Il en tire les administrateurs et les dirigeants, avec leur parcours, leurs mandats en cours et leurs mandats expirés.
+
+- Seul le texte du rapport est gardé. Les dates de naissance et les âges sont retirés dès le téléchargement, comme tout jour précis vieux de plus de trente ans.
+- Le connecteur repère les pages où les mandats sont les plus nombreux. Le LLM ne lit que celles-là, par passages qui se recouvrent.
+- Un mandat classé parmi les mandats expirés, sans date, est affiché comme terminé, sans date de fin.
+- Deux rapports ne se lisent pas : il manque des lettres dans celui de Bouygues, et Renault publie ses notices en images.
+
 ## Conseil des ministres
 
 L'Élysée publie le compte rendu de chaque Conseil des ministres. Le connecteur n'en lit que les mesures individuelles : nominations, renouvellements et fins de fonctions. Une annonce rejoint la nomination du Journal officiel quand les deux disent la même fonction au même moment. Sinon, elle reste marquée « annoncée ».

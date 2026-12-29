@@ -226,6 +226,7 @@ export const sourceNames: Record<string, string> = {
   biographies: "Équipe et biographies de l’Élysée",
   "ecologie-biographies": "Notices des ministres de la Transition écologique",
   "bercy-biographies": "Communiqués de nomination de Bercy",
+  "rapports-annuels": "Rapports annuels des grands groupes",
   rne: "Répertoire national des élus",
 };
 
