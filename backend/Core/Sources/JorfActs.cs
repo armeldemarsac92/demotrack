@@ -25,7 +25,10 @@ internal static partial class JorfActs
     // Vaut pour un article ou pour un morceau : le milieu d'une longue décision ne nomme souvent personne.
     // Quand le titre dit la mesure, les lignes peuvent ne contenir que des noms, ou corriger un acte précédent.
     internal static bool CitesSomeone(string title, IEnumerable<string> lines) => MeasureTitle().IsMatch(title)
-        ? lines.Any(l => Someone().IsMatch(l) || FullName().IsMatch(l) || Correction().IsMatch(l)) : lines.Any(l => Someone().IsMatch(l));
+        ? lines.Any(l => Someone().IsMatch(l) || FullName().IsMatch(l) || IsOnlyAName(l) || Correction().IsMatch(l)) : lines.Any(l => Someone().IsMatch(l));
+
+    // Une liste en tableau : le nom seul sur sa ligne, puis l'administration et la ville sur les suivantes.
+    internal static bool IsOnlyAName(string line) => OnlyAName().IsMatch(line);
 
     // Où en est la lecture, par année de publication, et ce qu'elle a coûté.
     internal static async Task<string> WorkloadAsync(NpgsqlDataSource database, CancellationToken token)
@@ -52,6 +55,13 @@ internal static partial class JorfActs
     // ou un nom en capitales, seul dans la case d'un tableau.
     [GeneratedRegex(@"\b\p{Lu}\p{Ll}+(?:-\p{Lu}\p{Ll}+)? (?:(?:de|du|des|le|la) |d['’])*\p{Lu}[\p{L}'’\-]+|\A\p{Lu}[\p{Lu}'’ \-]{2,}\z", Options)]
     private static partial Regex FullName();
+
+    // « ACKER Manon », « Manon ACKER », « Mme ACKER (Manon) ».
+    [GeneratedRegex(@"\A(?:(?:MM?\.|Mmes?|Mlles?) )?(?:" + Family + @" (?:\(" + Given + @"\)|" + Given + ")|" + Given + " " + Family + @")\W*\z", Options)]
+    private static partial Regex OnlyAName();
+
+    private const string Family = @"\p{Lu}[\p{Lu}'’\-]+(?: \p{Lu}[\p{Lu}'’\-]*)*";
+    private const string Given = @"\p{Lu}\p{Ll}[\p{L}'’\-]*(?:,? \p{Lu}\p{Ll}[\p{L}'’\-]*){0,4}";
 
     [GeneratedRegex(@"\bau lieu d|\b(?:est|sont) (?:remplacé|complété)", Options | RegexOptions.IgnoreCase)]
     private static partial Regex Correction();
