@@ -12,7 +12,9 @@ internal sealed record JorfArticle(string Id, string TextId, string Title, strin
     // Le membre du Gouvernement qui a signé la composition de son cabinet.
     internal PersonMention? Minister { get; init; }
     internal int Year => int.Parse(Published[..4], CultureInfo.InvariantCulture);
-    internal string Page => $"https://www.legifrance.gouv.fr/jorf/article_jo/{Id}";
+    // La page d'un acte publié ailleurs qu'au Journal officiel.
+    internal string? Address { get; init; }
+    internal string Page => Address ?? $"https://www.legifrance.gouv.fr/jorf/article_jo/{Id}";
 }
 
 // Un rectificatif : l'acte visé, désigné par son titre et sa date, et chaque remplacement. Document : le fichier qui le contient.

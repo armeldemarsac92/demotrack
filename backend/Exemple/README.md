@@ -29,6 +29,7 @@ Extraits réels des sources, rangés à l'adresse où l'application les demande.
 - Marchés publics : six marchés réels, dont deux de la ville du Cannet présents dans deux éditions et deux obtenus par Engie.
 - Journal officiel : des nominations, et le décret du 10 octobre 2024 sur les attributions du ministre de l'intérieur. Un arrêté de cabinet, avec la signature de la ministre. L'arrêté du 25 juillet 2022, qui donne délégation de signature à la directrice d'un cabinet.
 - Notices : l’équipe de l’Élysée réduite à deux personnes, la biographie d’Emmanuel Macron, celles de Françoise Gatel et de Philippe Tabarot, et un communiqué de Bercy. Sans phrase de naissance ni contact. Sans LLM, l’exemple n’en tire aucune fonction.
+- Bulletin officiel de la Santé : une délégation de signature et une désignation à Santé publique France, le 11 juin 2019. Les autres années sont vides.
 - Associations : neuf lignes du répertoire national, sans les adresses.
 - `records` : les dépôts de comptes d'Engie depuis 2024, tels que le BODACC les rend. Aucune annonce sur ses dirigeants.
 - Comptes des associations : trois dépôts réels.
