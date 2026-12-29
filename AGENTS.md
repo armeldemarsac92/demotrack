@@ -113,7 +113,7 @@ Exemple exécutable, sur population fictive : `docs/prototype-rapprochement.mjs`
 4. **Comparer** les mentions de même patronyme et même premier prénom. Ajouter ensuite les noms composés, les particules et une coquille.
 5. **Score d'une paire** = `-ln(N × f)` + indices.
    - `N` = nombre de noms distincts dans la base × 1,03.
-   - `f` = fréquence du nom complet, comptée en personnes distinctes (nom et naissance) dans le Répertoire national des élus. Pour un nom absent, multiplier la fréquence du prénom par celle du patronyme.
+   - `f` = fréquence du nom complet, comptée en personnes distinctes (nom et naissance) dans le Répertoire national des élus. Jusqu'à cinq personnes, corriger ce nombre `n` par la méthode de Good-Turing : `(n + 1) × noms portés par n + 1 personnes / noms portés par n personnes`, sans jamais l'augmenter. Un nom porté par un seul élu est souvent celui de la personne cherchée, pas d'un homonyme. Pour un nom absent, multiplier la fréquence du prénom par celle du patronyme. Ce produit est aussi un minimum pour un nom présent. Accord d'Armel du 29 décembre 2026 (#721).
 
 | Indice | Accord | Désaccord |
 | --- | --- | --- |
