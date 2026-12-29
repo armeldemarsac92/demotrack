@@ -24,3 +24,4 @@ Une ligne par idée ou remarque non retenue : date, origine, idée, raison. Rien
 - Un mandat du BODACC reste sur une fiche à part quand le nom est courant ou que la forme sociale (« SAS », « SARL ») change le nom comparé de la société : 37 mandats sur 144 (vérification de #469).
 - Parcours publié contredit par un acte (#791) : l'organisme n'est pas comparé, seul l'intitulé l'est. Deux postes de même nom dans deux organismes à moins de deux ans d'écart seraient confondus. Aucun cas sur 146 personnes, calcul 51.
 - Parcours publié contredit par un acte (#791) : une fin connue à l'année est prise au 1er janvier, ce qui peut taire un désaccord. Aucun cas sur 135 fonctions, calcul 51.
+- Parcours publié contredit par un acte (#792) : si deux fonctions de même intitulé s'écartent l'une l'autre, l'une par le début, l'autre par la fin, la page n'en montrerait aucune. Aucun cas sur 146 personnes, calcul 53. À recontrôler avec les rapports annuels (#470).
