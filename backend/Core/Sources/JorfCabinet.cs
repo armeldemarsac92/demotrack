@@ -24,8 +24,17 @@ internal static partial class JorfCabinet
         return (id, new(id, $"{id}, signataires", $"{title}. {text}", match.Groups["name"].Value, given, family) 
         {
             // « Ministre » seul ne dit pas lequel.
-            Attributes = office.Contains(' ', StringComparison.Ordinal) ? new Dictionary<string, string> { ["qualité"] = office } : Row.None
+            Attributes = office.Contains(' ', StringComparison.Ordinal) ? Held(office) : Row.None
         });
+    }
+
+    // La fonction tenue le jour de la signature, et le ministère dont elle porte le nom.
+    private static Dictionary<string, string> Held(string office)
+    {
+        var held = new Dictionary<string, string> { ["qualité"] = office, [Build.Candidate.HeldOffice] = office };
+        if (JorfPowers.Portfolio(office) is { } ministry)
+            held[Build.Candidate.HeldAt] = ministry;
+        return held;
     }
 
     // Le membre du Gouvernement dont l'arrêté compose le cabinet : « ministre de l'intérieur ». Rien pour le cabinet d'un préfet.

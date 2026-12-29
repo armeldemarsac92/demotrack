@@ -28,6 +28,13 @@ public sealed class JorfCabinetTests
     }
 
     [Fact]
+    public void TheSignatureSaysTheOfficeAndItsMinistry()
+    {
+        var held = JorfCabinet.Signature(XElement.Parse(Version("Arrêté du 2 mai 2025 portant nomination au cabinet de la ministre de la culture", "Fait le 2 mai 2025. Marine EXEMPLE")))!.Value.Minister.Attributes;
+        Assert.Equal(("ministre de la culture", "Ministère de la culture"), (held[Demotrack.Core.Build.Candidate.HeldOffice], held[Demotrack.Core.Build.Candidate.HeldAt]));
+    }
+
+    [Fact]
     public void AnAdviserWorksForTheMinisterWhoSigned()
     {
         using var file = new MemoryStream();
