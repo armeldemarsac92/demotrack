@@ -59,10 +59,6 @@ export function History({ organization }: { organization: Organization }) {
   );
 }
 
-// Les successeurs directs. Plusieurs : l’organisme a été divisé, le visiteur choisit.
-export const successors = ({ replacedBy, moves }: Organization): Reference[] =>
-  [...new Map([...replacedBy, ...moves.filter((move) => move.kind === "remplacement" && !move.newer).flatMap((move) => move.other ?? [])].map(({ id, name }) => [id, { id, name }])).values()];
-
 // La fiche qui porte aujourd’hui le numéro de ce service dans l’annuaire, sous un autre nom.
 export const continuedAs = ({ listedNames }: Organization): Reference | null =>
   listedNames.toSorted((a, b) => a.to.localeCompare(b.to)).at(-1)?.organization ?? null;
