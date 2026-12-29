@@ -60,8 +60,8 @@ internal sealed record RecusalShown(Guid Id, string Title, string Office, string
 // Une administration placée sous l'autorité d'un ministre, et chaque décret qui le dit.
 internal sealed record Authority(Guid Id, string Name, Succession[] Acts, Doubt[] Doubts);
 // Ce qu'un texte a changé à cet organisme : création, suppression, remplacement ou rattachement. Newer : cet organisme est le nouveau service, ou celui qui est rattaché.
-// Effective : On est la date d'effet écrite dans le texte. Sinon c'est celle de sa publication.
-internal sealed record MoveShown(string Kind, bool Newer, Reference? Other, DateOnly On, bool Effective, string Act, Guid Proof, Doubt[] Doubts);
+// Effective : On est la date d'effet écrite dans le texte. Sinon c'est celle de sa publication, et Phrase est ce qu'il dit de son entrée en vigueur.
+internal sealed record MoveShown(string Kind, bool Newer, Reference? Other, DateOnly On, bool Effective, string? Phrase, string Act, Guid[] Proofs, Doubt[] Doubts);
 internal sealed record OrganizationShown(Guid Id, string Name, string? Kind, string? Sector, string? SectorLevel, string? SectorReason,
     Guid? SectorProof, string? Siren, string? SirenLevel, Guid? SirenProof, Reference[] SameLegalUnit, bool Identified, bool Overridden, string[] Names,
     LinkShown[] Parents, LinkShown[] Children, FormerLink[] FormerParents, FormerLink[] FormerChildren, Registered? Association,

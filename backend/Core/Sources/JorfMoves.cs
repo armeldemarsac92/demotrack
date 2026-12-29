@@ -42,7 +42,28 @@ internal static partial class JorfMoves
             ("autre", new { type = new[] { "string", "null" } }), ("date", new { type = new[] { "string", "null" } }))
     })));
 
-    internal static bool Concerns(string title, IEnumerable<string> lines) => Subject().IsMatch(title) && !Unrelated().IsMatch(title) && lines.Any(Speaks);
+    // Quand tout le texte prend effet : un autre article que celui du changement le dit souvent.
+    internal const string Effect = "entrée en vigueur", EffectOf = "texte", Phrase = "phrase";
+
+    internal static bool Concerns(string title, IEnumerable<string> lines) => Organizes(title) && lines.Any(Speaks);
+
+    private static bool Organizes(string title) => Subject().IsMatch(title) && !Unrelated().IsMatch(title);
+
+    // Sans jour écrit (« à la date de nomination du directeur »), la phrase est gardée, sans date.
+    internal static Activity? ReadEffect(JorfArticle article)
+    {
+        if (!Organizes(article.Title))
+            return null;
+        var found = article.Lines.Select((text, line) => (line, Match: TakesEffect().Match(text))).Where(f => f.Match.Success).ToArray();
+        if (found is not [var (at, only)])
+            return null;
+        var phrase = only.Value.Trim(' ', ',', ';', '.');
+        return new($"{article.Id}:vigueur", $"{article.Id}, alinéa {at + 1}", phrase, Effect, article.Title)
+        {
+            Starts = only.Groups["date"] is { Success: true } date ? JorfRows.Day(date.Value) : null,
+            Details = new Dictionary<string, string> { [EffectOf] = article.TextId, [Phrase] = phrase, ["page"] = article.Page }
+        };
+    }
 
     private static bool Speaks(string line) => Service().IsMatch(line) && Change().IsMatch(line) || line.EndsWith(':') && Listing().IsMatch(line);
 
@@ -142,6 +163,10 @@ internal static partial class JorfMoves
 
     [GeneratedRegex(@"\b(?:comprend|comprennent|composée?s? (?:de|des|d['’])|constituée?s? (?:de|des|d['’]))\b", Options)]
     private static partial Regex Listing();
+
+    // Tout le texte, à une seule date : ni « l'article 2 du présent décret », ni « à l'exception de l'article 18 ».
+    [GeneratedRegex(@"(?<!\barticles?\b[^.;]{0,80})(?:\b(?:L['’]ensemble des dispositions|Les dispositions|Les mesures) du présent (?:décret|arrêté)|\b[Ll]e présent (?:décret|arrêté)|\bprésent (?:décret|arrêté), qui(?: sera publié au Journal officiel de la République française et)?) (?:entre(?:nt|ra|ront)?|prend(?:ra|ront)?|prennent) (?:en vigueur|effet) (?:(?:le|au|à compter du) (?<date>[0-9]{1,2}(?:er)? \p{L}+ [0-9]{4})(?=\s*(?:[.;]|\z|et sera publié))|(?!(?:le|au|à compter du) [0-9])(?:[^.;]|\.(?!\s|\z)){5,300}(?=[.;]|\z))(?![^.]*\b(?:exception|sauf)\b)", Options)]
+    private static partial Regex TakesEffect();
 
     [GeneratedRegex(@"\A(?:l[ae]s? |l['’]|une? |des )", Options)]
     private static partial Regex Article();
