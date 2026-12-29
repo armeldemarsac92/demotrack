@@ -9,7 +9,8 @@ import { FilesRead } from "@/components/files";
 import { ContractRows, ContractYears } from "@/components/contracts";
 import { BrusselsSection } from "@/components/brussels";
 import { Clients, LobbyMeans, LobbyRows, LobbyYears } from "@/components/lobbying";
-import { continuedAs, History, successors } from "@/components/history";
+import { continuedAs, History } from "@/components/history";
+import { currentOf } from "@/lib/successors";
 import { ContactsLink, MeetingsSection } from "@/components/meetings";
 import { ReportError } from "@/components/report";
 import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Doubt, type Link as ProvenLink, type Contracts, type Lobbies, type Authority, type Organization, type Reference, type Succession, type Accounts, type Brussels, type Meetings, type Company, type Group } from "@/lib/core";
@@ -90,20 +91,6 @@ function Authorities({ items, own }: { items: Authority[]; own: string }) {
   </>);
 }
 
-// L’organisme actuel, au bout des remplacements. S’arrête à une division, à une boucle ou à une fiche introuvable.
-async function currentOf(organization: Organization) {
-  const seen = [organization.id];
-  let next = successors(organization);
-  for (let step = 0; step < 6 && next.length === 1 && !seen.includes(next[0].id); step++) {
-    seen.push(next[0].id);
-    const after = await readCore<Organization>(`organismes/${next[0].id}`);
-    const further = after ? successors(after) : [];
-    if (further.length === 0) break;
-    next = further;
-  }
-  return next.filter(({ id }) => id !== organization.id);
-}
-
 export default async function OrganizationPage(props: Props) {
   const { organization, page } = await read(props);
   const { id, name, kind, siren, association, parents, children, formerChildren, under, over, listed, episodes, total } = organization;
@@ -113,7 +100,8 @@ export default async function OrganizationPage(props: Props) {
     readCore<Accounts>(`organismes/${id}/comptes`), readCore<Brussels>(`organismes/${id}/registre-europeen`), readCore<Meetings>(`organismes/${id}/rencontres?limite=3`), readCore<Meetings>(`organismes/${id}/auditions?limite=3`), readCore<Meetings>(`organismes/${id}/agendas?limite=3`),
     readCore<Group>(`organismes/${id}/groupe`),
   ]) : [];
-  const today = await currentOf(organization);
+  const today = await currentOf(organization, (next) => readCore<Organization>(`organismes/${next}`));
+  const doubtful = [...new Map(today.flatMap((next) => next.doubts).map((doubt) => [doubt.id, doubt])).values()];
   const continued = continuedAs(organization);
   const current = episodes.filter(isActive);
   const past = episodes.filter((e) => !isActive(e));
@@ -145,11 +133,12 @@ export default async function OrganizationPage(props: Props) {
         {!organization.identified && <p>Nom cité dans une déclaration ou un acte. Cet organisme n’est pas encore rattaché à un référentiel officiel.</p>}
       </header>
       {organization.overridden && <Overridden />}
-      {today.length > 0 && (
+      {today.length > 0 && (<>
         <p className="explain">Cet organisme a été remplacé. Aujourd’hui : {today.map((next, i) => (
           <Fragment key={next.id}>{i > 0 && ", "}<Link className="text-link" href={`/organisations/${next.id}`} prefetch={false}>{next.name}</Link></Fragment>
         ))}.</p>
-      )}
+        <Doubts doubts={doubtful} />
+      </>)}
       {today.length === 0 && continued && (
         <p className="explain">Dans l’annuaire de l’administration, le numéro de ce service est aujourd’hui celui de : <Link className="text-link" href={`/organisations/${continued.id}`} prefetch={false}>{continued.name}</Link>.</p>
       )}
