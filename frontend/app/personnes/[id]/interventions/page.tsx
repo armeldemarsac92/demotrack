@@ -32,7 +32,7 @@ export default async function SpeechesPage(props: Props) {
   return (
     <section className="narrow" aria-labelledby="speeches">
       <h2 id="speeches">Interventions en séance ({count.toLocaleString("fr-FR")})</h2>
-      <p>Ce qui a été dit en séance publique, à l’Assemblée depuis juin 2022 et au Sénat depuis mai 2004. Une ligne par sujet et par séance, avec la plus longue prise de parole. Les interruptions et la présidence de séance ne sont pas reprises. Les comptes rendus des commissions ne sont pas publiés en données ouvertes.</p>
+      <p>Ce qui a été dit en séance publique, à l’Assemblée depuis octobre 2011 et au Sénat depuis mai 2004. Avant juin 2022, le fichier de l’Assemblée ne donne pas le numéro officiel des ministres, ni parfois celui d’un député : leurs propos n’y sont pas repris. Une ligne par sujet et par séance, avec la plus longue prise de parole. Les interruptions et la présidence de séance ne sont pas reprises. Les comptes rendus des commissions ne sont pas publiés en données ouvertes.</p>
       <ListFilters action={base} label="Sujet" q={q} de={de} a={a} />
       {speeches.items.length > 0 ? (
         <ul className="hierarchy">
