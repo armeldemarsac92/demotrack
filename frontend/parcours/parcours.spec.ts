@@ -469,6 +469,14 @@ test("ce qu'un élu a dit en séance : un extrait, et le lien vers le passage du
   await expect(page.getByRole("heading", { level: 2, name: "Interventions en séance (1)" })).toBeVisible();
 });
 
+test("ce qu'une députée élue en 2017 a dit avant juin 2022, d'après le Journal officiel", async ({ page }) => {
+  await search(page, "panot", /Mathilde Panot/i);
+  await page.getByRole("link", { name: "Interventions" }).click();
+  await expect(page.getByRole("link", { name: /^Mobilités/ })).toHaveAttribute("href", /^https:\/\/www\.assemblee-nationale\.fr\/15\/cri\/2018-2019\/2019027\d\.asp#\d+$/);
+  await expect(page.getByText(/^Nous demandons la suppression de l’article/)).toBeVisible();
+  await fitsTheScreen(page);
+});
+
 test("voir auprès de quel ministre un conseiller a travaillé, d'après sa signature", async ({ page }) => {
   await search(page, "chartier", /Owen CHARTIER/i);
   await expect(page.getByText(/^Auprès de/).first()).toBeVisible();
