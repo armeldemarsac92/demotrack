@@ -56,6 +56,7 @@ const uses: Record<string, string> = {
   jorf: "Les nominations publiées, avec leur date et le texte exact. Les décrets d’attributions, qui placent des administrations sous l’autorité d’un ministre. Les textes qui créent, suppriment, remplacent ou rattachent un service.",
   biographies: "L’équipe du Président de la République et les biographies des présidents de la Ve République, publiées par l’Élysée. Un modèle de langage relève les fonctions, et chaque valeur doit figurer dans la page.",
   "ecologie-biographies": "Le parcours des ministres de la Transition écologique, publié par leur ministère. Un modèle de langage relève les fonctions, et chaque valeur doit figurer dans la page.",
+  "bulletin-sante": "Les arrêtés et décisions que le ministère de la Santé publie dans son bulletin, de 2009 à juin 2025 : agences sanitaires, agences régionales de santé, commissions. Ils sont lus comme ceux du Journal officiel.",
   "bercy-biographies": "Les communiqués des ministères économiques qui annoncent une nomination, avec le parcours de la personne. Un modèle de langage relève les fonctions, et chaque valeur doit figurer dans le communiqué.",
   rne: "Sert seulement à mesurer notre précision et à savoir quels noms sont courants. Aucune fiche n’en vient.",
 };

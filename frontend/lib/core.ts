@@ -226,6 +226,7 @@ export const sourceNames: Record<string, string> = {
   "senat-interventions": "Comptes rendus du Sénat",
   "senat-questions": "Questions des sénateurs",
   jorf: "Journal officiel",
+  "bulletin-sante": "Bulletin officiel de la Santé",
   biographies: "Équipe et biographies de l’Élysée",
   "ecologie-biographies": "Notices des ministres de la Transition écologique",
   "bercy-biographies": "Communiqués de nomination de Bercy",

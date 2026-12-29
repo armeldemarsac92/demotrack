@@ -20,6 +20,14 @@ Le stock officiel couvre les textes depuis 1990. Les fichiers quotidiens le comp
 
 Les délégations de signature sont lues sans LLM. Elles prouvent qu'une personne occupait un poste le jour de la signature, jamais qu'elle l'a pris ce jour-là. Un agent dont le texte ne dit que le grade n'est pas retenu. Une ligne qui modifie un texte antérieur ne l'est pas non plus : elle cite aussi les personnes retirées.
 
+## Bulletin officiel de la Santé
+
+Le ministère y publie les arrêtés et les décisions que le Journal officiel ne reprend pas : agences sanitaires, agences régionales de santé, commissions. Chaque PDF est découpé en actes, puis chaque acte est lu comme un article du Journal officiel, avec les mêmes règles et les mêmes contrôles.
+
+- Lus de janvier 2009 à juin 2025. Avant, les pages ont deux colonnes qu'un programme ne sépare pas sûrement. Depuis juillet 2025, le bulletin paraît sur un autre site.
+- L'agrément d'un praticien ou d'un laboratoire n'est pas un poste : il n'est pas lu.
+- La date d'une délégation est celle du bulletin.
+
 ## Parlement européen
 
 Les élus, les textes, les votes, les questions, les interventions et les amendements viennent du portail de données du Parlement. Seuls les élus de France sont nommés.

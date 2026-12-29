@@ -35,11 +35,12 @@ internal static partial class JorfCited
                 }
     }
 
+    // body : l'organisme qui délègue, quand le titre ne donne pas de service.
     // Une délégation dit aussi le poste de chaque délégataire, cité ailleurs ou non. Une personne n'est écrite qu'une fois par article.
-    internal static IEnumerable<Row> ReadDelegations(JorfArticle article, string[] lines, IEnumerable<Cited> cited)
+    internal static IEnumerable<Row> ReadDelegations(JorfArticle article, string[] lines, IEnumerable<Cited> cited, string? body = null)
     {
         var seen = new HashSet<string>();
-        var service = JorfDelegations.Service(article.Title);
+        var service = JorfDelegations.Service(article.Title) ?? body;
         foreach (var held in JorfDelegations.Read(lines))
             if (held.Post is { } post && seen.Add(Build.Names.Label($"{held.Given} {held.Family}")))
                 foreach (var row in Write(article, lines, held, post, service))
