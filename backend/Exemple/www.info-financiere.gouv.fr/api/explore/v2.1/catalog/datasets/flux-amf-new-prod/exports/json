@@ -1,0 +1,11 @@
+[
+ {
+  "identificationsociete_iso_nom_soc": "ENGIE",
+  "identificationsociete_iso_cd_lei": "LAXUQCHT4FH58LRZDY46",
+  "uin_dat_amf": "2026-03-12T16:07:05+00:00",
+  "informationdeposee_inf_tit_inf": "ENGIE - Document d'enregistrement universel 2025",
+  "informationdeposee_inf_stp_inf": "[\"300005\", \"003000\"]",
+  "informationdeposee_inf_lng_inf": "Français",
+  "url_de_recuperation": "https://fr.ftp.opendatasoft.com/datadila/INFOFI/269/8888/01/FC269618617_20260312.zip"
+ }
+]
