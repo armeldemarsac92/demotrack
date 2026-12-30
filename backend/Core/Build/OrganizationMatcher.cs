@@ -176,7 +176,10 @@ internal sealed class OrganizationMatcher
         var asked = precise.Any() || name.Place is null ? precise
             : answers[name.Key].Where(i => string.Equals(mentions[i].Attributes.GetValueOrDefault(Department), name.Place, StringComparison.OrdinalIgnoreCase));
         var held = same.Max(s => mentions[s].Held ?? (mentions[s].Attributes.ContainsKey(Seat) ? mentions[s].FirstSeen : null));
-        var found = Preferred([.. asked.Where(i => OrgNames.Fits(form, mentions[i].Attributes.GetValueOrDefault("nature_juridique")))])
+        // Un texte officiel, au contraire d'une déclaration, met une majuscule au nom d'une société : « mission économique » n'est pas la société « MISSION ECONOMIQUE ».
+        var noun = form is null && same.All(i => mentions[i].Citing is null && !mentions[i].Label.Any(char.IsUpper));
+        var found = Preferred([.. asked.Where(i => mentions[i].Attributes.GetValueOrDefault("nature_juridique") is var nature
+                && OrgNames.Fits(form, nature) && !(noun && nature?[0] == '5'))])
             .Where(i => !ClosedBefore(mentions[i], held)).ToArray();
         if (Distinct(found) == 1 && !found.Any(i => mentions[i].Attributes.ContainsKey(Partial) || Contradicted(i)))
             groups.Join([.. found, .. same], name.Place is null ? "seul organisme de ce nom dans le répertoire" : "seul organisme de ce nom dans ce département", false);

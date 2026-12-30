@@ -15,7 +15,7 @@ internal sealed class SireneHistorique : Source
     internal override string Name => "sirene-historique";
     internal override string License => "Licence ouverte 2.0 · Insee, base SIRENE";
     internal override TimeSpan Every => TimeSpan.FromDays(7);
-    internal override int ReaderVersion => 4;
+    internal override int ReaderVersion => 5;
     internal override string Keeping => "SELECT DISTINCT n->>'value' FROM core.org_mention, jsonb_array_elements(identifiers) n WHERE n->>'authority' = 'siren'";
 
     internal override async Task<IReadOnlyList<RemoteFile>> ListAsync(HttpClient client, CancellationToken token)
@@ -38,6 +38,9 @@ internal sealed class SireneHistorique : Source
         foreach (var row in edition.ExternalId == "noms" ? Names(reader, edition.Kept) : Successions(reader, edition.Kept))
             yield return row;
     }
+
+    // Une personne de droit étranger qui change de code a été reclassée par l'Insee : elle n'a pas changé de secteur.
+    internal static bool ChangesSector(string past, string next) => Build.Sectors.Of(past) != Build.Sectors.Of(next) && !(past[0] == '3' && next[0] == '3');
 
     // Chaque nom porté puis quitté, et la cessation avec le siège de ce jour-là. Une période par changement, quel qu'il soit : celles qui se suivent sous le même nom n'en font qu'une.
     private static IEnumerable<Row> Names(ParquetReader reader, IReadOnlySet<string> kept)
@@ -65,9 +68,9 @@ internal sealed class SireneHistorique : Source
                     Starts = SourceDate.Parse(closed), Attributes = Attributes(("siren", company.Key), ("siret", company.Key + seat))
                 };
             // Une période sans forme connue ne dit rien.
-            var sectors = history.Select(p => (p.To, Sector: p.Nature is null ? null : Build.Sectors.Of(p.Nature))).Where(p => p.Sector is not null).ToArray();
+            var sectors = history.Select(p => (p.To, Sector: p.Nature is null ? null : Build.Sectors.Of(p.Nature), p.Nature)).Where(p => p.Sector is not null).ToArray();
             foreach (var (past, next) in sectors.Zip(sectors.Skip(1)))
-                if (past.Sector != next.Sector && Day(past.To) is { } changed)
+                if (ChangesSector(past.Nature!, next.Nature!) && Day(past.To) is { } changed)
                     yield return new Claim($"secteur:{company.Key}:{changed}", $"siren {company.Key}, dateFin {changed}", $"SIREN {company.Key} : organisme {past.Sector} jusqu'au {changed}, puis {next.Sector}", Claim.FormerSector)
                     {
                         Title = past.Sector, Ends = SourceDate.Parse(changed), Attributes = Attributes(("siren", company.Key), (Claim.NextName, history[^1].Name))

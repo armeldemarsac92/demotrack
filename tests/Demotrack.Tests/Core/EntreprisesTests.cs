@@ -85,6 +85,17 @@ public sealed class EntreprisesTests
         Assert.Equal(siren, Assert.Single(Build(Label("Bioforce") with { Held = DateOnly.Parse(held) }, answer)).Siren);
     }
 
+    // Un acte écrit « mission économique » pour un service. Une société porte ce nom, mais un acte lui aurait mis une majuscule (#824).
+    // Une déclaration, elle, est souvent tapée sans majuscule.
+    [Theory]
+    [InlineData("mission économique", false, "5710", null)]
+    [InlineData("Mission économique", false, "5710", "111111118")]
+    [InlineData("sas mission économique", false, "5710", "111111118")]
+    [InlineData("mission économique", true, "5710", "111111118")]
+    [InlineData("mission économique", false, "7389", "111111118")]
+    public void ACommonNounInAnActIsNotTheCompanyOfThatName(string label, bool declared, string nature, string? siren) =>
+        Assert.Equal(siren, Assert.Single(Build(Label(label) with { Citing = declared ? ["Fictive"] : null }, Answer("mission economique", "111111118", nature))).Siren);
+
     [Fact]
     public void TwoCompaniesOfTheSameNameAreAmbiguous()
     {
