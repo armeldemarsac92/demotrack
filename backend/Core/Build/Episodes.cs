@@ -32,6 +32,10 @@ internal sealed record Placed(Fact Fact, Guid Person, bool Established, Guid? Or
     internal When? Signed => Day(Fact, "signé_le") ?? Day(Fact, "publié_le");
     internal bool EndsOffice => Fact.Attributes.GetValueOrDefault("mesure") == "fin de fonctions";
 
+    // Un rendez-vous, une audition ou un déport ne commence ni ne termine rien : il dit que la fonction était exercée ce jour-là.
+    internal bool Attests => Start is null && End is null && Signed is not null
+        && Fact.Attributes.GetValueOrDefault("mesure") is ("rendez-vous" or "audition" or "décret de déport");
+
     // Un acte ou une déclaration vaut pour sa date. Une ligne d'annuaire vaut tant qu'elle y reste.
     private DateOnly? Stated => (Signed ?? Day(Fact, "déclaré_le"))?.On;
     internal DateOnly FirstSeen => Stated ?? Fact.FirstSeen;
@@ -53,8 +57,9 @@ internal static class Episodes
     internal static Episode[] Build(IEnumerable<Placed> facts) =>
         [.. facts.GroupBy(f => f.Person).OrderBy(g => g.Key).SelectMany(ForPerson).Select(Assemble).OrderBy(e => e.Id)];
 
-    private static List<List<Placed>> ForPerson(IEnumerable<Placed> facts)
+    private static List<List<Placed>> ForPerson(IEnumerable<Placed> person)
     {
+        var facts = person.ToArray();
         var episodes = new List<List<Placed>>();
         var older = new List<(Placed Old, Placed Current)>();
         foreach (var group in facts.GroupBy(f => (f.Org, f.Function, f.Deduced)))
@@ -67,7 +72,7 @@ internal static class Episodes
             var same = new List<List<Placed>>();
             foreach (var fact in versions.Select(v => v[0]).OrderBy(f => f.EndsOffice).ThenBy(f => f.Start?.Rank ?? 3).ThenBy(f => f.Start?.On)
                 .ThenBy(f => f.End?.Rank ?? 3).ThenBy(f => f.End?.On ?? f.Signed?.On).ThenBy(f => f.Fact.Id))
-                if ((fact.EndsOffice ? Ended(same, fact) : Matching(same, fact)) is { } episode)
+                if ((fact.EndsOffice ? Ended(same, fact) : Attested(same, fact, facts) ?? Matching(same, fact)) is { } episode)
                     episode.Add(fact);
                 else
                     same.Add([fact]);
@@ -84,6 +89,28 @@ internal static class Episodes
     private static List<Placed>? Matching(List<List<Placed>> episodes, Placed fact) =>
         episodes.Where(e => e.All(f => !Contradicts(f, fact)) && (!fact.Unnamed || e.Any(f => f.Start is not null && fact.Start is not null || SameAct(f, fact))))
             .Take(2).ToArray() is [var only] ? only : null;
+
+    // Une pièce qui atteste la fonction un jour donné prolonge la période déjà connue. Pas si elle la contredit, ni si la personne a tenu un autre poste entre-temps.
+    private static List<Placed>? Attested(List<List<Placed>> episodes, Placed fact, Placed[] person)
+    {
+        if (fact is not { Attests: true, Deduced: true, Org: not null })
+            return null;
+        var possible = episodes.Where(e => (e.All(f => f.Attests) || e.Any(f => f.Start is not null)) && !e.Any(f => Contradicts(f, fact) || Before(f, fact))
+            && !LeftBetween(e, fact, person)).ToArray();
+        return possible is [var only] ? only : possible.Where(e => e.All(f => f.Attests)).ToArray() is [var alone] ? alone : null;
+    }
+
+    private static bool Before(Placed dated, Placed fact) => dated.End is { } end && fact.Signed!.IsAfter(end) || dated.Start is { } start && start.IsAfter(fact.Signed!);
+
+    // Un autre poste du même rang (ministre, directeur) dans un autre organisme. Deux façons d'écrire le même poste ne comptent pas.
+    private static bool LeftBetween(List<Placed> episode, Placed fact, Placed[] person)
+    {
+        var day = fact.Signed!.On;
+        var last = episode.Max(f => Began(f)?.On is { } on && on <= day ? on : default);
+        return person.Any(p => p is { Unnamed: true, Org: not null } && p.Org != fact.Org && Began(p) is { } began && began.On > last && began.On < day
+            && p.Function.Split(' ')[0] == fact.Function.Split(' ')[0]
+            && !p.Function.Contains(fact.Function, StringComparison.Ordinal) && !fact.Function.Contains(p.Function, StringComparison.Ordinal));
+    }
 
     // Une fin de fonctions termine la dernière nomination qui la précède, si aucune fin n'est déjà attestée.
     private static List<Placed>? Ended(List<List<Placed>> episodes, Placed end) =>
