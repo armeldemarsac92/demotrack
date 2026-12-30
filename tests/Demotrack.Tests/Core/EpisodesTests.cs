@@ -1,4 +1,5 @@
 using System.Globalization;
+using Demotrack.Core;
 using Demotrack.Core.Build;
 using Xunit;
 
@@ -181,6 +182,38 @@ public sealed class EpisodesTests
     [Fact]
     public void AnAnnouncementNeverJoinsTheActThatEndsTheOffice() =>
         Assert.Equal(2, Episodes.Build([Act("directeur des archives", "ANNONCE", "2024-03-05"), Act("directeur des archives", "ACTE1", "2024-03-02", ending: true) with { Org = Archives, OrgLabel = "Direction des archives" }]).Length);
+
+    // Un agenda ou une audition cite la fonction sans nommer l'organisme à part, et ne dit que sa date (#820).
+    [Theory]
+    [InlineData("ministre de l'intérieur 2018-01-10; ministre de l'intérieur 2018-03-02; ministre de l'intérieur 2019-06-01", "2018-01-10/2019-06-01")]
+    // Un autre poste entre les deux : deux passages.
+    [InlineData("ministre de l'intérieur 2018-01-10; ministre du budget 2019-02-01; ministre de l'intérieur 2020-06-01", "2018-01-10/2018-01-10 2019-02-01/2019-02-01 2020-06-01/2020-06-01")]
+    // Le même poste écrit plus longuement, ou un poste d'un autre rang, ne les sépare pas.
+    [InlineData("ministre de l'intérieur 2018-01-10; ministre de l'intérieur et des outre-mer 2018-02-01; ministre de l'intérieur 2018-03-02", "2018-01-10/2018-03-02 2018-02-01/2018-02-01")]
+    [InlineData("ministre de l'intérieur 2018-01-10; maire de Ville 2018-02-01; ministre de l'intérieur 2018-03-02", "2018-01-10/2018-03-02 2018-02-01/2018-02-01")]
+    public void MeetingsAttestOneOfficeUntilAnotherComesBetween(string meetings, string expected)
+    {
+        var facts = meetings.Split("; ").Select(m => Meeting(m[..^11], m[^10..])).ToArray();
+        foreach (var order in new[] { facts, [.. facts.Reverse()] })
+            Assert.Equal(expected.Split(' '), Episodes.Build(order).Select(e => $"{e.FirstSeen:yyyy-MM-dd}/{e.LastSeen:yyyy-MM-dd}").Order());
+    }
+
+    // Une fin écrite sépare aussi : le rendez-vous d'après prouve un second passage.
+    [Theory]
+    [InlineData("2018-06-01", 1)]
+    [InlineData("2021-06-01", 2)]
+    [InlineData("2016-06-01", 2)]
+    public void AMeetingOutsideTheWrittenDatesIsAnotherPeriod(string day, int expected)
+    {
+        var known = Act("ministre de l'intérieur", "ACTE1", "2017-05-17", starts: "2017-05-17", ends: "2020-07-06") with { Org = Ids.From("ministère", "ministre de l'intérieur"), Deduced = true };
+        Assert.Equal(expected, Episodes.Build([known, Meeting("ministre de l'intérieur", day)]).Length);
+    }
+
+    private Placed Meeting(string title, string day)
+    {
+        var placed = Act(title, $"RDV{count}", day);
+        return placed with { Org = Ids.From("ministère", title), Deduced = true, Fact = placed.Fact with { Attributes = new Dictionary<string, string> { ["signé_le"] = day, ["mesure"] = "rendez-vous" } } };
+    }
 
     private Placed Office(string title, string starts, string ends) => Place(title, "Ministère de l'intérieur", [], [], starts, ends);
 
