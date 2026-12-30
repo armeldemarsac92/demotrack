@@ -740,7 +740,13 @@ public sealed class ApiTests
             """);
         await Demotrack.Core.Database.PrepareAsync(site.Fixture.Database.Source, default);
         Assert.Equal(1, (await site.GetAsync("passages")).GetProperty("data").GetProperty("total").GetInt64());
-        await Withdrawals.WithdrawAsync(site.Fixture.Database.Source, "essai", await db.ExecuteScalarAsync<string>("SELECT record_key FROM core.claim WHERE title = 'Consultante'") ?? "", "Demande reçue.", site.Fixture.Clock.Now, default);
+        // Le secteur de la société ne tient qu'à une pièce. Sans elle, ses fonctions restent, et rien ne dit plus qu'elle est privée.
+        await db.ExecuteAsync("""
+            INSERT INTO core.org_mention SELECT (jsonb_populate_record(m, '{"id": "00000000-0000-0000-0000-000000000009", "source": "secteurs", "record_key": "s1"}')).* FROM core.org_mention m WHERE label = 'Société B' LIMIT 1;
+            UPDATE live.org SET sector_proof = '00000000-0000-0000-0000-000000000009' WHERE name = 'Société B';
+            """);
+        await Withdrawals.WithdrawAsync(site.Fixture.Database.Source, "secteurs", "s1", "Demande reçue.", site.Fixture.Clock.Now, default);
+        Assert.Equal(2, await db.ExecuteScalarAsync<long>("SELECT count(*) FROM live.episode"));
         Assert.Equal(0, (await site.GetAsync("passages")).GetProperty("data").GetProperty("total").GetInt64());
         Assert.Equal(0, await db.ExecuteScalarAsync<long>("SELECT count(*) FROM live.passage"));
     }
