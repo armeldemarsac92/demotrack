@@ -12,6 +12,7 @@ import { Clients, LobbyMeans, LobbyRows, LobbyYears } from "@/components/lobbyin
 import { continuedAs, History } from "@/components/history";
 import { currentOf } from "@/lib/successors";
 import { ContactsLink, MeetingsSection } from "@/components/meetings";
+import { NetworkPreview } from "@/components/network";
 import { ReportError } from "@/components/report";
 import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Doubt, type Link as ProvenLink, type Contracts, type Lobbies, type Authority, type Organization, type Reference, type Succession, type Accounts, type Brussels, type Meetings, type Company, type Group } from "@/lib/core";
 
@@ -222,6 +223,8 @@ export default async function OrganizationPage(props: Props) {
         <p><Link className="text-link" href={`/chemin?de=${id}`} prefetch={false}>Trouver le chemin vers une autre fiche</Link></p>
           <ReportError path={`/organisations/${id}`} />
         </div>
+        <div>
+        <NetworkPreview id={id} />
         {(parents.length + children.length + formerChildren.length + under.length + over.length > 0 || names.length > 0 || organization.sameLegalUnit.length > 0 || (group && group.parents.length + group.children.length > 0)) && (
           <aside className="profile-sidebar" aria-label="Organisation">
             {parents.length > 0 && <><h2>Rattaché à</h2><Links items={parents} own={id} /></>}
@@ -235,6 +238,7 @@ export default async function OrganizationPage(props: Props) {
             {names.length > 0 && <><h2>Autres écritures</h2><ul className="hierarchy">{names.map((other) => <li key={other}>{other}</li>)}</ul></>}
           </aside>
         )}
+        </div>
       </div>
     </div>
   );

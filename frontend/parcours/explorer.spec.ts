@@ -87,3 +87,26 @@ test("le graphe existe aussi en liste, sans défaut d’accessibilité connu", a
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
   expect((await new AxeBuilder({ page }).analyze()).violations.map(({ id, nodes: [one] }) => `${id} ${one.html.slice(0, 160)}`)).toEqual([]);
 });
+
+test("aller au graphe en un clic, depuis l’accueil et depuis chaque type de fiche", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: /: explorer ses liens$/ }).click();
+  await expect(page).toHaveURL(/\/explorer\?de=/);
+  await expect(nodes(page).nth(1)).toBeVisible();
+  for (const [query, type] of [["larcher", "personne"], ["sénat", "organisme"]]) {
+    await page.goto(`/recherche?${new URLSearchParams({ q: query, type })}`);
+    await page.getByRole("region", { name: "Résultats" }).getByRole("link").first().click();
+    const name = await page.getByRole("heading", { level: 1 }).textContent();
+    await page.getByRole("link", { name: "Explorer ses liens" }).click();
+    await expect(page).toHaveURL(/\/explorer\?de=/);
+    await expect(page.getByRole("heading", { level: 1, name: name!, exact: true })).toBeVisible();
+    await expect(nodes(page).nth(1)).toBeVisible();
+  }
+});
+
+test("l’accueil mène à toutes les données", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByText("Fonctions et relations datées")).toBeVisible();
+  for (const [name, address] of [["Explorer", /\/explorer$/], ["Personnes", /type=personne/], ["Organismes", /type=organisme/], ["Passages", /\/passages/], ["Textes de loi", /\/textes/], ["Croisements", /\/croisements/]] as const)
+    await expect(page.getByRole("region", { name: "Parcourir les données" }).getByRole("link", { name: new RegExp(`^${name}`) })).toHaveAttribute("href", address);
+});

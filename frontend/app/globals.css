@@ -97,7 +97,7 @@ h3, h4 { line-height: 1.28; }
 .hero-inner {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(250px, .75fr);
+  grid-template-columns: minmax(0, 1.1fr) minmax(300px, .9fr);
   align-items: center;
   min-height: 490px;
   gap: 28px;
@@ -126,6 +126,9 @@ h3, h4 { line-height: 1.28; }
 .hero h1 em { color: var(--mint); }
 .hero-content > p:not(.overline) { max-width: 30rem; color: #e0e9de; font-size: clamp(1.02rem, 2vw, 1.2rem); }
 .hero .search-form { margin-top: 27px; }
+.hero :focus-visible { outline-color: #e7ffa7; }
+
+.search-form { margin-top: 27px; }
 .hero :focus-visible { outline-color: #e7ffa7; }
 
 .hero-diagram {
@@ -411,10 +414,7 @@ h3, h4 { line-height: 1.28; }
 
 @media (max-width: 930px) {
   .frame { width: calc(100% - 60px); }
-  .hero-inner { grid-template-columns: minmax(0, 1.5fr) minmax(185px, .5fr); }
-  .hero-diagram { --center-size: 70px; --node-size: 49px; mask-image: none; }
-  .diagram-center { left: 3%; }
-  .diagram-arm { left: calc(3% + var(--center-size)); }
+  .hero-inner { grid-template-columns: minmax(0, 1.1fr) minmax(300px, .9fr); }
   .indicators > div { padding: 14px; }
   .profile-columns { gap: 18px; }
 }
@@ -426,8 +426,7 @@ h3, h4 { line-height: 1.28; }
   .header-inner nav a { font-size: .82rem; }
   .brand { gap: 7px; font-size: 1.24rem; }
   .brand-icon { width: 31px; height: 31px; }
-  .hero-inner { display: block; min-height: 0; padding-block: 54px 58px; }
-  .hero-diagram { display: none; }
+  .hero-inner { grid-template-columns: minmax(0, 1fr); min-height: 0; padding-block: 54px 40px; }
   .hero h1 { font-size: clamp(4rem, 12vw, 6rem); }
   .home-body { padding-block: 34px 50px; }
   .indicators { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -480,7 +479,8 @@ h3, h4 { line-height: 1.28; }
 }
 
 /* Explorer : un graphe et la fiche choisie. */
-.explorer-page { --person: #0a7d4f; --body: #3a5fc4; width: min(1560px, calc(100% - 64px)); padding-block: 30px 72px; }
+.explorer-page, .network { --person: #0a7d4f; --body: #3a5fc4; }
+.explorer-page { width: min(1560px, calc(100% - 64px)); padding-block: 30px 72px; }
 .explorer-heading { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 460px); align-items: end; gap: 18px 36px; margin-bottom: 20px; }
 .explorer-heading h1 { margin-block: 8px 6px; font-size: clamp(2rem, 3.2vw, 2.8rem); }
 .explorer-heading p:last-child { color: var(--muted); }
@@ -496,7 +496,7 @@ h3, h4 { line-height: 1.28; }
 .edge.near { stroke: var(--ink); stroke-width: 2; }
 .edge.unsure { stroke-dasharray: 5 5; }
 .edge.route { stroke: #b4541a; stroke-width: 4; }
-.node { cursor: pointer; outline: none; transition: opacity .15s; }
+.explorer .node { cursor: pointer; outline: none; transition: opacity .15s; }
 .node.far { opacity: .45; }
 .node .target { fill: transparent; }
 .node .mark { fill: var(--white); stroke: var(--person); stroke-width: 2.5; }
@@ -508,7 +508,7 @@ h3, h4 { line-height: 1.28; }
 .node.open svg { color: var(--white); }
 .names { pointer-events: none; }
 .names .far { opacity: .45; }
-.names text { fill: var(--ink); font-weight: 600; text-anchor: middle; paint-order: stroke; stroke: var(--white); stroke-width: .33em; stroke-linejoin: round; }
+.names text, .network text { fill: var(--ink); font-weight: 600; text-anchor: middle; paint-order: stroke; stroke: var(--white); stroke-width: .33em; stroke-linejoin: round; }
 .node.chosen .mark { stroke: var(--ink); stroke-width: 3.5; }
 .node:focus-visible .mark { stroke: #0c251f; stroke-width: 6; }
 .explorer-tools { position: absolute; top: 14px; right: 14px; display: grid; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--white); }
@@ -551,4 +551,42 @@ h3, h4 { line-height: 1.28; }
   .explorer-heading .search-field { flex-basis: auto; }
   .families { flex-wrap: nowrap; margin-inline: -16px; padding: 3px 16px; overflow-x: auto; }
   .families a { flex-shrink: 0; }
+}
+
+/* L'aperçu d'un réseau : une image qui mène au graphe. */
+.network { display: block; min-height: 180px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: radial-gradient(circle, #d3dcd1 1px, transparent 1.3px) 0 0 / 22px 22px var(--white); color: var(--ink); text-decoration: none; }
+.network > svg { display: block; width: 100%; height: auto; }
+.network text { font-size: 11.5px; }
+.network .center .mark { fill: var(--person); }
+.network .center .organisme .mark { fill: var(--body); }
+.network .center svg { color: var(--white); }
+.network-title { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; padding: 10px 14px; border-radius: 9px; background: var(--soft); font-size: .92rem; font-weight: 670; }
+.network:hover { border-color: var(--link); }
+.network + .profile-sidebar { margin-top: 20px; }
+.network-waiting { aspect-ratio: 1; }
+.person-columns { display: grid; grid-template-columns: minmax(0, 56rem) minmax(250px, 330px); justify-content: space-between; gap: 30px; }
+.hero .network { --person: #d5ef9e; --body: #a9c8ff; border: 0; background: none; color: var(--white); }
+.hero .network .mark { fill: #1b4338; }
+.hero .network .edge { stroke: #7fa08f; }
+.hero .network text { fill: var(--white); stroke: var(--forest); font-size: 13px; }
+.hero .network .center .mark { fill: var(--body); }
+.hero .network .center svg { color: var(--forest); }
+.hero .network-title { background: #1b4338; }
+.hero .network:hover .network-title { background: #265447; }
+.entries { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-block: 20px 34px; padding: 0; list-style: none; }
+.entries a { display: grid; gap: 4px; height: 100%; padding: 22px; border: 1px solid var(--line); border-radius: 14px; background: var(--white); text-decoration: none; }
+.entries a:hover { border-color: var(--link); background: #fff; }
+.entries svg { margin-bottom: 8px; color: var(--link); }
+.entries strong { font: 400 1.6rem/1.1 var(--serif); }
+.entries span { color: var(--muted); font-size: .95rem; }
+.indicators-waiting { height: 106px; }
+@media (max-width: 930px) {
+  .person-columns { grid-template-columns: minmax(0, 1fr); }
+  .person-columns .network, .profile-columns .network { max-width: 420px; }
+  .entries { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 480px) {
+  .entries { gap: 10px; }
+  .entries a { padding: 15px; }
+  .entries span { font-size: .88rem; }
 }

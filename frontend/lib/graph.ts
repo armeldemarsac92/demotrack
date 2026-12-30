@@ -60,3 +60,5 @@ export function buildGraph(opened: { links: Links; step: number }[], path: Path 
 }
 
 export const otherEnd = (edge: GraphEdge, id: string) => (edge.from === id ? edge.to : edge.to === id ? edge.from : null);
+
+export const shorten = (name: string, most: number) => (name.length > most ? `${name.slice(0, most - 1).trimEnd()}…` : name);

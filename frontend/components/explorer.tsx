@@ -7,7 +7,7 @@ import { Doubts } from "@/components/doubts";
 import { LinkLine } from "@/components/links";
 import { arrange, type Place, type Simulated } from "@/lib/arrange";
 import { pathOf } from "@/lib/core";
-import { addressOf, MOST_OPENED, otherEnd, type Asked, type Graph, type GraphNode } from "@/lib/graph";
+import { addressOf, MOST_OPENED, otherEnd, shorten, type Asked, type Graph, type GraphNode } from "@/lib/graph";
 
 type View = { x: number; y: number; k: number };
 
@@ -15,7 +15,6 @@ const [LONGEST, SHORTEST] = [24, 15];
 const SMALL = 600;
 // En dessous de cette échelle, seules les fiches ouvertes gardent leur nom.
 const NAMED = 0.62;
-const shorten = (name: string, most: number) => (name.length > most ? `${name.slice(0, most - 1).trimEnd()}…` : name);
 const between = (low: number, value: number, high: number) => Math.min(high, Math.max(low, value));
 
 // La vue qui montre tout le graphe, avec la place des noms.

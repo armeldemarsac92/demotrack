@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { CareerStep, EpisodeRows, Overridden } from "@/components/episodes";
+import { NetworkPreview } from "@/components/network";
 import { Recusals } from "@/components/recusals";
 import { ContactsLink, MeetingsSection } from "@/components/meetings";
 import { ReportError } from "@/components/report";
@@ -20,6 +21,7 @@ export default async function PersonPage(props: PersonProps) {
   const past = parliament.filter((e) => !current.includes(e));
 
   return (
+    <div className="person-columns">
     <div className="person-sections">
         {person.overridden && <Overridden />}
         {person.episodes.some((e) => e.level === "probable") && (
@@ -68,6 +70,8 @@ export default async function PersonPage(props: PersonProps) {
         <p><Link className="text-link" href={`/liens/${person.id}`} prefetch={false}>Voir les fiches reliées</Link></p>
         <p><Link className="text-link" href={`/chemin?de=${person.id}`} prefetch={false}>Trouver le chemin vers une autre fiche</Link></p>
         <ReportError path={`/personnes/${person.id}`} />
+    </div>
+    <aside aria-label="Réseau"><NetworkPreview id={person.id} /></aside>
     </div>
   );
 }
