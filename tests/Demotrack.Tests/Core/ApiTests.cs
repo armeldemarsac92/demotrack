@@ -609,6 +609,22 @@ public sealed class ApiTests
         Assert.Empty(passage.GetProperty("after").GetProperty("situations").EnumerateArray());
     }
 
+    // Des homonymes répondent aussi bien l'un que l'autre à la recherche : celui dont on connaît la carrière passe devant (#825).
+    [Theory]
+    [InlineData("P1")]
+    [InlineData("P2")]
+    [InlineData("P3")]
+    public async Task TheBestDocumentedNamesakeComesFirst(string known)
+    {
+        await using var site = await Site.OpenAsync("1;Alix;Fictive;P1;Directrice;Service A;2020\n2;Alix;Fictive;P2;Consultante;Société B;2020\n3;Alix;Fictive;P3;Médecin;Service C;2020");
+        await using var db = await site.Fixture.Database.Source.OpenConnectionAsync();
+        var kept = await db.ExecuteScalarAsync<Guid>("""
+            SELECT m.person_id FROM live.person_member m JOIN core.person_mention p ON p.id = m.mention_id WHERE p.identifiers::text LIKE '%"' || @known || '"%'
+            """, new { known });
+        await db.ExecuteAsync("UPDATE live.episode SET person_id = @kept", new { kept });
+        Assert.Equal([$"{kept}"], (await site.GetAsync("recherche?q=alix%20fictive&limite=1")).GetProperty("data").EnumerateArray().Select(f => f.GetProperty("id").GetString()));
+    }
+
     // La société était un établissement public jusqu'en mars 2010 : y entrer avant n'est pas partir dans le privé (#788).
     [Theory]
     [InlineData("2005-01-01", 0)]
