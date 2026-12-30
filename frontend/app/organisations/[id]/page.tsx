@@ -223,21 +223,21 @@ export default async function OrganizationPage(props: Props) {
         <p><Link className="text-link" href={`/chemin?de=${id}`} prefetch={false}>Trouver le chemin vers une autre fiche</Link></p>
           <ReportError path={`/organisations/${id}`} />
         </div>
-        <div>
-        <NetworkPreview id={id} />
-        {(parents.length + children.length + formerChildren.length + under.length + over.length > 0 || names.length > 0 || organization.sameLegalUnit.length > 0 || (group && group.parents.length + group.children.length > 0)) && (
-          <aside className="profile-sidebar" aria-label="Organisation">
-            {parents.length > 0 && <><h2>Rattaché à</h2><Links items={parents} own={id} /></>}
-            {children.length > 0 && <><h2>Services rattachés ({children.length})</h2><Links items={children} own={id} /></>}
-            {under.length > 0 && <><h2>Sous l’autorité de</h2><Authorities items={under} own={id} /></>}
-            {over.length > 0 && <><h2>Administrations sous son autorité ({over.length})</h2><Authorities items={over} own={id} /></>}
-            {formerChildren.length > 0 && <><h2>Anciens services ({formerChildren.length})</h2><Links items={formerChildren} own={id} /></>}
-            {group && group.parents.length > 0 && <><h2>{group.parents[0].head ? "Tête du groupe" : "Société mère"}</h2><Companies items={group.parents} /></>}
-            {group && group.children.length > 0 && <><h2>Filiales connues ici ({group.children.filter((child) => !child.left).length})</h2><Companies items={group.children} /></>}
-            {organization.sameLegalUnit.length > 0 && <><h2>Même personne morale</h2><Links items={organization.sameLegalUnit} own={id} /></>}
-            {names.length > 0 && <><h2>Autres écritures</h2><ul className="hierarchy">{names.map((other) => <li key={other}>{other}</li>)}</ul></>}
-          </aside>
-        )}
+        <div className="side">
+          <NetworkPreview id={id} />
+          {(parents.length + children.length + formerChildren.length + under.length + over.length > 0 || names.length > 0 || organization.sameLegalUnit.length > 0 || (group && group.parents.length + group.children.length > 0)) && (
+            <aside className="profile-sidebar" aria-label="Organisation">
+              {parents.length > 0 && <><h2>Rattaché à</h2><Links items={parents} own={id} /></>}
+              {children.length > 0 && <><h2>Services rattachés ({children.length})</h2><Links items={children} own={id} /></>}
+              {under.length > 0 && <><h2>Sous l’autorité de</h2><Authorities items={under} own={id} /></>}
+              {over.length > 0 && <><h2>Administrations sous son autorité ({over.length})</h2><Authorities items={over} own={id} /></>}
+              {formerChildren.length > 0 && <><h2>Anciens services ({formerChildren.length})</h2><Links items={formerChildren} own={id} /></>}
+              {group && group.parents.length > 0 && <><h2>{group.parents[0].head ? "Tête du groupe" : "Société mère"}</h2><Companies items={group.parents} /></>}
+              {group && group.children.length > 0 && <><h2>Filiales connues ici ({group.children.filter((child) => !child.left).length})</h2><Companies items={group.children} /></>}
+              {organization.sameLegalUnit.length > 0 && <><h2>Même personne morale</h2><Links items={organization.sameLegalUnit} own={id} /></>}
+              {names.length > 0 && <><h2>Autres écritures</h2><ul className="hierarchy">{names.map((other) => <li key={other}>{other}</li>)}</ul></>}
+            </aside>
+          )}
         </div>
       </div>
     </div>

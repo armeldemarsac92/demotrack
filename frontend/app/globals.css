@@ -582,11 +582,21 @@ h3, h4 { line-height: 1.28; }
 .indicators-waiting { height: 106px; }
 @media (max-width: 930px) {
   .person-columns { grid-template-columns: minmax(0, 1fr); }
-  .person-columns .network, .profile-columns .network { max-width: 420px; }
+  .person-columns .network { max-width: 420px; }
   .entries { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 480px) {
   .entries { gap: 10px; }
   .entries a { padding: 15px; }
   .entries span { font-size: .88rem; }
+}
+/* Sur un petit écran, un simple bouton avant la carrière : l'image la repousserait trop bas. */
+@media (max-width: 680px) {
+  .profile-columns > .side { display: contents; }
+  .person-columns > aside, .side > .network { order: -1; }
+  .person-columns .network, .side > .network { width: 100%; max-width: none; min-height: 0; padding: 0; background: none; }
+  .person-columns .network > svg, .side > .network > svg { display: none; }
+  .person-columns .network-title, .side .network-title { margin: 0; }
+  .side > .network + .profile-sidebar { margin-top: 0; }
+  .person-columns .network-waiting, .side > .network-waiting { height: 46px; aspect-ratio: auto; }
 }

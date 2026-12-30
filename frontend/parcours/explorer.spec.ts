@@ -104,6 +104,7 @@ test("aller au graphe en un clic, depuis l’accueil et depuis chaque type de fi
   for (const [query, type] of [["larcher", "personne"], ["sénat", "organisme"]]) {
     await page.goto(`/recherche?${new URLSearchParams({ q: query, type })}`);
     await page.getByRole("region", { name: "Résultats" }).getByRole("link").first().click();
+    await expect(page).toHaveURL(/\/(personnes|organisations)\//);
     const name = await page.getByRole("heading", { level: 1 }).textContent();
     await page.getByRole("link", { name: "Explorer ses liens" }).click();
     await expect(page).toHaveURL(/\/explorer\?de=/);
