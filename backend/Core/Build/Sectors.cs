@@ -10,23 +10,25 @@ internal sealed record Sector(string Name, bool Established, string Reason, Guid
 // Public, privé, associatif ou international, d'après la forme juridique. À défaut, d'après le nom, lu par le LLM : le secteur est alors probable.
 internal static class Sectors
 {
-    internal const string Version = "secteur-1";
+    internal const string Version = "secteur-2";
     private const string Unknown = "inconnu";
     private const int MostLabels = 5;
     private static readonly string[] All = ["public", "privé", "associatif", "international"];
     private const string Request = "On te donne le nom d'un organisme cité dans une déclaration d'intérêts d'élu ou de responsable public, parfois écrit de plusieurs façons. Dis "
         + "son secteur d'après sa forme juridique la plus probable.";
-    private const string Public = "- public : État, ministère, collectivité, intercommunalité, syndicat de communes, établissement public, hôpital public, université, école ou "
-        + "lycée public, SDIS, CCAS, caisse des écoles, office public de l'habitat, groupement d'intérêt public, autorité administrative.";
+    private const string Public = "- public : État, ministère, collectivité, intercommunalité, syndicat de communes, établissement public, même industriel et commercial (EPIC), "
+        + "service, mission ou poste diplomatique d'un ministère, hôpital public, université, école ou lycée public, "
+        + "SDIS, CCAS, caisse des écoles, office public de l'habitat, groupement d'intérêt public, autorité administrative.";
     private const string Private = "- privé : société commerciale ou civile, y compris société d'économie mixte, société publique locale et entreprise publique constituée en "
         + "société, cabinet, exploitation agricole, coopérative, banque, assurance, clinique, travailleur indépendant.";
     private const string Instructions = $"""
         {Request}
         {Public}
         {Private}
-        - associatif : association, fondation, syndicat professionnel ou de salariés, mutuelle, parti politique, fédération, club, comité, association d'élus.
+        - associatif : association, fondation, syndicat professionnel ou de salariés, mutuelle, parti politique, fédération, club, comité, association d'élus,
+          ordre professionnel.
         - international : organisation internationale, institution européenne, État étranger.
-        - inconnu : le nom ne permet pas de trancher, ou désigne un métier et non un organisme.
+        - inconnu : le nom ne permet pas de trancher, désigne un métier ou un ensemble d'organismes et non un seul, ou une caisse de sécurité sociale.
         Une erreur coûte plus que « inconnu ».
         """;
     private static readonly string Schema = $$"""{"type":"object","properties":{"choix":{"type":"string","enum":{{JsonSerializer.Serialize(All.Append(Unknown))}} } },"""

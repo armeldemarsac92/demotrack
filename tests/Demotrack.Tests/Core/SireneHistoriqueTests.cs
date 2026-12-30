@@ -56,6 +56,14 @@ public sealed class SireneHistoriqueTests
         Assert.Equal(("542107651", "public", "2004-12-24"), (past.Attributes["siren"], past.Title, past.Ends?.Raw));
     }
 
+    // La Commission européenne était rangée parmi les sociétés étrangères jusqu'en 2007 (#824).
+    [Theory]
+    [InlineData("3220", "3210", false)]
+    [InlineData("4110", "5599", true)]
+    [InlineData("3220", "5710", false)]
+    [InlineData("5599", "5710", false)]
+    public void AReclassifiedForeignBodyDidNotChangeSector(string past, string next, bool changed) => Assert.Equal(changed, SireneHistorique.ChangesSector(past, next));
+
     // L'annuaire donne à un service du ministère de la Justice le SIREN de l'Inspection.
     [Theory]
     [InlineData("Département Numérique, données et intelligence artificielle", false)]
