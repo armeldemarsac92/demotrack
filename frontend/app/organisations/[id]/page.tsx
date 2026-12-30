@@ -14,7 +14,7 @@ import { currentOf } from "@/lib/successors";
 import { ContactsLink, MeetingsSection } from "@/components/meetings";
 import { NetworkPreview } from "@/components/network";
 import { ReportError } from "@/components/report";
-import { isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Doubt, type Link as ProvenLink, type Contracts, type Lobbies, type Authority, type Organization, type Reference, type Succession, type Accounts, type Brussels, type Meetings, type Company, type Group } from "@/lib/core";
+import { plain, isActive, isId, PAGE_SIZE, readCore, showDay, type FormerLink, type Doubt, type Link as ProvenLink, type Contracts, type Lobbies, type Authority, type Organization, type Reference, type Succession, type Accounts, type Brussels, type Meetings, type Company, type Group } from "@/lib/core";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string | string[] }> };
 
@@ -31,7 +31,6 @@ export async function generateMetadata(props: Props) {
   return { title: (await read(props)).organization.name };
 }
 
-const plain = (text: string) => text.normalize("NFD").replace(/[^a-z0-9]/gi, "").toLowerCase();
 
 const Proofs = ({ ids, about }: { ids: string[]; about: string }) => ids.map((id, i) => (
   <Fragment key={id}>{i > 0 && " "}<Link className="text-link" href={`/preuves/${id}`} prefetch={false}>Pièce{ids.length > 1 && ` ${i + 1}`}<span className="visually-hidden"> : {about}</span></Link></Fragment>

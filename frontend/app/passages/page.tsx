@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { EpisodeRows } from "@/components/episodes";
+import { FlowDiagram } from "@/components/flows";
 import { Pager } from "@/components/lists";
-import { readCore, type Passage, type Passages } from "@/lib/core";
+import { isId, readCore, type Passage, type Passages } from "@/lib/core";
 import { query, readFilters } from "@/lib/person";
 
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
@@ -39,7 +40,7 @@ export default async function PassagesPage({ searchParams }: Props) {
   const way = known("sens", ways) || "public-prive";
   const lobbying = way === "cabinet-lobbying";
   const types = lobbying ? offices.filter(([key]) => key === "cabinet" || key === "parlement") : offices;
-  const filters = { ...readFilters(asked), sens: way, type: known("type", types), niveau: known("niveau", levels) };
+  const filters = { ...readFilters(asked), sens: way, type: known("type", types), niveau: known("niveau", levels), organisme: typeof asked.organisme === "string" && isId(asked.organisme) ? asked.organisme : "" };
   const found = (await readCore<Passages>(`passages?${query({ ...filters, limite: SIZE })}`))!;
   const href = (change: Partial<typeof filters>) => `/passages?${query({ ...filters, ...change })}`;
 
@@ -54,6 +55,7 @@ export default async function PassagesPage({ searchParams }: Props) {
       </nav>
       <form className="graph-filters list-filters" action="/passages" method="get" key={way}>
         <input type="hidden" name="sens" value={way} />
+        {filters.organisme && <input type="hidden" name="organisme" value={filters.organisme} />}
         <label className="list-query">Organisme ou fonction<input type="search" name="q" defaultValue={filters.q} maxLength={300} placeholder="santé, énergie, banque…" /></label>
         <Choice name="type" label="Fonction publique" all="Toutes" options={types} value={filters.type} />
         <Choice name="niveau" label="Certitude" all="Toutes" options={levels} value={filters.niveau} />
@@ -61,6 +63,8 @@ export default async function PassagesPage({ searchParams }: Props) {
         <label>À<input name="a" type="number" min={1950} max={2100} placeholder="2026" defaultValue={filters.a} /></label>
         <button className="button button-primary" type="submit">Filtrer</button>
       </form>
+      <FlowDiagram flows={found.flows} names={Object.fromEntries(offices)} toPublic={way === "prive-public"} href={(type, organisme) => href({ type: type || filters.type, organisme: organisme || filters.organisme, page: 1 })} />
+      {(filters.type || filters.organisme) && <p><Link className="text-link" href={href({ type: "", organisme: "", page: 1 })} prefetch={false}>Tous les types et tous les organismes</Link></p>}
       <section className="narrow" aria-label="Résultats">
         <p className="note" role="status">{found.established.toLocaleString("fr-FR")} établi{found.established > 1 && "s"}, {found.probable.toLocaleString("fr-FR")} probable{found.probable > 1 && "s"}</p>
         {found.items.length === 0 ? <p className="empty">Aucun passage ne correspond à cette recherche.</p> : found.items.map((passage) => (

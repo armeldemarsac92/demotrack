@@ -600,3 +600,52 @@ h3, h4 { line-height: 1.28; }
   .side > .network + .profile-sidebar { margin-top: 0; }
   .person-columns .network-waiting, .side > .network-waiting { height: 46px; aspect-ratio: auto; }
 }
+
+/* La frise d'une carrière. */
+.career { position: relative; padding: 16px 18px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--white); }
+.career-years { position: relative; height: 22px; margin-left: 46%; border-bottom: 1px solid var(--line); color: var(--muted); font-size: .76rem; font-variant-numeric: tabular-nums; }
+.career-years span { position: absolute; transform: translateX(-50%); }
+.career-years span:first-child { transform: none; }
+.career-years span:last-child { transform: translateX(-85%); }
+.career ol { margin: 0; padding: 0; list-style: none; }
+.career li { display: grid; grid-template-columns: 46% minmax(0, 1fr); align-items: center; min-height: 42px; }
+.career li + li, .career details li:first-child { border-top: 1px solid #e9eee6; }
+.career li p { display: grid; padding: 5px 14px 5px 0; font-size: .86rem; line-height: 1.25; }
+.career li p span { color: var(--muted); font-size: .8rem; }
+.track { position: relative; height: 24px; }
+.bar { position: absolute; top: 6px; height: 12px; border-radius: 4px; background: #0a7d4f; }
+.bar::before { position: absolute; inset: -6px 0; content: ""; }
+.bar.seen { background: #8fbfa6; }
+.bar.open-start { background: linear-gradient(to left, #0a7d4f 55%, #0a7d4f2e); }
+.bar.open-end { background: linear-gradient(to right, #0a7d4f 55%, #0a7d4f2e); }
+.bar.seen.open-start { background: #8fbfa6; }
+.bar.current { border-radius: 4px 0 0 4px; }
+.bar.current::after { position: absolute; top: -4px; right: -7px; border: 10px solid transparent; border-right: 0; border-left: 8px solid #0a7d4f; content: ""; }
+.bar:hover { filter: brightness(.8); }
+.timeline > li:target { border-color: var(--link); box-shadow: 0 0 0 3px #205a4533; }
+
+/* Le diagramme des passages. */
+.flows { margin-block: 26px; }
+.flows-stage { padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--white); overflow-x: auto; }
+.flows-stage svg { display: block; min-width: 760px; width: 100%; height: auto; }
+.flows .note { margin-top: 8px; }
+.flows-list { display: none; }
+.flows-list ol { margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--white); list-style: none; }
+.flows-list ol + ol { margin-top: 12px; }
+.flows-list a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding-block: 8px; font-size: .9rem; text-decoration: none; }
+.flows-list i { grid-column: 1 / -1; height: 7px; border-radius: 4px; background: #0a7d4f; }
+.flow { fill: none; stroke: #0a7d4f; opacity: .28; }
+.flow-hit { fill: transparent; }
+.flow-node { fill: #0a7d4f; }
+.flows-stage text { fill: var(--ink); font-size: 14px; font-weight: 560; }
+.flows-stage a:hover .flow, .flows-stage a:focus-visible .flow { opacity: .75; }
+.flows-stage a:hover text { text-decoration: underline; }
+.flows-stage a:focus-visible .flow-node { stroke: var(--ink); stroke-width: 3; }
+@media (max-width: 680px) {
+  .career-years { margin-left: 0; }
+  .career li { grid-template-columns: minmax(0, 1fr); padding-block: 6px; }
+}
+@media (max-width: 680px) {
+  .flows-stage { display: none; }
+  .flows-list { display: block; }
+}

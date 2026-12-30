@@ -22,7 +22,9 @@ export type Episode = {
 // Un sujet dont un ministre s'est écarté par décret. ended : le décret qui y a mis fin. missing : pourquoi l'article officiel manque.
 export type Recusal = { id: string; title: string; office: string; text: string; signed: PartialDate | null; end: PartialDate | null; ended: string | null; repeal: string | null; url: string; missing: string | null; doubts: Doubt[] };
 export type Passage = { before: Episode; after: Episode; months: number | null; level: Level; doubts: string[] };
-export type Passages = { total: number; established: number; probable: number; items: Passage[] };
+export type Passages = { total: number; established: number; probable: number; items: Passage[]; flows: Flows };
+// Chaque nombre est celui de la liste filtrée de même. key : un type de fonction, ou un organisme.
+export type Flows = { offices: { key: string; name: string; total: number }[]; organizations: { key: string; name: string; total: number }[]; links: { office: string; organization: string; total: number }[] };
 // present, excused, absent : d'après les listes publiées. held : réunions tenues par les mêmes organes, listed : celles dont la liste est publiée.
 export type Presences = {
   name: string; total: number; present: number; excused: number; absent: number; held: number; listed: number;
@@ -290,3 +292,6 @@ export function showPeriod({ start, end, state, firstSeen, seenOn }: Pick<Episod
 }
 
 export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+// Deux écritures qui ne diffèrent que par la casse, les accents ou la ponctuation se valent.
+export const plain = (text: string) => text.normalize("NFD").replace(/[^a-z0-9]/gi, "").toLowerCase();
