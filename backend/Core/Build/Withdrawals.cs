@@ -126,6 +126,8 @@ internal static class Withdrawals
                 DELETE FROM {schema}.org WHERE id IN (SELECT id FROM emptied);
                 DROP TABLE emptied, unproven;
                 """);
+        // Un passage tient à deux fonctions, à leurs organismes et à leurs secteurs : il est relu plutôt que deviné.
+        await ExecuteAsync($"DELETE FROM {schema}.passage; {Moves.Write(schema)}");
         await ExecuteAsync("DROP TABLE touched");
         return removed;
 

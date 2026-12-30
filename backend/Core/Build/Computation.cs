@@ -163,6 +163,8 @@ internal sealed class Computation(NpgsqlConnection db, NpgsqlTransaction transac
             """, new { id });
     }
 
+    internal Task PassagesAsync() => RunAsync(Moves.Write(schema));
+
     // Une fiche se trouve par chacune de ses écritures, une personne aussi par ses fonctions.
     // Fiche par fiche : garder toutes les écritures en mémoire demandait plusieurs gigaoctets.
     internal async Task SearchAsync(PeopleBuilt people, OrganizationsBuilt organizations, Episode[] episodes, (Fact Fact, Guid Card)[] renamings)
