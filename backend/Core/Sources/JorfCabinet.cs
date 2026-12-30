@@ -21,11 +21,24 @@ internal static partial class JorfCabinet
         if (Signed().Match(text) is not { Success: true } match)
             return null;
         var (given, family) = Jorf.Split(match.Groups["name"].Value);
-        return (id, new(id, $"{id}, signataires", $"{title}. {text}", match.Groups["name"].Value, given, family) 
-        {
-            // « Ministre » seul ne dit pas lequel.
-            Attributes = office.Contains(' ', StringComparison.Ordinal) ? new Dictionary<string, string> { ["qualité"] = office } : Row.None
-        });
+        return (id, new(id, $"{id}, signataires", $"{title}. {text}", match.Groups["name"].Value, given, family) { Attributes = Held(office, Field("MINISTERE"), Field("NOR")) });
+
+        string? Field(string name) => version.Descendants(name).FirstOrDefault()?.Value.Trim() is { Length: > 0 } value ? value : null;
+    }
+
+    // La fonction tenue le jour de la signature, et le ministère dont elle porte le nom.
+    // Beaucoup de titres disent seulement « cabinet du ministre » : la fiche du texte dit alors de quel ministère il vient. Son numéro NOR commence par le code du ministère.
+    private static Dictionary<string, string> Held(string office, string? ministry, string? nor)
+    {
+        var held = new Dictionary<string, string>();
+        // « Ministre » seul ne dit pas lequel.
+        if (office.Contains(' ', StringComparison.Ordinal))
+            (held["qualité"], held[Build.Candidate.HeldOffice]) = (office, office);
+        if ((JorfPowers.Portfolio(office) ?? ministry) is { } place)
+            held[Build.Candidate.HeldAt] = place;
+        if (nor is { Length: 12 })
+            held["ministère"] = nor[..3];
+        return held;
     }
 
     // Le membre du Gouvernement dont l'arrêté compose le cabinet : « ministre de l'intérieur ». Rien pour le cabinet d'un préfet.

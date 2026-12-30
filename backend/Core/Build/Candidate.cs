@@ -9,6 +9,9 @@ internal sealed record Start(string Office, string Piece);
 // Une mention prête à rapprocher : des attributs et des identifiants, sans le nom de la source.
 internal sealed partial record Candidate(Guid Id)
 {
+    // Ce qu'une pièce dit de la personne sans en faire un fait : la fonction qu'elle tient ce jour-là, et son organisme.
+    internal const string HeldOffice = "fonction_tenue", HeldAt = "organisme_tenu";
+
     internal Name? Name { get; init; }
     internal string? Civility { get; init; }
     internal DateOnly? Birth { get; init; }
@@ -42,12 +45,14 @@ internal sealed partial record Candidate(Guid Id)
         var known = new Dictionary<string, string>(StringComparer.Ordinal);
         return [.. inputs.People.Select(person =>
         {
-            var held = facts[person.Id].Where(f => f.OrgId is { } org && organizations.ContainsKey(org)).Select(f => organizations[f.OrgId!.Value]).Distinct().ToArray();
-            var offices = facts[person.Id].Select(f => f.Title).OfType<string>().Select(Office).Distinct().ToArray();
+            var held = facts[person.Id].Where(f => f.OrgId is { } org && organizations.ContainsKey(org)).Select(f => organizations[f.OrgId!.Value])
+                .Concat(Stated(person, HeldAt).Select(Comparable)).Distinct().ToArray();
+            var offices = facts[person.Id].Select(f => f.Title).OfType<string>().Concat(Stated(person, HeldOffice)).Select(Office).Distinct().ToArray();
             var years = facts[person.Id].SelectMany(f => new[] { f.StartsOn?.Year, f.EndsOn?.Year, Year(f.Attributes, "signé_le") })
                 .Append(Year(person.Attributes, "déposée_le")).OfType<int>().ToArray();
             var quality = person.Attributes.GetValueOrDefault("qualité");
-            var previous = person.Attributes.GetValueOrDefault("fonction_précédente") ?? quality;
+            // La qualité d'une personne nommée est ce qu'elle quitte. Celle d'un signataire est ce qu'il est : elle compte déjà comme sa fonction.
+            var previous = person.Attributes.GetValueOrDefault("fonction_précédente") ?? (person.Attributes.ContainsKey(HeldOffice) ? null : quality);
             return new Candidate(person.Id)
             {
                 Name = Names.Read(person.GivenNames, person.FamilyName),
@@ -68,6 +73,8 @@ internal sealed partial record Candidate(Guid Id)
                 FirstYear = years.Length == 0 ? null : years.Min(), LastYear = years.Length == 0 ? null : years.Max()
             };
         })];
+
+        static string[] Stated(Person person, string name) => person.Attributes.TryGetValue(name, out var value) ? [value] : [];
 
         // Des millions de mentions répètent les mêmes mots : une seule copie de chacun.
         string Share(string word)
