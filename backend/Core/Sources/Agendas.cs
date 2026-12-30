@@ -18,7 +18,7 @@ internal sealed partial class Agendas : Source
 
     internal override string Name => "agendas";
     internal override string License => "Licence ouverte · Présidence de la République et ministères";
-    internal override int ReaderVersion => 1;
+    internal override int ReaderVersion => 2;
     internal override TimeSpan Pause => TimeSpan.FromMilliseconds(500);
 
     // La page d'accueil ne propose que les derniers mois. Les plus anciens ont une adresse de même forme.

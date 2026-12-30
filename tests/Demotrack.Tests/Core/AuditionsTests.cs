@@ -57,6 +57,26 @@ public sealed class AuditionsTests
         Assert.Equal(("Ministère de la justice", "fonction"), (organization.Label, organization.Attributes[Organizations.Guessed]));
     }
 
+    // La phrase continue après la fonction : la suite de l'ordre du jour, une heure, ou une autre personne (#822).
+    [Theory]
+    [InlineData(", ministre des comptes publics, sur :")]
+    [InlineData(", ministre des comptes publics, et discussion générale")]
+    [InlineData(", ministre des comptes publics, examen")]
+    [InlineData(", ministre des comptes publics et examen et vote sur le projet")]
+    [InlineData(", ministre des comptes publics :")]
+    [InlineData(", ministre des comptes publics A 19 heures :")]
+    [InlineData(", ministre des comptes publics 16h30:")]
+    [InlineData(", ministre des comptes publics et Jean-Paul FICTIF, Haut-Commissaire chargé des essais")]
+    [InlineData(", ministre des comptes publics, de Jacques FICTIF, ministre des essais")]
+    [InlineData(", ministre des comptes publics, M. FICTIF, ministre des essais")]
+    public void ATitleStopsWhereTheOfficeEnds(string rest) => Assert.Equal("ministre des comptes publics", AuditionsAssemblee.Stated(rest));
+
+    [Theory]
+    [InlineData("directeur des études, des examens et de la vie étudiante")]
+    [InlineData("présidente de Bouygues Telecom, administratrice de Radio FRANCE, conseillère")]
+    [InlineData("directeur de la recherche et des votes électroniques")]
+    public void AnOfficeKeepsAllItsWords(string title) => Assert.Equal(title, AuditionsAssemblee.Stated(", " + title));
+
     [Theory]
     [InlineData("Audition de Mme Anne Essai, mère d’une victime")]
     [InlineData("Audition de Mme Anne Essai")]
