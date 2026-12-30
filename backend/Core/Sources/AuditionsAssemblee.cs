@@ -283,7 +283,10 @@ internal static partial class AuditionsAssemblee
     [GeneratedRegex("""
         \s*[;()«•\n]|,?\s+sur\ (?:l[ae]s?|l['’]|son|sa|ses|leur|une?|des|deux)|,?\s+dont\ (?:la|le)\ (?:nomination|reconduction|désignation|candidature|renouvellement)
         |,?\ (?:en\ vue|dans\ l[ae]\ (?:cadre|perspective)|relatif|relative|consacrée?|portant|afin|pour\ (?:avis|l['’]examen|présenter)|proposée?|candidate?|accompagnée?s?|ainsi\ que|puis|sous\ réserve|en\ visio\w*|par\ visio\w*|en\ présence)\b
-        |(?<=[^.\s]{4})\.(?:\s|\z)|\s[–—-]+\s|--|\s*:\s|\s[Àà]\s\d|,?\s+avec\s|,\s+pour\s
+        |(?<=[^.\s]{4})\.(?:\s|\z)|\s[–—-]+\s|--|(?:,?\s+sur)?\s*:(?:\s|\z)|\s[Àà]\s\d|\s?[ÀàA]\s\d+\s?h|\s\d+\s?h(?:\d|eures)|,?\s+avec\s|,\s+pour\s
+        # La suite de l'ordre du jour, ou une autre personne.
+        |,\s+(?:et\s+)?(?:discussion|examen|votes?|débat)\b|\s+et\s+(?:discussion\s|examen\s|votes?\s|présentation\sd)
+        |(?:,|\s+et|,\s+et)\s+(?:de\s+)?(?=(?:M\.|Mme)\s\p{Lu}|\p{Lu}\p{Ll}+(?:-\p{Lu}\p{Ll}+)?\s\p{Lu}[\p{Lu}-]{2,}\s*,)
         """, Options | RegexOptions.IgnorePatternWhitespace)]
     private static partial Regex End();
 
