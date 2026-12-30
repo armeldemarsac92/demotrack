@@ -63,7 +63,21 @@ export function FlowDiagram({ flows: { offices, organizations, links }, names, t
           {right.map((side) => node(side, x2, href("", side.end.key)))}
         </svg>
       </div>
-      <p className="note">Les {organizations.length} organismes les plus fréquents. Un clic filtre la liste. Qui a eu deux types de fonction compte dans chacun.</p>
+      {/* Sur un petit écran, des barres au lieu des traits. */}
+      <div className="flows-list">
+        {[offices, organizations].map((ends, side) => (
+          <ol aria-label={side ? "Organismes" : "Types de fonction publique"} key={side}>
+            {ends.map((end) => (
+              <li key={end.key}>
+                <a href={side ? href("", end.key) : href(end.key, "")}>
+                  <span>{nameOf(end)}<span className="visually-hidden"> : </span></span><b>{end.total.toLocaleString("fr-FR")}</b><i style={{ width: `${(100 * end.total) / Math.max(...ends.map(({ total }) => total))}%` }} />
+                </a>
+              </li>
+            ))}
+          </ol>
+        ))}
+      </div>
+      <p className="note">Les {organizations.length} organismes les plus fréquents. Un clic filtre la liste. À gauche, le nombre compte tous les passages, et la barre seulement ceux vers ces organismes. Qui a eu deux types de fonction compte dans chacun.</p>
     </section>
   );
 }

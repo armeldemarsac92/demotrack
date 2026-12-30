@@ -140,10 +140,10 @@ test("lire une carrière sur une frise, chaque période menant à sa fonction", 
 test("filtrer les passages depuis le diagramme, avec le même total", async ({ page }) => {
   await page.goto("/passages?sens=cabinet-lobbying");
   const flow = page.getByRole("region", { name: "Diagramme des passages" }).getByRole("link").first();
-  const total = Number((await flow.getAttribute("aria-label"))!.match(/: (\d+)$/)![1]);
+  const total = Number((await flow.getAttribute("aria-label") ?? await flow.textContent())!.match(/: (\d+)$/)![1]);
   await flow.focus();
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/type=.*organisme=/);
+  await expect(page).toHaveURL(/[?&](type|organisme)=/);
   const [sure, unsure] = (await page.getByRole("status").textContent())!.match(/\d+/g)!.map(Number);
   expect(sure + unsure).toBe(total);
   expect((await new AxeBuilder({ page }).analyze()).violations.map(({ id, nodes: [one] }) => `${id} ${one.html.slice(0, 160)}`)).toEqual([]);
