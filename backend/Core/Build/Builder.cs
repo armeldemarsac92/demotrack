@@ -135,7 +135,8 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
         var population = await Rarity.LoadAsync(db, files, token);
         var rarity = new Rarity(population);
         var candidates = Candidate.Prepare(inputs);
-        (inputs, var matching) = Followed.Only(inputs, Matcher.Run(candidates, rarity.Of, overrides), Registry.Sources.Where(s => !s.CreatesPeople).Select(s => s.Name).ToHashSet());
+        var followers = Registry.Sources.Where(s => !s.CreatesPeople).Select(s => s.Name).ToHashSet();
+        (inputs, var matching) = Followed.Only(inputs, Matcher.Run(candidates, rarity.Of, overrides), followers);
         var computation = new Computation(db, transaction, Next, inputs, overrides, token);
         var people = await computation.PeopleAsync(matching);
         Step("organismes");
