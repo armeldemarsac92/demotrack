@@ -726,6 +726,49 @@ public sealed class ApiTests
         async Task<JsonElement> ListAsync(string path) => (await site.GetAsync(path)).GetProperty("data");
     }
 
+    // Alix quitte un mandat, puis un cabinet, avant sa société : un seul passage, compté dans chacun de ses deux types de fonction.
+    [Theory]
+    [InlineData("public-prive", "administration cabinet mandat", 4)]
+    // Dans l'autre sens, seule sa première fonction publique est un passage.
+    [InlineData("prive-public", "administration mandat", 3)]
+    public async Task EachFlowIsTheFilteredList(string way, string offices, int links)
+    {
+        await using var site = await Site.OpenAsync("""
+            1;Alix;Fictive;P1;Sénatrice;Service A;2020
+            2;Alix;Fictive;P1;Conseillère au cabinet;Service A;2020
+            3;Alix;Fictive;P1;Avocate;Société B;2020
+            4;Paul;Fictif;P2;Directeur;Service A;2020
+            5;Paul;Fictif;P2;Consultant;Société B;2020
+            6;Zoé;Fictive;P3;Directrice;Service A;2020
+            7;Zoé;Fictive;P3;Gérante;Société C;2020
+            """);
+        await using var db = await site.Fixture.Database.Source.OpenConnectionAsync();
+        await db.ExecuteAsync("""
+            UPDATE live.org SET sector = CASE name WHEN 'Service A' THEN 'public' ELSE 'privé' END, sector_level = 'établi';
+            UPDATE live.org_member SET level = 'établi';
+            UPDATE live.episode e SET kind = 'activité professionnelle', level = 'établi', starts_on = d.s, ends_on = d.s + 300, first_seen = d.s, last_seen = d.s + 300
+            FROM (SELECT x.id, CASE WHEN (o.sector = 'public') = @first THEN DATE '2010-01-01' ELSE DATE '2015-01-01' END + CASE WHEN x.title LIKE 'Cons%cabinet' THEN 400 ELSE 0 END AS s FROM live.episode x JOIN live.org o ON o.id = x.org_id) d WHERE d.id = e.id;
+            UPDATE live.episode SET kind = 'mandat' WHERE title = 'Sénatrice';
+            """, new { first = way == "public-prive" });
+
+        var all = await ListAsync("");
+        var flows = all.GetProperty("flows");
+        Assert.Equal(3, all.GetProperty("total").GetInt64());
+        Assert.Equal(offices.Split(' '), flows.GetProperty("offices").EnumerateArray().Select(o => o.GetProperty("key").GetString()!).Order(StringComparer.Ordinal));
+        Assert.Equal(["Société B", "Société C"], flows.GetProperty("organizations").EnumerateArray().Select(o => o.GetProperty("name").GetString()!));
+        Assert.Equal(links, flows.GetProperty("links").GetArrayLength());
+        foreach (var office in flows.GetProperty("offices").EnumerateArray())
+            await SameAsync(office, $"&type={office.GetProperty("key")}");
+        foreach (var organization in flows.GetProperty("organizations").EnumerateArray())
+            await SameAsync(organization, $"&organisme={organization.GetProperty("key")}");
+        foreach (var link in flows.GetProperty("links").EnumerateArray())
+            await SameAsync(link, $"&type={link.GetProperty("office")}&organisme={link.GetProperty("organization")}");
+        Assert.Empty((await ListAsync("&niveau=probable")).GetProperty("flows").GetProperty("links").EnumerateArray());
+
+        async Task SameAsync(JsonElement flow, string filter) => Assert.Equal(flow.GetProperty("total").GetInt64(), (await ListAsync(filter)).GetProperty("total").GetInt64());
+        async Task<JsonElement> ListAsync(string filter) => (await site.GetAsync($"passages?sens={way}{filter}")).GetProperty("data");
+    }
+
     // Une sénatrice réélue, puis avocate : un mandat est fini, le suivant court encore. C'est un cumul (#395).
     [Fact]
     public async Task ARenewedMandateIsNoPassage()

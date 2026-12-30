@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Career } from "@/components/career";
 import { CareerStep, EpisodeRows, Overridden } from "@/components/episodes";
 import { NetworkPreview } from "@/components/network";
 import { Recusals } from "@/components/recusals";
@@ -27,6 +28,7 @@ export default async function PersonPage(props: PersonProps) {
         {person.episodes.some((e) => e.level === "probable") && (
           <p className="explain"><span className="tag tag-doubt">Probable</span> Certains documents donnent un nom sans rien qui identifie la personne. Quand plusieurs indices concordent, nous les réunissons ici, avec au moins neuf chances sur dix d’avoir raison. Chaque étape concernée porte cette marque et dit pourquoi.</p>
         )}
+        <Career episodes={[...career, ...parliament]} today={new Date()} />
         {career.length > 0 && (
           <section className="profile-section" aria-labelledby="carriere">
             <h2 id="carriere">Carrière</h2>
@@ -39,11 +41,11 @@ export default async function PersonPage(props: PersonProps) {
           <section className="profile-section" aria-labelledby="parlement">
             <h2 id="parlement">Au Parlement</h2>
             <p>Commissions, groupes et délégations.</p>
-            {current.length > 0 && <EpisodeRows episodes={current} />}
+            {current.length > 0 && <EpisodeRows episodes={current} anchors />}
             {past.length > 0 && (
               <details className="more">
                 <summary>{current.length ? "Fonctions passées" : "Voir les fonctions passées"} ({past.length})</summary>
-                <EpisodeRows episodes={past} />
+                <EpisodeRows episodes={past} anchors />
               </details>
             )}
           </section>

@@ -119,3 +119,34 @@ test("l’accueil mène à toutes les données", async ({ page }) => {
   for (const [name, address] of [["Explorer", /\/explorer$/], ["Personnes", /type=personne/], ["Organismes", /type=organisme/], ["Passages", /\/passages/], ["Textes de loi", /\/textes/], ["Croisements", /\/croisements/]] as const)
     await expect(page.getByRole("region", { name: "Parcourir les données" }).getByRole("link", { name: new RegExp(`^${name}`) })).toHaveAttribute("href", address);
 });
+
+test("lire une carrière sur une frise, chaque période menant à sa fonction", async ({ page }) => {
+  await page.goto("/recherche?q=larcher&type=personne");
+  await page.getByRole("region", { name: "Résultats" }).getByRole("link", { name: /G.rard Larcher/i }).first().click();
+  const career = page.getByRole("region", { name: "En un coup d’œil" });
+  await expect(career).toBeVisible();
+  await career.locator("details").evaluateAll((all) => all.forEach((one) => one.setAttribute("open", "")));
+  // Chaque fonction de la fiche a sa barre, et chaque barre mène à sa fonction.
+  const targets = await career.locator("a.bar").evaluateAll((bars) => bars.map((bar) => bar.getAttribute("href")!));
+  expect(targets.length).toBeGreaterThan(1);
+  expect(new Set(targets).size).toBe(await page.locator("[id^='e-']").count());
+  for (const target of targets) await expect(page.locator(`[id="${target.slice(1)}"]`)).toHaveCount(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+  await career.locator("a.bar").first().focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/#e-/);
+});
+
+test("filtrer les passages depuis le diagramme, avec le même total", async ({ page }) => {
+  await page.goto("/passages?sens=cabinet-lobbying");
+  const flow = page.getByRole("region", { name: "Diagramme des passages" }).getByRole("link").first();
+  const total = Number((await flow.getAttribute("aria-label"))!.match(/: (\d+)$/)![1]);
+  await flow.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/type=.*organisme=/);
+  const [sure, unsure] = (await page.getByRole("status").textContent())!.match(/\d+/g)!.map(Number);
+  expect(sure + unsure).toBe(total);
+  expect((await new AxeBuilder({ page }).analyze()).violations.map(({ id, nodes: [one] }) => `${id} ${one.html.slice(0, 160)}`)).toEqual([]);
+  await page.getByRole("link", { name: "Tous les types et tous les organismes" }).click();
+  await expect(page).not.toHaveURL(/organisme=/);
+});

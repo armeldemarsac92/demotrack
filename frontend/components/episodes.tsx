@@ -97,7 +97,7 @@ export function EmployerDoubt({ episode }: { episode: Episode }) {
 // Une fonction dans une carrière : ce qui a été exercé, où, quand et d'après quoi.
 export function CareerStep({ episode }: { episode: Episode }) {
   return (
-    <li>
+    <li id={`e-${episode.id}`}>
       <div className="position-tags">
         <span className="tag">{natures[episode.kind] ?? capital(episode.kind)}</span>
         {episode.level === "probable" && <span className="tag tag-doubt">Probable</span>}
@@ -118,11 +118,11 @@ export function CareerStep({ episode }: { episode: Episode }) {
 }
 
 // Les listes longues : une ligne par fonction, un lien par pièce. Sur la fiche d'un organisme, la personne passe devant.
-export function EpisodeRows({ episodes, people = false, note }: { episodes: Episode[]; people?: boolean; note?: (episode: Episode) => string }) {
+export function EpisodeRows({ episodes, people = false, anchors = false, note }: { episodes: Episode[]; people?: boolean; anchors?: boolean; note?: (episode: Episode) => string }) {
   return (
     <ul className="hierarchy">
       {episodes.map((episode) => (
-        <li key={episode.id}>
+        <li id={anchors ? `e-${episode.id}` : undefined} key={episode.id}>
           {people && <><Link className="text-link" href={`/personnes/${episode.person.id}`} prefetch={false}>{episode.person.name}</Link>, </>}
           <strong>{capital(episode.title)}</strong>
           {!people && episode.organization && <>, <Link className="text-link" href={`/organisations/${episode.organization.id}`} prefetch={false}>{episode.organization.name}</Link></>}
