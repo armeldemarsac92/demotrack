@@ -144,6 +144,8 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
         var renamings = await computation.LinksAsync(organizations, episodes);
         Step("activités partagées");
         await computation.ActivitiesAsync(id);
+        Step("passages");
+        await computation.PassagesAsync();
         Step("recherche");
         await computation.SearchAsync(people, organizations, episodes, renamings);
         await transaction.CommitAsync(token);
