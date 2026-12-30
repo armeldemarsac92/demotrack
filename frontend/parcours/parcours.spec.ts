@@ -104,7 +104,7 @@ test("Un scrutin montre qui a voté, et la fiche de chacun", async ({ page }) =>
 
 test("une loi se suit de son dépôt à sa promulgation, avec ceux qui l'ont portée", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("link", { name: "Textes de loi" }).click();
+  await page.getByRole("navigation", { name: "Navigation principale" }).getByRole("link", { name: "Textes de loi" }).click();
   await page.getByRole("searchbox", { name: "Sujet ou numéro de loi" }).fill("2025-379");
   await page.getByRole("button", { name: "Filtrer" }).click();
   await page.getByRole("link", { name: /sûreté dans les transports/ }).click();
