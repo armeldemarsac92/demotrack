@@ -129,13 +129,16 @@ internal sealed class Builder(NpgsqlDataSource database, FileStore files, TimePr
         await using var transaction = await db.BeginTransactionAsync(token);
         await db.ExecuteAsync(new CommandDefinition($"DROP SCHEMA IF EXISTS {Next} CASCADE", transaction: transaction, cancellationToken: token));
         await Database.CreateRebuiltAsync(db, transaction, Next, token);
-        var computation = new Computation(db, transaction, Next, inputs, await Overrides.LoadAsync(db, token), token);
+        var overrides = await Overrides.LoadAsync(db, token);
 
         Step("personnes");
         var population = await Rarity.LoadAsync(db, files, token);
         var rarity = new Rarity(population);
         var candidates = Candidate.Prepare(inputs);
-        var people = await computation.PeopleAsync(candidates, rarity);
+        var followers = Registry.Sources.Where(s => !s.CreatesPeople).Select(s => s.Name).ToHashSet();
+        (inputs, var matching) = Followed.Only(inputs, Matcher.Run(candidates, rarity.Of, overrides), followers);
+        var computation = new Computation(db, transaction, Next, inputs, overrides, token);
+        var people = await computation.PeopleAsync(matching);
         Step("organismes");
         var organizations = await computation.OrganizationsAsync();
         Step("épisodes");

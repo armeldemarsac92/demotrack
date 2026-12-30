@@ -57,6 +57,7 @@ const uses: Record<string, string> = {
   biographies: "L’équipe du Président de la République et les biographies des présidents de la Ve République, publiées par l’Élysée. Un modèle de langage relève les fonctions, et chaque valeur doit figurer dans la page.",
   "ecologie-biographies": "Le parcours des ministres de la Transition écologique, publié par leur ministère. Un modèle de langage relève les fonctions, et chaque valeur doit figurer dans la page.",
   "bercy-biographies": "Les communiqués des ministères économiques qui annoncent une nomination, avec le parcours de la personne. Un modèle de langage relève les fonctions, et chaque valeur doit figurer dans le communiqué.",
+  "rapports-annuels": "Le document d’enregistrement universel de 24 grands groupes cotés, republié par la DILA : les administrateurs, leur parcours et leurs mandats. Un modèle de langage relève les fonctions, et chaque valeur doit figurer dans le rapport. Ils complètent des fiches existantes et n’en créent aucune.",
   rne: "Sert seulement à mesurer notre précision et à savoir quels noms sont courants. Aucune fiche n’en vient.",
 };
 
