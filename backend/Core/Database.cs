@@ -75,10 +75,22 @@ internal static class Database
                 UPDATE {schema}.org_member k SET label = coalesce((SELECT label FROM core.org_mention WHERE id = k.mention_id), '');
                 ALTER TABLE {schema}.org_member ALTER label SET NOT NULL
                 """, transaction: transaction, commandTimeout: 0, cancellationToken: token));
+        // La liste des passages se lit avant le prochain calcul : elle est remplie tout de suite.
+        foreach (var schema in await connection.QueryAsync<string>(new CommandDefinition("""
+            SELECT n.nspname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 'episode' AND n.nspname IN ('live', 'previous')
+                AND to_regclass(n.nspname || '.passage') IS NULL
+            """, transaction: transaction, cancellationToken: token)))
+            await connection.ExecuteAsync(new CommandDefinition($"""
+                SET LOCAL search_path TO {schema};
+                {PassagesTable}
+                SET LOCAL search_path TO DEFAULT;
+                {Moves.Write(schema)}
+                """, transaction: transaction, commandTimeout: 0, cancellationToken: token));
         await transaction.CommitAsync(token);
     }
 
-    private static string RolesTable => Parts[1][Table("role_held")..Table("search_entry")];
+    private static string RolesTable => Parts[1][Table("role_held")..Table("passage")];
+    private static string PassagesTable => Parts[1][Table("passage")..Table("search_entry")];
     private static int Table(string name) => Parts[1].IndexOf($"CREATE TABLE {name}", StringComparison.Ordinal);
 
     internal static Task CreateRebuiltAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema,

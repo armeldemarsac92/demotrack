@@ -603,7 +603,7 @@ public sealed class ApiTests
             UPDATE live.episode SET level = 'établi', starts_on = '2020-07-01', starts_precision = 'day', kind = 'activité professionnelle' WHERE title = 'Consultante';
             UPDATE core.claim SET attributes = attributes || '{"situation": "disponibilité"}' WHERE title ~* 'disponibilité'
             """);
-        var passage = Assert.Single((await site.GetAsync("passages")).GetProperty("data").GetProperty("items").EnumerateArray());
+        var passage = Assert.Single((await site.PassagesAsync("passages")).GetProperty("data").GetProperty("items").EnumerateArray());
         Assert.Equal(("établi", 4), (passage.GetProperty("level").GetString(), passage.GetProperty("months").GetInt32()));
         Assert.Equal(["disponibilité"], passage.GetProperty("before").GetProperty("situations").EnumerateArray().Select(s => s.GetString()));
         Assert.Empty(passage.GetProperty("after").GetProperty("situations").EnumerateArray());
@@ -625,7 +625,7 @@ public sealed class ApiTests
             INSERT INTO live.edge (id, kind, from_kind, from_id, to_kind, to_id, label, ends_on, claim_id, source, record_key, document_id, locator, excerpt)
                 SELECT id, 'secteur passé', 'organisme', id, 'organisme', id, 'public', '2010-02-25', id, 'sirene-historique', 'secteur', (SELECT id FROM core.document LIMIT 1), '', '' FROM live.org WHERE name = 'Société B'
             """, new { hired });
-        Assert.Equal(passages, (await site.GetAsync("passages")).GetProperty("data").GetProperty("total").GetInt64());
+        Assert.Equal(passages, (await site.PassagesAsync("passages")).GetProperty("data").GetProperty("total").GetInt64());
 
         // Sa pièce dit un changement de secteur, jamais un changement de nom.
         var proof = (await site.GetAsync($"preuves/{await db.ExecuteScalarAsync<Guid>("SELECT claim_id FROM live.edge WHERE kind = 'secteur passé'")}")).GetProperty("data");
@@ -723,7 +723,26 @@ public sealed class ApiTests
         Assert.Equal(["personne", "secteur", "organisme"], Doubts(both));
 
         static string[] Doubts(JsonElement passage) => [.. passage.GetProperty("doubts").EnumerateArray().Select(d => d.GetString()!)];
-        async Task<JsonElement> ListAsync(string path) => (await site.GetAsync(path)).GetProperty("data");
+        async Task<JsonElement> ListAsync(string path) => (await site.PassagesAsync(path)).GetProperty("data");
+    }
+
+    // Une base d'une version antérieure n'a pas cette table : elle est remplie au démarrage. Une pièce retirée emporte le passage qu'elle attestait.
+    [Fact]
+    public async Task PassagesAreFilledOnUpgradeAndLeaveWithTheirProof()
+    {
+        await using var site = await Site.OpenAsync("1;Alix;Fictive;P1;Directrice;Service A;2020\n2;Alix;Fictive;P1;Consultante;Société B;2020");
+        await using var db = await site.Fixture.Database.Source.OpenConnectionAsync();
+        await db.ExecuteAsync("""
+            UPDATE live.org SET sector = CASE name WHEN 'Service A' THEN 'public' ELSE 'privé' END, sector_level = 'établi';
+            UPDATE live.episode SET kind = 'activité professionnelle', starts_on = '2015-01-01', ends_on = '2016-01-01', first_seen = '2015-01-01', last_seen = '2016-01-01' WHERE title = 'Directrice';
+            UPDATE live.episode SET kind = 'activité professionnelle', starts_on = '2020-01-01', ends_on = NULL WHERE title = 'Consultante';
+            DROP TABLE live.passage;
+            """);
+        await Demotrack.Core.Database.PrepareAsync(site.Fixture.Database.Source, default);
+        Assert.Equal(1, (await site.GetAsync("passages")).GetProperty("data").GetProperty("total").GetInt64());
+        await Withdrawals.WithdrawAsync(site.Fixture.Database.Source, "essai", await db.ExecuteScalarAsync<string>("SELECT record_key FROM core.claim WHERE title = 'Consultante'") ?? "", "Demande reçue.", site.Fixture.Clock.Now, default);
+        Assert.Equal(0, (await site.GetAsync("passages")).GetProperty("data").GetProperty("total").GetInt64());
+        Assert.Equal(0, await db.ExecuteScalarAsync<long>("SELECT count(*) FROM live.passage"));
     }
 
     // Alix quitte un mandat, puis un cabinet, avant sa société : un seul passage, compté dans chacun de ses deux types de fonction.
@@ -766,7 +785,7 @@ public sealed class ApiTests
         Assert.Empty((await ListAsync("&niveau=probable")).GetProperty("flows").GetProperty("links").EnumerateArray());
 
         async Task SameAsync(JsonElement flow, string filter) => Assert.Equal(flow.GetProperty("total").GetInt64(), (await ListAsync(filter)).GetProperty("total").GetInt64());
-        async Task<JsonElement> ListAsync(string filter) => (await site.GetAsync($"passages?sens={way}{filter}")).GetProperty("data");
+        async Task<JsonElement> ListAsync(string filter) => (await site.PassagesAsync($"passages?sens={way}{filter}")).GetProperty("data");
     }
 
     // Une sénatrice réélue, puis avocate : un mandat est fini, le suivant court encore. C'est un cumul (#395).
@@ -781,9 +800,9 @@ public sealed class ApiTests
             UPDATE live.episode SET kind = 'mandat', starts_on = '2011-10-01', ends_on = '2017-10-01', first_seen = '2011-10-01', last_seen = '2017-10-01' WHERE title = 'Présidente';
             UPDATE live.episode SET kind = 'activité professionnelle', starts_on = '2017-03-01', ends_on = NULL, first_seen = '2017-03-01', last_seen = '2017-03-01' WHERE title = 'Avocate';
             """);
-        Assert.Equal(0, (await site.GetAsync("passages")).GetProperty("data").GetProperty("total").GetInt64());
+        Assert.Equal(0, (await site.PassagesAsync("passages")).GetProperty("data").GetProperty("total").GetInt64());
         await db.ExecuteAsync("UPDATE live.episode SET ends_on = '2016-10-01', last_seen = '2016-10-01' WHERE title = 'Présidente'");
-        Assert.Equal(1, (await site.GetAsync("passages")).GetProperty("data").GetProperty("total").GetInt64());
+        Assert.Equal(1, (await site.PassagesAsync("passages")).GetProperty("data").GetProperty("total").GetInt64());
     }
 
     // Le vrai lecteur, sur un fichier d'essai.
@@ -950,6 +969,14 @@ public sealed class ApiTests
             await server.StartAsync();
             var address = server.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
             return new(fixture, server, new() { BaseAddress = new($"{address}/api/") });
+        }
+
+        // Le calcul écrit les passages. Un test qui change les fiches en ligne les fait réécrire avant de lire.
+        internal async Task<JsonElement> PassagesAsync(string path)
+        {
+            await using var db = await Fixture.Database.Source.OpenConnectionAsync();
+            await db.ExecuteAsync($"DELETE FROM live.passage; {Moves.Write("live")}");
+            return await GetAsync(path);
         }
 
         internal async Task<JsonElement> GetAsync(string path) => JsonDocument.Parse(await client.GetStringAsync(path)).RootElement;

@@ -355,6 +355,20 @@ CREATE TABLE role_held (
     PRIMARY KEY (kind, role, card_id)
 );
 
+-- Une personne passée d'un secteur à l'autre, ou entre cabinet et lobbying, avec chaque fonction qu'elle a quittée avant.
+CREATE TABLE passage (
+    way        text NOT NULL CHECK (way IN ('public-prive', 'prive-public', 'cabinet-lobbying')),
+    before_id  uuid NOT NULL,
+    after_id   uuid NOT NULL,
+    since      date NOT NULL,                   -- le début de la seconde, ou de la première quand l'ordre est inconnu
+    left_on    date NOT NULL,                   -- la fin écrite de la première, sinon la dernière pièce qui la dit exercée
+    months     integer,                         -- le délai ; vide quand l'ordre est inconnu
+    office     text NOT NULL,                   -- le type de la fonction publique
+    org_id     uuid,                            -- l'organisme privé, ou celui du représentant d'intérêts
+    doubts     text NOT NULL,                   -- ce qui empêche de le dire établi ; vide : rien
+    PRIMARY KEY (way, after_id, before_id)
+);
+
 CREATE TABLE search_entry (
     kind       text NOT NULL CHECK (kind IN ('personne', 'organisme')),
     entity_id  uuid NOT NULL,

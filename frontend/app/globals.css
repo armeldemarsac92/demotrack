@@ -606,6 +606,7 @@ h3, h4 { line-height: 1.28; }
 .career-years { position: relative; height: 22px; margin-left: 46%; border-bottom: 1px solid var(--line); color: var(--muted); font-size: .76rem; font-variant-numeric: tabular-nums; }
 .career-years span { position: absolute; transform: translateX(-50%); }
 .career-years span:first-child { transform: none; }
+.career-years span:last-child { transform: translateX(-85%); }
 .career ol { margin: 0; padding: 0; list-style: none; }
 .career li { display: grid; grid-template-columns: 46% minmax(0, 1fr); align-items: center; min-height: 42px; }
 .career li + li, .career details li:first-child { border-top: 1px solid #e9eee6; }

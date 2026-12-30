@@ -22,7 +22,7 @@ public sealed class SchemaTests
         Assert.Equal([
             "core.activity", "core.build", "core.claim", "core.document", "core.llm_answer", "core.org_mention",
             "core.override", "core.participation", "core.person_mention", "core.withdrawal",
-            "live.edge", "live.episode", "live.episode_evidence", "live.org", "live.org_member", "live.org_redirect",
+            "live.edge", "live.episode", "live.episode_evidence", "live.org", "live.org_member", "live.org_redirect", "live.passage",
             "live.person", "live.person_member", "live.person_redirect", "live.role_held", "live.search_entry"], tables);
     }
 

@@ -103,6 +103,7 @@ internal static class Withdrawals
                         OR person_id IN (SELECT id FROM emptied) OR org_id IN (SELECT id FROM emptied);
                 DELETE FROM {schema}.edge WHERE episode_id IN (SELECT id FROM unproven)
                     OR from_id IN (SELECT id FROM emptied) OR to_id IN (SELECT id FROM emptied);
+                DELETE FROM {schema}.passage WHERE before_id IN (SELECT id FROM unproven) OR after_id IN (SELECT id FROM unproven);
                 DELETE FROM {schema}.episode_evidence WHERE episode_id IN (SELECT id FROM unproven);
                 DELETE FROM {schema}.episode WHERE id IN (SELECT id FROM unproven);
                 DELETE FROM {schema}.role_held WHERE card_id IN (SELECT id FROM emptied);

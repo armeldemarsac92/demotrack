@@ -291,3 +291,6 @@ export function showPeriod({ start, end, state, firstSeen, seenOn }: Pick<Episod
 }
 
 export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+// Deux écritures qui ne diffèrent que par la casse, les accents ou la ponctuation se valent.
+export const plain = (text: string) => text.normalize("NFD").replace(/[^a-z0-9]/gi, "").toLowerCase();

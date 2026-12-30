@@ -1,4 +1,4 @@
-import type { Episode, PartialDate } from "@/lib/core";
+import { plain, type Episode, type PartialDate } from "@/lib/core";
 
 const YEAR = 365.25 * 24 * 3600 * 1000;
 const at = (on: string) => 1970 + new Date(on).getTime() / YEAR;
@@ -17,7 +17,8 @@ export function layOut(episodes: Episode[], today: number) {
     const current = state === "en cours" || state === "à venir";
     const from = start ? at(start.on) : Math.min(at(firstSeen), end ? at(end.on) : Infinity);
     const to = Math.max(from, end ? last(end) : current ? today : at(seenOn));
-    const key = `${title.toLowerCase()} ${organization?.id ?? ""}`;
+    // Deux écritures qui ne diffèrent que par la casse, les accents ou l'apostrophe sont sur la même ligne.
+    const key = plain(`${title} ${organization?.name ?? ""}`);
     const row = rows.get(key) ?? { key, title, organization: organization?.name ?? null, bars: [] };
     rows.set(key, { ...row, bars: [...row.bars, { id, from, to, openStart: !start, openEnd: !end && !current, current, dated: Boolean(start || end), episode }].sort((a, b) => a.from - b.from) });
   }
