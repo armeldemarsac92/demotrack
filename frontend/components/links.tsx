@@ -29,7 +29,7 @@ export function LinkFilters({ action, label, hidden = {}, since, until, kinds }:
 export const PeriodNote = ({ since, until }: { since: string; until: string }) => (since || until) && <p className="note">Seuls comptent les liens dont une date ou une pièce atteste qu’ils existaient pendant ces années. Un lien sans date est écarté.</p>;
 
 // Le nombre, les années et la pièce d'un lien.
-export function LinkLine({ link, names, kind = false, unit = "lien" }: { link: LinkBy; names: string; kind?: boolean; unit?: string }) {
+export function LinkLine({ link, names, kind = false, unit = "lien", why = true }: { link: LinkBy; names: string; kind?: boolean; unit?: string; why?: boolean }) {
   const years = link.first ? (link.first === link.last ? `${link.first}` : `${link.first} à ${link.last}`) : "sans date";
   return (
     <>
@@ -37,7 +37,7 @@ export function LinkLine({ link, names, kind = false, unit = "lien" }: { link: L
         {kind && `${capital(link.kind)} : `}{link.total.toLocaleString("fr-FR")} {unit}{link.total > 1 && "s"}, {years}{link.level === "probable" && <>, <strong>probable</strong></>}
         {" "}<Link className="text-link" href={`/preuves/${link.proof}`} prefetch={false}>Pièce<span className="visually-hidden"> : {names}, {link.kind}</span></Link>
       </p>
-      <Doubts doubts={link.doubts} />
+      {why && <Doubts doubts={link.doubts} />}
     </>
   );
 }
