@@ -56,6 +56,21 @@ public sealed class SireneHistoriqueTests
         Assert.Equal(("542107651", "public", "2004-12-24"), (past.Attributes["siren"], past.Title, past.Ends?.Raw));
     }
 
+    // L'exemple livré avec le programme garde sa propre copie des fichiers : elle suit le lecteur (#830).
+    [Fact]
+    public void TheShippedSampleIsStillReadable()
+    {
+        var folder = Path.Combine(SchemaTests.Root(), "backend", "Exemple", "static.data.gouv.fr");
+        var files = Directory.GetFiles(folder, "*.parquet", SearchOption.AllDirectories);
+        Assert.Equal(2, files.Length);
+        foreach (var file in files)
+        {
+            using var content = File.OpenRead(file);
+            var edition = new Edition(file.Contains("succession", StringComparison.Ordinal) ? "successions" : "noms", "", default) { Kept = new HashSet<string> { CreditDuNord, SocieteGenerale, "542107651" } };
+            Assert.NotEmpty(new SireneHistorique().Read(content, edition));
+        }
+    }
+
     // L'annuaire donne à un service du ministère de la Justice le SIREN de l'Inspection.
     [Theory]
     [InlineData("Département Numérique, données et intelligence artificielle", false)]
