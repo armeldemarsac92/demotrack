@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { Compass } from "lucide-react";
 import { Explorer } from "@/components/explorer";
 import { LinkFilters, LinkLine, Name, PeriodNote } from "@/components/links";
@@ -38,8 +38,13 @@ export default async function ExplorerPage(props: Props) {
   const start = cards[asked.opened.findIndex(({ id }) => id === asked.from)];
   if (asked.from && !start) notFound();
   const opened = asked.opened.flatMap(({ step }, i) => (cards[i] ? [{ links: cards[i], step }] : []));
+  // Une ancienne adresse mène aux fiches actuelles, comme sur les autres pages.
+  const current = { ...asked, from: start?.card.id ?? "", opened: opened.map(({ links, step }) => ({ id: links.card.id, step })), to: path?.to.id ?? "" };
+  if (start && !q && addressOf(current) !== addressOf(asked)) redirect(addressOf(current));
   const graph = buildGraph(opened, path);
   const names = new Map(graph.nodes.map((node) => [node.id, node]));
+  const ids = new Set(opened.map(({ links: { card } }) => card.id));
+  const further = graph.edges.filter(({ from, to }) => !ids.has(from) && !ids.has(to));
   const others = found?.filter(({ id }) => id !== asked.from);
 
   return (
@@ -99,6 +104,17 @@ export default async function ExplorerPage(props: Props) {
                 <p><Link className="text-link" href={`/liens/${card.id}`} prefetch={false}>Toutes les fiches reliées à {card.name}</Link></p>
               </section>
             ))}
+            {further.length > 0 && path && (
+              <section className="linked" aria-label="Suite du chemin">
+                <h2>Suite du chemin vers {path.to.name}</h2>
+                <ul className="hierarchy">
+                  {further.map(({ key, from, to, links }) => {
+                    const [a, b] = [names.get(from)!, names.get(to)!];
+                    return <li key={key}><Name node={a} /> et <Name node={b} />{links.map((link) => <LinkLine link={link} names={`${a.name} et ${b.name}`} kind key={link.kind} />)}</li>;
+                  })}
+                </ul>
+              </section>
+            )}
           </details>
         </>
       )}

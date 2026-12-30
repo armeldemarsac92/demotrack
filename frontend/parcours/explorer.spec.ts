@@ -38,6 +38,10 @@ test("ouvrir deux fiches de suite dans le graphe, puis la pièce d’un lien", a
 
 test("parcourir le graphe au clavier", async ({ page }) => {
   await start(page);
+  // Un identifiant en majuscules, comme celui d'une ancienne fiche, est remplacé par l'actuel.
+  const from = new URL(page.url()).searchParams.get("de")!;
+  await page.goto(`/explorer?de=${from.toUpperCase()}`);
+  await expect(page).toHaveURL(new RegExp(`de=${from}$`));
   const chosen = page.locator(".explorer .node[tabindex='0']");
   await expect(chosen).toHaveCount(1);
   await chosen.focus();
@@ -64,6 +68,10 @@ test("filtrer le graphe et relier deux fiches", async ({ page }) => {
   await expect(page).toHaveURL(/vers=/);
   await expect(page.getByRole("button", { name: "Dominique Voynet, personne", exact: true })).toBeAttached();
   await expect(page.locator(".explorer .edge.route")).toHaveCount(4);
+  // La liste donne aussi les étapes du chemin que rien n'a encore ouvertes.
+  await page.getByText("Le même graphe, en liste").click();
+  await expect(page.getByRole("region", { name: "Suite du chemin" }).getByRole("listitem")).toHaveCount(3);
+  await page.getByText("Le même graphe, en liste").click();
   const all = await nodes(page).count();
   await page.getByRole("link", { name: "Marchés et groupes" }).click();
   await expect(page).toHaveURL(/famille=argent/);

@@ -1,4 +1,4 @@
-import type { LinkBy, Links, Node, Path } from "@/lib/core";
+import type { Doubt, Episode, LinkBy, Links, Node, Path } from "@/lib/core";
 
 // Ce que l'adresse de la page demande : la fiche de départ, celles qui sont ouvertes, celle à relier, et les filtres.
 export type Asked = { from: string; opened: { id: string; step: number }[]; to: string; family: string; filters: string[][] };
@@ -33,10 +33,22 @@ function pick({ groups }: Links, step: number) {
   return { shown: new Set([...cards].slice(0, step * PER_STEP)), more: cards.size > step * PER_STEP };
 }
 
+const yearOf = (on?: string | null) => (on ? Number(on.slice(0, 4)) : null);
+
+// Une fonction est probable par la personne, par l'organisme ou par l'élu servi. Chaque raison est gardée.
+function held({ person, organization, employer, level, proofs, organizationReasons, employerReasons, start, end, seenOn }: Episode, total: number): LinkBy {
+  const doubts: Doubt[] = [
+    ...(level === "probable" ? [{ ...person, reasons: proofs.find((proof) => proof.reasons)?.reasons ?? [] }] : []),
+    ...(organization && organizationReasons ? [{ ...organization, reasons: organizationReasons }] : []),
+    ...(employer && employerReasons ? [{ ...employer, reasons: employerReasons }] : []),
+  ].map(({ id, name, reasons }) => ({ id, name, reasons }));
+  return { kind: "fonction", total, first: yearOf(start?.on), last: yearOf(end?.on ?? seenOn), level: doubts.length ? "probable" : "établi", proof: proofs[0].id, doubts };
+}
+
 // Les liens directs d'une étape du chemin, sous la forme des autres liens.
 const along = (step: Path["steps"][number]): LinkBy[] => [
-  ...(step.episodes[0]?.proofs[0] ? [{ kind: "fonction", total: step.total, first: null, last: null, level: step.episodes[0].level, proof: step.episodes[0].proofs[0].id, doubts: [] }] : []),
-  ...step.ties.map(({ kind, on, proof, doubts }) => ({ kind, total: 1, first: on ? Number(on.slice(0, 4)) : null, last: on ? Number(on.slice(0, 4)) : null, level: doubts.length ? "probable" : "établi", proof, doubts })),
+  ...(step.episodes[0]?.proofs[0] ? [held(step.episodes[0], step.total)] : []),
+  ...step.ties.map(({ kind, on, proof, doubts }) => ({ kind, total: 1, first: yearOf(on), last: yearOf(on), level: doubts.length ? "probable" : "établi", proof, doubts })),
   ...step.shared.flatMap(({ activities, ...shared }) => (activities[0] ? [{ ...shared, proof: activities[0].id }] : [])),
 ];
 
@@ -47,10 +59,11 @@ export function buildGraph(opened: { links: Links; step: number }[], path: Path 
     for (const node of [a, b]) if (!nodes.has(node.id)) nodes.set(node.id, { ...node, step: 0, more: false });
     const key = [a.id, b.id].sort().join(" ");
     const edge = edges.get(key) ?? { key, from: a.id, to: b.id, links: [], route };
-    edges.set(key, { ...edge, route: edge.route || route, links: [...edge.links, ...links.filter((link) => !edge.links.some(({ kind }) => kind === link.kind))] });
+    edges.set(key, { ...edge, route: edge.route || route, links: [...edge.links.filter((link) => !links.some(({ kind }) => kind === link.kind)), ...links] });
   };
   const picks = opened.map(({ links, step }) => ({ links, step, ...pick(links, step) }));
   for (const { links: { card }, step, more } of picks) nodes.set(card.id, { ...card, step, more });
+  // Les liens d'une fiche, plus complets, remplacent ensuite ceux du chemin.
   for (const step of path?.steps ?? []) connect(step.from, step.to, along(step), true);
   // Un lien entre deux fiches déjà là se montre toujours, même au-delà des premières.
   for (const { links: { card, groups }, shown } of picks)

@@ -136,6 +136,8 @@ export function Explorer({ graph, asked }: { graph: Graph; asked: Asked }) {
   const press = (event: PointerEvent, id?: string) => {
     canvas.current!.setPointerCapture(event.pointerId);
     fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    // Un second doigt interrompt le déplacement d'une fiche : elle est rendue au graphe.
+    if (dragged.current?.moved) layout.current?.release(dragged.current.id);
     dragged.current = id && fingers.current.size === 1 ? { id, moved: false } : null;
     if (id) event.stopPropagation();
   };
